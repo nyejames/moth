@@ -1,6 +1,8 @@
 Holder = (items [I32])
 
-replace type T {holder ~Holder, source [I32], tag T :
+T = {}
+
+replace {holder ~Holder, source [I32], tag T :
     ~holder.items = source
 }
 

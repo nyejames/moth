@@ -3,8 +3,11 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
+U = DISPLAY_TEXT
+T = {}
+
 $export
-Pick type U is DISPLAY_TEXT = (:
+Pick of U = (:
     Some = ( value U ),
     Empty,
 )
@@ -15,7 +18,7 @@ Label = (
 )
 
 $export
-Wrapper type T = (
+Wrapper of T = (
     item T,
     name String,
 )
@@ -24,7 +27,7 @@ display {this Label  -> String:
     return this.text
 }
 
-caption type T {this Wrapper of T  -> String:
-    selected = Pick::Some(Label(this.name))
+caption {this Wrapper of T  -> String:
+    selected Pick of Label = Pick::Some(Label(this.name))
     return if selected is Some |value| then value.display() else "missing"
 }

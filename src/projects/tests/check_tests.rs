@@ -1440,7 +1440,8 @@ fn check_retains_source_package_warning() {
 #[test]
 fn check_freezes_project_local_generic_warning_identity() {
     let source = "\
-choose_generic type T {value T  -> I32:
+T = {}
+choose_generic {value T  -> I32:
     if \"one\" {
         case \"one\": return 1
         case \"one\": return 1

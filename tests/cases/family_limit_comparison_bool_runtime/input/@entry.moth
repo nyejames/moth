@@ -1,0 +1,99 @@
+LeftInt = INTEGER
+RightInt = INTEGER
+RealA = FLOAT
+RealB = FLOAT
+Number = NUMERIC
+
+less {
+    left LeftInt, right RightInt -> Bool
+:
+    return left < right
+}
+
+greater {
+    left LeftInt, right RightInt -> Bool
+:
+    return left > right
+}
+
+float_above {
+    left RealA, right RealB -> Bool
+:
+    return left > right
+}
+
+tick {
+    flag Bool, calls ~I32 -> Bool
+:
+    ~calls += 1
+    return flag
+}
+
+use_and {
+    value Number, calls ~I32 -> Bool
+:
+    return value < 0 and tick(true, ~calls)
+}
+
+use_or {
+    value Number, calls ~I32 -> Bool
+:
+    return value > 0 or tick(false, ~calls)
+}
+
+use_not {
+    value Number -> Bool
+:
+    return not (value >= 10 and value <= 20)
+}
+
+-- Independent INTEGER comparisons order signed and unsigned extrema exactly.
+i64_max I64 = 9223372036854775807
+i64_min I64 = -9223372036854775808
+u64_high U64 = 9223372036854775808
+u64_max U64 = 18446744073709551615
+u64_zero U64 = 0
+neg_one I64 = -1
+
+extrema = less(i64_max, u64_high) and greater(u64_high, i64_max) and less(neg_one, u64_max) and not greater(neg_one, u64_max) and less(i64_min, u64_zero)
+assert(extrema)
+
+ord_1 = i64_max < u64_high
+ord_2 = u64_high < i64_max
+ord_3 = neg_one < u64_max
+ord_4 = i64_min < u64_zero
+parity = (less(i64_max, u64_high) is ord_1) and (less(u64_high, i64_max) is ord_2) and (less(neg_one, u64_max) is ord_3) and (less(i64_min, u64_zero) is ord_4)
+assert(parity)
+
+i8_neg I8 = -1
+u8_max U8 = 255
+assert(greater(u8_max, i8_neg) and not less(u8_max, i8_neg))
+
+-- Independent FLOAT parameters also compare to Bool.
+f32_tenth F32 = 0.1
+f64_tenth F64 = 0.1
+f32f64 = float_above(f32_tenth, f64_tenth)
+assert(f32f64)
+
+-- Comparison results combine with ordinary Bool operators and short-circuit.
+n5 I32 = 5
+nm5 I32 = -5
+c1 ~I32 = 0
+c2 ~I32 = 0
+c3 ~I32 = 0
+c4 ~I32 = 0
+r1 = use_and(n5, ~c1)
+r2 = use_and(nm5, ~c2)
+r3 = use_or(n5, ~c3)
+r4 = use_or(nm5, ~c4)
+assert(not r1 and r2 and r3 and not r4)
+assert(c1 is 0 and c2 is 1 and c3 is 0 and c4 is 1)
+
+d_mid Dec2 = 12.50
+f_out F16 = 25.0
+nu1 = use_not(d_mid)
+nu2 = use_not(f_out)
+assert(not nu1 and nu2)
+
+$runtime
+[:cmp extrema=[extrema] parity=[parity] f32f64=[f32f64] logic=[r1]/[r2]/[r3]/[r4] calls=[c1]/[c2]/[c3]/[c4] not=[nu1]/[nu2]]

@@ -82,7 +82,7 @@ fn has_backend_lowering(
                         | crate::compiler_frontend::external_packages::ExternalJsLowering::ExternalModuleExport { .. }
                 )
             }),
-        BackendTarget::Wasm => false,
+        BackendTarget::Wasm => registry.wasm_scalar_projection(id).is_some(),
     }
 }
 

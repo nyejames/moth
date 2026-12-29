@@ -5,8 +5,10 @@ Meter = (amount I32)
 read {this Meter -> I32:
     return this.amount
 }
+Subject = READS
+
 $export
-Inspection type Subject is READS = (subject Subject)
+Inspection of Subject = (subject Subject)
 $export
 make_inspection {-> Inspection of Meter:
     return Inspection(Meter(31))

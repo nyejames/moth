@@ -1,0 +1,7 @@
+@builder/test/scalars wasm_second
+
+first I32 = -17
+selected I32 = wasm_second(first, 42)
+
+$runtime
+[:projection=[selected]]

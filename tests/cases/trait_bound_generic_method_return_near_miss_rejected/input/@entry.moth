@@ -8,7 +8,9 @@ display {this Plain -> I32:
     return this.text.length()
 }
 
-Box type T is DISPLAY_TEXT = (value T)
+T = DISPLAY_TEXT
+
+Box of T = (value T)
 
 valid = Plain("still a valid type")
 assert(valid.display() is 18)

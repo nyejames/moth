@@ -1,12 +1,18 @@
-Pair type A, B = (
+A = {}
+B = {}
+T = {}
+U = {}
+
+Pair of A, B = (
     first A,
     second B
 )
 
-Outer type T, U = (
+Outer of T, U = (
     inner [Pair of T, [U]],
     other T,
     other2 U
 )
 
-bad = Outer(inner = [Pair(1, 2)], other = "x", other2 = 3)
+wrong I32 = 2
+bad Outer of String, I32 = Outer(inner = [Pair("first", wrong)], other = "x", other2 = 3)

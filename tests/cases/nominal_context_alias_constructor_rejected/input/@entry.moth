@@ -1,0 +1,5 @@
+Item = {}
+Box of Item = (value Item)
+IntBox as Box of I32
+
+rejected Box of I32 = IntBox(42)

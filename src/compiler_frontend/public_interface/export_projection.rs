@@ -4,9 +4,8 @@
 //!       the header-built public export metadata into the transient [`DirectExportSeed`] at the
 //!       semantic compilation boundary. The seed carries the validated module origin, free-namespace
 //!       [`ExportBinding`] values, binding exports, diagnostic provenance and the transient public
-//!       nominal-type origin lookup needed to resolve receiver paths. It is
-//!       the immediate consumer of `StableModuleOriginIdentity`: the module origin becomes the
-//!       exporting-module and declaration-origin component of every recorded binding.
+//!       declaration origins keyed by their exact local paths. Provider re-exports carry only
+//!       their stable origins; they have no local declaration path to project.
 //! WHY: the compiler design overview requires public-interface facts to be built once from
 //!      retained header facts at the semantic boundary, never by reparsing source or scanning
 //!      HIR/AST/backend output. Keeping this construction in one narrow compiler-semantic module
@@ -16,18 +15,13 @@
 //!
 //! ## Pre-AST projection
 //!
-//! Free export bindings and the public nominal-type origin index are projected from bound, sorted
-//! header shells before AST construction ([`build_direct_export_seed`]). The seed carries these
-//! facts plus the module origin so the post-AST callable seed table can be built at one boundary
-//! where the resolved public type-root table, receiver entries, generic-template classification and
-//! stable export origins are all available. Receiver-method callable identity is not carried by
-//! the seed; it lives in the transient callable seed table built from the resolved root table and
-//! this seed's nominal-type origin index.
+//! Free export bindings and their local declaration origins are projected from bound, sorted
+//! header shells before AST construction ([`build_direct_export_seed`]). The post-AST join
+//! uses those origins and the exact resolved paths to project type roots and receiver methods.
 //!
 //! The seed is destructured and consumed by [`PublicInterfaceDraftBuilder`](super::direct_projection::PublicInterfaceDraftBuilder):
 //! the module origin and export bindings move into the [`PublicInterfaceDraft`](super::model::PublicInterfaceDraft)
-//! and the nominal-type origin index is dropped before the draft boundary. It is not a durable
-//! aggregate surface.
+//! and the local declaration origin index is dropped before the draft boundary.
 //!
 //! ## Scope
 //!
@@ -68,20 +62,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Pre-AST seed of the directly-defined public export identity facts.
 ///
-/// WHAT: carries free-namespace and binding exports, diagnostic provenance, the public nominal-type
-///       origin index and the validated module origin projected from bound, sorted header shells. The module origin is
-///       the table-resolved active root origin, not a loose argument.
-/// WHY: free bindings and nominal-type origins depend only on header shells and are safe to
-///      project before AST construction. The seed keeps the pre-AST projection and the module
-///      origin in one named place so the post-AST callable seed table builder joins them with the
-///      resolved public type-root table at one boundary without managing loose values.
+/// The local origin index is scoped to declarations published by this facade. It lets later
+/// projection join resolved roots and receiver paths without deriving identity from a leaf name.
 #[derive(Debug, PartialEq)]
 pub(crate) struct DirectExportSeed {
     module_origin: StableModuleOriginIdentity,
     export_bindings: Vec<ExportBinding>,
     export_diagnostic_provenance: Vec<PublicExportDiagnosticProvenance>,
     binding_exports: Vec<PublicBindingExport>,
-    public_nominal_type_origins: FxHashMap<PathId, OriginTypeId>,
+    local_origins: FxHashMap<PathId, OriginDeclarationId>,
 }
 pub(crate) struct DirectExportSeedParts {
     pub(crate) module_origin: StableModuleOriginIdentity,
@@ -91,37 +80,20 @@ pub(crate) struct DirectExportSeedParts {
 }
 
 impl DirectExportSeed {
-    /// Construct the pre-AST seed from the already-built, deterministically ordered bindings,
-    /// the public nominal-type origin index and the validated active module origin.
-    ///
-    /// Compiler-internal: the projection owner assembles the inputs in the documented
-    /// deterministic order before calling this. Focused tests build the seed directly to feed the
-    /// public-interface draft builder.
+    /// Test fixture constructor for already-ordered bindings and their exact local origins.
+    #[cfg(test)]
     pub(crate) fn new(
         module_origin: StableModuleOriginIdentity,
         export_bindings: Vec<ExportBinding>,
-        public_nominal_type_origins: FxHashMap<PathId, OriginTypeId>,
+        local_origins: FxHashMap<PathId, OriginDeclarationId>,
     ) -> Self {
         Self {
             module_origin,
             export_bindings,
             export_diagnostic_provenance: Vec::new(),
             binding_exports: Vec::new(),
-            public_nominal_type_origins,
+            local_origins,
         }
-    }
-
-    fn with_export_diagnostic_provenance(
-        mut self,
-        export_diagnostic_provenance: Vec<PublicExportDiagnosticProvenance>,
-    ) -> Self {
-        self.export_diagnostic_provenance = export_diagnostic_provenance;
-        self
-    }
-
-    fn with_binding_exports(mut self, binding_exports: Vec<PublicBindingExport>) -> Self {
-        self.binding_exports = binding_exports;
-        self
     }
 
     /// The stable origin of the module that owns these directly defined exports.
@@ -142,23 +114,18 @@ impl DirectExportSeed {
         &self.export_diagnostic_provenance
     }
 
-    pub(crate) fn public_nominal_type_origins(&self) -> &FxHashMap<PathId, OriginTypeId> {
-        &self.public_nominal_type_origins
+    pub(crate) fn local_origins(&self) -> &FxHashMap<PathId, OriginDeclarationId> {
+        &self.local_origins
     }
 
-    /// Consume the seed, moving the module origin, export bindings and nominal-type origin index
-    /// out so the declaration-record projection and the draft can take ownership.
-    ///
-    /// The only production consumer is [`PublicInterfaceDraftBuilder::build`](super::direct_projection::PublicInterfaceDraftBuilder::build),
-    /// which calls this after the borrowing projections finish so the module origin and export
-    /// bindings move into the draft and the nominal-type origin index is dropped.
+    /// Move the stable exports into the draft, dropping their transient local paths.
     pub(crate) fn into_parts(self) -> DirectExportSeedParts {
         let Self {
             module_origin,
             export_bindings,
             export_diagnostic_provenance,
             binding_exports,
-            public_nominal_type_origins: _,
+            local_origins: _,
         } = self;
 
         DirectExportSeedParts {
@@ -173,7 +140,7 @@ impl DirectExportSeed {
 /// Build the pre-AST seed of the directly-defined public export identity facts.
 ///
 /// WHAT: projects the sorted declaration shells and header-built public export metadata into free
-///       export bindings and the public nominal-type origin index. The active root's owning
+///       export bindings and the exact local declaration origin index. The active root's owning
 ///       stable module origin is resolved from the per-file `SourceModuleOriginTable` using the
 ///       retained active root `SourceId`, not from a loose module-origin argument. It reads no
 ///       source text, tokens, HIR, AST or backend output. The caller retains the seed
@@ -199,21 +166,17 @@ pub(in crate::compiler_frontend) fn build_direct_export_seed(
 ) -> Result<DirectExportSeed, InfrastructureFailure> {
     let active_origin =
         resolve_active_module_origin(source_module_origins, active_root_file_id, sorted_headers)?;
-    let (export_bindings, export_diagnostic_provenance) = collect_free_export_bindings(
+    let FreeExports {
+        export_bindings,
+        export_diagnostic_provenance,
+        local_origins,
+    } = collect_free_export_bindings(
         source_module_origins,
         &active_origin,
         active_root_file_id,
         sorted_headers,
         module_symbols,
         source_provider_dependencies,
-        string_table,
-        path_fork,
-    )?;
-    let public_nominal_type_origins = index_public_nominal_type_origins(
-        source_module_origins,
-        &export_bindings,
-        sorted_headers,
-        module_symbols,
         string_table,
         path_fork,
     )?;
@@ -227,11 +190,13 @@ pub(in crate::compiler_frontend) fn build_direct_export_seed(
         path_fork,
     )?;
 
-    Ok(
-        DirectExportSeed::new(active_origin, export_bindings, public_nominal_type_origins)
-            .with_export_diagnostic_provenance(export_diagnostic_provenance)
-            .with_binding_exports(binding_exports),
-    )
+    Ok(DirectExportSeed {
+        module_origin: active_origin,
+        export_bindings,
+        export_diagnostic_provenance,
+        binding_exports,
+        local_origins,
+    })
 }
 
 fn collect_binding_exports<'a>(
@@ -413,71 +378,6 @@ fn resolve_active_module_origin(
     Ok(active_origin)
 }
 
-/// Index the stable type origins of directly-defined public nominal types (structs and choices)
-/// by canonical declaration path, for receiver-method resolution.
-///
-/// Receiver methods travel with their receiver type, so a method is part of the public surface
-/// only when its receiver type is a directly-defined public nominal type. Canonical paths are
-/// unique within a module, so a receiver path resolves to at most one nominal type. The same-file
-/// nominal rule (AST-validated) guarantees that a method whose receiver path matches a public type
-/// is defined in the same file as that type; this projection runs only on overall semantic success,
-/// so the rule already holds.
-fn index_public_nominal_type_origins(
-    source_module_origins: &SourceModuleOriginTable,
-    export_bindings: &[ExportBinding],
-    sorted_headers: &[Header],
-    module_symbols: &ModuleSymbols,
-    string_table: &StringTable,
-    path_fork: &PathInternerFork,
-) -> Result<FxHashMap<PathId, OriginTypeId>, InfrastructureFailure> {
-    let mut nominal_type_origins = FxHashMap::default();
-    let active_module_root = resolve_optional_active_module_root_membership(module_symbols)?;
-
-    for header in sorted_headers {
-        // Every authored declaration shell has a defining name. Check before filtering for
-        // nominal headers so a missing name surfaces as an internal metadata failure.
-        let Some(name) = path_name(header.declaration_path, path_fork, string_table) else {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "defined public export-origin construction: a declaration header has no resolvable defining name (path: {:?})",
-                    header.declaration_path
-                ),
-            ));
-        };
-
-        let category = match &header.kind {
-            HeaderKind::Custom { .. } => OriginTypeCategory::Custom,
-            _ => continue,
-        };
-        let Some(header_origin) = source_module_origins.origin_for(header.tokens.source())? else {
-            continue;
-        };
-        let origin = OriginTypeId::new(header_origin.clone(), name.to_owned(), category);
-        let is_exported_origin = export_bindings.iter().any(|binding| {
-            matches!(binding.origin(), OriginDeclarationId::Type(exported) if exported == &origin)
-        });
-        if !is_exported_origin {
-            continue;
-        }
-        let belongs_to_active_module = match active_module_root {
-            Some(active_module_root) => module_symbols
-                .canonical_source_by_symbol_path
-                .get(&header.declaration_path)
-                .and_then(|source| module_symbols.file_module_membership.get(source))
-                .is_some_and(|module_root| module_root == active_module_root),
-            None => is_directly_defined_public_export(header),
-        };
-        if !belongs_to_active_module {
-            continue;
-        }
-
-        nominal_type_origins.insert(header.declaration_path, origin);
-    }
-
-    Ok(nominal_type_origins)
-}
-
 /// Build the transient stable public source-nominal origin index for the type-surface projection.
 ///
 /// WHAT: maps canonical declaration paths to stable [`OriginTypeId`] values for every
@@ -499,11 +399,8 @@ fn index_public_nominal_type_origins(
 ///       and a projected public type that requires one fails through the total nominal resolver
 ///       with a precise `InfrastructureFailure`.
 ///
-/// WHY: the directly-defined active-root index kept on the seed for receiver-surface
-///      finalization excludes imported and alias-target nominals by design, because imported and
-///      alias-target receiver surfaces belong to their defining module and must not enter this
-///      module's declaration records. Canonical type projection still has to resolve those nominal
-///      references, so this expanded index is built once from the already-sorted retained headers,
+/// WHY: canonical type projection must also resolve references outside the facade's own
+///      declaration roots, so this expanded index is built from the already-sorted retained headers,
 ///      the header-built public export maps and the per-file origin table without re-scanning
 ///      source. It never invents a second visibility rule from `FileRole` and `export_mode` alone:
 ///      the public export targeting fact already retained by `headers::public_exports` is the
@@ -695,6 +592,12 @@ fn any_retained_public_export_targets_source_path(
             })
 }
 
+struct FreeExports {
+    export_bindings: Vec<ExportBinding>,
+    export_diagnostic_provenance: Vec<PublicExportDiagnosticProvenance>,
+    local_origins: FxHashMap<PathId, OriginDeclarationId>,
+}
+
 /// Collect the free-namespace export bindings for directly-defined public declarations and
 /// re-exported same-module declarations.
 ///
@@ -719,9 +622,10 @@ fn collect_free_export_bindings(
     source_provider_dependencies: &SourceProviderDependencySet<'_>,
     string_table: &StringTable,
     path_fork: &PathInternerFork,
-) -> Result<(Vec<ExportBinding>, Vec<PublicExportDiagnosticProvenance>), InfrastructureFailure> {
+) -> Result<FreeExports, InfrastructureFailure> {
     let mut export_bindings = Vec::new();
     let mut export_diagnostic_provenance = Vec::new();
+    let mut local_origins = FxHashMap::default();
     let mut seen_public_names: FxHashSet<(PublicExportRoute, String)> = FxHashSet::default();
     let mut directly_projected_exports: FxHashSet<(Option<PathId>, StringId)> =
         FxHashSet::default();
@@ -755,6 +659,7 @@ fn collect_free_export_bindings(
             // namespace. That exclusion is intentional.
             continue;
         };
+        local_origins.insert(header.declaration_path, origin.clone());
         let route_path = header.export_mode.route().map(|route| route.path);
         directly_projected_exports.insert((route_path, name_id));
         let route = stable_public_export_route(route_path, path_fork, string_table);
@@ -793,6 +698,11 @@ fn collect_free_export_bindings(
         let route = reexport.binding.route().clone();
         let public_name = reexport.binding.public_name().to_owned();
         if seen_public_names.insert((route.clone(), public_name.clone())) {
+            if let Some(path) = reexport.local_path {
+                local_origins
+                    .entry(path)
+                    .or_insert_with(|| reexport.binding.origin().clone());
+            }
             export_bindings.push(reexport.binding);
             export_diagnostic_provenance.push(PublicExportDiagnosticProvenance {
                 route,
@@ -820,7 +730,11 @@ fn collect_free_export_bindings(
             .cmp(&right.route)
             .then_with(|| left.public_name.cmp(&right.public_name))
     });
-    Ok((export_bindings, export_diagnostic_provenance))
+    Ok(FreeExports {
+        export_bindings,
+        export_diagnostic_provenance,
+        local_origins,
+    })
 }
 
 /// Collect source and provider re-export bindings from `module_root_public_exports`.
@@ -913,31 +827,7 @@ struct ReexportBindingContext<'a> {
 struct ReexportBinding {
     binding: ExportBinding,
     provenance: Option<SourceSpan>,
-}
-
-fn resolve_optional_active_module_root_membership(
-    module_symbols: &ModuleSymbols,
-) -> Result<Option<&PathId>, InfrastructureFailure> {
-    let mut active_module_root = None;
-
-    for (source, role) in &module_symbols.file_roles_by_source {
-        if !role.is_active_module_root() {
-            continue;
-        }
-        let Some(module_root) = module_symbols.file_module_membership.get(source) else {
-            continue;
-        };
-
-        if active_module_root.is_some_and(|existing| existing != module_root) {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "re-export binding construction: active root sources resolve to more than one module-root membership",
-            ));
-        }
-        active_module_root = Some(module_root);
-    }
-
-    Ok(active_module_root)
+    local_path: Option<PathId>,
 }
 
 /// Resolve a same-module source declaration or provider selection to an `ExportBinding`.
@@ -1010,6 +900,7 @@ fn collect_one_reexport_binding<'a>(
             ),
             provenance: view
                 .export_diagnostic_provenance(resolved_clause.route, selected_name_text),
+            local_path: None,
         });
         return Ok(());
     }
@@ -1071,6 +962,7 @@ fn collect_one_reexport_binding<'a>(
     bindings.push(ReexportBinding {
         binding: ExportBinding::new(context.module_origin.clone(), route, export_name, origin),
         provenance: header.name_span,
+        local_path: Some(*target_path),
     });
 
     Ok(())

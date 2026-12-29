@@ -1,0 +1,21 @@
+Item = {}
+Box of Item = (value Item)
+Failure = (message String)
+Lookup as Box of [Char -> [Failure]]
+probe { -> [Item], Item!: return [] }
+pick {left Item, right Item -> Item: return left }
+
+Alpha = (a I32)
+Beta = (b I32)
+Gamma = (c I32)
+fail {this Failure -> I32, Alpha!: return! Alpha(1) }
+fail_b { -> I32, Beta!: return! Beta(2) }
+fail_c { -> I32, Gamma!: return! Gamma(3) }
+combine {a I32, b I32, c I32 -> I32: return a }
+
+known_failure Failure = Failure("known")
+known Lookup = Box(['k' -> [known_failure]])
+result = pick(Box(['k' -> probe() catch |err| {
+    read I32 = combine(err.fail(), fail_b(), fail_c()) catch then 0
+    then [known_failure]
+}]), known)

@@ -14,7 +14,10 @@ display {this Label  -> String:
     return this.text
 }
 
-join_rendered type Left is DISPLAY_TEXT, Right is ALT_DISPLAY {left Left, right Right  -> String:
+Left = DISPLAY_TEXT
+Right = ALT_DISPLAY
+
+join_rendered {left Left, right Right  -> String:
     return [:[left.display()]:[right.display()]]
 }
 

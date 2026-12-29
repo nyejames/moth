@@ -1,6 +1,8 @@
 SIZED = {length {This -> I32}}
 
-count type T is SIZED {items T -> I32:
+T = SIZED
+
+count {items T -> I32:
     return items.length()
 }
 

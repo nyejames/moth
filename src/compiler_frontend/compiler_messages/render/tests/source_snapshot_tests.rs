@@ -180,7 +180,7 @@ fn materialised_diagnostic_renders_owned_requester_and_donor_snapshots_after_ser
     let requester_path = source_root.join("@entry.moth");
     let donor_path = donor_directory.path().join("@package.moth");
     const REQUESTER: &str = "@builder/test/pkg outer\nvalue I32 = outer(1)\n";
-    const DONOR: &str = "inner type U {text String, result U  -> U:\n    return result\n}\n$export\nouter type T {value T  -> I32:\n    return inner(value, 1)\n}\n";
+    const DONOR: &str = "U = {}\ninner {text String, result U  -> U:\n    return result\n}\nT = {}\n$export\nouter {value T  -> I32:\n    return inner(value, 1)\n}\n";
     fs::write(&requester_path, REQUESTER).expect("the requester should be written");
     fs::write(&donor_path, DONOR).expect("the donor should be written");
     fs::write(
@@ -273,10 +273,10 @@ fn materialised_diagnostic_renders_owned_requester_and_donor_snapshots_after_ser
         "the frozen type mismatch must retain direction and context: {terse}"
     );
 
-    for (label, expected_line) in labels.iter().zip([
-        "    return inner(value, 1)",
-        "outer type T {value T  -> I32:",
-    ]) {
+    for (label, expected_line) in labels
+        .iter()
+        .zip(["    return inner(value, 1)", "outer {value T  -> I32:"])
+    {
         let donor = context
             .site_position(label.site)
             .expect("the retained donor label should resolve in its own domain");
@@ -394,6 +394,83 @@ fn slot_loop_remedies_keep_pipe_examples_out_of_terse_fields() {
         assert!(
             guidance.iter().any(|line| line.contains(example)),
             "{guidance:?}"
+        );
+    }
+}
+
+#[test]
+fn ordinary_loop_binding_remedies_keep_pipe_examples_out_of_terse_fields() {
+    use crate::compiler_frontend::compiler_messages::InvalidLoopHeaderReason;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::invalid_loop_header;
+
+    let directory = tempfile::tempdir().expect("test directory");
+    let mut strings = StringTable::new();
+    let text = concat!(
+        "loop 0 to 10 i {}\n",
+        "loop 0 to 10 n, index {}\n",
+        "loop true |item| {}\n",
+        "loop count |index| {}\n",
+    );
+    let (database, source) =
+        retained_source_database(directory.path(), "loops.moth", text, &mut strings);
+    let identity = FrozenIdentityContext::from_parts(strings, database);
+    let context = DiagnosticRenderContext::new(identity.strings()).with_frozen_identity(&identity);
+
+    for (reason, marker, token, location, remedy, example) in [
+        (
+            InvalidLoopHeaderReason::BareSingleBinding,
+            "i {}",
+            "i",
+            "1:14",
+            "vertical bars after the collection source or range",
+            "|item|",
+        ),
+        (
+            InvalidLoopHeaderReason::BareDualBinding,
+            "n, index",
+            "n",
+            "2:14",
+            "vertical bars and separate them with a comma",
+            "|item, index|",
+        ),
+        (
+            InvalidLoopHeaderReason::BindingsOnConditionalLoop,
+            "|item|",
+            "|item|",
+            "3:11",
+            "vertical bars on a collection or range loop",
+            "loop items |item|",
+        ),
+        (
+            InvalidLoopHeaderReason::CollectionSourceNotCollection { found_type: None },
+            "count",
+            "count",
+            "4:6",
+            "use 'to' or 'through' for numeric iteration",
+            "loop 0 to 10 |i|",
+        ),
+    ] {
+        let start = text
+            .find(marker)
+            .expect("fixture contains the diagnostic site");
+        let span = inline_span(source, start as u32, token.len() as u32);
+        let compact = compact_draft_for_test(invalid_loop_header(reason, Some(span)));
+        let view = compact.first().expect("ordinary loop diagnosis");
+        let terse = format_terse_diagnostic_view(view, context);
+        let fields: Vec<_> = terse.split('|').collect();
+        assert_eq!(fields.len(), 5, "{terse}");
+        assert_eq!(
+            &fields[..4],
+            ["E", "MOTH-SYNTAX-0029", "src/loops.moth", location]
+        );
+        assert!(fields[4].contains(remedy), "{terse}");
+        assert!(!fields[4].contains('/'), "{terse}");
+
+        let terminal = format_guidance_view(view, context);
+        assert_eq!(terminal[0], fields[4]);
+        assert!(
+            terminal[1..].iter().any(|line| line.contains(example)),
+            "{terminal:?}"
         );
     }
 }

@@ -1,8 +1,10 @@
-to_text type Item is CASTABLE_TO_STRING {item Item -> String:
+Item = CASTABLE_TO_STRING
+
+to_text {item Item -> String:
     return cast item
 }
 
-caption type Item is CASTABLE_TO_STRING {item Item -> String:
+caption {item Item -> String:
     return [:value=[to_text(item)]]
 }
 

@@ -8,7 +8,9 @@ render {this Card  -> String:
     return this.title
 }
 
-show type T is RENDERABLE {value T -> String:
+T = RENDERABLE
+
+show {value T -> String:
     return value.render()
 }
 

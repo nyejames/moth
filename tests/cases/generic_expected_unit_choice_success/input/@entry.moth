@@ -1,4 +1,6 @@
-State type T = (:
+T = {}
+
+State of T = (:
     Empty,
     Full = ( value T ),
 )

@@ -14,7 +14,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ReservedNameOwner};
-use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterList;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionSignatureSyntax, SignatureMemberKind,
@@ -127,6 +126,12 @@ pub(super) fn build_module_symbols(
             module_symbols.dependency_selections_by_source.insert(
                 file_output.source_file.to_owned(),
                 std::mem::take(&mut file_output.dependency_selections),
+            );
+        }
+        if !file_output.reusable_generic_syntax.candidates.is_empty() {
+            module_symbols.reusable_generic_syntax_by_file.insert(
+                file_output.source_file,
+                std::mem::take(&mut file_output.reusable_generic_syntax),
             );
         }
         if !file_output.start_body_binding_spans.is_empty() {
@@ -267,23 +272,13 @@ fn register_header_symbol(
     path_fork: &mut PathInternerFork,
 ) {
     match &header.kind {
-        HeaderKind::Function {
-            generic_parameters,
-            signature,
-            ..
-        } => {
+        HeaderKind::Function { signature, .. } => {
             register_declared_symbol(
                 module_symbols,
                 &header.declaration_path,
                 &source_file,
                 is_dependency_bindable_for_symbol_collection(header),
                 path_fork,
-            );
-            register_generic_declaration_kind(
-                module_symbols,
-                header,
-                generic_parameters,
-                GenericDeclarationKind::Function,
             );
             if is_receiver_method_candidate(signature, string_table, &*path_fork) {
                 module_symbols
@@ -313,12 +308,11 @@ fn register_header_symbol(
             module_symbols
                 .nominal_type_paths
                 .insert(header.declaration_path.to_owned());
-            register_generic_declaration_kind(
-                module_symbols,
-                header,
-                generic_parameters,
-                GenericDeclarationKind::Custom,
-            );
+            if !generic_parameters.is_empty() {
+                module_symbols
+                    .generic_declarations_by_path
+                    .insert(header.declaration_path, GenericDeclarationKind::Custom);
+            }
         }
 
         HeaderKind::StartFunction { .. } => {
@@ -365,21 +359,4 @@ fn register_header_symbol(
             module_symbols.trait_paths.insert(header.declaration_path);
         }
     }
-}
-
-fn register_generic_declaration_kind(
-    module_symbols: &mut ModuleSymbols,
-    header: &Header,
-    generic_parameters: &GenericParameterList,
-    kind: GenericDeclarationKind,
-) {
-    if generic_parameters.is_empty() {
-        return;
-    }
-
-    // Header classification records only the declaration kind. Canonical parameter names and
-    // arity are owned by TypeEnvironment once AST registers the declaration.
-    module_symbols
-        .generic_declarations_by_path
-        .insert(header.declaration_path.to_owned(), kind);
 }

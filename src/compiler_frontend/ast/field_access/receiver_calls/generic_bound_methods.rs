@@ -81,7 +81,7 @@ fn replayed_requirement<'a>(
     parameters
         .parameters
         .get(slot.parameter)
-        .and_then(|parameter| parameter.trait_bounds.get(slot.bound))
+        .and_then(|parameter| parameter.limit.traits().get(slot.bound))
         .and_then(|trait_id| scope_context.trait_environment().get(*trait_id))
         .and_then(|definition| requirement_for_name(definition, member_name))
         .ok_or_else(|| lost_bound_method("Checked bound method lost its declared requirement"))
@@ -241,7 +241,7 @@ pub(super) fn lookup_generic_bound_receiver_method(
         };
         let Some((bound, bound_slot)) = select_symbolic_requirement(
             scope_context,
-            &parameter.trait_bounds,
+            parameter.limit.traits(),
             member_name,
             member_span,
         )?

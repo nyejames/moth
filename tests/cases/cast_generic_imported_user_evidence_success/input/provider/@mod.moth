@@ -3,8 +3,10 @@ Card = (
     text String,
 )
 
+T = CASTABLE_TO_STRING
+
 $export
-show_box type T is CASTABLE_TO_STRING {value T  -> String:
+show_box {value T  -> String:
     return cast value
 }
 

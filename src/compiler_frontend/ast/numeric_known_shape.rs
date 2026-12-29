@@ -16,9 +16,10 @@ use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionB
 use crate::compiler_frontend::ast::field_access::retained_operand_result_shape;
 use crate::compiler_frontend::ast::numeric_construction::{
     ConstructionResult, NumericClassId, NumericConstructionState, NumericFamily, NumericPin,
-    binding_class, binding_reference_shape, family_receives_recipe, item_is_literal_recipe_shape,
-    merged_receiver_type, numeric_witness_type, raw_fragment_result_is_independently_fixed,
-    retained_known_shape, single_direct_pending_reference,
+    ReceiverWitness, binding_class, binding_reference_shape, family_receives_recipe,
+    item_is_literal_recipe_shape, merged_receiver_type, numeric_witness_type,
+    raw_fragment_result_is_independently_fixed, retained_known_shape,
+    single_direct_pending_reference,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -69,6 +70,9 @@ pub(crate) enum KnownShape {
         type_id: TypeId,
         span: Option<SourceSpan>,
     },
+    /// An opaque capture type or the result of a member on that capture.
+    /// Only its owner can fill the node; it is never numeric or generic evidence.
+    WaitingError,
     Numeric(NumericClassId),
     Collection {
         element: KnownShapeId,
@@ -130,7 +134,7 @@ impl KnownShapeBindingRange {
 /// One operation's DAG results. A class merge can change the admission policy of
 /// previously visited concrete peers, so only mutation-free subwalks are reusable.
 #[derive(Default)]
-struct ShapePairMemo {
+struct ShapePairMemo<'a> {
     pairs: FxHashMap<(KnownShapeId, KnownShapeId), bool>,
     patterns: FxHashMap<(TypeId, KnownShapeBindingRange, KnownShapeId), bool>,
     projections: FxHashMap<
@@ -145,10 +149,10 @@ struct ShapePairMemo {
     epoch: usize,
     // Terminal comparisons keep all maps empty until a composite edge is actually followed.
     descent_started: bool,
-    open_template_peers: bool,
+    witness_kind: ShapeWitnessKind<'a>,
 }
 
-impl ShapePairMemo {
+impl ShapePairMemo<'_> {
     fn invalidate(&mut self) {
         self.epoch += 1;
         self.pairs.clear();
@@ -194,16 +198,17 @@ pub(crate) fn register_ordered_shape_witness(
     span: Option<SourceSpan>,
     authored_order: u64,
 ) {
-    let mut visited = FxHashSet::default();
     register_ordered_shape_witness_inner(
         state,
         environment,
         shape,
-        receiver,
-        span,
-        authored_order,
-        false,
-        &mut visited,
+        ReceiverWitness {
+            type_id: receiver,
+            span,
+            authored_order,
+        },
+        &mut ShapeWitnessKind::Exact,
+        &mut FxHashSet::default(),
     );
 }
 
@@ -214,38 +219,93 @@ pub(crate) fn register_open_literal_shape_hint(
     receiver: TypeId,
     span: Option<SourceSpan>,
 ) {
-    let order = state.take_authored_order();
+    let authored_order = state.take_authored_order();
     register_ordered_shape_witness_inner(
         state,
         environment,
         shape,
-        receiver,
-        span,
-        order,
-        true,
+        ReceiverWitness {
+            type_id: receiver,
+            span,
+            authored_order,
+        },
+        &mut ShapeWitnessKind::OpenLiteralHint,
         &mut FxHashSet::default(),
     );
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shape traversal carries the authored witness and the literal-only policy"
-)]
-fn register_ordered_shape_witness_inner(
+/// Carry an owner-local numeric destination along a call's existing shape.
+/// Only an open literal origin can take that type; completion checks its spelling
+/// against the full family rather than selecting a concrete member.
+pub(crate) fn register_symbolic_literal_shape_witness(
     state: &mut NumericConstructionState,
     environment: &TypeEnvironment,
     shape: KnownShapeId,
     receiver: TypeId,
     span: Option<SourceSpan>,
-    authored_order: u64,
-    literal_hint: bool,
-    visited: &mut FxHashSet<(KnownShapeId, TypeId)>,
 ) {
-    let visit_key = (shape, receiver);
+    let authored_order = state.take_authored_order();
+    register_ordered_shape_witness_inner(
+        state,
+        environment,
+        shape,
+        ReceiverWitness {
+            type_id: receiver,
+            span,
+            authored_order,
+        },
+        &mut ShapeWitnessKind::SymbolicLiteral,
+        &mut FxHashSet::default(),
+    );
+}
+
+#[derive(Default)]
+enum ShapeWitnessKind<'a> {
+    #[default]
+    Exact,
+    OpenLiteralHint,
+    SymbolicLiteral,
+    SignaturePeer(&'a mut FxHashMap<NumericClassId, ReceiverWitness>),
+}
+
+impl ShapeWitnessKind<'_> {
+    // Symbolic evidence follows only matching envelopes. Exact numeric evidence
+    // keeps the existing contextual wrapping and coercion rules.
+    fn through_structure(&mut self, matches: bool) -> Option<ShapeWitnessKind<'_>> {
+        match self {
+            Self::Exact => Some(ShapeWitnessKind::Exact),
+            Self::OpenLiteralHint => Some(ShapeWitnessKind::OpenLiteralHint),
+            Self::SymbolicLiteral => matches.then_some(ShapeWitnessKind::SymbolicLiteral),
+            Self::SignaturePeer(witnesses) if matches => {
+                Some(ShapeWitnessKind::SignaturePeer(witnesses))
+            }
+            Self::SignaturePeer(_) => Some(ShapeWitnessKind::Exact),
+        }
+    }
+}
+
+fn register_ordered_shape_witness_inner(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    shape: KnownShapeId,
+    witness: ReceiverWitness,
+    kind: &mut ShapeWitnessKind<'_>,
+    visited: &mut FxHashSet<(KnownShapeId, TypeId, bool)>,
+) {
+    let receiver = witness.type_id;
+    // A shared descendant can also be reached by an exact-only path through
+    // a mismatched envelope. That path must not suppress the symbolic peer.
+    let visit_key = (
+        shape,
+        receiver,
+        matches!(kind, ShapeWitnessKind::SignaturePeer(_)),
+    );
     match state.shape(shape) {
-        KnownShape::Concrete { .. } => {}
+        KnownShape::Concrete { .. } | KnownShape::WaitingError => {}
         KnownShape::Numeric(class) => {
-            if literal_hint && !state.class_accepts_template_literal_hint(class) {
+            if matches!(kind, ShapeWitnessKind::OpenLiteralHint)
+                && !state.class_accepts_template_literal_hint(class)
+            {
                 return;
             }
             // Scalar receiving sites need no traversal storage. Composite walks already own
@@ -256,24 +316,50 @@ fn register_ordered_shape_witness_inner(
             // A present numeric leaf wraps into one receiver optional layer. An Optional origin has
             // already consumed its own layer above, so this peels only a layer the leaf still needs.
             let receiver = environment.option_inner_type(receiver).unwrap_or(receiver);
-            let Some(type_id) = numeric_witness_type(receiver, environment) else {
-                return;
-            };
-            if family_receives_recipe(state.class_pinned_family(class), receiver, environment) {
-                state.add_ordered_receiver_witness(
-                    class,
-                    type_id,
-                    span,
-                    authored_order,
-                    environment,
-                );
-            } else if !literal_hint {
-                state.refuse_ordered_pinned_peer(class, type_id, span, authored_order);
+            if !matches!(kind, ShapeWitnessKind::SymbolicLiteral)
+                && let Some(type_id) = numeric_witness_type(receiver, environment)
+            {
+                if family_receives_recipe(state.class_pinned_family(class), receiver, environment) {
+                    state.add_ordered_receiver_witness(
+                        class,
+                        type_id,
+                        witness.span,
+                        witness.authored_order,
+                        environment,
+                    );
+                } else if !matches!(kind, ShapeWitnessKind::OpenLiteralHint) {
+                    state.refuse_ordered_pinned_peer(
+                        class,
+                        type_id,
+                        witness.span,
+                        witness.authored_order,
+                    );
+                }
+            } else if matches!(
+                kind,
+                ShapeWitnessKind::SymbolicLiteral | ShapeWitnessKind::SignaturePeer(_)
+            ) && environment.numeric_parameter_family(receiver).is_some()
+            {
+                let witness = ReceiverWitness {
+                    type_id: receiver,
+                    ..witness
+                };
+                if let ShapeWitnessKind::SignaturePeer(witnesses) = kind {
+                    witnesses.entry(class).or_insert(witness);
+                } else {
+                    state.register_symbolic_literal_receiver(class, witness, environment);
+                }
             }
         }
-        KnownShape::Collection { element, .. } => {
+        KnownShape::Collection {
+            element,
+            fixed_capacity,
+        } => {
             let receiver = environment.option_inner_type(receiver).unwrap_or(receiver);
-            if let Some(collection) = environment.collection_shape(receiver) {
+            if let Some(collection) = environment.collection_shape(receiver)
+                && let Some(mut kind) =
+                    kind.through_structure(collection.fixed_capacity == fixed_capacity)
+            {
                 if !visited.insert(visit_key) {
                     return;
                 }
@@ -281,10 +367,11 @@ fn register_ordered_shape_witness_inner(
                     state,
                     environment,
                     element,
-                    collection.element_type,
-                    span,
-                    authored_order,
-                    literal_hint,
+                    ReceiverWitness {
+                        type_id: collection.element_type,
+                        ..witness
+                    },
+                    &mut kind,
                     visited,
                 );
             }
@@ -299,37 +386,43 @@ fn register_ordered_shape_witness_inner(
                     state,
                     environment,
                     key,
-                    map.key_type,
-                    span,
-                    authored_order,
-                    literal_hint,
+                    ReceiverWitness {
+                        type_id: map.key_type,
+                        ..witness
+                    },
+                    kind,
                     visited,
                 );
                 register_ordered_shape_witness_inner(
                     state,
                     environment,
                     value,
-                    map.value_type,
-                    span,
-                    authored_order,
-                    literal_hint,
+                    ReceiverWitness {
+                        type_id: map.value_type,
+                        ..witness
+                    },
+                    kind,
                     visited,
                 );
             }
         }
         KnownShape::Optional { inner } => {
+            let payload = environment.option_inner_type(receiver);
+            let Some(mut kind) = kind.through_structure(payload.is_some()) else {
+                return;
+            };
             if !visited.insert(visit_key) {
                 return;
             }
-            let receiver = environment.option_inner_type(receiver).unwrap_or(receiver);
             register_ordered_shape_witness_inner(
                 state,
                 environment,
                 inner,
-                receiver,
-                span,
-                authored_order,
-                literal_hint,
+                ReceiverWitness {
+                    type_id: payload.unwrap_or(receiver),
+                    ..witness
+                },
+                &mut kind,
                 visited,
             );
         }
@@ -357,10 +450,11 @@ fn register_ordered_shape_witness_inner(
                         state,
                         environment,
                         edge.shape,
-                        *parameter_type,
-                        span,
-                        authored_order,
-                        literal_hint,
+                        ReceiverWitness {
+                            type_id: *parameter_type,
+                            ..witness
+                        },
+                        kind,
                         visited,
                     );
                 }
@@ -388,6 +482,22 @@ pub(crate) fn union_shape_classes(
     union_shape_classes_inner(state, environment, left, right, &mut memo)
 }
 
+/// Join arguments linked by one signature parameter. Record symbolic leaf
+/// witnesses during projection, but apply them only after all sibling joins.
+pub(crate) fn union_signature_shape_classes(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    left: KnownShapeId,
+    right: KnownShapeId,
+    symbolic_peers: &mut FxHashMap<NumericClassId, ReceiverWitness>,
+) {
+    let mut memo = ShapePairMemo {
+        witness_kind: ShapeWitnessKind::SignaturePeer(symbolic_peers),
+        ..ShapePairMemo::default()
+    };
+    union_shape_classes_inner(state, environment, left, right, &mut memo);
+}
+
 /// A receiverless peer may type an open literal, but never unify explicit origins.
 pub(crate) fn join_open_template_literal_peers(
     state: &mut NumericConstructionState,
@@ -396,7 +506,7 @@ pub(crate) fn join_open_template_literal_peers(
     right: KnownShapeId,
 ) {
     let mut memo = ShapePairMemo {
-        open_template_peers: true,
+        witness_kind: ShapeWitnessKind::OpenLiteralHint,
         ..ShapePairMemo::default()
     };
     union_shape_classes_inner(state, environment, left, right, &mut memo);
@@ -407,13 +517,22 @@ fn union_shape_classes_inner(
     environment: &TypeEnvironment,
     left: KnownShapeId,
     right: KnownShapeId,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     match (state.shape(left), state.shape(right)) {
         (KnownShape::Collection { .. }, KnownShape::Collection { .. })
         | (KnownShape::Map { .. }, KnownShape::Map { .. })
         | (KnownShape::Optional { .. }, KnownShape::Optional { .. })
         | (KnownShape::DeclaredSubstitution { .. }, KnownShape::DeclaredSubstitution { .. }) => {}
+        (KnownShape::Concrete { .. }, other) | (other, KnownShape::Concrete { .. })
+            if matches!(memo.witness_kind, ShapeWitnessKind::SignaturePeer(_))
+                && matches!(
+                    other,
+                    KnownShape::Collection { .. }
+                        | KnownShape::Map { .. }
+                        | KnownShape::Optional { .. }
+                        | KnownShape::DeclaredSubstitution { .. }
+                ) => {}
         // Only recursive comparisons benefit from memo storage. Scalar unions and mismatches
         // retain the allocation-free path used by ordinary collection elements.
         _ => return union_shape_classes_walk(state, environment, left, right, memo),
@@ -435,11 +554,11 @@ fn union_shape_classes_walk(
     environment: &TypeEnvironment,
     left: KnownShapeId,
     right: KnownShapeId,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     match (state.shape(left), state.shape(right)) {
         (KnownShape::Numeric(left_class), KnownShape::Numeric(right_class)) => {
-            if memo.open_template_peers {
+            if matches!(memo.witness_kind, ShapeWitnessKind::OpenLiteralHint) {
                 match (
                     state.class_accepts_template_literal_hint(left_class),
                     state.class_accepts_template_literal_hint(right_class),
@@ -476,7 +595,7 @@ fn union_shape_classes_walk(
                     (false, false) => return true,
                 }
             }
-            if numeric_classes_join_refused(state, left_class, right_class) {
+            if state.numeric_classes_join_refused(left_class, right_class) {
                 return false;
             }
             if !state.classes_share_root(left_class, right_class) {
@@ -546,27 +665,47 @@ fn union_shape_classes_walk(
             }
         }
         (KnownShape::Concrete { type_id, span }, _) => {
-            if memo.open_template_peers {
-                register_open_literal_shape_hint(state, environment, right, type_id, span);
-                memo.invalidate();
-            } else {
-                let order = state.shape_authored_order(left);
-                register_ordered_shape_witness(state, environment, right, type_id, span, order);
-            }
+            witness_shape_peer(state, environment, left, right, type_id, span, memo);
             true
         }
         (_, KnownShape::Concrete { type_id, span }) => {
-            if memo.open_template_peers {
-                register_open_literal_shape_hint(state, environment, left, type_id, span);
-                memo.invalidate();
-            } else {
-                let order = state.shape_authored_order(right);
-                register_ordered_shape_witness(state, environment, left, type_id, span, order);
-            }
+            witness_shape_peer(state, environment, right, left, type_id, span, memo);
             true
         }
         _ => true,
     }
+}
+
+fn witness_shape_peer(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    concrete: KnownShapeId,
+    target: KnownShapeId,
+    type_id: TypeId,
+    span: Option<SourceSpan>,
+    memo: &mut ShapePairMemo<'_>,
+) {
+    if matches!(memo.witness_kind, ShapeWitnessKind::OpenLiteralHint) {
+        register_open_literal_shape_hint(state, environment, target, type_id, span);
+        memo.invalidate();
+        return;
+    }
+
+    let witness = ReceiverWitness {
+        type_id,
+        span,
+        authored_order: state.shape_authored_order(concrete),
+    };
+    let mut visited = FxHashSet::default();
+    register_ordered_shape_witness_inner(
+        state,
+        environment,
+        target,
+        witness,
+        &mut memo.witness_kind,
+        &mut visited,
+    );
+    memo.descent_started |= !visited.is_empty();
 }
 
 /// Union two declared substitutions of the same declared type, pairing edges by parameter.
@@ -579,7 +718,7 @@ fn union_declared_bindings(
     environment: &TypeEnvironment,
     left: KnownShapeBindingRange,
     right: KnownShapeBindingRange,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     let mut joined = true;
     let mut left_indices = left.indices();
@@ -618,7 +757,7 @@ fn union_declared_envelopes(
     left: KnownShapeBindingRange,
     right_declared: TypeId,
     right: KnownShapeBindingRange,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     let mut joined = union_projected_edges(
         state,
@@ -654,7 +793,7 @@ fn union_projected_edges(
     from: KnownShapeBindingRange,
     to_declared: TypeId,
     to: KnownShapeBindingRange,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     let key = (from_declared, from, to_declared, to);
     if let Some(result) = memo.projections.get(&key) {
@@ -683,7 +822,7 @@ fn union_projected_edges_walk(
     from: KnownShapeBindingRange,
     to_declared: TypeId,
     to: KnownShapeBindingRange,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     if from_declared == to_declared {
         return union_declared_bindings(state, environment, from, to, memo);
@@ -721,7 +860,7 @@ fn union_pattern_shape(
     pattern: TypeId,
     peer: KnownShapeBindingRange,
     shape: KnownShapeId,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     let key = (pattern, peer, shape);
     if let Some(result) = memo.patterns.get(&key) {
@@ -741,7 +880,7 @@ fn union_pattern_shape_walk(
     pattern: TypeId,
     peer: KnownShapeBindingRange,
     shape: KnownShapeId,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     if let Some(parameter) = environment.bare_generic_parameter(pattern) {
         return match state.declared_binding_shape(peer, parameter) {
@@ -752,7 +891,7 @@ fn union_pattern_shape_walk(
         };
     }
     if !environment.contains_generic_parameter(pattern) {
-        if memo.open_template_peers {
+        if matches!(memo.witness_kind, ShapeWitnessKind::OpenLiteralHint) {
             register_open_literal_shape_hint(state, environment, shape, pattern, None);
             memo.invalidate();
         } else {
@@ -763,11 +902,28 @@ fn union_pattern_shape_walk(
     }
     match state.shape(shape) {
         KnownShape::Concrete { type_id, span } => {
-            let order = state.shape_authored_order(shape);
-            witness_pattern_parameters(state, environment, pattern, peer, type_id, span, order);
+            let mut witness_kind = match &mut memo.witness_kind {
+                ShapeWitnessKind::SignaturePeer(witnesses) => {
+                    ShapeWitnessKind::SignaturePeer(witnesses)
+                }
+                _ => ShapeWitnessKind::Exact,
+            };
+            let witness = ReceiverWitness {
+                type_id,
+                span,
+                authored_order: state.shape_authored_order(shape),
+            };
+            witness_pattern_parameters(
+                state,
+                environment,
+                pattern,
+                peer,
+                witness,
+                &mut witness_kind,
+            );
             true
         }
-        KnownShape::Numeric(_) => true,
+        KnownShape::Numeric(_) | KnownShape::WaitingError => true,
         KnownShape::Collection {
             element,
             fixed_capacity,
@@ -828,11 +984,10 @@ fn witness_pattern_parameters(
     environment: &TypeEnvironment,
     pattern: TypeId,
     peer: KnownShapeBindingRange,
-    concrete: TypeId,
-    span: Option<SourceSpan>,
-    authored_order: u64,
+    concrete: ReceiverWitness,
+    kind: &mut ShapeWitnessKind<'_>,
 ) {
-    let Some(matched) = declared_projection(environment, pattern, concrete) else {
+    let Some(matched) = declared_projection(environment, pattern, concrete.type_id) else {
         return;
     };
     let mut visited = FxHashSet::default();
@@ -843,10 +998,11 @@ fn witness_pattern_parameters(
                 state,
                 environment,
                 edge.shape,
-                bound,
-                span,
-                authored_order,
-                false,
+                ReceiverWitness {
+                    type_id: bound,
+                    ..concrete
+                },
+                kind,
                 &mut visited,
             );
         }
@@ -873,32 +1029,10 @@ pub(crate) fn declared_projection(
     }
 }
 
-/// Whether two numeric classes may not share one equality class.
+/// Whether any paired numeric leaves must keep their classes separate.
 ///
-/// WHAT: an integer-pinned origin (a bound whole or a loop item) refuses a merged decimal family
-/// on either side. A bound binary float keeps its decimal family, so it still joins decimal and
-/// mixed peers.
-/// WHY: an integer-pinned origin keeps its integer family, so a decimal peer must never reclassify
-/// it.
-pub(crate) fn numeric_classes_join_refused(
-    state: &mut NumericConstructionState,
-    left: NumericClassId,
-    right: NumericClassId,
-) -> bool {
-    (state.class_pinned_family(left) == Some(NumericFamily::Whole)
-        && state.class_family_is_decimal(right))
-        || (state.class_pinned_family(right) == Some(NumericFamily::Whole)
-            && state.class_family_is_decimal(left))
-}
-
-/// Whether joining two shapes would retype an integer-pinned origin with a decimal peer.
-///
-/// WHAT: refuses a numeric/numeric pair when one side is an integer-pinned origin (a bound whole
-///       or a loop item) and the other's merged family is decimal. Recurses through collection
-///       elements, map keys and values, optional inners and declared substitution edges. Concrete
-///       leaves and mismatched structure never refuse here; coercion reports them.
-/// WHY: an integer-pinned origin keeps its integer family at every nesting level, so the join is
-///      refused before any union. The refused fragment then completes against its side's own type.
+/// Recurses through matching collection, map, optional and declared substitution edges. Concrete
+/// leaves and mismatched structure never refuse here; ordinary coercion reports the mismatch.
 pub(crate) fn shapes_join_refused(
     state: &mut NumericConstructionState,
     environment: &TypeEnvironment,
@@ -914,11 +1048,11 @@ fn shapes_join_refused_inner(
     environment: &TypeEnvironment,
     left: KnownShapeId,
     right: KnownShapeId,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     match (state.shape(left), state.shape(right)) {
         (KnownShape::Numeric(left_class), KnownShape::Numeric(right_class)) => {
-            return numeric_classes_join_refused(state, left_class, right_class);
+            return state.numeric_classes_join_refused(left_class, right_class);
         }
         (KnownShape::Collection { .. }, KnownShape::Collection { .. })
         | (KnownShape::Map { .. }, KnownShape::Map { .. })
@@ -943,11 +1077,11 @@ fn shapes_join_refused_walk(
     environment: &TypeEnvironment,
     left: KnownShapeId,
     right: KnownShapeId,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     match (state.shape(left), state.shape(right)) {
         (KnownShape::Numeric(left_class), KnownShape::Numeric(right_class)) => {
-            numeric_classes_join_refused(state, left_class, right_class)
+            state.numeric_classes_join_refused(left_class, right_class)
         }
         (
             KnownShape::Collection {
@@ -1017,7 +1151,7 @@ fn declared_bindings_refused(
     environment: &TypeEnvironment,
     left: KnownShapeBindingRange,
     right: KnownShapeBindingRange,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     let mut refused = false;
     let mut left_indices = left.indices();
@@ -1051,7 +1185,7 @@ fn declared_envelopes_refused(
     left: KnownShapeBindingRange,
     right_declared: TypeId,
     right: KnownShapeBindingRange,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     let mut refused = projected_edges_refused(
         state,
@@ -1087,7 +1221,7 @@ fn projected_edges_refused(
     from: KnownShapeBindingRange,
     to_declared: TypeId,
     to: KnownShapeBindingRange,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     let key = (from_declared, from, to_declared, to);
     if let Some(result) = memo.projections.get(&key) {
@@ -1116,7 +1250,7 @@ fn projected_edges_refused_walk(
     from: KnownShapeBindingRange,
     to_declared: TypeId,
     to: KnownShapeBindingRange,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     if from_declared == to_declared {
         return declared_bindings_refused(state, environment, from, to, memo);
@@ -1149,7 +1283,7 @@ fn pattern_shapes_refused(
     pattern: TypeId,
     peer: KnownShapeBindingRange,
     shape: KnownShapeId,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     let key = (pattern, peer, shape);
     if let Some(result) = memo.patterns.get(&key) {
@@ -1169,7 +1303,7 @@ fn pattern_shapes_refused_walk(
     pattern: TypeId,
     peer: KnownShapeBindingRange,
     shape: KnownShapeId,
-    memo: &mut ShapePairMemo,
+    memo: &mut ShapePairMemo<'_>,
 ) -> bool {
     if let Some(parameter) = environment.bare_generic_parameter(pattern) {
         return match state.declared_binding_shape(peer, parameter) {
@@ -1183,7 +1317,7 @@ fn pattern_shapes_refused_walk(
         return false;
     }
     match state.shape(shape) {
-        KnownShape::Concrete { .. } | KnownShape::Numeric(_) => false,
+        KnownShape::Concrete { .. } | KnownShape::Numeric(_) | KnownShape::WaitingError => false,
         KnownShape::Collection {
             element,
             fixed_capacity,
@@ -1244,7 +1378,7 @@ pub(crate) fn pin_numeric_shape(
     pin: NumericPin,
 ) {
     match state.shape(shape) {
-        KnownShape::Concrete { .. } => {
+        KnownShape::Concrete { .. } | KnownShape::WaitingError => {
             increment_ast_counter(AstCounter::NumericShapePinNodesVisited);
             return;
         }
@@ -1270,7 +1404,7 @@ fn pin_numeric_shape_inner(
     }
     increment_ast_counter(AstCounter::NumericShapePinNodesVisited);
     match state.shape(shape) {
-        KnownShape::Concrete { .. } => {}
+        KnownShape::Concrete { .. } | KnownShape::WaitingError => {}
         KnownShape::Numeric(class) => state.pin_numeric_origin(class, pin),
         KnownShape::Collection { element, .. } => {
             pin_numeric_shape_inner(state, element, pin, epoch)
@@ -1306,7 +1440,7 @@ pub(crate) fn shape_has_forward_leaf(
             return false;
         }
         match state.shape(shape) {
-            KnownShape::Concrete { .. } => false,
+            KnownShape::Concrete { .. } | KnownShape::WaitingError => false,
             KnownShape::Numeric(class) => state.class_is_forward(class),
             KnownShape::Collection { element, .. } => visit(state, element, visited),
             KnownShape::Map { key, value } => {
@@ -1320,7 +1454,7 @@ pub(crate) fn shape_has_forward_leaf(
     }
 
     match state.shape(shape) {
-        KnownShape::Concrete { .. } => false,
+        KnownShape::Concrete { .. } | KnownShape::WaitingError => false,
         KnownShape::Numeric(class) => state.class_is_forward(class),
         _ => visit(state, shape, &mut FxHashSet::default()),
     }
@@ -1361,6 +1495,13 @@ pub(crate) fn materialise_known_shape(
             return Ok(*type_id);
         }
         let type_id = match state.shape(shape) {
+            KnownShape::WaitingError => {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "a waiting call's error shape reached body completion before its call woke",
+                )
+                .into());
+            }
             KnownShape::Concrete { type_id, .. } => type_id,
             KnownShape::Numeric(class) => numeric_class_type(state, class)?,
             KnownShape::Collection {
@@ -1389,14 +1530,9 @@ pub(crate) fn materialise_known_shape(
                     let type_id = visit(state, environment, edge.shape, memo)?;
                     mapping.insert(edge.parameter, type_id);
                 }
-                let materialised = environment.substitute_type_id(declared_type_id, &mapping);
-                if environment.contains_generic_parameter(materialised) {
-                    return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                        "declared substitution is missing a binding for a parameter its type mentions",
-                    )
-                    .into());
-                }
-                materialised
+                // The envelope's edges already cover every declared parameter. A resolved
+                // edge may still name an exact caller parameter during template validation.
+                environment.substitute_type_id(declared_type_id, &mapping)
             }
         };
         memo.insert(shape, type_id);
@@ -1453,7 +1589,7 @@ pub(crate) fn project_exact_shape(
             return Ok(*projected);
         }
         let projected = match state.shape(shape) {
-            KnownShape::Concrete { .. } => shape,
+            KnownShape::Concrete { .. } | KnownShape::WaitingError => shape,
             KnownShape::Numeric(class) => project_leaf(state, shape, class)?,
             KnownShape::Collection {
                 element,
@@ -1535,16 +1671,14 @@ pub(crate) fn project_exact_shape(
     }
 
     match state.shape(shape) {
-        KnownShape::Concrete { .. } => Ok(shape),
+        KnownShape::Concrete { .. } | KnownShape::WaitingError => Ok(shape),
         KnownShape::Numeric(class) => project_leaf(state, shape, class),
         _ => visit(state, shape, &mut FxHashMap::default()),
     }
 }
 
-/// Whether a shape still holds a numeric leaf with no merged receiver.
-///
-/// WHY: an open leaf is the only reason an exact projection cannot materialise, so the test is
-///      structural and never consults a family default.
+/// Whether exact projection still has an unresolved numeric leaf or waiting error.
+/// This never consults a numeric default.
 fn shape_has_open_leaf(state: &NumericConstructionState, shape: KnownShapeId) -> bool {
     fn visit(
         state: &NumericConstructionState,
@@ -1556,7 +1690,7 @@ fn shape_has_open_leaf(state: &NumericConstructionState, shape: KnownShapeId) ->
         }
         match state.shape(shape) {
             KnownShape::Concrete { .. } => false,
-            KnownShape::Numeric(_) => true,
+            KnownShape::Numeric(_) | KnownShape::WaitingError => true,
             KnownShape::Collection { element, .. } => visit(state, element, visited),
             KnownShape::Map { key, value } => {
                 visit(state, key, visited) || visit(state, value, visited)
@@ -1570,7 +1704,7 @@ fn shape_has_open_leaf(state: &NumericConstructionState, shape: KnownShapeId) ->
 
     match state.shape(shape) {
         KnownShape::Concrete { .. } => false,
-        KnownShape::Numeric(_) => true,
+        KnownShape::Numeric(_) | KnownShape::WaitingError => true,
         _ => visit(state, shape, &mut FxHashSet::default()),
     }
 }
@@ -1621,7 +1755,7 @@ pub(crate) fn pin_numeric_leaves(
             return Ok(());
         }
         match state.shape(shape) {
-            KnownShape::Concrete { .. } => Ok(()),
+            KnownShape::Concrete { .. } | KnownShape::WaitingError => Ok(()),
             KnownShape::Numeric(class) => {
                 let type_id = numeric_class_type(state, class)?;
                 state.add_ordered_receiver_witness(
@@ -1661,7 +1795,7 @@ pub(crate) fn pin_numeric_leaves(
     }
 
     match state.shape(shape) {
-        KnownShape::Concrete { .. } => Ok(()),
+        KnownShape::Concrete { .. } | KnownShape::WaitingError => Ok(()),
         KnownShape::Numeric(class) => {
             let type_id = numeric_class_type(state, class)?;
             state.add_ordered_receiver_witness(class, type_id, span, authored_order, environment);

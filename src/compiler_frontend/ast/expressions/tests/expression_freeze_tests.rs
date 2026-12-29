@@ -1,19 +1,23 @@
 //! Hidden graph ownership invariants at the single consuming freeze boundary.
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
+use crate::compiler_frontend::ast::const_values::const_execution::{
+    ConstExpressionSafety, classify_const_expression,
+};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallPassingMode};
 use crate::compiler_frontend::ast::expressions::expression_rewrite::promote_replacement;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ConstructorField, ExprId, ExpressionOp, HandlingId, HandlingRecord,
-    MapEntry, OwnedExpr, PlaceId, PlaceProjection, PlaceRecord, ResolvedArgument, ResolvedCall,
-    ResolvedCallableTarget, SuccessShape,
+    AstExpressionBuilder, CompletedOperation, ConstructorField, ExprId, ExpressionOp,
+    ExpressionOperationView, HandlingId, HandlingRecord, MapEntry, OwnedExpr, PlaceId,
+    PlaceProjection, PlaceRecord, ResolvedArgument, ResolvedCall, ResolvedCallableTarget,
+    SuccessShape,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleExpressionHandling;
 use crate::compiler_frontend::ast::templates::runtime_handoff::{
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateNode,
 };
-use crate::compiler_frontend::ast::templates::template::Template;
+use crate::compiler_frontend::ast::templates::template::{Template, TemplateConstValueKind};
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateTirPhase, TemplateTirReference, TemplateViewContext,
 };
@@ -165,7 +169,7 @@ fn mostly_folded_producers_release_payloads_and_preserve_same_typed_slot_values(
     // The unused generic's validation graph leaves freeze roots, while same-typed folded
     // result slots deliberately have different values to expose a remapping swap.
     let (ast, paths, strings) = parse_single_file_ast(
-        "identity type T {value T  -> T:\n\
+        "T = {}\nidentity {value T  -> T:\n\
              return value\n\
          }\n\
          pair {  -> I32, I32:\n\
@@ -313,6 +317,62 @@ fn freeze_rejects_pending_field_default_inside_a_completed_struct() {
         .expect_err("pending field default must be rejected before freeze");
     assert!(
         error.message().contains("pending field default"),
+        "unexpected freeze error: {}",
+        error.message()
+    );
+    assert_eq!(roots.expressions, vec![parent.id()]);
+}
+
+#[test]
+fn generic_numeric_literal_is_non_constant_and_rejected_at_freeze() {
+    let constants = ConstValueStore::default();
+    let mut builder = AstExpressionBuilder::new().unwrap();
+    let literal = row(
+        &mut builder,
+        ExpressionOp::GenericNumericLiteral {
+            normalized: crate::compiler_frontend::symbols::string_interning::StringId::from_index(
+                0,
+            ),
+            sign: moth_lexical::numeric::grammar::NumericLiteralSign::Positive,
+        },
+    );
+    let view = builder.view_owned(literal).unwrap();
+    assert!(matches!(
+        view.operation(),
+        ExpressionOperationView::GenericNumericLiteral
+    ));
+    let mut child_count = 0;
+    view.visit_children(|_| child_count += 1);
+    assert_eq!(child_count, 0);
+    let const_kind = view
+        .const_value_kind_with_template_classifier(&constants, &mut |_| {
+            Ok(TemplateConstValueKind::NonConst)
+        })
+        .unwrap();
+    assert!(!const_kind.is_compile_time_value());
+    assert!(matches!(
+        classify_const_expression(view.operation()),
+        ConstExpressionSafety::Unsupported(_)
+    ));
+    // Build-only rewrites retain the symbolic leaf without inventing a constant value.
+    assert!(matches!(
+        view.to_owned_completed_input(&builder).unwrap().operation,
+        CompletedOperation::Retained(ExpressionOp::GenericNumericLiteral { .. })
+    ));
+
+    let values = builder
+        .append_children(vec![literal], None)
+        .expect("literal child edge");
+    let parent = row(&mut builder, ExpressionOp::Collection(values));
+    let mut roots = Roots {
+        expressions: vec![parent.id()],
+        places: Vec::new(),
+    };
+    let error = builder
+        .freeze(&mut roots)
+        .expect_err("generic numeric literal must be rejected before freeze");
+    assert!(
+        error.message().contains("generic numeric literal"),
         "unexpected freeze error: {}",
         error.message()
     );

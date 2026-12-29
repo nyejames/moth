@@ -12,11 +12,12 @@ fn typed_ast_detaches_only_referenced_inactive_failure_demand() {
     let (build, paths, strings) = parse_single_file_ast_build_result(
         "selected #= false
 
-identity type T {value T  -> T:
+T = {}
+identity {value T  -> T:
     return value
 }
 
-typed_identity type T {value T  -> T, Error!:
+typed_identity {value T  -> T, Error!:
     return value
 }
 
@@ -92,7 +93,7 @@ fn typed_ast_retains_equations_only_when_a_static_or_generated_owner_is_possible
     assert!(ordinary.authored_failure_validation.is_none());
 
     let (generic, _, _) = parse_single_file_ast_build_result(
-        "identity type T {value T  -> T:\n    return value\n}\nreturned = identity(3)\n",
+        "T = {}\nidentity {value T  -> T:\n    return value\n}\nreturned = identity(3)\n",
     )
     .unwrap();
     assert_eq!(generic.deferred_generic_requests.len(), 1);

@@ -1,0 +1,13 @@
+T = {}
+
+empty_values {  -> [T]:
+    return []
+}
+
+keep_values {values [I32]  -> [I32]:
+    return values
+}
+
+values [I32] = keep_values(empty_values())
+
+io.line([:count=[values.length()]])

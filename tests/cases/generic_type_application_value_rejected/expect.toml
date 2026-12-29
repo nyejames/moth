@@ -7,5 +7,5 @@ message_contains = ["`Box of ...` is a type annotation, not a value expression"]
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0037"
 reason = "type_used_as_value.generic_struct_application"
-line = 5
+line = 7
 column = 9

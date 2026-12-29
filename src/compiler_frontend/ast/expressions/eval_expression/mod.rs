@@ -5,6 +5,7 @@
 //! final decision about whether an expression can collapse at compile time or must survive to HIR.
 
 mod evaluator;
+mod generic_arithmetic;
 mod operator_policy;
 mod ordering;
 pub(crate) mod result_type;

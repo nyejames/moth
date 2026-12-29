@@ -1,8 +1,10 @@
-Box type T = (
+T = {}
+
+Box of T = (
     value T,
 )
 
-Maybe type T = (:
+Maybe of T = (:
     Some = ( value T ),
     Empty,
 )

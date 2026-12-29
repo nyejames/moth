@@ -5,10 +5,11 @@
 
 use super::GeneratedFunctionTransaction;
 use super::materialisation::{
-    GeneratedFailureCallee, GeneratedFailureValidation, MaterialisingRequest,
-    SelectedGeneratedFailureFacts, canonicalize_failure_requests,
-    materialise_generated_failure_validation,
+    GeneratedFailureValidation, MaterialisingRequest, SelectedGeneratedFailureFacts,
+    expanding_specialization_ancestor, materialise_generated_failure_validation,
 };
+use super::requests::{GeneratedRequestProjectionFailure, canonicalize_failure_requests};
+use super::transaction::GeneratedSpecializationWork;
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::ast::ast_nodes::AstFunctionIdentity;
 use crate::compiler_frontend::ast::authored_failure_validation::{
@@ -16,8 +17,7 @@ use crate::compiler_frontend::ast::authored_failure_validation::{
 };
 use crate::compiler_frontend::ast::expressions::failure_classification::AuthoredFailureEquation;
 use crate::compiler_frontend::ast::generic_functions::{
-    ModuleMaterialisationCapture, ModuleMaterialisationPreparation,
-    recursive_generic_function_instantiation,
+    ModuleMaterialisationPreparation, recursive_generic_function_instantiation,
 };
 use crate::compiler_frontend::ast::statements::control_flow_exits::StaticIfArm;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -42,7 +42,6 @@ use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// Ordinary paths belong to the base AST. A generated body uses its stable concrete identity
@@ -50,20 +49,21 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum FailureOwner {
     Ordinary(AstFunctionIdentity),
-    Generated(Rc<GeneratedFunctionIdentity>),
+    Generated(GeneratedFunctionIdentity),
     /// A closure in a generated body, named by its path in that body's AST.
-    GeneratedClosure(Rc<GeneratedFunctionIdentity>, PathId),
+    GeneratedClosure(GeneratedFunctionIdentity, PathId),
 }
 
 pub(in crate::compiler_frontend::module_compilation) struct ModuleFailureValidation {
     origin: StableModuleOriginIdentity,
     base: AuthoredFailureValidation,
     source_owner: FrozenIdentityHandle,
-    base_requests: FxHashMap<PathId, Rc<GeneratedFunctionIdentity>>,
+    base_requests: FxHashMap<PathId, GeneratedFunctionIdentity>,
     private_ordinary: FxHashSet<AstFunctionIdentity>,
     public_by_origin: FxHashMap<OriginFunctionId, PathId>,
     private_by_origin: FxHashMap<ModulePrivateExecutableIdentity, PathId>,
-    generated: FxHashMap<Rc<GeneratedFunctionIdentity>, GeneratedFailureValidation>,
+    generated: FxHashMap<GeneratedFunctionIdentity, GeneratedFailureValidation>,
+    specialization_work: GeneratedSpecializationWork,
 }
 
 pub(in crate::compiler_frontend::module_compilation) struct FailureValidationInput<
@@ -90,11 +90,10 @@ impl ModuleFailureValidation {
     pub(in crate::compiler_frontend::module_compilation) fn new(
         origin: StableModuleOriginIdentity,
         base: AuthoredFailureValidation,
-        capture: &ModuleMaterialisationCapture,
+        source_owner: FrozenIdentityHandle,
         public_by_path: &FxHashMap<PathId, OriginFunctionId>,
         private_origins: &[PrivateFunctionOriginSeed],
-    ) -> Result<Self, InfrastructureFailure> {
-        let base_requests = Self::canonical_base_requests(&base, capture)?;
+    ) -> Self {
         let private_ordinary = base
             .equations
             .keys()
@@ -104,11 +103,11 @@ impl ModuleFailureValidation {
                 AstFunctionIdentity::Entry => false,
             })
             .collect();
-        Ok(Self {
+        Self {
             origin,
             base,
-            source_owner: capture.frozen_identity_handle.clone(),
-            base_requests,
+            source_owner,
+            base_requests: FxHashMap::default(),
             private_ordinary,
             public_by_origin: public_by_path
                 .iter()
@@ -119,7 +118,8 @@ impl ModuleFailureValidation {
                 .map(|seed| (seed.origin.clone(), seed.path))
                 .collect(),
             generated: FxHashMap::default(),
-        })
+            specialization_work: GeneratedSpecializationWork::default(),
+        }
     }
 
     /// The active transaction owns the original environments and materialised source roots.
@@ -135,6 +135,7 @@ impl ModuleFailureValidation {
     ) -> Result<(), PreparedFailure> {
         let (mut generated_owners, memo) = selected.into_obligations_and_memo();
         self.generated = memo;
+        self.specialization_work = std::mem::take(&mut transaction.specialization_work);
         // Match executable failure validation's callable order, including the entry slot.
         for function in &base_hir.functions {
             let owner = if base_hir.start_function == Some(function.id) {
@@ -161,8 +162,8 @@ impl ModuleFailureValidation {
         generated_owners.sort_unstable();
         for (identity, closure) in generated_owners {
             let owner = match closure {
-                Some(path) => FailureOwner::GeneratedClosure(Rc::clone(&identity), path),
-                None => FailureOwner::Generated(Rc::clone(&identity)),
+                Some(path) => FailureOwner::GeneratedClosure(identity.clone(), path),
+                None => FailureOwner::Generated(identity.clone()),
             };
             if let Some(draft) = self.first_diagnostic(owner, &mut input)? {
                 let (sidecar, warnings) = transaction.sidecar_and_warnings_mut(&identity);
@@ -194,26 +195,6 @@ impl ModuleFailureValidation {
             }
         }
         Ok(None)
-    }
-
-    fn canonical_base_requests(
-        base: &AuthoredFailureValidation,
-        capture: &ModuleMaterialisationCapture,
-    ) -> Result<FxHashMap<PathId, Rc<GeneratedFunctionIdentity>>, InfrastructureFailure> {
-        let mut requests = base.callees.iter().collect::<Vec<_>>();
-        requests.sort_unstable_by_key(|(path, _)| **path);
-        requests
-            .into_iter()
-            .filter_map(|(path, callee)| match callee {
-                AuthoredFailureCallee::Generated(rows) => Some(
-                    canonicalize_failure_requests(rows, capture)
-                        .map(|identity| (*path, Rc::new(identity))),
-                ),
-                AuthoredFailureCallee::Bound { .. }
-                | AuthoredFailureCallee::Callback
-                | AuthoredFailureCallee::Unavailable => None,
-            })
-            .collect()
     }
 
     fn equation(
@@ -316,74 +297,95 @@ impl ModuleFailureValidation {
         requests: &mut GeneratedDemandGraph,
         input: &mut FailureValidationInput<'_, '_, '_>,
     ) -> Result<CallBinding, PreparedFailure> {
-        let (identity, requester) = match caller {
-            FailureOwner::Ordinary(_) => match self.base.callees.get(&demand.path) {
-                Some(AuthoredFailureCallee::Bound {
-                    target,
-                    imported_escape,
-                }) => {
-                    return self.bind_source_target(caller, target, *imported_escape);
-                }
-                // Only callbacks that may fail are recorded, and their failure always takes the
-                // private lane.
-                Some(AuthoredFailureCallee::Callback) => return Ok(CallBinding::Fixed(true)),
-                Some(AuthoredFailureCallee::Generated(_)) => {
-                    let identity = self.base_requests.get(&demand.path).ok_or_else(|| {
-                        unavailable_fact("base failure demand has no canonical request")
-                    })?;
-                    (Rc::clone(identity), input.base_requester)
-                }
-                _ => {
-                    return Err(unavailable_fact("required ordinary call target is missing").into());
-                }
-            },
+        let (callees, projected, requester, source_owner) = match caller {
+            FailureOwner::Ordinary(_) => (
+                &self.base.callees,
+                &self.base_requests,
+                input.base_requester,
+                &self.source_owner,
+            ),
             FailureOwner::Generated(owner) | FailureOwner::GeneratedClosure(owner, _) => {
                 let facts = self
                     .generated
                     .get(owner)
                     .ok_or_else(|| unavailable_fact("generated caller has no detached bindings"))?;
-                match facts.callees.get(&demand.path) {
-                    Some(GeneratedFailureCallee::Bound {
-                        target,
-                        imported_escape,
-                    }) => {
-                        return self.bind_source_target(caller, target, *imported_escape);
-                    }
-                    Some(GeneratedFailureCallee::Callback) => return Ok(CallBinding::Fixed(true)),
-                    Some(GeneratedFailureCallee::Generated { identity, .. }) => {
-                        (Rc::new(identity.clone()), facts.requester.as_ref())
-                    }
-                    _ => {
-                        return Err(
-                            unavailable_fact("required generated call target is missing").into(),
-                        );
-                    }
-                }
+                (
+                    &facts.callees,
+                    &facts.projected_requests,
+                    facts.requester.as_ref(),
+                    &facts.source_owner,
+                )
             }
         };
+        let rows = match callees.get(&demand.path) {
+            Some(AuthoredFailureCallee::Bound {
+                target,
+                imported_escape,
+            }) => return self.bind_source_target(caller, target, *imported_escape),
+            // Only callbacks that may fail are recorded, and their failure takes the private lane.
+            Some(AuthoredFailureCallee::Callback) => return Ok(CallBinding::Fixed(true)),
+            Some(AuthoredFailureCallee::Generated(rows)) => rows,
+            _ => return Err(unavailable_fact("required authored call target is missing").into()),
+        };
+        let requester = requester.ok_or_else(|| {
+            unavailable_fact("demanded concrete request has no typed requester preparation")
+        })?;
+        // The authored equation can retain calls that no counterfactual evaluation reaches.
+        // Charge and cache only paths actually read by an inactive obligation.
+        let cached = projected.get(&demand.path);
+        let identity = if let Some(identity) = cached {
+            identity.clone()
+        } else {
+            canonicalize_failure_requests(rows, requester, &mut self.specialization_work).map_err(
+                |failure| {
+                    let failure = match failure {
+                        GeneratedRequestProjectionFailure::Capacity(span) => {
+                            GeneratedRequestProjectionFailure::Capacity(demand.span.or(span))
+                        }
+                        infrastructure => infrastructure,
+                    };
+                    failure.prepare(source_owner, input.compiler)
+                },
+            )?
+        };
+        let needs_cache = cached.is_none();
 
-        let closes_cycle = matches!(caller, FailureOwner::Generated(from) | FailureOwner::GeneratedClosure(from, _) if requests.closes_cycle(from, &identity));
+        let generated_caller = match caller {
+            FailureOwner::Generated(from) | FailureOwner::GeneratedClosure(from, _) => Some(from),
+            FailureOwner::Ordinary(_) => None,
+        };
+        let closes_cycle =
+            generated_caller.is_some_and(|from| requests.closes_cycle(from, &identity));
+        let new_instance = !self.generated.contains_key(&identity);
+        let expanding_ancestor = if new_instance && !closes_cycle {
+            let ancestors = requests.ancestors(generated_caller);
+            expanding_specialization_ancestor(&identity, ancestors.iter().copied())
+        } else {
+            None
+        };
+        let expands_cycle = expanding_ancestor.is_some();
+        let expanding_site = expanding_ancestor
+            .and_then(|ancestor| requests.first_sites.get(ancestor))
+            .cloned();
         let first_request = requests
             .first_sites
-            .entry(Rc::clone(&identity))
+            .entry(identity.clone())
             .or_insert_with(|| RequestSite {
                 requester: caller.clone(),
                 span: demand.span,
             });
-        if closes_cycle {
-            // The active transaction attributes recursion to the request that first entered
-            // the repeated identity, even when the closing edge belongs to a different body.
+        let diagnostic_site = expanding_site.as_ref().unwrap_or(first_request);
+        if closes_cycle || expands_cycle {
+            // Use the first demand's owner even when the closing edge belongs to another body.
             let display_name = input
                 .compiler
                 .string_table
                 .intern(identity.declaration().defining_name());
             let mut draft =
-                recursive_generic_function_instantiation(Some(display_name), first_request.span);
-            if first_request.span.is_some() {
-                draft = draft.with_primary_frozen_identity_handle(
-                    self.source_owner(&first_request.requester)?.clone(),
-                );
-            }
+                recursive_generic_function_instantiation(Some(display_name), diagnostic_site.span);
+            draft.attach_frozen_identity_handle_if_missing(
+                self.source_owner(&diagnostic_site.requester)?.clone(),
+            );
             return Err(capture_failure(
                 draft,
                 &mut DiagnosticBag::new(),
@@ -393,15 +395,11 @@ impl ModuleFailureValidation {
             ));
         }
 
-        if !self.generated.contains_key(&identity) {
+        if new_instance {
             // A check-only module can overlap a previous canonical module's source closure.
             // Globally ready generated bits may then depend on a current ordinary equation.
-            let requester = requester.ok_or_else(|| {
-                unavailable_fact("demanded concrete request has no typed requester preparation")
-            })?;
             let request = MaterialisingRequest {
-                display_name: identity.declaration().defining_name().to_owned(),
-                identity: identity.as_ref().clone(),
+                identity: identity.clone(),
                 call_span: demand.span,
                 #[cfg(feature = "timers")]
                 timing_context: None,
@@ -412,7 +410,20 @@ impl ModuleFailureValidation {
                 requester,
                 input.compiler,
             )?;
-            self.generated.insert(Rc::clone(&identity), facts);
+            self.generated.insert(identity.clone(), facts);
+        }
+        if needs_cache {
+            let projected = match caller {
+                FailureOwner::Ordinary(_) => &mut self.base_requests,
+                FailureOwner::Generated(owner) | FailureOwner::GeneratedClosure(owner, _) => {
+                    &mut self
+                        .generated
+                        .get_mut(owner)
+                        .expect("binding a callee does not remove its caller")
+                        .projected_requests
+                }
+            };
+            projected.insert(demand.path, identity.clone());
         }
         self.inferred_binding(FailureOwner::Generated(identity))
     }
@@ -443,7 +454,7 @@ impl ModuleFailureValidation {
                             )
                             .into());
                         }
-                        FailureOwner::Generated(Rc::clone(identity))
+                        FailureOwner::Generated(identity.clone())
                     }
                 };
                 self.inferred_binding(target)
@@ -464,7 +475,7 @@ impl ModuleFailureValidation {
                 let (key, _) = self.generated.get_key_value(identity).ok_or_else(|| {
                     unavailable_fact("bound generated target needs an exact concrete equation")
                 })?;
-                self.inferred_binding(FailureOwner::Generated(Rc::clone(key)))
+                self.inferred_binding(FailureOwner::Generated(key.clone()))
             }
         }
     }
@@ -737,20 +748,38 @@ impl FailureQuery {
 /// valid failure SCC with a concrete generic without creating a materialisation cycle.
 #[derive(Default)]
 struct GeneratedDemandGraph {
-    outgoing: FxHashMap<Rc<GeneratedFunctionIdentity>, Vec<Rc<GeneratedFunctionIdentity>>>,
-    first_sites: FxHashMap<Rc<GeneratedFunctionIdentity>, RequestSite>,
+    outgoing: FxHashMap<GeneratedFunctionIdentity, Vec<GeneratedFunctionIdentity>>,
+    first_sites: FxHashMap<GeneratedFunctionIdentity, RequestSite>,
 }
 
+#[derive(Clone)]
 struct RequestSite {
     requester: FailureOwner,
     span: Option<SourceSpan>,
 }
 
 impl GeneratedDemandGraph {
+    /// Index the borrowed ancestry once: comparing candidate distances must not
+    /// look up (and hash) each skipped canonical parent key again.
+    fn ancestors<'a>(
+        &'a self,
+        caller: Option<&'a GeneratedFunctionIdentity>,
+    ) -> Vec<&'a GeneratedFunctionIdentity> {
+        std::iter::successors(caller, |&current| {
+            match &self.first_sites.get(current)?.requester {
+                FailureOwner::Generated(previous) | FailureOwner::GeneratedClosure(previous, _) => {
+                    Some(previous)
+                }
+                FailureOwner::Ordinary(_) => None,
+            }
+        })
+        .collect()
+    }
+
     fn closes_cycle(
         &mut self,
-        caller: &Rc<GeneratedFunctionIdentity>,
-        callee: &Rc<GeneratedFunctionIdentity>,
+        caller: &GeneratedFunctionIdentity,
+        callee: &GeneratedFunctionIdentity,
     ) -> bool {
         if self
             .outgoing
@@ -772,9 +801,9 @@ impl GeneratedDemandGraph {
             }
         }
         self.outgoing
-            .entry(Rc::clone(caller))
+            .entry(caller.clone())
             .or_default()
-            .push(Rc::clone(callee));
+            .push(callee.clone());
         false
     }
 }

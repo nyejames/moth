@@ -77,8 +77,9 @@ const REJECTION_FACADE_SOURCE: &str = "\
 $export
 label #= \"facade\"
 
+T = {}
 $export
-identity type T {value T  -> T:
+identity {value T  -> T:
     return value
 }
 

@@ -851,6 +851,16 @@ Each exact receiving witness keeps its `SourceSpan` and authored-order key. An e
 
 `statements/numeric_body_completion.rs` materialises each retained fragment once, upgrades pending scope slots and resumes continuations in authored order without reparsing statements or reconstructing argument routing. Nested blocks share the enclosing body domain. Independently nested functions and concrete generic bodies own separate domains.
 
+`ast/generic_functions/waiting.rs` handles call-local readiness when a nested
+call has no numeric origin. A concrete receiver or independent sibling may
+wake it through the declared call slots. It does not add an unknown to
+`NumericLiteralStore` or a placeholder to `TypeEnvironment`. The retained
+argument keeps its routing, access, source span and handling. Readiness order
+does not replace authored evaluation order. Pending call records and source
+request tickets never cross into HIR or canonical interface keys. A completed
+external scalar target may still lack an adapter, but its semantic slots and
+canonical instance identity are exact.
+
 Template TIR stores payload-free positions for retained numeric intakes. `templates/tir/numeric_intake.rs` owns their parsed fragments, receiving metadata and per-domain ordered intake queues. Body completion drains only its domain and installs completed expressions at those positions, without scanning sibling bodies or template subtrees. Completion releases pending constraints, shape tables and recipes before publishing a completed AST body. Diagnostic reports retain their existing source and type-display context, not construction state.
 
 After materialisation, semantic, folded and public value owners carry their exact canonical type/value as appropriate; the lexical token store does not become a second type or value authority. The store remaps at its owner boundary, freezes with ordinary prepared-source publication and drops with its `SourceTokens` owner; no later stage re-reads it to recover a number whose semantic value another stage already owns.

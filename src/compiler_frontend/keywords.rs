@@ -14,7 +14,6 @@ pub(crate) const PRESENCE_GUARD_SPELLING: &str = "if from";
 /// Returns the compiler token identity for a shared exact source word.
 pub(crate) fn token_tag_for_source_word(word: SourceWord) -> TokenTag {
     match word {
-        SourceWord::Type => TokenTag::TYPE,
         SourceWord::Of => TokenTag::OF,
         SourceWord::As => TokenTag::AS,
         SourceWord::Copy => TokenTag::COPY,

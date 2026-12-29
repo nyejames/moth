@@ -1,0 +1,16 @@
+Item = {}
+Box of Item = (value Item)
+
+empty {
+    -> [Item]
+:
+    return []
+}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+selected = pick(Box(['k' -> empty()]), Box(['x' -> [1]]))

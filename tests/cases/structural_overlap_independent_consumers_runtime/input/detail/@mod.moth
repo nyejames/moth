@@ -4,7 +4,9 @@ PRESENTS = {
     render {This, prefix String -> String},
 }
 
+Item = PRESENTS
+
 $export
-detail type Item is PRESENTS {item Item -> String:
+detail {item Item -> String:
     return [:[item.render(prefix = "detail")]/[item.text]]
 }

@@ -2,10 +2,12 @@ Counter = (value I32)
 
 seed #{-> I32: return 40}
 offset # {-> I32: return 2}
-identity type T {value T -> T: return value}
+T = {}
 
-Box type T = (item T)
-unwrap type T {
+identity {value T -> T: return value}
+
+Box of T = (item T)
+unwrap {
     wrapped Box
         of
         T,
@@ -14,7 +16,7 @@ unwrap type T {
     return wrapped.item
 }
 
-wrap type T {item T -> Box of T,: return Box(item)}
+wrap {item T -> Box of T,: return Box(item)}
 
 read {this Counter -> I32: return this.value}
 set {this ~Counter, next I32,:

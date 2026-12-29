@@ -7,7 +7,9 @@ show {this Kid, decorate {must NOT_FAIL, value Kid, extra String = "!" -> String
     return decorate(this)
 }
 
-call type T is SHOW {value T -> String:
+T = SHOW
+
+call {value T -> String:
     return value.show({item, extra: return copy extra})
 }
 io.line(call(Kid("Priya")))

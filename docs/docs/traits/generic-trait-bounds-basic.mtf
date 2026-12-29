@@ -1,22 +1,44 @@
-Use a trait as the limit when a generic function needs a particular method.
+Use a trait as the limit when a function needs a field or method.
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT = {
-        display {This -> String},
+    TITLED = {
+        title String,
     }
 
-    Textual = DISPLAY_TEXT
+    Article = (title String, body String)
+    Page = (title String, path String)
 
-    render {
-        item Textual -> String
+    same_title {
+        left TITLED, right TITLED -> Bool
     :
-        return item.display()
+        return left.title is right.title
     }
+
+    article = Article("Moth", "Welcome")
+    page = Page("Moth", "/")
+    matches = same_title(article, page)
 ]
 
-`Textual = DISPLAY_TEXT` gives `render` permission to call `display`.
-Writing `Textual = {}` would accept more argument types but leave that
-call invalid.
+`matches` is `true`. Each direct input introduces its own type parameter,
+so an `Article` and a `Page` can share a title without sharing a type.
 
-Each reusable generic has one limit. If a function needs two methods,
-name both requirements in one trait.
+When the types need to agree, declare a named generic with the same limit:
+
+[codeblock, $code "moth":
+    Titled = TITLED
+
+    choose_first {
+        left Titled, right Titled -> Titled
+    :
+        return left
+    }
+
+    other = Article("News", "Latest updates")
+    selected Article = choose_first(article, other)
+]
+
+Both arguments and the result now have one type. `choose_first(article, page)`
+doesn't work because `Article` and `Page` are different types. Writing
+`-> TITLED` doesn't work either: a bare trait can only stand for a required
+input of an ordinary free function, not a return type. Open
+@#trait-design-scope (Trait design scope) and select Advanced for the full boundary.

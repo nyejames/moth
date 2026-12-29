@@ -18,6 +18,11 @@ The semantic rules are unchanged. A fallible call runs once and takes either its
 
 Executable artefacts require a validated memory plan and complete ABI facts for each binding. A guessed layout or placeholder cannot satisfy this boundary.
 
+An internal scalar adapter that lowers directly in Wasm is not a native
+host import. It defines no Rust host frame, Dec encoding or returned alias
+in this ABI. See @../runtime-and-backend-lowering (Runtime and backend lowering)
+for the separate compiler-owned adapter contract.
+
 ## Profile and conventions
 
 - V1 targets core Wasm32 with one selected 32-bit linear memory. Wasm64 is a separately versioned future profile.

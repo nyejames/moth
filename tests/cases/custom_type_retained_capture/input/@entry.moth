@@ -1,7 +1,13 @@
-Holder type T = (child = (inner = (amount T)))
+T = {}
+Holder of T = (child = (inner = (amount T)))
+make_holder {
+    amount T -> Holder of T
+:
+    return Holder(child = (inner = (amount = amount)))
+}
 show {amount U64 -> String: return cast amount}
 run { -> String:
-    holder ~= Holder(child = (inner = (amount = 4294967307)))
+    holder ~= make_holder(4294967307)
     if holder.child.inner is |~amount| if amount > 0 { ~amount += 1 }
     if (holder.child).inner is |~amount| if amount > 0 { ~amount += 1 }
     return show(holder.child.inner.amount)

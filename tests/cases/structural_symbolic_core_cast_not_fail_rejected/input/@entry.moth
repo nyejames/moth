@@ -1,4 +1,6 @@
-receipt type Item is CASTABLE_TO_STRING {
+Item = CASTABLE_TO_STRING
+
+receipt {
     must NOT_FAIL,
     item Item -> String
 :

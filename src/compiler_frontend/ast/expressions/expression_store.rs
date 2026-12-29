@@ -213,7 +213,7 @@ pub(crate) enum LogicalOperator {
 pub(crate) enum CoercionOperation {
     ToType(TypeId),
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ResolvedCallableTarget {
     Function(PathId),
     Host(ExternalFunctionId),
@@ -325,6 +325,12 @@ pub(crate) enum ExpressionOp<E = ExprId> {
     /// Build-only omitted field default occupying its real constructor slot until declaration
     /// completion substitutes the folded graph. Rejected before AST freeze / HIR.
     PendingDefault(PathId),
+    /// Build-only contextual numeric literal leaf in a generic template body. Concrete replay
+    /// materialises from retained source tokens; never a published constant or pending value.
+    GenericNumericLiteral {
+        normalized: StringId,
+        sign: moth_lexical::numeric::grammar::NumericLiteralSign,
+    },
     Copy(PlaceId),
     FieldAccess {
         base: E,
@@ -409,6 +415,9 @@ impl<E> ExpressionOp<E> {
             Self::Reference(path) => ExpressionOp::Reference(path),
             Self::Closure(path) => ExpressionOp::Closure(path),
             Self::PendingDefault(path) => ExpressionOp::PendingDefault(path),
+            Self::GenericNumericLiteral { normalized, sign } => {
+                ExpressionOp::GenericNumericLiteral { normalized, sign }
+            }
             Self::Copy(place) => ExpressionOp::Copy(place),
             Self::FieldAccess {
                 base,
@@ -514,6 +523,7 @@ impl<E: Copy> ExpressionOp<E> {
             | Self::Reference(_)
             | Self::Closure(_)
             | Self::PendingDefault(_)
+            | Self::GenericNumericLiteral { .. }
             | Self::Copy(_)
             | Self::Call(_)
             | Self::Collection(_)
@@ -1188,7 +1198,7 @@ append_side!(
     NumericOperationId,
     |_: &ExpressionStore, v: &ResolvedOperation| if matches!(
         v.kind,
-        ResolvedOperationKind::Numeric(_)
+        ResolvedOperationKind::Numeric(_) | ResolvedOperationKind::GenericNumeric { .. }
     ) {
         Ok(())
     } else {
@@ -1418,7 +1428,8 @@ impl ExpressionStore {
             ExpressionOp::Constant(_)
             | ExpressionOp::Reference(_)
             | ExpressionOp::Closure(_)
-            | ExpressionOp::PendingDefault(_) => (),
+            | ExpressionOp::PendingDefault(_)
+            | ExpressionOp::GenericNumericLiteral { .. } => (),
             ExpressionOp::Copy(id) => {
                 let p = get!(places, id);
                 for projection in &self.projections[p.projections.bounds(self.projections.len())?] {

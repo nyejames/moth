@@ -1,7 +1,11 @@
-same type A {left A, right A  -> A:
+A = {}
+X = {}
+Y = {}
+
+same {left A, right A  -> A:
     return left
 }
 
-bad_forward type X, Y {x X, y Y  -> X:
+bad_forward {x X, y Y  -> X:
     return same(x, y)
 }

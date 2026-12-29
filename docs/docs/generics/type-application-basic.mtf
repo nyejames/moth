@@ -25,12 +25,29 @@ would leave the constructor without a receiving type.
         second Second,
     )
 
-    item Pair of String, I32 = Pair("count", 3)
+    make_pair {
+        left First, right Second -> Pair of First, Second
+    :
+        return Pair(left, right)
+    }
+
+    label String = "count"
+    count I32 = 3
+    -- Rejected: missing = Pair(label, count)
+    item Pair of String, I32 = Pair(label, count)
+    inferred = make_pair(label, count)
 ]
+
+`String` goes with `First` and `I32` goes with `Second`, regardless of
+the field order. Even with both arguments already typed, the constructor
+needs that applied type. `make_pair` can get its types from the arguments
+because its signature links the inputs to an applied result. Its return
+slot supplies the receiving type to `Pair` inside the function.
 
 ### Concrete aliases
 
-When a type would need nested `of` applications, name an intermediate alias.
+With `Box` and `Pair` from above, name an intermediate alias instead of
+nesting `of` applications.
 
 [codeblock, $code "moth":
     StringIntPair as Pair of String, I32

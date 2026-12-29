@@ -1,0 +1,9 @@
+Item = {}
+
+read_value {
+    -> Item
+:
+    assert(false, "value unavailable")
+}
+
+value Error = cast read_value()

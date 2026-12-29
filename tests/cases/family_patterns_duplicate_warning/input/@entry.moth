@@ -1,0 +1,10 @@
+Whole = INTEGER
+classify {n Whole -> I32:
+    if n {
+        case 1: return 1
+        case 1: return 2
+        else: return 3
+    }
+}
+$runtime
+[:duplicate]

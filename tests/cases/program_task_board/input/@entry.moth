@@ -18,12 +18,15 @@ describe {this Task -> String:
     }
 }
 
-joined type T is DESCRIBED {items [T] -> String:
+TDescribed = DESCRIBED
+T = {}
+
+joined {items [TDescribed] -> String:
     lines [String] = [loop items |item|:[item.describe()]]
     return [loop lines |line, index|:[if index > 0: | ][line]]
 }
 
-count_where type T {items [T], keep {item T -> Bool} -> I32:
+count_where {items [T], keep {item T -> Bool} -> I32:
     count ~= 0
     loop items |item| {
         if keep(item) {

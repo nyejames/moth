@@ -1,6 +1,8 @@
 @runtime.js external_label
 
+T = {}
+
 $export
-label type T {value T  -> String:
+label {value T  -> String:
     return external_label()
 }

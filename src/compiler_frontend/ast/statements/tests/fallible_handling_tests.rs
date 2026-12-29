@@ -1100,7 +1100,7 @@ recover { attempt I32 -> I32:
     ));
     assert!(matches!(
         &scope.kind,
-        NodeKind::LexicalScope { body } if matches!(body[0].kind, NodeKind::ThenValue(_))
+        NodeKind::LexicalScope { body, .. } if matches!(body[0].kind, NodeKind::ThenValue(_))
     ));
 }
 

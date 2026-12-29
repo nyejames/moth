@@ -360,7 +360,7 @@ fn build_backend_inventory(case: &TestCaseSpec) -> InventoryBackend {
             golden_present: expectation.golden.is_present(),
             artifact_assertion_count: expectation.artifact_assertions.len(),
             rendered_output_assertion_count: expectation.rendered_output.assertion_count(),
-            rendered_output_exact: expectation.rendered_output.exact.is_some(),
+            rendered_output_exact: expectation.rendered_output.asserts_exact_output(),
             rendered_output_contains_count: expectation.rendered_output.contains.len(),
             rendered_output_not_contains_count: expectation.rendered_output.not_contains.len(),
             rendered_output_contains_in_order_count: expectation
@@ -440,7 +440,7 @@ fn success_assertion_kinds(
     if expectation.rendered_output.is_present() {
         kinds.push("rendered_output");
     }
-    if expectation.rendered_output.exact.is_some() {
+    if expectation.rendered_output.asserts_exact_output() {
         kinds.push("rendered_output_exact");
     }
     if !expectation.rendered_output.contains.is_empty() {

@@ -9,8 +9,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, DiagnosticToken, InvalidConstraintUseReason, InvalidDeclarationReason,
-    InvalidSignatureMemberReason, SourceScopeConstruct,
+    CapacityResource, DiagnosticToken, InvalidConstraintUseReason, InvalidSignatureMemberReason,
+    SourceScopeConstruct,
 };
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
@@ -54,7 +54,7 @@ fn unexpected_trait_token(cursor: &TokenCursor<'_>) -> HeaderParseFailure {
     )
 }
 
-fn skip_cursor_newlines(cursor: &mut TokenCursor<'_>) {
+pub(super) fn skip_cursor_newlines(cursor: &mut TokenCursor<'_>) {
     while cursor
         .current()
         .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
@@ -190,22 +190,6 @@ pub(super) fn parse_trait_declaration(
             InvalidConstraintUseReason::TraitWithoutRequirement,
         ));
     }
-
-    if requirements.is_empty() {
-        return Err(names_declarations::invalid_declaration(
-            InvalidDeclarationReason::EmptyTraitDeclaration,
-            Some(declaration_name),
-            Some(name_span),
-        )
-        .into());
-    }
-    ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
-    validate_identifier_naming(
-        declaration_name,
-        Some(name_span),
-        IdentifierNamingKind::Trait,
-        context.string_table,
-    )?;
 
     Ok(TraitDeclarationSyntax {
         name: declaration_name,

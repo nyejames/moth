@@ -41,10 +41,8 @@ call above, the generic signature alone carries the whole-number origin to the
 `U64` parameter receiver. See @../numbers/#numeric-literals (Numeric literals)
 for the full inference contract.
 
-The compiler does not inspect the callee body or search trait evidence to
-select a numeric type. Generic declarations, instances and public interfaces
-contain declared type parameters or completed exact types, never pending
-numeric identities.
+Generic declarations, instances and public interfaces contain declared
+type parameters or completed exact types, never pending numeric identities.
 
 ### Nested calls
 
@@ -89,9 +87,13 @@ context, return slot or already resolved call parameter can supply the
 expected result through nested signatures. Each success slot keeps its own
 type and position. An error channel stays separate.
 
-All concrete requirements for one parameter must agree. Moth won't widen an
-`I32` argument to satisfy an `I64` result. Moth evaluates the arguments once
-in source order even when the last argument supplies the first one's type.
+A nested call can wait for an outer parameter to become concrete.
+Type information can pass through further nested calls where their
+signatures link the relevant slots. A call that still lacks a type
+needs an annotation, not a guessed instance. All concrete requirements
+for one parameter must agree. Moth won't widen an `I32` argument to
+satisfy an `I64` result. Arguments still run once in source order even
+when the last argument supplies the first one's type.
 
 ### Inference boundaries
 
@@ -199,16 +201,58 @@ A bare `none` cannot infer an otherwise unknown parameter by itself. A
 declared error slot is present in every instance, even when a particular
 instance cannot fail.
 
-### Imported generic functions
+### Imported generic functions @#imported-generic-functions
 
-Visible imported generic functions use the same local inference rules. There is no explicit call-site type argument syntax.
+A project-local @../packages/#project-local-packages (source package) can
+export a generic function without exposing the reusable declaration.
+Put the following files in one project:
+
+[codeblock, $code "text":
+    @config.moth
+    @entry.moth
+    helpers/
+        @package.moth
+]
+
+The `@config.moth` names the project:
+
+[codeblock, $code "moth":
+    [in project_name:generic_example]
+]
+
+The provider, `helpers/@package.moth`, exports the function:
+
+[codeblock, $code "moth":
+    Item = {}
+
+    $export
+    identity {
+        value Item -> Item
+    :
+        return value
+    }
+]
+
+The consumer, `@entry.moth`, imports only `identity`. The argument
+supplies the concrete type just as it would for a same-file call.
+
+[codeblock, $code "moth":
+    @helpers identity
+
+    title = identity("Moth")
+    -- Rejected: @helpers Item
+]
+
+`Item` is private to `helpers/@package.moth`. The imported signature
+carries the parameter and its limit, not an importable `Item` name.
 
 ### Cast boundary
 
-A cast target does not constrain the source type. Resolve the generic call's
-source independently from eligible exact receivers for its retained numeric
-origin, then apply the ordinary default if none resolves it. The cast
-classifies the completed source/target pair.
+A cast target does not constrain the source type. A retained numeric origin
+can resolve independently through its eligible exact receivers or default
+under the ordinary rules. A pending call with no such origin or other
+independent evidence still needs an annotation. The cast checks the completed
+source and target types.
 
 ### Generic error parameter inference
 
@@ -229,13 +273,14 @@ A generic error parameter must be solved by immediate call-site evidence, like a
 
 ### Explicit call-site syntax is rejected
 
-All of these are rejected:
+With `identity` from the first example, use `typed_value I32 = identity(42)`.
+Each alternative below is **rejected**:
 
 [codeblock, $code "moth":
-    identity of I32(42)
-    identity<I32>(42)
-    identity[I32](42)
-    identity(42 I32)
+    typed_value = identity of I32(42)
+    typed_value = identity<I32>(42)
+    typed_value = identity[I32](42)
+    typed_value = identity(42 I32)
 ]
 
 ### Concepts related to generic inference

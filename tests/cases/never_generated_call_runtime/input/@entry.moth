@@ -3,8 +3,10 @@ halt {  -> !:
     assert(false, "halted")
 }
 
+A = {}
+
 -- A generic Never template infers its argument type from the concrete call argument.
-abort type A {value A  -> !:
+abort {value A  -> !:
     halt()
 }
 

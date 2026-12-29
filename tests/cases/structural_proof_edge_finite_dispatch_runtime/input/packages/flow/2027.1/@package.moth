@@ -2,19 +2,26 @@ $export
 READS = { read {must NOT_FAIL, This -> I32}, }
 $export
 STEPS = { step {This -> I32}, }
+Value = {}
+Item = STEPS
+Readable = READS
+
 $export
-Wrap type Value = (value Value)
+Wrap of Value = (value Value)
 $export
-Box type Item = (item Item)
-read type Item is STEPS {this Box of Item -> I32:
+Box of Item = (item Item)
+
+read {this Box of Item -> I32:
     return this.item.step()
 }
+
 $export
-inspect type Value is READS {value Value -> I32:
+inspect {value Readable -> I32:
     return 42
 }
 
 $export
-relay type Value is STEPS {value Value -> I32:
-    return inspect(Box(value))
+relay {value Item -> I32:
+    boxed Box of Item = Box(value)
+    return inspect(boxed)
 }

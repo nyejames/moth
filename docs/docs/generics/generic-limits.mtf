@@ -107,18 +107,55 @@ substitution. The ordinary @../numbers/#operators (operator rules) apply.
     :
         return left / right
     }
+
+    small I8 = 2
+    other_small I8 = 3
+    sum I8 = add(small, other_small) catch then 0
+
+    large U64 = 10
+    other_large U64 = 20
+    ordered = greater(other_large, large)
+
+    whole_ratio F64 = ratio(7, 2) catch then 0.0
+    real_ratio F32 = divide(7.0, 2.0) catch then 0.0
 ]
 
-`add` and `greater` reuse `Number` independently. Each call takes two
-arguments of one exact type. You could give `greater` its own name for
-the same limit, such as `Measure = NUMERIC`, without changing its contract.
+`add` and `greater` reuse `Number` independently. The first call uses
+`I8` without restricting `greater` to that type. Both arguments to
+each call still need one exact type. For a single-use name near its
+function, you could replace `greater` above with this equivalent declaration:
+
+[codeblock, $code "moth":
+    Measure = NUMERIC
+
+    greater {
+        left Measure, right Measure -> Bool
+    :
+        return left > right
+    }
+]
 
 Taking two independent `FLOAT` parameters would make `left + right`
 invalid in the generic body. Either parameter could have the wider type.
 With one shared `FLOAT` parameter, addition and division both preserve
 that parameter. Integer `/` always gives `F64` for equal operand types.
-A shared `DEC` parameter still cannot support `/` because `Dec0` forbids
-it. Negating a `NUMERIC` parameter fails because it might be unsigned.
+
+The following declaration is **rejected**, even if nobody calls it.
+`DEC` includes `Dec0`, which doesn't support `/`.
+
+[codeblock, $code "moth":
+    Amount = DEC
+
+    divide_decimal {
+        left Amount, right Amount -> Amount, Error!
+    :
+        return left / right
+    }
+]
+
+An error slot handles failure in an allowed operation. It can't make a
+disallowed operation valid. Negating a `NUMERIC` parameter also fails
+declaration validation because the parameter might be unsigned.
 
 ### Numeric literals
 
@@ -133,16 +170,49 @@ type only if every admitted type can receive its spelling.
     :
         return value + 1
     }
+
+    Milliseconds = INT_16_PLUS
+
+    to_milliseconds {
+        seconds Milliseconds -> Milliseconds, Error!
+    :
+        return seconds * 1_000
+    }
+
+    Microseconds = INT_32_PLUS
+
+    to_microseconds {
+        seconds Microseconds -> Microseconds, Error!
+    :
+        return seconds * 1_000_000
+    }
+
+    next I8 = increment(4) catch then 0
+    millis I16 = to_milliseconds(2) catch then 0
+    micros I32 = to_microseconds(2) catch then 0
 ]
 
-`1` works for every `NUMERIC` member. `256` fails for `INTEGER` because it
-doesn't fit `I8`. `1_000` works for `INT_16_PLUS` and `1_000_000` for
-`INT_32_PLUS`. These guarantees cover the literal alone. The addition
-can still overflow at the selected width.
+`1` works for every `NUMERIC` member. The two conversion functions need
+families that exclude the narrower widths. This declaration is
+**rejected** because at least one `INTEGER` member, `I8`, can't receive
+`256`:
 
-Moth materialises the literal directly at the selected type, with the usual
-rounding and range checks. Already typed bindings and constants keep their
-types. `{}` cannot supply numeric context. See
+[codeblock, $code "moth":
+    Whole = INTEGER
+
+    advance {
+        value Whole -> Whole, Error!
+    :
+        return value + 256
+    }
+]
+
+Representability only checks the literal. The multiplication in
+`to_milliseconds` can still overflow when the call selects `I16`, and
+a floating-point instance uses the selected format's ordinary rounding
+rather than promising higher precision. Moth materialises raw literals
+directly at the selected type. Already typed bindings and constants keep
+their types. `{}` cannot supply numeric context. See
 @../numbers/#numeric-literals (Numeric literals).
 
 ### Other restrictions

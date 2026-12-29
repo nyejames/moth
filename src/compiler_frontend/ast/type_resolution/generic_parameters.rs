@@ -64,11 +64,29 @@ pub(crate) fn collect_type_parameter_ids_from_type(
             }
         }
 
+        Some(TypeDefinition::Function(function)) => {
+            for parameter in function.parameters.iter() {
+                collect_type_parameter_ids_from_type(
+                    parameter.type_id,
+                    canonical_by_local,
+                    type_environment,
+                    used_parameters,
+                );
+            }
+            if let Some(returns) = function.return_contract.ordinary() {
+                for type_id in returns.success().iter().copied().chain(returns.error()) {
+                    collect_type_parameter_ids_from_type(
+                        type_id,
+                        canonical_by_local,
+                        type_environment,
+                        used_parameters,
+                    );
+                }
+            }
+        }
+
         Some(
-            TypeDefinition::Builtin(_)
-            | TypeDefinition::Custom(_)
-            | TypeDefinition::Function(_)
-            | TypeDefinition::External(_),
+            TypeDefinition::Builtin(_) | TypeDefinition::Custom(_) | TypeDefinition::External(_),
         )
         | None => {}
     }
@@ -183,8 +201,7 @@ fn path_is_visible_type(
 pub(crate) fn validate_generic_parameters_used(
     generic_parameters: &GenericParameterList,
     used_parameters: &FxHashSet<TypeParameterId>,
-    _declaration_path: &PathId,
-    span: Option<SourceSpan>,
+    declaration_span: Option<SourceSpan>,
 ) -> TypeResolutionResult<()> {
     for parameter in &generic_parameters.parameters {
         if !used_parameters.contains(&parameter.id) {
@@ -193,7 +210,7 @@ pub(crate) fn validate_generic_parameters_used(
                     parameter_name: parameter.name,
                 },
                 None,
-                span,
+                parameter.span.or(declaration_span),
             ));
         }
     }

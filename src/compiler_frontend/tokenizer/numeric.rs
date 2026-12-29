@@ -9,7 +9,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::{
-    TokenizeResult, current_source_span, map_token_emit_error,
+    TokenizeResult, current_source_span, map_token_emit_error, source_span_for_bytes,
 };
 use crate::compiler_frontend::tokenizer::tokens::{TokenStream, TokenTag};
 use moth_lexical::numeric::grammar::NumericLiteralSign;
@@ -45,13 +45,15 @@ pub(super) fn tokenize_numeric_literal(
         let fractional_digits = consume_digit_run(&mut literal_text, stream);
 
         if fractional_digits > 0 && stream.peek() == Some(&'.') {
-            // Report the authored source text so diagnostics preserve underscores and sign.
+            // Point at the peeked dot without consuming any more of the candidate.
+            let extra_dot = stream.byte_offset;
+            let span = source_span_for_bytes(stream, extra_dot, extra_dot + 1)?;
             let authored = authored_numeric_text(sign, &literal_text);
             let authored_id = string_table.intern(&authored);
             return Err(token_lexical::invalid_number_literal(
                 authored_id,
                 NumberLiteralErrorReason::MultipleDecimalPoints,
-                Some(current_source_span(stream)?),
+                Some(span),
             )
             .into());
         }

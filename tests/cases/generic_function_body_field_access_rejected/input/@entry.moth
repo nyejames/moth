@@ -1,3 +1,5 @@
-read_value type T {value T  -> T:
+T = {}
+
+read_value {value T  -> T:
     return value.inner
 }

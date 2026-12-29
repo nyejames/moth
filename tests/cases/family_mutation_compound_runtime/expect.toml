@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "decimal=9/1.14/1.14 conversion=-128/-128/241 arithmetic=-7/-7/300 wide=128/128 unsigned=3/3 float=2/2 float-conversion=2/243 float-arithmetic=2/300 wrapping=-128/-128"

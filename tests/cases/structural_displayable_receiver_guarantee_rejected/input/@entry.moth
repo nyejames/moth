@@ -1,4 +1,4 @@
-@provider Box
+@provider SAFE, Box, for_display
 
 Number = (value I32)
 
@@ -7,9 +7,24 @@ read {this Number -> I32:
     return this.value
 }
 
-Inspection type T is DISPLAYABLE = (subject T)
+Subject = DISPLAYABLE
+Inspection of Subject = (subject Subject)
 NumberBox as Box of Number
-examined Inspection of NumberBox = Inspection(Box(Number(0)))
+boxed NumberBox = Box(Number(0))
+examined = inspect_safely(examine(for_display(boxed)).subject)
 
 $runtime
-[:[examined.subject.item.value]]
+[:[examined.item.value]]
+
+examine {
+    subject Subject -> Inspection of Subject
+:
+    return Inspection(subject)
+}
+
+Inspected = SAFE
+
+-- The outer proof must follow read through the selected DISPLAYABLE method.
+inspect_safely {value Inspected -> Inspected:
+    return value
+}

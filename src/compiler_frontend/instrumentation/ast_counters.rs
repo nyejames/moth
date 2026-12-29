@@ -134,6 +134,13 @@ pub(crate) enum AstCounter {
     /// Pending bound-range header rows inspected through their counter's ordered queue.
     TirNumericCounterHeadersInspected,
 
+    // Generic call intake, signature constraints and exact argument readiness.
+    GenericCallIntakes,
+    GenericSignatureLinks,
+    GenericBindingEvidenceParameterVisits,
+    GenericWaitingBlockerParameterVisits,
+    GenericArgumentWakeups,
+    GenericConcreteRequests,
     // Numeric binding-origin query pressure.
     NumericAliasOriginSteps,
     // Numeric exact-receiver selection pressure.
@@ -144,6 +151,8 @@ pub(crate) enum AstCounter {
 
     // Known-shape DAG traversal pressure.
     NumericShapePinNodesVisited,
+    NumericForwardDestinationShapePairsVisited,
+    NumericForwardDestinationProducersInspected,
 
     /// Registered numeric intake, header and pattern rows inspected while copying a TIR node.
     TirNumericCopyRowsInspected,
@@ -390,10 +399,18 @@ mod detailed {
             AstCounter::TirViewFoldOverlayExpressionAndSlot,
             AstCounter::TirCopyPasses,
             AstCounter::TirNumericCounterHeadersInspected,
+            AstCounter::GenericCallIntakes,
+            AstCounter::GenericSignatureLinks,
+            AstCounter::GenericBindingEvidenceParameterVisits,
+            AstCounter::GenericWaitingBlockerParameterVisits,
+            AstCounter::GenericArgumentWakeups,
+            AstCounter::GenericConcreteRequests,
             AstCounter::NumericAliasOriginSteps,
             AstCounter::NumericReceiverWitnessesInspected,
             AstCounter::NumericDeclaredBindingComparisons,
             AstCounter::NumericShapePinNodesVisited,
+            AstCounter::NumericForwardDestinationShapePairsVisited,
+            AstCounter::NumericForwardDestinationProducersInspected,
             AstCounter::TirNumericCopyRowsInspected,
             AstCounter::TirSlotSchemaWalks,
             AstCounter::TirContributionRoutingCalls,
@@ -526,6 +543,16 @@ mod detailed {
                 "ast_tir_view_fold_overlay_expression_and_slot"
             }
             AstCounter::TirCopyPasses => "ast_tir_copy_passes",
+            AstCounter::GenericCallIntakes => "ast_generic_call_intakes",
+            AstCounter::GenericSignatureLinks => "ast_generic_signature_links",
+            AstCounter::GenericWaitingBlockerParameterVisits => {
+                "ast_generic_waiting_blocker_parameter_visits"
+            }
+            AstCounter::GenericBindingEvidenceParameterVisits => {
+                "ast_generic_binding_evidence_parameter_visits"
+            }
+            AstCounter::GenericArgumentWakeups => "ast_generic_argument_wakeups",
+            AstCounter::GenericConcreteRequests => "ast_generic_concrete_requests",
             AstCounter::NumericAliasOriginSteps => "ast_numeric_alias_origin_steps",
             AstCounter::NumericReceiverWitnessesInspected => {
                 "ast_numeric_receiver_witnesses_inspected"
@@ -534,6 +561,12 @@ mod detailed {
                 "ast_numeric_declared_binding_comparisons"
             }
             AstCounter::NumericShapePinNodesVisited => "ast_numeric_shape_pin_nodes_visited",
+            AstCounter::NumericForwardDestinationShapePairsVisited => {
+                "ast_numeric_forward_destination_shape_pairs_visited"
+            }
+            AstCounter::NumericForwardDestinationProducersInspected => {
+                "ast_numeric_forward_destination_producers_inspected"
+            }
             AstCounter::TirNumericCounterHeadersInspected => {
                 "ast_tir_numeric_counter_headers_inspected"
             }

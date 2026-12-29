@@ -5,7 +5,7 @@
 //!      facts; neither stage should expand a clause into provider bindings.
 
 use super::top_level_classifier::{
-    classify_symbol_statement_start_at_scanned, removed_trait_relation_diagnostic,
+    classify_symbol_statement_marker, removed_trait_relation_diagnostic,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -445,7 +445,7 @@ pub(crate) fn parse_dependency_clause_scanned(
             Some(TokenTag::NEWLINE) | Some(TokenTag::END) | Some(TokenTag::EOF) | None => break,
             _ => {
                 if let Some(comma_span) = selection_continuation_comma
-                    && classify_symbol_statement_start_at_scanned(tokens, index)
+                    && classify_symbol_statement_marker(tokens, index)
                         .starts_statement_after_dependency_selection()
                 {
                     return Err(continuation_entered_statement_error(

@@ -1,12 +1,15 @@
-identity type T {value T  -> T:
+T = {}
+TCastableToString = CASTABLE_TO_STRING
+
+identity {value T  -> T:
     return value
 }
 
-wrap type T {value T  -> T:
+wrap {value T  -> T:
     return identity(value)
 }
 
-label type T is CASTABLE_TO_STRING {value T -> String:
+label {value TCastableToString -> String:
     prefix String = [$raw:donor]
     text String = cast value
     return [:[prefix] [text]]

@@ -1,8 +1,10 @@
-Box type T = (
+T = {}
+
+Box of T = (
     value T,
 )
 
-wrap type T {value T  -> Box of T:
+wrap {value T  -> Box of T:
     return Box(value)
 }
 

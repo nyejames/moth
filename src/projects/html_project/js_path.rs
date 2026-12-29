@@ -15,7 +15,9 @@
 //!      returned Error details or structurally classified startup faults. Release pages append
 //!      fixed failure text without publishing application error data or replacing static HTML.
 
-use crate::backends::js::{ENTRY_FAILURE_NOTICE, JsLoweringConfig, lower_hir_to_js};
+use crate::backends::js::{
+    ENTRY_FAILURE_NOTICE, JsLoweringConfig, ScalarHelperDemands, lower_hir_to_js,
+};
 use crate::build_system::build::{FileKind, OutputFile, ProjectLinkedModule};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -135,6 +137,7 @@ pub(crate) fn compile_html_module_js(
     } = input;
     let module = input.module;
     let executable = &module.executable;
+    let entry_registry = &module.link_facts.external_package_registry;
     let structural_string_urls = structural_url_renderer.lowering_map(
         &executable.resource_table,
         input.reachability,
@@ -142,7 +145,7 @@ pub(crate) fn compile_html_module_js(
     )?;
     let mut js_lowering_config = JsLoweringConfig::html_page_bundle(
         input.build_profile.is_release(),
-        Arc::clone(&module.link_facts.external_package_registry),
+        Arc::clone(entry_registry),
         input.reachability.backend_selection().clone(),
         Arc::clone(&source_function_names),
         Arc::clone(&module_private_function_names),
@@ -150,7 +153,7 @@ pub(crate) fn compile_html_module_js(
     )
     .with_structural_string_urls(Arc::clone(&structural_string_urls))
     .with_borrow_facts(executable.borrow_analysis.borrow_facts());
-    js_lowering_config.shared_text_cell_set = !linked_modules.is_empty();
+    js_lowering_config.shared_runtime_prelude = !linked_modules.is_empty();
 
     let mut js_module = {
         timing_scope!(
@@ -168,8 +171,15 @@ pub(crate) fn compile_html_module_js(
     };
 
     if !linked_modules.is_empty() {
+        // JS lowering can prune additional edges with numeric proofs. Only emitted
+        // references demand helpers, resolved in the registry that issued each ID.
+        let mut scalar_helpers = ScalarHelperDemands::default();
+        js_module
+            .referenced_external_functions
+            .retain(|&id| !scalar_helpers.record_reference(entry_registry, id));
         let mut isolated_modules = Vec::with_capacity(linked_modules.len() + 1);
         for linked in linked_modules {
+            let linked_registry = &linked.module.link_facts.external_package_registry;
             let linked_structural_string_urls = structural_url_renderer.lowering_map(
                 &linked.module.executable.resource_table,
                 linked.reachability,
@@ -177,7 +187,7 @@ pub(crate) fn compile_html_module_js(
             )?;
             let mut linked_config = JsLoweringConfig::html_page_bundle(
                 input.build_profile.is_release(),
-                Arc::clone(&linked.module.link_facts.external_package_registry),
+                Arc::clone(linked_registry),
                 linked.reachability.backend_selection().clone(),
                 Arc::clone(&source_function_names),
                 Arc::clone(&module_private_function_names),
@@ -185,7 +195,7 @@ pub(crate) fn compile_html_module_js(
             )
             .with_structural_string_urls(linked_structural_string_urls)
             .with_borrow_facts(linked.module.executable.borrow_analysis.borrow_facts());
-            linked_config.shared_text_cell_set = true;
+            linked_config.shared_runtime_prelude = true;
             let linked_js = {
                 timing_scope!(
                     timing_guard_backend_js_lower_linked,
@@ -225,9 +235,12 @@ pub(crate) fn compile_html_module_js(
                 .filter_map(|function_id| linked_js.function_name_by_id.get(function_id).cloned())
                 .collect::<Vec<_>>();
             isolated_modules.push((linked_js.source, exported_names));
-            js_module
-                .referenced_external_functions
-                .extend(linked_js.referenced_external_functions);
+            js_module.referenced_external_functions.extend(
+                linked_js
+                    .referenced_external_functions
+                    .into_iter()
+                    .filter(|&id| !scalar_helpers.record_reference(linked_registry, id)),
+            );
         }
         let hir = &executable.hir;
         let mut entry_exported_names = hir
@@ -257,6 +270,7 @@ pub(crate) fn compile_html_module_js(
                 .chain(all_generated_function_names.iter())
                 .cloned(),
         );
+        scalar_helpers.emit_shared(&mut js_module.source, input.build_profile.is_release());
     }
 
     // Generate glue modules and import preamble only for external module exports referenced by
@@ -265,7 +279,7 @@ pub(crate) fn compile_html_module_js(
         module,
         external_imports,
         &js_module.referenced_external_functions,
-        &module.link_facts.external_package_registry,
+        entry_registry,
         structural_url_renderer.base(),
         input.build_profile.is_release(),
     )?;

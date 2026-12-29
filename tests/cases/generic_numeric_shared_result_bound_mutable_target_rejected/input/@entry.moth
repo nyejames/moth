@@ -1,4 +1,6 @@
-pair type T {value T  -> T, T:
+T = {}
+
+pair {value T  -> T, T:
     return value, value
 }
 items ~= [1]

@@ -4,6 +4,7 @@
 //! WHY: every durable expression edge and variable payload must stay in one module-owned store.
 
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::CompilerCapacityExceededView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
@@ -17,13 +18,17 @@ use crate::compiler_frontend::hir::expression_store::{
     HirVariantFieldRange,
 };
 use crate::compiler_frontend::hir::expressions::{
-    HirExpression, HirExpressionKind, HirMapEntry, HirVariantField, ValueKind,
+    HirExpression, HirExpressionKind, HirMapEntry, HirVariantCarrier, HirVariantField,
+    OPTION_SOME_VARIANT_INDEX, ValueKind,
 };
-use crate::compiler_frontend::hir::ids::{ChoiceId, FieldId, HirValueId, LocalId, RegionId};
+use crate::compiler_frontend::hir::ids::{
+    ChoiceId, FieldId, FunctionId, HirValueId, LocalId, RegionId,
+};
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_tests::test_support::run_stack_budgeted_child;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 fn row(kind: HirExpressionKind) -> HirExpression {
@@ -1010,4 +1015,165 @@ fn pushed_children_pop_in_source_order_after_the_returned_first_child() {
         None
     );
     assert!(leaf_deferred.is_empty());
+}
+
+#[test]
+fn retained_place_walk_has_bounded_native_stack_depth() {
+    const CHILD_ENV: &str = "MOTH_HIR_RETAINED_PLACE_STACK_BUDGET_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        run_stack_budgeted_child(
+            module_path!(),
+            "retained_place_walk_has_bounded_native_stack_depth",
+            CHILD_ENV,
+            "deep retained-place traversal must fit a 1 MiB stack",
+        );
+        return;
+    }
+
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let mut store = HirExpressionStore::default();
+            let place = HirPlace::local(LocalId(0));
+            let leaf = store
+                .append_expression(row(HirExpressionKind::Load(place)))
+                .unwrap();
+            let mut root = leaf;
+            // Repeated wrap/extract pairs make a deep expression without a deep result type.
+            for _ in 0..8_192 {
+                let fields = store
+                    .append_variant_fields(
+                        &[HirVariantField {
+                            name: None,
+                            value: root,
+                        }],
+                        None,
+                    )
+                    .unwrap();
+                let option = store
+                    .append_expression(row(HirExpressionKind::VariantConstruct {
+                        carrier: HirVariantCarrier::Option,
+                        variant_index: OPTION_SOME_VARIANT_INDEX,
+                        fields,
+                    }))
+                    .unwrap();
+                root = store
+                    .append_expression(row(HirExpressionKind::OptionPayloadGet { source: option }))
+                    .unwrap();
+            }
+
+            let mut retained = None;
+            store
+                .try_visit_retained_places(root, &mut |place, value| {
+                    assert!(retained.replace((*place, value)).is_none());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            assert_eq!(retained, Some((place, leaf)));
+        })
+        .expect("the bounded-stack traversal thread should spawn")
+        .join()
+        .expect("deep retained-place traversal should finish on a 1 MiB stack");
+}
+
+#[test]
+fn retained_place_walk_preserves_order_duplicates_and_first_error() {
+    let mut store = HirExpressionStore::default();
+    let index = store
+        .append_expression(row(HirExpressionKind::Load(HirPlace::local(LocalId(0)))))
+        .unwrap();
+    let first_place = HirPlace::local(LocalId(1))
+        .with_index(index, &mut store, None)
+        .unwrap();
+    let first = store
+        .append_expression(row(HirExpressionKind::Load(first_place)))
+        .unwrap();
+    let second_place = HirPlace::local(LocalId(2));
+    let second = store
+        .append_expression(row(HirExpressionKind::Load(second_place)))
+        .unwrap();
+    let last_place = HirPlace::local(LocalId(3));
+    let last = store
+        .append_expression(row(HirExpressionKind::Load(last_place)))
+        .unwrap();
+
+    let erased = store
+        .append_expression(row(HirExpressionKind::Cast {
+            source: second,
+            policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+        }))
+        .unwrap();
+    let entries = store
+        .append_map_entries(
+            &[HirMapEntry {
+                key: first,
+                value: erased,
+            }],
+            None,
+        )
+        .unwrap();
+    let map = store
+        .append_expression(row(HirExpressionKind::MapLiteral(entries)))
+        .unwrap();
+    let captures = store.append_values(&[last], None).unwrap();
+    let closure = store
+        .append_expression(row(HirExpressionKind::Closure {
+            body: FunctionId(0),
+            captures,
+            exclusive: 0,
+            edits_text: 0,
+        }))
+        .unwrap();
+
+    let copy = store
+        .append_expression(row(HirExpressionKind::Copy(first_place)))
+        .unwrap();
+    let const_load = store
+        .append_expression(HirExpression {
+            value_kind: ValueKind::Const,
+            ..row(HirExpressionKind::Load(second_place))
+        })
+        .unwrap();
+    let computed = store
+        .append_expression(row(HirExpressionKind::Cast {
+            source: index,
+            policy: BuiltinCastPolicyId::StringToError,
+        }))
+        .unwrap();
+    let elements = store
+        .append_values(&[map, copy, const_load, computed, first, closure], None)
+        .unwrap();
+    let root = store
+        .append_expression(row(HirExpressionKind::Collection(elements)))
+        .unwrap();
+
+    let expected = [
+        (first_place, first),
+        (second_place, second),
+        (first_place, first),
+        (last_place, last),
+    ];
+    let mut visited = Vec::new();
+    store
+        .try_visit_retained_places(root, &mut |place, value| {
+            visited.push((*place, value));
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert_eq!(visited.as_slice(), &expected);
+
+    visited.clear();
+    let mut saw_first = false;
+    let result = store.try_visit_retained_places(root, &mut |place, value| {
+        visited.push((*place, value));
+        if value == first {
+            if saw_first {
+                return Err(value);
+            }
+            saw_first = true;
+        }
+        Ok(())
+    });
+    assert_eq!(result, Err(first));
+    assert_eq!(visited.as_slice(), &expected[..3]);
 }

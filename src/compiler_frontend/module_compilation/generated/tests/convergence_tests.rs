@@ -81,6 +81,7 @@ use crate::projects::html_project::external_js::js_import_provider::JsExternalIm
 use crate::projects::settings::Config;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 use std::fs;
 
 fn module_origin() -> StableModuleOriginIdentity {
@@ -2495,7 +2496,10 @@ fn reachable_generated_sidecars_follow_final_live_call_edges() {
         transaction.complete(request_id, summary(), sidecar, Default::default());
     }
 
-    let reachable = reachable_generated_sidecars(&base_facts, &transaction, None, |_| &[]).all;
+    let reachable =
+        reachable_generated_sidecars(&base_facts, &mut transaction, None, |_, _, _| Ok(()))
+            .expect("valid executable reachability")
+            .all;
     assert_eq!(
         reachable,
         FxHashSet::from_iter([alpha.clone(), beta.clone()])
@@ -2573,11 +2577,12 @@ fn compile_owned_service_fixture(
 #[test]
 fn completed_service_settles_selected_handler_failure_routes() {
     const COMPUTATION: &str = "
-identity type T {value T  -> T:
+T = {}
+identity {value T  -> T:
     return value
 }
 
-compute_scaled_identity type T {value T, factor I32  -> T:
+compute_scaled_identity {value T, factor I32  -> T:
     computed = factor * 2
     return value
 }
@@ -2918,7 +2923,8 @@ fn fixed_numeric_range_fixture_converges_through_live_and_backedge_replay() {
 #[test]
 fn forward_ordered_base_sidecar_chain_extracts_without_revisits() {
     const SOURCE: &str = "top {value I32  -> I32:\n    return middle(\"tag\", value)\n}\n\
-        middle type T {tag T, value I32  -> I32:\n    return leaf(value)\n}\n\
+        T = {}\n\
+        middle {tag T, value I32  -> I32:\n    return leaf(value)\n}\n\
         leaf {value I32  -> I32:\n    return value\n}\n\
         $runtime\n[:[top(7)]]\n";
     let (outcome, _) = compile_owned_service_fixture(SOURCE, false, &[]);
@@ -2998,12 +3004,13 @@ fn module_and_single_file_results_reconverge_recursive_failure_facts_after_servi
         inner {value I32, ready Bool  -> I32:\n    return last(value, ready)\n}\n\
         middle {value I32, ready Bool  -> I32:\n    return inner(value, ready)\n}\n\
         outer {value I32, ready Bool  -> I32:\n    return middle(value, ready)\n}\n\
-        forward type T {marker T, value I32, ready Bool  -> I32:\n\
+        T = {}\n\
+        forward {marker T, value I32, ready Bool  -> I32:\n\
             return outer(value, ready)\n}\n\
         Failure = ( message String )\n\
-        message type T {value T  -> T:\n    return value\n}\n\
+        message {value T  -> T:\n    return value\n}\n\
         check {value String :\n    assert(true, message(value))\n}\n\
-        operand type T {value T  -> T:\n    return value\n}\n\
+        operand {value T  -> T:\n    return value\n}\n\
         load {value I32  -> I32, Failure!:\n    return value\n}\n\
         recover {value I32  -> I32:\n\
             return load(operand(value)) catch |failure| then 0\n}\n\
@@ -3346,8 +3353,9 @@ fn module_and_single_file_results_reconverge_recursive_failure_facts_after_servi
 fn materialised_generic_sidecar_projects_constraint_boundaries_and_fast_evidence() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const SOURCE: &str = "\
+T = {}
 $fast_math
-probe type T {must NOT_FAIL, value T  -> U8:
+probe {must NOT_FAIL, value T  -> U8:
     must NOT_USE_FAST_MATH
     marker I32 = 1
     return 200 + 56
@@ -3416,14 +3424,16 @@ $runtime
 }
 
 const CONVERSION_EFFECT_SOURCE: &str = "
-Box type Item = (item Item, factor I32)
+Item = {}
+Selected = {}
+Box of Item = (item Item, factor I32)
 
-compute type Selected {item Selected, factor I32 -> Selected:
+compute {item Selected, factor I32 -> Selected:
     if factor * 2 is 0 { return item }
     return item
 }
 
-to_string type Item {this Box of Item -> Item:
+to_string {this Box of Item -> Item:
     return compute(this.item, this.factor)
 }
 ";
@@ -3442,18 +3452,21 @@ fn selected_generic_guarantee_checks_uninvoked_methods_without_publishing_proof_
 READS = {{
     read {{must NOT_FAIL, This -> I32}},
 }}
-Box type Item = (label Item, value I32)
-helper type Item {{label Item, amount I32 -> I32:
+Item = {{}}
+Readable = READS
+Box of Item = (label Item, value I32)
+helper {{label Item, amount I32 -> I32:
     {body}
     return amount
 }}
-read type Item {{this Box of Item -> I32:
+read {{this Box of Item -> I32:
     return helper(this.label, this.value)
 }}
-inspect type Item is READS {{item Item -> I32:
+inspect {{item Readable -> I32:
     return {result}
 }}
-answer = inspect(Box("local", 7))
+box Box of String = Box("local", 7)
+answer = inspect(box)
 "#
         );
         let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
@@ -3495,6 +3508,138 @@ answer = inspect(Box("local", 7))
 }
 
 #[test]
+fn generated_specialization_rejects_expansion_through_mutual_calls() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for active in [true, false] {
+        let source = format!(
+            r#"Item = {{}}
+Envelope of Item = (value Item)
+
+grow_left {{
+    value Item -> I32
+:
+    wrapped Envelope of Item = Envelope(value)
+    return grow_right(wrapped)
+}}
+
+grow_right {{
+    value Item -> I32
+:
+    wrapped Envelope of Item = Envelope(value)
+    return grow_left(wrapped)
+}}
+
+selected #= {active}
+
+probe {{
+    -> I32
+:
+    if selected {{
+        return grow_left("seed") catch then 0
+    }}
+    return 0
+}}
+
+answer = probe()
+"#
+        );
+        let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
+        let CompilationOutcome::Diagnosed(reports) = outcome else {
+            panic!("a changing-shape cycle must diagnose (active: {active})");
+        };
+        assert_eq!(reports.counts().errors, 1);
+        let (report, diagnostic) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .expect("one recursion diagnostic");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0057");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_generic_instantiation.recursive_function_instantiation")
+        );
+        let position = DiagnosticRenderContext::for_report(report)
+            .site_position(diagnostic.primary_site())
+            .expect("the expansion should retain its authored call site");
+        assert_eq!(position.line.trim(), "return grow_right(wrapped)");
+    }
+}
+
+#[test]
+fn generated_specialization_keeps_a_finite_peeling_chain_and_deduplicates_calls() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let mut source = String::from(
+        r#"@done Done
+STEP = {
+    step {This -> I32},
+}
+
+Next = STEP
+Node of Next = (next Next)
+
+wrap {
+    next Next -> Node of Next
+:
+    return Node(next)
+}
+
+relay {
+    value Next -> I32
+:
+    return value.step()
+}
+
+step {
+    this Node of Next -> I32
+:
+    return relay(this.next)
+}
+
+node_0 = Done(42)
+"#,
+    );
+    const WRAPPERS: usize = 32;
+    for index in 1..=WRAPPERS {
+        writeln!(source, "node_{index} = wrap(node_{})", index - 1)
+            .expect("appending to a string cannot fail");
+    }
+    writeln!(
+        source,
+        "first = relay(node_{WRAPPERS})\nsecond = relay(node_{WRAPPERS})"
+    )
+    .expect("appending to a string cannot fail");
+
+    let (outcome, _) = compile_owned_service_fixture(
+        &source,
+        false,
+        &[(
+            "done.moth",
+            "Done = (answer I32)\nstep {this Done -> I32: return this.answer}\n",
+        )],
+    );
+    let frontend = match outcome {
+        CompilationOutcome::Success { value, .. } => value,
+        CompilationOutcome::Diagnosed(reports) => {
+            panic!("each traversal removes one Node: {reports:?}")
+        }
+    };
+    let generated = &frontend.project.generated;
+    for (name, expected) in [
+        ("wrap", WRAPPERS),
+        ("step", WRAPPERS),
+        ("relay", WRAPPERS + 1),
+    ] {
+        assert_eq!(
+            generated
+                .sidecars()
+                .filter(|sidecar| sidecar.identity.declaration().defining_name() == name)
+                .count(),
+            expected,
+            "{name} specialisations should be shared by both calls"
+        );
+    }
+}
+
+#[test]
 fn generic_method_proof_recursion_rejects_growth_without_linking_proof_cycles() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     for (receiver, second_consumer, expected_consumers) in [
@@ -3503,35 +3648,42 @@ fn generic_method_proof_recursion_rejects_growth_without_linking_proof_cycles() 
         ("wrap(true)", "", Some(1)),
         ("wrap(wrap(true))", "", Some(1)),
         ("wrap(wrap(\"fixed\"))", "", Some(1)),
-        ("this", "second = inspect(Box(true, 9))", Some(2)),
+        (
+            "this",
+            "other Box of Bool = Box(true, 9)\nsecond = inspect(other)",
+            Some(2),
+        ),
     ] {
         let source = format!(
             r#"
 READS = {{
     read {{must NOT_FAIL, This -> I32}},
 }}
-Box type Item = (label Item, number I32)
+Item = {{}}
+Readable = READS
+Box of Item = (label Item, number I32)
 
-wrap type Item {{
+wrap {{
     label Item -> Box of Item
 :
     return Box(label, 7)
 }}
 
-read type Item {{
+read {{
     this Box of Item -> I32
 :
     next = {receiver}
     return inspect(next)
 }}
 
-inspect type Item is READS {{
-    item Item -> I32
+inspect {{
+    item Readable -> I32
 :
     return 42
 }}
 
-answer = inspect(Box("local", 7))
+local Box of String = Box("local", 7)
+answer = inspect(local)
 {second_consumer}
 "#
         );
@@ -3573,69 +3725,89 @@ fn method_proof_growth_tracks_nested_substitutions_and_finite_slot_shifts() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let inspect = r#"
 READS = { read {must NOT_FAIL, This -> I32}, }
-inspect type Value is READS {value Value -> I32:
+Readable = READS
+inspect {value Readable -> I32:
     return 42
 }
-Wrap type Value = (value Value)
+Value = {}
+Wrap of Value = (value Value)
+wrap {value Value -> Wrap of Value: return Wrap(value)}
 "#;
     let finite_proofs = format!(
         r#"{inspect}
-Pair type Left, Right = (left Left, right Right)
-read type Left, Right {{this Pair of Left, Right -> I32:
-    first = Wrap(this.right)
-    second = Wrap("fixed")
-    return inspect(Pair(first, second))
+Left = {{}}
+Right = {{}}
+Pair of Left, Right = (left Left, right Right)
+pair {{left Left, right Right -> Pair of Left, Right: return Pair(left, right)}}
+read {{this Pair of Left, Right -> I32:
+    first = wrap(this.right)
+    second Wrap of String = Wrap("fixed")
+    return inspect(pair(first, second))
 }}
-answer = inspect(Pair("left", "right"))
+seed Pair of String, String = Pair("left", "right")
+answer = inspect(seed)
 "#
     );
     // Each step belongs to its receiver's declaring file. All calls use the same
     // relay declaration, so growth must distinguish the actual dispatch paths.
     let flow = r#"
 STEPS = {step {This -> I32}, }
-Wrap type Value = (value Value)
-relay type Value is STEPS {value Value -> I32:
+Value = {}
+Wrap of Value = (value Value)
+Stepping = STEPS
+relay {value Stepping -> I32:
     return value.step()
 }
 "#;
     let check = r#"
 @flow STEPS, relay, Wrap
 READS = { read {must NOT_FAIL, This -> I32}, }
-Box type Item = (item Item)
-inspect type Value is READS {value Value -> I32:
+Item = STEPS
+Box of Item = (item Item)
+Readable = READS
+inspect {value Readable -> I32:
     return 42
 }
-read type Item is STEPS {this Box of Item -> I32:
+read {this Box of Item -> I32:
     return relay(this.item)
 }
 "#;
-    let finite_calls = format!("@first First\n{check}\nanswer = inspect(Box(First(\"start\")))\n");
+    let finite_calls = format!(
+        "@first First\n{check}\nSeed as First of String\nstart Box of Seed = Box(First(\"start\"))\nanswer = inspect(start)\n"
+    );
     let distinct = [
         ("flow.moth", flow),
         (
             "first.moth",
             r#"@flow relay, Wrap
-@second Second
-First type Value = (value Value)
-step type Value {this First of Value -> I32:
-    return relay(Second(Wrap(this.value)))
+@second build_second
+Value = {}
+First of Value = (value Value)
+step {this First of Value -> I32:
+    wrapped Wrap of Value = Wrap(this.value)
+    return relay(build_second(wrapped))
 }
 "#,
         ),
         (
             "second.moth",
             r#"@flow relay, Wrap
-@third Third
-Second type Value = (value Value)
-step type Value {this Second of Value -> I32:
-    return relay(Third(Wrap(this.value)))
+@third build_third
+Value = {}
+Second of Value = (value Value)
+build_second {value Value -> Second of Value: return Second(value)}
+step {this Second of Value -> I32:
+    wrapped Wrap of Value = Wrap(this.value)
+    return relay(build_third(wrapped))
 }
 "#,
         ),
         (
             "third.moth",
-            r#"Third type Value = (value Value)
-step type Value {this Third of Value -> I32:
+            r#"Value = {}
+Third of Value = (value Value)
+build_third {value Value -> Third of Value: return Third(value)}
+step {this Third of Value -> I32:
     return 7
 }
 "#,
@@ -3647,12 +3819,26 @@ step type Value {this Third of Value -> I32:
         r#"@node Node
 @done Done
 {check}
-second = Wrap(Wrap(2))
-third = Wrap(Wrap(Wrap(second)))
-fourth = Wrap(Wrap(Wrap(Wrap(third))))
-tail = Node(Done(7), fourth)
-chain = Node(Node(Node(tail, third), second), 1)
-answer = inspect(Box(chain))
+Layer1 as Wrap of I32
+Layer2 as Wrap of Layer1
+Layer3 as Wrap of Layer2
+Layer4 as Wrap of Layer3
+Layer5 as Wrap of Layer4
+Layer6 as Wrap of Layer5
+Layer7 as Wrap of Layer6
+Layer8 as Wrap of Layer7
+Layer9 as Wrap of Layer8
+Tail as Node of Done, Layer9
+Middle as Node of Tail, Layer5
+Head as Node of Middle, Layer2
+Chain as Node of Head, I32
+second Layer2 = Wrap(Wrap(2))
+third Layer5 = Wrap(Wrap(Wrap(second)))
+fourth Layer9 = Wrap(Wrap(Wrap(Wrap(third))))
+tail Tail = Node(Done(7), fourth)
+chain Chain = Node(Node(Node(tail, third), second), 1)
+seed Box of Chain = Box(chain)
+answer = inspect(seed)
 "#
     );
     let cycle = [
@@ -3661,17 +3847,24 @@ answer = inspect(Box(chain))
             "node.moth",
             r#"@flow STEPS, relay
 @packet Packet
-Node type Next, Value = (next Next, payload Value)
-step type Next is STEPS, Value {this Node of Next, Value -> I32:
-    return relay(Packet(this.next, this.payload, this.payload, this.payload))
+Next = STEPS
+Value = {}
+Node of Next, Value = (next Next, payload Value)
+step {this Node of Next, Value -> I32:
+    packet Packet of Next, Value, Value, Value = Packet(this.next, this.payload, this.payload, this.payload)
+    return relay(packet)
 }
 "#,
         ),
         (
             "packet.moth",
             r#"@flow STEPS
-Packet type Next, First, Second, Third = (next Next, first First, second Second, third Third)
-step type Next is STEPS, First, Second, Third {this Packet of Next, First, Second, Third -> I32:
+Next = STEPS
+First = {}
+Second = {}
+Third = {}
+Packet of Next, First, Second, Third = (next Next, first First, second Second, third Third)
+step {this Packet of Next, First, Second, Third -> I32:
     return this.next.step()
 }
 "#,
@@ -3719,17 +3912,22 @@ step {this Done -> I32:
     let expanding = format!(
         r#"{inspect}
 STEPS = {{ step {{This -> I32}}, }}
-Shape type Value = (value Value)
-Box type Item = (item Item)
-read type Item is STEPS {{this Box of Item -> I32:
+Shape of Value = (value Value)
+shape {{value Value -> Shape of Value: return Shape(value)}}
+Item = STEPS
+Box of Item = (item Item)
+boxed {{value Item -> Box of Item: return Box(value)}}
+read {{this Box of Item -> I32:
     return this.item.step()
 }}
-step type Value {{this Shape of Value -> I32:
-    wrapped = Wrap(this.value)
-    nested = Shape(wrapped)
-    return inspect(Box(nested))
+step {{this Shape of Value -> I32:
+    wrapped = wrap(this.value)
+    nested = shape(wrapped)
+    return inspect(boxed(nested))
 }}
-answer = inspect(Box(Shape("start")))
+Start as Shape of String
+seed Box of Start = Box(Shape("start"))
+answer = inspect(seed)
 "#
     );
     let (outcome, _) = compile_owned_service_fixture(&expanding, true, &[]);
@@ -3785,7 +3983,8 @@ number = number_box.to_string()
 
     for demand in [
         "converted = box.to_string()",
-        "render type Value is CASTABLE_TO_STRING {value Value -> String:
+        "Value = CASTABLE_TO_STRING
+render {value Value -> String:
     return cast value
 }
 converted = render(box)",
@@ -3830,7 +4029,7 @@ converted = render(box)",
             context
                 .site_position(view.primary_site())
                 .map(|site| site.line),
-            Some("to_string type Item {this Box of Item -> Item:"),
+            Some("to_string {this Box of Item -> Item:"),
             "the primary label names the authored generic signature"
         );
         let mut labels = view.durable_labels();
@@ -3858,27 +4057,31 @@ fn generic_proofs_follow_live_consumers_in_late_handlers() {
             let source = format!(
                 r#"
 READS = {{ read {{must NOT_FAIL, This -> I32}}, }}
-Box type Item = (label Item, number I32)
-read type Item {{this Box of Item -> I32:
+Item = {{}}
+Readable = READS
+Value = {{}}
+Marker = {{}}
+Box of Item = (label Item, number I32)
+read {{this Box of Item -> I32:
     assert(this.number > 0)
     return this.number
 }}
-inspect type Value is READS {{item Value -> Bool:
+inspect {{item Readable -> Bool:
     return true
 }}
-calm type Value {{value Value, factor I32 -> Value:
+calm {{value Value, factor I32 -> Value:
     {operation}
     return value
 }}
 read_match {{predicate {{-> Bool}} -> Bool:
     return predicate()
 }}
-compare type Marker {{marker Marker, boxed Box of String, left I32, right I32 -> Bool:
+compare {{marker Marker, boxed Box of String, left I32, right I32 -> Bool:
     return calm(left, left) < calm(right, right) catch {{
         then {fallback}
     }}
 }}
-ordered = compare(true, Box("label",1),1,2)
+ordered = compare(true, Box("label", 1), 1, 2)
 "#
             );
             let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
@@ -3933,7 +4136,9 @@ fn generic_conversion_effect_requires_an_executable_catch_fallback() {
         ] {
             let source = format!(
                 r#"{conversion}
-calm type Value {{
+Value = {{}}
+Marker = {{}}
+calm {{
     value Value, factor I32 -> Value
 :
 {calm_check}    return value
@@ -3945,7 +4150,7 @@ read_match {{
     return predicate()
 }}
 
-compare type Marker {{
+compare {{
     marker Marker, boxed Box of String, left I32, right I32 -> Bool
 :
     return calm(left, left) < calm(right, right) catch {{
@@ -4052,7 +4257,8 @@ fn generated_call_keeps_retained_path_authority() {
 push {right ~Box :
     ~right.items.push(5)
 }
-forward type T {marker T, right ~Box :
+T = {}
+forward {marker T, right ~Box :
     push(~right)
 }
 items = [0]
@@ -4099,7 +4305,8 @@ fn resultless_generic_store_keeps_the_nested_source_through_two_callers() {
     const SOURCE: &str = r#"Leaf = (item I32)
 Source = (inner Leaf)
 Target = (item I32)
-put type T {dst ~Target, src Source, marker T :
+T = {}
+put {dst ~Target, src Source, marker T :
     ~dst.item = src.inner.item
 }
 relay {dst ~Target, src Source  -> I32:
@@ -4173,11 +4380,12 @@ $runtime
 #[test]
 fn completed_service_diagnoses_retained_generic_assertion_and_custom_catch_sites() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let assertion_source = "message type T {marker T, value I32  -> String:\n\
+    let assertion_source = "T = {}\nmessage {marker T, value I32  -> String:\n\
         number = value * 2\n    return \"unused\"\n}\n\
         check {value String :\n    assert(true, message(value, 1))\n}\ncheck(\"safe\")\n";
     let catch_source = "Failure = ( message String )\n\
-        operand type T {marker T, value I32  -> I32:\n    return value * 2\n}\n\
+        T = {}\n\
+        operand {marker T, value I32  -> I32:\n    return value * 2\n}\n\
         load {value I32  -> I32, Failure!:\n    return value\n}\n\
         recover {value I32  -> I32:\n\
             return load(operand(value, value)) catch |failure| then 0\n}\n\
@@ -4305,7 +4513,8 @@ fn completed_service_keeps_inactive_generic_catch_out_of_executable_facts() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let source = r#"selected #= false
 
-multiply type T {marker T, operand I32  -> I32:
+T = {}
+multiply {marker T, operand I32  -> I32:
     io.line("discarded-generic-runtime-marker")
     return operand * 2
 }
@@ -4409,7 +4618,7 @@ $runtime
 #[test]
 fn active_and_inert_generic_message_share_one_completed_service_identity() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    const SOURCE: &str = "message type T {value T  -> T:\n    return value\n}\n\
+    const SOURCE: &str = "T = {}\nmessage {value T  -> T:\n    return value\n}\n\
         check {value String :\n    assert(true, message(value))\n}\n\
         check(\"safe\")\nactive_message = message(\"live\")\n$runtime\n[: result=[active_message]]\n";
     for single_file in [false, true] {
@@ -4520,14 +4729,15 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
     const SOURCE: &str = "@live.js touch, read, ready\n@dormant.js dormant\n\
         @recovery.js recover\n@active_message.js assertion_message\n\
         double {value I32  -> I32:\n    return value * 2\n}\n\
-        execute type T {marker T, value I32  -> I32:\n\
+        T = {}\n\
+        execute {marker T, value I32  -> I32:\n\
             doubled = double(value)\n    touch()\n    io.line(\"live\")\n\
             observed = read() catch then 0\n\
             recovered = late(value) catch then recover()\n\
             return doubled + observed + recovered\n}\n\
         late {value I32  -> I32:\n    return value + 2147483647\n}\n\
-        message type T {marker T  -> String:\n    return dormant()\n}\n\
-        active_message type T {marker T  -> String:\n    return assertion_message()\n}\n\
+        message {marker T  -> String:\n    return dormant()\n}\n\
+        active_message {marker T  -> String:\n    return assertion_message()\n}\n\
         assert(ready(), active_message(\"active assertion\"))\n\
         assert(true, message(\"checked\"))\n\
         result = execute(\"active\", 2) catch then 0\n$runtime\n[:[result]]\n";
@@ -4781,9 +4991,9 @@ fn final_generated_failure_lanes_keep_external_candidates_without_validation_onl
 
 #[test]
 fn rewritten_generated_handler_store_reaches_its_base_caller() {
-    const SOURCE: &str = "stash type T {marker T, rows ~[[I32]], child [I32]  -> I32:\n\
+    const SOURCE: &str = "T = {}\nstash {marker T, rows ~[[I32]], child [I32]  -> I32:\n\
             ~rows.push(child)\n    return 3\n}\n\
-        forward type T {marker T, rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
+        forward {marker T, rows ~[[I32]], child [I32], value I32, again Bool  -> I32:\n\
             if again {\n        return relay(~rows, child, value, false)\n    }\n\
             result = late(value) catch then stash(\"handler\", ~rows, child)\n\
             return result\n}\n\
@@ -5303,7 +5513,8 @@ select {flag Bool, a [I32], b [I32], value I32  -> Pair:
 
     let source = format!(
         "{DECLARATIONS}\n\
-        relay type T {{flag Bool, a [I32], b [I32], value I32, marker T  -> Pair:\n\
+        T = {{}}\n\
+        relay {{flag Bool, a [I32], b [I32], value I32, marker T  -> Pair:\n\
             return select(flag, a, b, value)\n}}\n\
         chosen = relay(true, [1], [2], 2, \"generated\")\n\
         $runtime\n[:[chosen.left.length()]]\n"

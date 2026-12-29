@@ -277,7 +277,10 @@ pub(super) fn validate_indexed_success_assertions(
     }
 
     if case.backend_id == BackendId::HtmlWasm
-        && let Some(reason) = wasm::validate_html_wasm_baseline_contract(&index)
+        && let Some(reason) = wasm::validate_html_wasm_baseline_contract(
+            &index,
+            &expectation.rendered_output.wasm_pages,
+        )
     {
         return Some((reason, FailureKind::ExpectationViolation));
     }

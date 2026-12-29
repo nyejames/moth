@@ -2,7 +2,9 @@ SET_ENTRY = {
     set {~This, position I32, amount I32 -> Error!},
 }
 
-update type Store is SET_ENTRY {
+Store = SET_ENTRY
+
+update {
     target ~Store -> Error!
 :
     ~target.set(position = 0, value = 2)!

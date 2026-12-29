@@ -11,6 +11,12 @@ message_contains = [
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0074"
 path = "input/utils/internal.moth"
-line = 5
-column = 15
+line = 7
+column = 8
 count = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/utils/internal.moth"
+line = 5
+column = 5

@@ -459,31 +459,47 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Option<crate::compiler_frontend::datatypes::ids::GenericParameterListId>,
         InfrastructureFailure,
     > {
-        if parameters.is_empty() {
+        let Some(first) = parameters.first() else {
             return Ok(None);
+        };
+        let owner = first.identity.declaration_origin();
+        if !parameters.iter().enumerate().all(|(position, parameter)| {
+            parameter.identity.position() as usize == position
+                && parameter.identity.declaration_origin() == owner
+        }) {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Imported generic parameter list does not describe one ordered owner.",
+            ));
         }
 
         if let Some(existing) = self
             .imported_generic_parameter_registrations
             .iter()
-            .find(|registration| registration.surfaces.as_slice() == parameters)
+            .find(|registration| registration.surfaces[0].identity.declaration_origin() == owner)
         {
-            return Ok(Some(existing.list_id));
+            if existing.surfaces.as_slice() == parameters {
+                return Ok(Some(existing.list_id));
+            }
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Imported declarations disagree on the canonical generic parameter contract.",
+            ));
         }
 
         let registered = self.type_environment.register_generic_parameter_list(
-            parameters.iter().enumerate().map(|(index, parameter)| {
+            parameters.iter().map(|parameter| {
                 (
-                    TypeParameterId(index as u32),
+                    TypeParameterId(parameter.identity.position()),
                     string_table.intern(parameter.identity.authored_name()),
                 )
             }),
             &FxHashMap::default(),
         );
-        for (index, parameter) in parameters.iter().enumerate() {
+        for parameter in parameters {
             let local_id = registered
                 .canonical_by_local
-                .get(&TypeParameterId(index as u32))
+                .get(&TypeParameterId(parameter.identity.position()))
                 .copied()
                 .ok_or_else(|| {
                     InfrastructureFailure::internal(
@@ -508,7 +524,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .push(ImportedGenericParameterRegistration {
                 surfaces: parameters.to_vec(),
                 list_id: registered.list_id,
-                canonical_by_local: registered.canonical_by_local.clone(),
+                canonical_by_local: registered.canonical_by_local,
             });
 
         Ok(Some(registered.list_id))

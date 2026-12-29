@@ -1,3 +1,5 @@
-same type T {left T, right T  -> T:
+T = {}
+
+same {left T, right T  -> T:
     return left
 }

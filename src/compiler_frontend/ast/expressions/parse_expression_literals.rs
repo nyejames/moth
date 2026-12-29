@@ -26,12 +26,24 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::numeric_text::parse::{materialize_fixed_scalar, materialize_number};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::grammar::{NumericLiteralKind, NumericLiteralSign};
+
+pub(crate) fn quoted_text(
+    cursor: &AstCursor<'_>,
+    strings: &mut StringTable,
+) -> Result<StringId, InfrastructureFailure> {
+    cursor.current_string_id_in(strings)?.ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "string literal token had no payload",
+        )
+    })
+}
 
 pub(super) struct LiteralParseState<'a> {
     /// The expected type from surrounding context, if known.
@@ -194,14 +206,7 @@ pub(super) fn parse_literal_expression(
         }
 
         TokenTag::STRING_SLICE_LITERAL => {
-            let string = token_stream
-                .current_string_id_in(string_table)?
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "string literal token had no payload",
-                    )
-                })?;
+            let string = quoted_text(token_stream, string_table)?;
             let span = Some(token_stream.current_span());
             let receiver = state
                 .expected_type

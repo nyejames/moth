@@ -3,7 +3,23 @@ DESCRIBES = {
     describe {This -> String},
 }
 
+Described = DESCRIBES
+
 $export
-consume type T is DESCRIBES {item T -> String:
+consume {item Described -> String:
     return item.describe()
+}
+
+$export
+Inspection of Described = (subject Described)
+
+$export
+for_inspection {subject Described -> Inspection of Described:
+    return Inspection(subject)
+}
+
+-- The requester checks read with the receiver package's READS guarantee.
+read {this Inspection of Described -> I32:
+    text = consume(this.subject)
+    return 0
 }

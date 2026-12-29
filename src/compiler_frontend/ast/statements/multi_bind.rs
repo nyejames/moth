@@ -19,7 +19,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
-    ExpressionRpnItem, into_single_operand, single_operand,
+    ExpressionRpnItem, into_single_operand, single_operand, single_operand_mut,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView,
@@ -30,6 +30,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
 };
 use crate::compiler_frontend::ast::field_access::{RetainedTerminalCall, retained_terminal_call};
 use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
+use crate::compiler_frontend::ast::generic_functions::numeric_origins::apply_linked_symbolic_literal_receivers;
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -198,7 +199,7 @@ pub(crate) fn parse_multi_bind_statement(
         path_fork,
     )?;
 
-    let rhs_value = if token_stream.current_tag() == TokenTag::IF {
+    let mut rhs_value = if token_stream.current_tag() == TokenTag::IF {
         match try_parse_multi_bind_value_block(
             token_stream,
             &rhs_context,
@@ -288,6 +289,22 @@ pub(crate) fn parse_multi_bind_statement(
             slot_facts.rhs_span,
         )
         .into());
+    }
+
+    // Check the whole RHS and its arity before giving a direct call its slot receivers. A
+    // symbolic slot reaches a raw recipe and its shared numeric origin, never a named computation.
+    if context.generic_template_validation
+        && let ParsedMultiBindValue::Retained(DeferredMultiBindValue::Call(value)) = &mut rhs_value
+        && let Some(ExpressionRpnItem::PendingNumericCall { call, .. }) =
+            single_operand_mut(&mut value.items)
+        && let DeferredCall::Generic(call) = call.as_mut()
+    {
+        apply_linked_symbolic_literal_receivers(
+            call,
+            &known_slot_types,
+            context,
+            type_interner.environment(),
+        )?;
     }
 
     let resolved_targets = resolve_multi_bind_targets(
@@ -763,6 +780,7 @@ fn retain_multi_bind_value(error: ExpressionParseError) -> MultiBindResult<Parse
             DeferredExpression::ValueBlock(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
             DeferredExpression::Collection(_)
             | DeferredExpression::Map(_)
+            | DeferredExpression::WaitingFieldLiteral(_)
             | DeferredExpression::Template(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
             DeferredExpression::OperandContinuation(_) => Err(unsupported_multi_bind_rhs(rhs_span)),
         },
@@ -957,10 +975,7 @@ fn retained_bare_call_slots(
             if let Some(diagnostic) = call.never_value_diagnostic(path_fork) {
                 return Err(diagnostic.into());
             }
-            if matches!(
-                call,
-                DeferredCall::Custom(_) | DeferredCall::GenericNominal(_)
-            ) {
+            if matches!(call, DeferredCall::Custom(_)) {
                 return Err(unsupported_multi_bind_rhs(call.call_span()));
             }
         }

@@ -10,7 +10,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionView,
+    AstExpressionBuilder, ExprId, ExpressionOp, ExpressionView,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredExpressionSuffix, DeferredNumericExpression, RetainedPattern,
@@ -19,12 +19,14 @@ use crate::compiler_frontend::ast::numeric_construction::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, token_lexical, types_borrows_targets,
+    choices_control_flow, generics_traits_api, token_lexical, types_borrows_targets,
 };
 use crate::compiler_frontend::compiler_messages::{InvalidMatchPatternReason, TypeMismatchContext};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::numeric_text::parse::{materialize_fixed_scalar, materialize_number};
+use crate::compiler_frontend::numeric_text::parse::{
+    invalid_family_literal, materialize_fixed_scalar, materialize_number,
+};
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -365,6 +367,32 @@ fn materialize_current_numeric_literal(
 
             return Ok(expression_builder
                 .fixed_scalar(const_values, value, span, ValueMode::ImmutableOwned)?
+                .id());
+        }
+
+        if let Some(family) = type_environment.numeric_parameter_family(subject_type_id) {
+            if let Some(witness) = invalid_family_literal(&token, family, string_table) {
+                return Err(generics_traits_api::generic_numeric_literal(
+                    token.source_text,
+                    family,
+                    witness,
+                    span,
+                )
+                .into());
+            }
+
+            // Template validation has no concrete pattern key. Replaying the authored
+            // token at the selected type builds the constant used by ordinary coverage.
+            return Ok(expression_builder
+                .append_expression(
+                    ExpressionOp::GenericNumericLiteral {
+                        normalized: token.normalized_text,
+                        sign: token.sign,
+                    },
+                    span,
+                    subject_type_id,
+                    ValueMode::ImmutableOwned,
+                )?
                 .id());
         }
 

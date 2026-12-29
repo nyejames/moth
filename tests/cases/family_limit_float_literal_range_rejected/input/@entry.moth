@@ -1,0 +1,7 @@
+Real = FLOAT
+
+big {
+    seed Real -> Real
+:
+    return 70000.0
+}

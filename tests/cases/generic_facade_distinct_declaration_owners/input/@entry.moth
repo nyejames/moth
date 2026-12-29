@@ -1,0 +1,8 @@
+@wrap TextParcel, NumberParcel, SameNumberParcel, choose_text, choose_number
+
+text TextParcel of String = TextParcel(choose_text("docs"))
+number NumberParcel of I32 = NumberParcel(choose_number(42))
+same_number SameNumberParcel of I32 = number
+
+$runtime
+[:[text.read()]:[number.read()]:[same_number.read()]]

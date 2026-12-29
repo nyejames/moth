@@ -1,0 +1,24 @@
+@core/scalars try_value
+
+fetch_wide {
+    available Bool, error_code I32, reading I64 -> I64, Error!
+:
+    return try_value(available, error_code, reading)!
+}
+
+caught ~I32 = 0
+narrow I32 = try_value(false, 17, 42) catch {
+    ~caught = 1
+    then -1
+}
+
+reading I64 = -9007199254740993
+wide I64 = fetch_wide(true, 41, reading)!
+failure ~String = "none"
+failed I64 = fetch_wide(false, 73, reading) catch |problem| {
+    ~failure = [:[problem.message]/[problem.code]]
+    then -1
+}
+
+$runtime
+[:i32=[narrow] caught=[caught] i64=[wide] fallback=[failed] error=[failure]]

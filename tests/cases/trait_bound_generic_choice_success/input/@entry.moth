@@ -10,12 +10,14 @@ display {this Label  -> String:
     return this.text
 }
 
-Maybe type T is DISPLAY_TEXT = (:
+T = DISPLAY_TEXT
+
+Maybe of T = (:
     Some = ( value T ),
     Missing,
 )
 
-label type T is DISPLAY_TEXT {this Maybe of T  -> String:
+label {this Maybe of T  -> String:
     return "maybe"
 }
 

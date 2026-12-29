@@ -52,8 +52,15 @@ Direction = (: North, East)
 Request = (url String, : Pending, Complete = (response String))
 Window = (size = (width I32, height I32 = 720))
 Item = {}
-Other = {}
+Other = { -- just a comment, even with }
+}
+A = {}
+Number = NUMERIC
+Textual = DISPLAY_TEXT
 Pair of Item, Other = (first Item, second Other)
+count = 1
+other = count
+type = other
 ---
 
 (source_file
@@ -95,7 +102,10 @@ Pair of Item, Other = (first Item, second Other)
               (field_declaration name: (identifier) type: (type_name (builtin_type)))
               (field_declaration name: (identifier) type: (type_name (builtin_type)) default: (number))))))))
   (generic_declaration name: (identifier))
+  (generic_declaration name: (identifier) (comment))
   (generic_declaration name: (identifier))
+  (generic_declaration name: (identifier) limit: (numeric_family))
+  (binding name: (identifier) value: (identifier))
   (custom_type_declaration
     name: (identifier)
     generics: (generic_parameters
@@ -104,7 +114,10 @@ Pair of Item, Other = (first Item, second Other)
     definition: (type_body
       fields: (field_list
         (field_declaration name: (identifier) type: (type_name (identifier)))
-        (field_declaration name: (identifier) type: (type_name (identifier)))))))
+        (field_declaration name: (identifier) type: (type_name (identifier))))))
+  (binding name: (identifier) value: (number))
+  (binding name: (identifier) value: (identifier))
+  (binding name: (identifier) value: (identifier)))
 
 ==================
 Final design: structural traits, callbacks and closures
@@ -114,6 +127,8 @@ DISPLAY_TEXT = {
     caption String,
     display {This -> String},
 }
+ANY = {show {This}}
+show_both {left DISPLAY_TEXT, right DISPLAY_TEXT, done {}: }
 label {
     caption String, format {text String -> String} into return -> String
 :
@@ -132,6 +147,17 @@ save = label("Save", {must NOT_FAIL, name: return name})
       (callable_head
         (trait_receiver type: (trait_self_type))
         returns: (return_contract success: (type_name (builtin_type))))))
+  (trait_declaration
+    name: (identifier)
+    requirement: (trait_requirement
+      name: (identifier)
+      (callable_head (trait_receiver type: (trait_self_type)))))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      (parameter name: (identifier) type: (type_name (identifier)))
+      (parameter name: (identifier) type: (type_name (identifier)))
+      (parameter name: (identifier) callback: (callback_signature))))
   (function_definition
     name: (identifier)
     signature: (callable_head

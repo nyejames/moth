@@ -49,6 +49,35 @@ pub(crate) fn lower_statement(
             results,
         } => {
             let args = context.module_context.hir_module.expressions.values(*args);
+            if let CallTarget::External(id) = target
+                && let Some(projected_input) = context
+                    .module_context
+                    .request
+                    .external_package_registry
+                    .wasm_scalar_projection(*id)
+            {
+                // Even operands the adapter discards must run before the result is stored.
+                let mut projected = None;
+                for (index, arg) in args.iter().enumerate() {
+                    let lowered = lower_expression(context, *arg, statements)?;
+                    if index == projected_input {
+                        projected = Some(lowered);
+                    }
+                }
+                if let Some(result) = results.first() {
+                    let Some(src) = projected else {
+                        crate::compiler_bug!(
+                            CompilerStage::BackendLowering,
+                            "Wasm scalar projection {id:?} is missing input {projected_input}"
+                        );
+                    };
+                    let dst = context.local_map[&result.local()];
+                    if src != dst {
+                        statements.push(WasmLirStmt::Copy { dst, src });
+                    }
+                }
+                return Ok(());
+            }
             let mut lowered_args = Vec::with_capacity(args.len());
             for arg in args {
                 let lowered = lower_expression(context, *arg, statements)?;

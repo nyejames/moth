@@ -1,0 +1,5 @@
+-- Loop bindings must be the last part of the header.
+items = [1, 2, 3]
+loop items |item| extra more {
+    io.line([: [item]])
+}

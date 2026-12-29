@@ -10,11 +10,21 @@ path = "input/@entry.moth"
 line = 12
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
-occurrence = 1
+occurrence = 2
+path = "input/surface_consumer/@mod.moth"
+line = 10
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 3
+path = "input/surface_receiver/@mod.moth"
+line = 17
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 4
 path = "input/@entry.moth"
 line = 7
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
-occurrence = 2
+occurrence = 5
 path = "input/surface_receiver/@mod.moth"
 line = 3

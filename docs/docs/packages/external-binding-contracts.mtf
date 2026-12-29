@@ -1,4 +1,4 @@
-External binding packages expose typed functions, constants and opaque types implemented outside Moth. The HTML builder accepts annotated project-local JavaScript and scalar WAT files.
+External binding packages expose typed functions, constants and opaque types implemented outside Moth. The HTML binding design covers annotated project-local JavaScript and scalar WAT files. Check @../progress/packages-and-builders/ (Packages and Builders Progress) for the providers and targets you can run.
 
 Foreign bindings include native Rust host bindings
 through Lappet, browser-only JavaScript bindings and Wasm bindings. User-owned
@@ -152,7 +152,7 @@ Constant-only dependencies contribute semantic inputs without emitting their Jav
 
 ### Restricted host-binding profile
 
-Core, Builder and JavaScript-backed bindings follow a restricted host-binding profile:
+Ordinary Core, Builder and JavaScript-backed host crossings follow a restricted profile:
 
 - ordinary Moth values cross by value
 - host code may not retain references into ordinary Moth storage
@@ -205,8 +205,9 @@ or violations of the declared value contract.
 
 ### Scalar WAT dependencies
 
-Save this module as `vendor/limits.wat`. The annotation describes
-the Moth call. The inline export identifies the Wasm function to run.
+In the file-backed WAT design, `vendor/limits.wat` can contain this
+module. The annotation describes the Moth call. The inline export
+identifies the Wasm function to run.
 
 [codeblock, $code "text":
     (module
@@ -249,14 +250,33 @@ an expression gives a resource URL and never invokes the provider.
 
 ### Trusted Core bindings
 
-Compiler registration can relate scalar parameters and results using
-one closed numeric limit per parameter. Ordinary source inference fixes
-the concrete instance. Registration must supply an unambiguous implementation
-and a validated adapter for the target. Failure and access contracts remain
-the same across targets. A file annotation cannot grant itself trust or
-change a public generic signature. For example, `min_i32` above accepts
-only `I32`. Import `min` from @./core/math/ (Core math) for an operation
-that preserves the concrete numeric type chosen at each call.
+Compiler-authorised registration can relate numeric scalar parameters and
+results, including `Dec`, using one closed numeric limit per parameter.
+The signature may also have fixed supporting slots and a uniform `Error!`
+contract. This is not a foreign ABI for generic collections or callbacks.
+
+Compiler-owned scalar adapters are not ordinary host crossings. A `Dec`
+result can retain the selected input's representation when its registered
+contract declares that provenance. This gives no foreign code permission
+to retain a reference into Moth storage.
+
+Ordinary source inference fixes the exact types before implementation
+selection. Targets preserve the same access, result provenance and error
+contract. If reachable work requires a concrete instance without a validated
+target adapter, the compiler rejects that target rather than choosing a
+different type. A file annotation cannot grant itself trust or change a
+public generic signature. The WAT example fixes `min_i32` to `I32`.
+In the generic @./core/math/ (Core math) design, `min` instead preserves
+the numeric type supplied by the caller. For a concrete `F64` call:
+
+[codeblock, $code "moth":
+    @core/math min
+
+    smaller F64 = min(4.0, 9.0)
+]
+
+See @../progress/packages-and-builders/ (Packages and Builders Progress)
+for the distinction between trusted registration and public package support.
 
 ### Wasm components
 

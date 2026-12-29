@@ -1,4 +1,6 @@
-bounded_identity type T is CASTABLE_TO_F16 {value T  -> T:
+T = CASTABLE_TO_F16
+
+bounded_identity {value T  -> T:
     return value
 }
 

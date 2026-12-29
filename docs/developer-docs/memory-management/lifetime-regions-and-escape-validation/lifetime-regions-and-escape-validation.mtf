@@ -462,7 +462,18 @@ External bindings use closed semantic boundary profiles. They do not expose arbi
 
 **WIT value-only V1 profile.** Moth imports general external Wasm libraries through a value-only WIT component profile. Supported arguments are lowered from shared reads into independent component values, and results are lifted into independent Moth result graphs. No Moth alias, lifetime owner, ownership state or destruction responsibility crosses the component boundary.
 
-**Restricted host-binding profile.** Existing Core, Builder and JavaScript-backed bindings use a restricted host-binding profile. Ordinary Moth values cross by value, host code may not retain references into ordinary Moth storage, and opaque handles represent foreign identities rather than Moth reference types.
+**Restricted host-binding profile.** Ordinary Core, Builder and JavaScript-backed host crossings use this profile. Ordinary Moth values cross by value, host code may not retain references into ordinary Moth storage, and opaque handles represent foreign identities rather than Moth reference types.
+
+**Compiler-owned scalar adapters.** These are not ordinary host crossings.
+A concrete success slot may preserve the provenance of one or more shared
+inputs. A Dec selection can retain the selected input's value representation.
+A new result binding is not a new lifetime owner for that representation or
+an alias to the input's writable cell. Its backing must remain live for the
+result's uses, even after the caller's original bindings end. Use the
+declared alias facts and the ordinary result and retained-edge analysis.
+Do not infer a fresh allocation from the word "scalar" or the choice of a
+JavaScript carrier. The closed adapters cannot grant arbitrary foreign
+retention.
 
 Richer resource-capable profiles are deferred and require a separate complete
 design. Detail lives in @../runtime-and-backend-lowering (Runtime and backend

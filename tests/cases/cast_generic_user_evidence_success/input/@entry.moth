@@ -6,7 +6,9 @@ to_string {this Label  -> String:
     return this.text
 }
 
-show type T is CASTABLE_TO_STRING {value T  -> String:
+T = CASTABLE_TO_STRING
+
+show {value T  -> String:
     return cast value
 }
 

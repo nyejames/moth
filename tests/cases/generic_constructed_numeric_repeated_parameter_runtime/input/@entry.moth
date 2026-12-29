@@ -1,13 +1,20 @@
--- One constructor parameter shared by two fields keeps one numeric origin.
--- The exact receiver for either field selects the shared canonical instance.
+-- The factory shares one parameter across both fields. The exact receiver
+-- for either field selects the shared canonical instance.
 
-Pair type T = (left T, right T)
+T = {}
+Pair of T = (left T, right T)
+
+make_pair {
+    left T, right T -> Pair of T
+:
+    return Pair(left, right)
+}
 
 read_u64 {value U64  -> String:
     return cast value
 }
 
-pair = Pair(4294967306, 7)
+pair = make_pair(4294967306, 7)
 right_text = read_u64(pair.right)
 left_text = read_u64(pair.left)
 

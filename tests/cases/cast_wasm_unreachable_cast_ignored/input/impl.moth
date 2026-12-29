@@ -11,7 +11,8 @@ right {  -> I32:
 }
 
 -- Only the eliminated handler requests this instance and implicit failure lane.
-pruned_materialisation type T {value T  -> String:
+T = {}
+pruned_materialisation {value T  -> String:
     return "dead-handler-materialisation"
 }
 

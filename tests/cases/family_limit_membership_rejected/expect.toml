@@ -1,0 +1,48 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0099", "MOTH-RULE-0099", "MOTH-RULE-0099", "MOTH-RULE-0099", "MOTH-RULE-0099", "MOTH-RULE-0099"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 1
+reason = "numeric_family.mismatch"
+path = "input/bool_to_integer/@mod.moth"
+line = 11
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 2
+reason = "numeric_family.mismatch"
+path = "input/byte_to_numeric/@mod.moth"
+line = 11
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 3
+reason = "numeric_family.mismatch"
+path = "input/char_to_numeric/@mod.moth"
+line = 11
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 4
+reason = "numeric_family.mismatch"
+path = "input/f32_to_signed/@mod.moth"
+line = 11
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 5
+reason = "numeric_family.mismatch"
+path = "input/i32_to_float/@mod.moth"
+line = 11
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 6
+reason = "numeric_family.mismatch"
+path = "input/u16_to_int32plus/@mod.moth"
+line = 11

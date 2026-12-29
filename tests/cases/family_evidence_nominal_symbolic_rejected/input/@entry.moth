@@ -1,0 +1,9 @@
+N = NUMERIC
+F = FLOAT
+Box of F = (value F)
+
+unbox {
+    box Box of N -> N
+:
+    return box.value
+}

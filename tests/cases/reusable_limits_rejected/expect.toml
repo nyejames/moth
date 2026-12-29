@@ -1,0 +1,41 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0043", "MOTH-RULE-0043", "MOTH-RULE-0043", "MOTH-RULE-0043", "MOTH-RULE-0043"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0043"
+occurrence = 1
+reason = "invalid_declaration.generic_cannot_be_copied"
+path = "input/alias/@entry.moth"
+line = 2
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0043"
+occurrence = 2
+reason = "invalid_declaration.generic_requires_single_limit"
+path = "input/alternatives/@entry.moth"
+line = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0043"
+occurrence = 3
+reason = "invalid_declaration.generic_requires_single_limit"
+path = "input/conjunction/@entry.moth"
+line = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0043"
+occurrence = 4
+reason = "invalid_declaration.generic_cannot_be_copied"
+path = "input/copy/@entry.moth"
+line = 2
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0043"
+occurrence = 5
+reason = "invalid_declaration.generic_requires_single_limit"
+path = "input/list/@entry.moth"
+line = 1

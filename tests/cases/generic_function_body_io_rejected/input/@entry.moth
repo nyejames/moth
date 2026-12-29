@@ -1,3 +1,5 @@
-display type T {value T :
+T = {}
+
+display {value T :
     io.line(value)
 }

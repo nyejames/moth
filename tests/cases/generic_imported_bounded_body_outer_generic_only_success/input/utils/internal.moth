@@ -10,14 +10,18 @@ display {this Label  -> String:
     return this.text
 }
 
-Box type T = (
-    value T,
+Item = {}
+Displayed = DISPLAY_TEXT
+Box of Item = (
+    value Item,
 )
 
-identity type T is DISPLAY_TEXT {value T  -> String:
+DisplayBox of Displayed = (value Displayed)
+
+identity {value Displayed -> String:
     return value.display()
 }
 
-render type T is DISPLAY_TEXT {this Box of T  -> String:
+render {this DisplayBox of Displayed -> String:
     return identity(this.value)
 }

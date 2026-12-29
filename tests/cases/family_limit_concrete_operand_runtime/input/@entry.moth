@@ -1,0 +1,61 @@
+Signed = SIGNED_INTEGER
+Number = NUMERIC
+
+wide_sum {
+    value Signed, wide I64 -> I64, Error!
+:
+    return value + wide
+}
+
+mix {
+    seed Number -> String
+:
+    same Number = seed
+    assert(same is seed)
+    i8_v I8 = 100
+    u8_v U8 = 200
+    narrow_sum I16 = i8_v + u8_v
+    i32_v I32 = 2000000000
+    u32_v U32 = 4000000000
+    cross_sum I64 = i32_v + u32_v
+    h16 F16 = 1.5
+    f32_v F32 = 0.25
+    float_sum F32 = h16 + f32_v
+    f16_base F16 = 2048.0
+    f16_one F16 = 1.0
+    f16_step F16 = f16_base + f16_one
+    f16_rt F16 = f16_step - f16_base
+    dec_v Dec2 = 2.50
+    u64_v U64 = 10
+    dec_sum Dec2 = dec_v + u64_v
+    return [:[narrow_sum]/[cross_sum]/[float_sum]/[dec_sum]/[f16_rt]]
+}
+
+-- L15 SIGNED_INTEGER plus concrete I64 always yields concrete I64.
+s_i8 I8 = -100
+w1 I64 = 5000000000
+r1 I64 = wide_sum(s_i8, w1) catch then 0
+exp1 I64 = 4999999900
+assert(r1 is exp1)
+
+s_i32 I32 = 2000000000
+w2 I64 = 3000000000
+r2 I64 = wide_sum(s_i32, w2) catch then 0
+exp2 I64 = 5000000000
+assert(r2 is exp2)
+
+s_one I8 = 1
+i64_max I64 = 9223372036854775807
+r_ov I64 = wide_sum(s_one, i64_max) catch then -42
+assert(r_ov is -42)
+
+-- L16 concrete mixed-width bodies give identical results across specialisations.
+seed_i32 I32 = 7
+m_i32 String = mix(seed_i32)
+seed_f32 F32 = 7.5
+m_f32 String = mix(seed_f32)
+exp_mix String = "300/6000000000/1.75/12.5/0"
+assert(m_i32 is exp_mix and m_f32 is exp_mix)
+
+$runtime
+[:L15 r=[r1]/[r2] ov=[r_ov] L16=[m_i32]|[m_f32]]

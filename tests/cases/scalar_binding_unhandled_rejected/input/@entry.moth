@@ -1,0 +1,3 @@
+@core/scalars try_value
+
+result I32 = try_value(false, 17, 42)

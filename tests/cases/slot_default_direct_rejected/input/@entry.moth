@@ -1,0 +1,9 @@
+SIZED = {
+    length {This -> I32},
+}
+
+measure {
+    value SIZED = "ready" -> I32
+:
+    return value.length()
+}

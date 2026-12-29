@@ -1,6 +1,8 @@
 @provider BOX_SOURCE, Maker, make_maker
 
-boxed_text type T is BOX_SOURCE {value T -> String:
+T = BOX_SOURCE
+
+boxed_text {value T -> String:
     held = value.boxed()
     return held.value.text
 }

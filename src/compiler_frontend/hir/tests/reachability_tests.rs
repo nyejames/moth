@@ -685,6 +685,100 @@ fn backend_selection_rejects_a_detached_call_graph_with_colliding_ids() {
 }
 
 #[test]
+fn backend_selection_rejects_a_detached_closure_formation_with_colliding_ids() {
+    let registry = ExternalPackageRegistry::new();
+    let lower = |argument| {
+        let source = r#"receive {action {}:
+    return
+}
+
+runner {forwarded {}:
+    receive(ARGUMENT)
+}
+
+unused {:
+    receive({: return})
+}
+"#
+        .replace("ARGUMENT", argument);
+        let (build_result, mut path_fork, mut string_table) =
+            parse_single_file_ast_build_result_with_registry(&source, registry.clone())
+                .expect("closure fixture should parse");
+        let module = lower_hir(
+            build_result.ast,
+            &mut string_table,
+            &mut path_fork,
+            &registry,
+        );
+        let function = |name| lowered_function_id(&module, &path_fork, &string_table, name);
+        let ids = (function("runner"), function("receive"), function("unused"));
+        (module, ids)
+    };
+    let (source_module, (runner, receiver, _)) = lower("forwarded");
+    let (target_module, (target_runner, target_receiver, unused)) = lower("{: return}");
+    assert_eq!((runner, receiver), (target_runner, target_receiver));
+
+    let source_reachability = collect_test_reachability(&source_module, &[runner])
+        .expect("source selection should build");
+    let target_reachability = collect_test_reachability(&target_module, &[runner])
+        .expect("target selection should build");
+    let source_selection = source_reachability.backend_selection();
+    let target_selection = target_reachability.backend_selection();
+    for function in [runner, receiver] {
+        assert_eq!(
+            source_selection.blocks_for_function(function),
+            target_selection.blocks_for_function(function),
+            "the closure formation should not change selected CFG membership",
+        );
+    }
+
+    let closure_body_passed_by = |caller| {
+        let entry = target_module
+            .functions
+            .iter()
+            .find(|function| function.id == caller)
+            .expect("caller should lower to HIR")
+            .entry;
+        let block = target_module
+            .block(entry)
+            .expect("caller entry should exist");
+        let arguments = block
+            .statements
+            .iter()
+            .find_map(|statement| match &statement.kind {
+                HirStatementKind::Call {
+                    target: CallTarget::Local(callee),
+                    args,
+                    ..
+                } if *callee == receiver => Some(target_module.expressions.values(*args)),
+                _ => None,
+            })
+            .expect("caller should pass its closure to the receiver");
+        let &[argument] = arguments else {
+            panic!("receiver should take just a callback");
+        };
+        let HirExpressionKind::Closure { body, .. } =
+            target_module.expressions.expression(argument).kind
+        else {
+            panic!("receiver argument should form a closure");
+        };
+        body
+    };
+    let required_body = closure_body_passed_by(runner);
+    assert!(!source_selection.contains_function(required_body));
+    assert!(target_selection.contains_function(required_body));
+    assert!(!target_selection.contains_function(closure_body_passed_by(unused)));
+    target_selection
+        .validate_for_hir(&target_module)
+        .expect("the target's own selection should be valid");
+
+    let error = source_selection
+        .validate_for_hir(&target_module)
+        .expect_err("a detached selection omitting the formed closure must be rejected");
+    assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
+}
+
+#[test]
 fn cfg_successors_cover_branch_match_break_continue_and_terminal_edges() {
     let module = hir_module(
         FunctionId(0),
@@ -2016,6 +2110,7 @@ fn external_id_sort_key(id: &ExternalFunctionId) -> String {
         ExternalFunctionId::CollectionRemove => "builtin:collection_remove".to_owned(),
         ExternalFunctionId::CollectionLength => "builtin:collection_length".to_owned(),
         ExternalFunctionId::Synthetic(id) => format!("synthetic:{id}"),
+        ExternalFunctionId::UnmappedScalar(id) => format!("unmapped:{id:?}"),
     }
 }
 

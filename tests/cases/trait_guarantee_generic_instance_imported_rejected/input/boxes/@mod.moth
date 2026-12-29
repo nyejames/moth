@@ -6,16 +6,19 @@ MEASURES = {
     measure {This -> I32},
 }
 
+T = WEIGHS
+Item = MEASURES
+
 $export
-Box type T is WEIGHS = (
+Box of T = (
     value T,
 )
 
-measure type T is WEIGHS {this Box of T -> I32:
+measure {this Box of T -> I32:
     return this.value.weigh()
 }
 
 $export
-measure_box type Item is MEASURES {item Item -> I32:
+measure_box {item Item -> I32:
     return item.measure()
 }

@@ -917,24 +917,13 @@ impl<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>> FoldContext<'_,
                 let Some(value) = value else {
                     return Ok(None);
                 };
-                if let Some(numeric) = fast_numeric_operation(facts) {
-                    // Fast negation is total: a fixed integer wraps and a binary float negates
-                    // exactly, so a constant operand always yields a constant result.
-                    fold_fast_numeric_negation(numeric_operand(self.values, value), numeric)?
-                } else {
-                    match numeric_negation_payload(
-                        self.values,
-                        self.strings,
-                        value,
-                        facts,
-                        self.dec_power_exponent_depth > 0,
-                    ) {
-                        Ok(payload) => payload,
-                        Err(error) => {
-                            return Err(self.label_numeric_failure(error, &[value]));
-                        }
-                    }
-                }
+                numeric_negation_payload(
+                    numeric_operand(self.values, value),
+                    self.strings,
+                    facts,
+                    self.dec_power_exponent_depth > 0,
+                )
+                .map_err(|error| self.label_numeric_failure(error, &[value]))?
             }
             Operation::LogicalNot { .. } => {
                 let [operand] = child_slots::<1>(children)?;
@@ -1430,7 +1419,8 @@ pub(crate) fn const_cast_policy(
         ResolvedCastEvidence::UserDefined { .. } => {
             InvalidCastReason::UserDefinedEvidenceNotConstFoldable
         }
-        ResolvedCastEvidence::GenericBound => {
+        ResolvedCastEvidence::GenericBound
+        | ResolvedCastEvidence::GenericStoreConversion { .. } => {
             InvalidCastReason::GenericBoundEvidenceNotConstFoldable
         }
     };
@@ -1464,15 +1454,14 @@ fn numeric_operand<'a>(
 
 /// Computes a numeric negation from its operand payload. The caller labels any failure from the operand.
 fn numeric_negation_payload(
-    values: &ConstValueCandidate<'_>,
+    value: &ConstValuePayload,
     strings: &mut StringTable,
-    value: ConstValueId,
     facts: &ResolvedOperation,
     inside_dec_power_exponent: bool,
 ) -> Result<ConstValuePayload, ConstantFoldError> {
-    let value = values
-        .payload(value)
-        .expect("staged fold returned an owned value");
+    if let Some(numeric) = fast_numeric_operation(facts) {
+        return fold_fast_numeric_negation(value, numeric);
+    }
     let ResolvedOperationKind::Numeric(numeric) = facts.kind else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::ConstantEvaluation,
@@ -1920,6 +1909,74 @@ fn fast_numeric_trap_error(
         FastNumericTrap::InvalidExponent => exponent_operand_context_diagnostic(context),
         FastNumericTrap::FloatNonFinite => float_non_finite_diagnostic(context),
     }
+}
+
+/// A total decimal operation needs no result allocation when its value is
+/// discarded. Its guard still uses the ordinary exponent and divisor policy.
+pub(crate) fn check_template_decimal_guard(
+    facts: &ResolvedOperation,
+    right: Option<&ConstValuePayload>,
+    literal_zero: Option<bool>,
+    strings: &mut StringTable,
+) -> Result<(), ConstantFoldError> {
+    use num_traits::Zero;
+    let ResolvedOperationKind::Numeric(numeric) = facts.kind else {
+        unreachable!("typed decimal operation")
+    };
+    let mut context = NumericFoldFailure {
+        operator: &facts.operator,
+        span: facts.span,
+        string_table: strings,
+        domain: numeric.domain,
+        inside_dec_power_exponent: false,
+    };
+    match numeric.operator {
+        operator if operator.has_divisor() => {
+            let zero = literal_zero.or_else(|| match right? {
+                ConstValuePayload::Number(number) => Some(number.coefficient().is_zero()),
+                value => integer_value_from_payload(value).map(|value| value == 0),
+            });
+            if zero.is_some_and(|zero| NumberValue::check_divisor(zero).is_err()) {
+                return divide_by_zero_error(&mut context);
+            }
+        }
+        NumericOperator::Power => {
+            if let Some(ConstValuePayload::FixedScalar(exponent)) = right
+                && NumberValue::check_exponent(exponent.as_i64().expect("I32 exponent")).is_err()
+            {
+                return exponent_operand_context_error(&mut context);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Check one template arithmetic step with the same value and trap policy as
+/// ordinary opportunistic folding. No representative value is interned.
+pub(crate) fn fold_template_arithmetic(
+    left: &ConstValuePayload,
+    right: Option<&ConstValuePayload>,
+    facts: &ResolvedOperation,
+    strings: &mut StringTable,
+    inside_exponent: bool,
+) -> Result<Option<ConstValuePayload>, ConstantFoldError> {
+    if let Some(right) = right {
+        return match binary_payload(
+            left,
+            right,
+            facts,
+            facts.span,
+            strings,
+            inside_exponent,
+            FoldRequirement::Opportunistic,
+        )? {
+            PayloadFoldOutcome::Folded(value) => Ok(Some(value)),
+            PayloadFoldOutcome::NotConstant => Ok(None),
+            PayloadFoldOutcome::TextUnavailable(error) => Err(ConstantFoldError::Diagnostic(error)),
+        };
+    }
+    numeric_negation_payload(left, strings, facts, inside_exponent).map(Some)
 }
 
 fn binary_payload(

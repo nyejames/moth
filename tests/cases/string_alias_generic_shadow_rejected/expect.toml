@@ -3,11 +3,13 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0043"]
+diagnostic_codes = ["MOTH-RULE-0039"]
+
+message_contains = ["'String' is a reserved predefined type alias"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-RULE-0043"
-reason = "invalid_declaration.reserved_generic_parameter_name"
+code = "MOTH-RULE-0039"
 path = "input/@entry.moth"
 line = 1
-column = 10
+column = 1
+count = 1

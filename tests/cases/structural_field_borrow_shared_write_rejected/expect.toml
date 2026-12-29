@@ -9,4 +9,4 @@ diagnostic_codes = ["MOTH-RULE-0044"]
 code = "MOTH-RULE-0044"
 reason = "invalid_assignment_target.immutable_field_root"
 path = "input/@entry.moth"
-line = 9
+line = 11

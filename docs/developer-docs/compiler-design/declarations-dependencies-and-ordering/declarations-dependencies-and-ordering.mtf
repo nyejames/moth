@@ -24,6 +24,11 @@ Note what has *not* happened yet. `greet` is not bound to anything, and `visitor
 
 Preparation does not type-check executable bodies. It does not open source provider interfaces. It records what source syntax already makes knowable without them.
 
+An empty requirement list such as `Item = {}` declares an unrestricted
+reusable generic, not a marker trait. A nonempty list declares a trait.
+For `Textual = DISPLAY_TEXT`, preparation retains the right-hand name
+without deciding whether it denotes a trait or an ordinary value.
+
 ## Four relationship classes
 
 Header processing keeps four edge families distinct. Mixing them is a reliable way to build a confusing compiler. Each authored path row has exactly one role.
@@ -98,6 +103,13 @@ In the walkthrough both files live in one directory-scoped module, so `greeting.
 
 Binding does not retokenize. It does not reparse declaration syntax. It fills in what only a finished provider can supply.
 
+Binding can now classify a retained bare-name declaration such as
+`Textual = DISPLAY_TEXT`. A visible trait or closed numeric family makes
+it file-private generic metadata. Otherwise the ordinary value path remains.
+An entry-local `other = count` can still read an earlier local in AST.
+Classify first, then check naming. A public callable publishes its own
+slots and resolved limits, not the reusable names from its file.
+
 A qualified expression such as `@settings site_name` uses the same provider path and visibility rules, but it is not a dependency clause. It creates no bound local spelling. Binding resolves the single selected declaration for that authored occurrence and never installs an import, alias or namespace. At top level, an unassigned `@module symbol, other` remains an ordinary dependency clause. The qualified expression form applies in value positions, including template heads.
 
 Before binding, `greet` is a name in a dependency shell. After binding, it is a stable origin identity with known type facts the AST can trust.
@@ -156,6 +168,8 @@ Final prose and rendering of diagnostics wait for the diagnostics article. Here 
 
 - @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/headers/file_parser.rs (Source directive attachment and header walk)
 - @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/headers/file_dependency_clauses.rs (Retained dependency shells)
+- @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/headers/reusable_generics.rs (Classifying and binding reusable declarations)
+- @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/headers/generic_parameters.rs (Function and nominal parameter ownership)
 - @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/headers/public_exports.rs (Public surface collection and re-export resolution)
 
 ## Exit state

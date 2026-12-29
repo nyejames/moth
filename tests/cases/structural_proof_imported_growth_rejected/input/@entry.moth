@@ -1,0 +1,15 @@
+@provider make_box
+
+READS = {
+    read {must NOT_FAIL, This -> I32},
+}
+
+ItemReads = READS
+
+inspect {
+    item ItemReads -> I32
+:
+    return 42
+}
+
+answer = inspect(make_box("proof only"))

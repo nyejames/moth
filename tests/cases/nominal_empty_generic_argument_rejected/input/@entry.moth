@@ -1,0 +1,10 @@
+Selected = {}
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+known [I32] = [1]
+wrong = pick([], known)

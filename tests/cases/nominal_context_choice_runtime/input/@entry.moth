@@ -1,0 +1,74 @@
+Item = {}
+Selected = {}
+
+Maybe of Item = (:
+    Some = (value Item),
+    Default = (value U16 = 80),
+    Empty,
+)
+
+Envelope of Item = (choice Maybe of Item)
+Timeline of Item = (entries [Maybe of Item])
+Catalog of Item = (shelves [String -> [[String -> Maybe of Item]]])
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+ready {
+    -> Maybe of U16
+:
+    return Maybe::Some(90)
+}
+
+show {
+    choice Maybe of U16 -> String
+:
+    return if choice {
+        case Some |value|: then [:value=[value]]
+        case Default |value|: then [:default=[value]]
+        case Empty: then "empty"
+    }
+}
+
+show_timeline {
+    timeline Timeline of U16 -> String, Error!
+:
+    left = timeline.entries.get(0)!
+    right = timeline.entries.get(1)!
+    return [:[show(left)]/[show(right)]]
+}
+
+show_catalog {
+    catalog Catalog of U16 -> String, Error!
+:
+    rows = catalog.shelves.get("7")!
+    row = rows.get(0)!
+    left = row.get("label")!
+    right = row.get("state")!
+    return [:[show(left)]/[show(right)]]
+}
+
+first = pick(Maybe::Empty, ready())
+second = pick(ready(), Maybe::Empty)
+result Maybe of U16 = pick(Maybe::Some(30), Maybe::Empty)
+defaulted Maybe of U16 = Maybe::Default()
+
+known Envelope of U16 = Envelope(::Some(7))
+blank = pick(Envelope(::Empty), known)
+filled = pick(Envelope(::Some(12)), known)
+
+eager_timeline Timeline of U16 = Timeline([::Some(15), ::Empty])
+waiting_timeline = pick(Timeline([::Empty, ::Some(21)]), eager_timeline)
+eager_catalog Catalog of U16 = Catalog([cast 7 -> [["label" -> ::Some(24), "state" -> ::Empty]]])
+waiting_catalog = pick(Catalog([cast 7 -> [["label" -> ::Empty, "state" -> ::Some(35)]]]), eager_catalog)
+
+eager_choices = show_timeline(eager_timeline) catch then "missing choice"
+waiting_choices = show_timeline(waiting_timeline) catch then "missing choice"
+eager_entries = show_catalog(eager_catalog) catch then "missing entry"
+waiting_entries = show_catalog(waiting_catalog) catch then "missing entry"
+
+$runtime
+[:[show(first)] [show(second)] [show(result)] [show(defaulted)] [show(blank.choice)] [show(filled.choice)] [eager_choices] [waiting_choices] [eager_entries] [waiting_entries]]

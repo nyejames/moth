@@ -1,0 +1,13 @@
+@core/scalars
+
+Unit = NUMERIC
+later {a Unit, b Unit -> Unit:
+    return scalars.second(a, b)
+}
+
+chosen Dec2 = scalars.second(1, 2.34)
+precise Dec4 = @core/scalars second(0, 3.2109)
+forwarded U64 = later(1, 18446744073709551615)
+
+$runtime
+[:values=[chosen]/[precise]/[forwarded]]

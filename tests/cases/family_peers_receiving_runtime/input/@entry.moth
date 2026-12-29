@@ -1,0 +1,120 @@
+Whole = INTEGER
+Wide = INT_16_PLUS
+Box of Whole = (value Whole)
+Samples of Whole = (values [Whole])
+
+pick {
+    left Whole, right Whole -> Whole
+:
+    return right
+}
+
+raw_first {
+    value Whole -> Whole
+:
+    selected = pick(1, value)
+    return selected
+}
+
+raw_last {
+    value Whole -> Whole
+:
+    selected = pick(value, 1)
+    return selected
+}
+
+identity {
+    value Whole -> Whole
+:
+    return value
+}
+
+pack {
+    left Whole, right Whole -> Box of Whole
+:
+    assert(left <= right)
+    return Box(left)
+}
+
+choose {
+    this Box of Whole, fallback Whole -> Whole
+:
+    assert(this.value <= fallback)
+    return fallback
+}
+
+reset {
+    this Box of Whole -> Box of Whole
+:
+    assert(this.value is 42 and this.choose(42) is 42)
+    return Box(1)
+}
+
+reset_values {
+    this Samples of Whole -> Samples of Whole
+:
+    assert(this.values.length() is 1)
+    return Samples([1])
+}
+
+select_raw {
+    seed Whole, computed Whole, raw_value Whole -> Whole
+:
+    assert(seed is 42 and computed is 2)
+    return raw_value
+}
+
+receivers {
+    value Whole -> Whole
+:
+    one Whole = identity(1)
+    ready_box Box of U16 = Box(1)
+    chosen U16 = ready_box.choose(256)
+    assert(chosen is 256)
+    selected = select_raw(value, one + 1, 1)
+    boxed ~= pack(1, value)
+    assert(boxed.value is selected)
+    ~boxed = pack(value, value)
+    cleared = boxed.reset()
+    return cleared.value
+}
+
+pick_wide {
+    left Wide, right Wide -> Wide
+:
+    assert(right is 1)
+    return left
+}
+
+take_u8 {
+    value U8
+:
+    assert(value is 1)
+}
+
+wide_result {
+    seed Wide -> Wide, Error!
+:
+    assert(seed is 0)
+    boxed Box of Wide = Box(1_000)
+    assert(boxed.value is 1_000)
+
+    small = 1
+    take_u8(small)
+    result Wide = small + 1_000
+    return pick_wide(result, 1)
+}
+
+unsigned U8 = 200
+signed I8 = 42
+first U8 = raw_first(unsigned)
+last I8 = raw_last(signed)
+reset_value I8 = receivers(signed)
+samples Samples of I8 = Samples([signed])
+cleared_samples = samples.reset_values()
+sample I8 = cleared_samples.values.get(0) catch then 0
+wide_seed U16 = 0
+wide U16 = wide_result(wide_seed) catch then 0
+
+$runtime
+[:peers=[first]/[last] reset=[reset_value] sample=[sample] wide=[wide]]

@@ -2,8 +2,10 @@ STOPPABLE = {
     stop {This -> !}
 }
 
+T = STOPPABLE
+
 -- The template is valid on its own: it diverges through the bound requirement.
-abort type T is STOPPABLE {value T  -> !:
+abort {value T  -> !:
     value.stop()
 }
 

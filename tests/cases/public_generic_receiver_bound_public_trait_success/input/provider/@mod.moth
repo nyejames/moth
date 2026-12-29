@@ -15,7 +15,10 @@ SECOND_TEXT = {
     second_text {This -> String}
 }
 
+First = FIRST_TEXT
+Second = SECOND_TEXT
+
 $export
-combine type T is FIRST_TEXT and SECOND_TEXT {value T  -> String:
-    return [:[value.first_text()]/[value.second_text()]]
+combine {left First, right Second -> String:
+    return [:[left.first_text()]/[right.second_text()]]
 }

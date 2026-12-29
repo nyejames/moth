@@ -10,7 +10,7 @@ message_contains = ["COMPLETE_LABEL", "category"]
 code = "MOTH-RULE-0057"
 reason = "invalid_generic_instantiation.missing_trait_evidence"
 path = "input/@entry.moth"
-line = 12
+line = 15
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]

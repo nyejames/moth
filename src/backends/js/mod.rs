@@ -32,6 +32,7 @@ pub(crate) use emitter::JsEmitter;
 pub use emitter::lower_hir_to_js;
 pub(crate) use js_expr::escape_js_string;
 pub(crate) use numeric_carrier::JsNumericCarrier;
+pub(crate) use package_bindings::core::ScalarHelperDemands;
 pub(crate) use runtime::collection_javascript_helpers;
 pub(crate) use symbols::{builtin_error_code_js_field_name, builtin_error_message_js_field_name};
 
@@ -105,7 +106,8 @@ pub struct JsLoweringConfig<'hir> {
     pub module_private_function_names: Arc<HashMap<ModulePrivateExecutableIdentity, String>>,
     /// Builder-rendered text for structural strings in this physical output variant.
     pub(crate) structural_string_urls: Option<Arc<StructuralStringUrlMap>>,
-    pub(crate) shared_text_cell_set: bool,
+    /// Linked modules get their text cell set and scalar adapters from the page scope.
+    pub(crate) shared_runtime_prelude: bool,
     pub(crate) borrow_facts:
         Option<&'hir crate::compiler_frontend::analysis::borrow_checker::BorrowFacts>,
     pub generated_function_names: Arc<HashMap<GeneratedFunctionIdentity, String>>,
@@ -131,7 +133,7 @@ impl<'hir> JsLoweringConfig<'hir> {
             module_private_function_names: Arc::new(HashMap::new()),
             generated_function_names: Arc::new(HashMap::new()),
             structural_string_urls: None,
-            shared_text_cell_set: false,
+            shared_runtime_prelude: false,
             borrow_facts: None,
         }
     }
@@ -160,23 +162,6 @@ impl<'hir> JsLoweringConfig<'hir> {
         config
     }
 
-    /// HTML-Wasm companion-JS lowering config.
-    ///
-    /// WHAT: emits only build-selected JS used by the Wasm bootstrap while keeping generated
-    /// ES module glue disabled.
-    /// WHY: this path emits bootstrap JS and Wasm artifacts, not generated glue modules.
-    /// Reachable JS-backed external calls must be rejected by Wasm validation rather than
-    /// silently lowered through glue that the artifact path cannot emit.
-    pub(crate) fn html_wasm_companion(
-        release_build: bool,
-        external_package_registry: Arc<ExternalPackageRegistry>,
-        selection: HirBackendSelection,
-    ) -> Self {
-        let mut config = Self::direct_js(release_build);
-        config.function_emission_policy = JsFunctionEmissionPolicy::Selected(selection);
-        config.external_package_registry = external_package_registry;
-        config
-    }
     /// Attach builder-rendered structural-string URLs for this lowering run.
     pub(crate) fn with_structural_string_urls(
         mut self,

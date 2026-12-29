@@ -2,7 +2,9 @@ PROVEN_APPEND = {
     append_proven {~This, value I32},
 }
 
-append type Items is PROVEN_APPEND {
+Items = PROVEN_APPEND
+
+append {
     items ~Items, value I32
 :
     ~items.append_proven(value)

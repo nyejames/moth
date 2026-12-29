@@ -421,6 +421,14 @@ fn record_name_lookup_preserves_unicode_order_and_diagnostics() {
 #[test]
 fn moth_semantic_names_are_ordinary_names_in_mon() {
     for name in [
+        "type",
+        "Type",
+        "TYPE",
+        "_type",
+        "any",
+        "Any",
+        "_ANY",
+        "ANY",
         "String",
         "string",
         "_string",

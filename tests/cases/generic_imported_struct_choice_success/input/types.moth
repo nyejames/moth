@@ -1,8 +1,11 @@
-Box type T = (
+T = {}
+E = {}
+
+Box of T = (
     value T,
 )
 
-ResultShape type T, E = (:
+ResultShape of T, E = (:
     Ok = ( value T ),
     Err = ( error E ),
 )

@@ -63,9 +63,11 @@ fn assert_invalid_cast(source: &str, expected_reason: InvalidCastReason) {
 #[test]
 fn pending_capture_compound_operand_has_no_cast_target() {
     assert_invalid_cast(
-        r#"Event type T = (count I32 : Open = (amount T))
+        r#"T = {}
+Event of T = (count I32 : Open = (amount T))
+open_event {amount T -> Event of T: return Event::Open(0, amount)}
 run {small I8:
-    event ~= Event::Open(0, 1)
+    event ~= open_event(1)
     if event is Open |~count| { ~count += cast small }
 }
 "#,
@@ -216,7 +218,8 @@ value = draw(0, cast "2")
 fn generic_function_parameter_rejects_cast_target() {
     assert_invalid_cast(
         r#"
-identity type T {value T  -> T:
+T = {}
+identity {value T  -> T:
     return value
 }
 
@@ -232,15 +235,38 @@ value I32 = identity(cast "1")
 
 #[test]
 fn generic_struct_constructor_field_rejects_cast_target() {
-    assert_invalid_cast(
-        r#"
-Box type A = (
-    value A,
-)
+    let source = r#"
+A = {}
+Box of A = (value A)
 
-value = Box(value = cast "1")
-"#,
-        InvalidCastReason::TargetIsGenericParameter,
+wrap {sample A -> Box of A:
+    return Box(value = cast "1")
+}
+"#;
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0083",
+        Some("invalid_cast.target_is_generic_parameter"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("cast").span_in(source)),
+    );
+}
+
+#[test]
+fn untyped_generic_constructor_does_not_reach_field_cast() {
+    let source = "A = {}\nBox of A = (value A)\nvalue = Box(value = cast \"1\")\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0057",
+        Some("invalid_generic_instantiation.cannot_infer_arguments"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("Box", 1).span_in(source)),
     );
 }
 
@@ -326,7 +352,8 @@ value = Options()
 fn generic_function_without_cast_bound_rejects_cast() {
     assert_invalid_cast(
         r#"
-render type T {value T  -> String:
+T = {}
+render {value T  -> String:
     return cast value
 }
 "#,
@@ -338,7 +365,8 @@ render type T {value T  -> String:
 fn generic_function_with_wrong_cast_bound_rejects_cast() {
     assert_invalid_cast(
         r#"
-render type T is CASTABLE_TO_I32 {value T  -> String:
+T = CASTABLE_TO_I32
+render {value T  -> String:
     return cast value
 }
 "#,

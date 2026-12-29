@@ -321,13 +321,15 @@ scaled {value I32  -> I32:
     return value * 3 catch then 0
 }
 
+T = CASTABLE_TO_STRING
 $export
-show_value type T is CASTABLE_TO_STRING {value T  -> String:
+show_value {value T  -> String:
     return cast value
 }
 "#;
 
-const SOURCE_PACKAGE: &str = r#"identity type T {value T  -> T:
+const SOURCE_PACKAGE: &str = r#"T = {}
+identity {value T  -> T:
     return value
 }
 

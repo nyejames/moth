@@ -1,0 +1,17 @@
+A = {}
+B = {}
+
+empty {
+    -> [A]
+:
+    return []
+}
+
+take {
+    left [A], right [B], count A -> [B]
+:
+    return right
+}
+
+n I32 = 7
+result = take(count = n, left = empty(), right = empty())

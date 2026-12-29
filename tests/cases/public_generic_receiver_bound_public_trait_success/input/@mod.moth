@@ -1,2 +1,2 @@
 $export
-@impl Label, Box
+@impl Label, Box, LeftBox, RightBox

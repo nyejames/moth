@@ -20,7 +20,7 @@ fn deferred_generic_call_in_wrapper_keeps_its_request_across_public_routes() {
     fs::create_dir_all(root.join("facade/provider")).expect("create generic provider");
     fs::write(
         root.join("facade/provider/@mod.moth"),
-        "$export\nkeep type Item {x Item -> Item: return x}\n",
+        "Item = {}\n$export\nkeep {x Item -> Item: return x}\n",
     )
     .expect("write generic provider");
     fs::write(
@@ -30,7 +30,7 @@ fn deferred_generic_call_in_wrapper_keeps_its_request_across_public_routes() {
     .expect("write generic re-export");
 
     for (declaration, import) in [
-        ("keep type Item {x Item -> Item: return x}\n", ""),
+        ("Item = {}\nkeep {x Item -> Item: return x}\n", ""),
         ("", "@facade/provider keep\n"),
         ("", "@facade keep\n"),
     ] {

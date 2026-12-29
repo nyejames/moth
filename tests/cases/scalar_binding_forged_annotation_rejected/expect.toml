@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-IMPORT-0022"]
+message_contains = ["Unknown external type `NUMERIC` in `@moth.sig`"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-IMPORT-0022"
+path = "input/provider.js"
+line = 1
+column = 5

@@ -34,7 +34,7 @@ use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, OriginDeclarationId, OriginFunctionId, OriginTraitId, OriginTypeCategory,
-    OriginTypeId, StableModuleOriginIdentity,
+    OriginTypeId,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -95,7 +95,7 @@ pub(super) struct CallableSeedLookup<'a> {
 ///       Free-function seeds are built by matching function export bindings to roots for the
 ///       exact declaration path and generic-parameter classification. Receiver-method seeds are
 ///       built from `root_table.receiver_methods`, resolving each receiver path to its stable
-///       [`OriginTypeId`] through the nominal-type origin index. Each receiver-method seed
+///       [`OriginTypeId`] through the exact local declaration origin index. Each receiver-method seed
 ///       carries a narrow `method_index` into the root table so the signature is projected
 ///       exactly once by the receiver projection owner.
 /// WHY: one callable identity authority is consumed by direct projection,
@@ -109,8 +109,8 @@ pub(super) struct CallableSeedLookup<'a> {
 /// (the source path includes the owning file) and distinct origins, so they remain valid.
 pub(super) fn build_callable_seed_table(
     export_bindings: &[ExportBinding],
-    module_origin: &StableModuleOriginIdentity,
-    public_nominal_type_origins: &FxHashMap<PathId, OriginTypeId>,
+    root_index: &RootIndex<'_>,
+    local_origins: &FxHashMap<PathId, OriginDeclarationId>,
     root_table: &ResolvedPublicTypeRootTable,
     generic_function_templates: &FxHashMap<PathId, GenericFunctionTemplate>,
     lookup: CallableSeedLookup<'_>,
@@ -122,50 +122,41 @@ pub(super) fn build_callable_seed_table(
     } = lookup;
     let mut seeds = Vec::new();
 
-    // Free-function seeds: match function export bindings to roots for the exact path and
-    // generic-parameter classification. Non-function bindings produce no seed but still consume
-    // their root so a binding with no matching root is rejected here.
-    let mut root_index = RootIndex::new(&root_table.roots, string_table, path_fork)?;
+    // Free-function seeds follow public binding order, but aliases share one callable seed.
     let mut seen_origins = FxHashSet::default();
-
     for binding in export_bindings {
-        if !binding
-            .origin()
+        let OriginDeclarationId::Function(function_origin) = binding.origin() else {
+            continue;
+        };
+        if !function_origin
             .module_origin()
-            .is_same_structural_module(module_origin)
+            .is_same_structural_module(binding.exporting_module())
+            || !seen_origins.insert(function_origin)
         {
             continue;
         }
-        if matches!(binding.origin(), OriginDeclarationId::Trait(_)) {
-            continue;
-        }
-        if !seen_origins.insert(binding.origin().clone()) {
-            continue;
-        }
-        let root = root_index.take_for_binding(binding)?;
-        if let ResolvedPublicTypeRootKind::Function {
+        let root = root_index.for_binding(binding)?;
+        let ResolvedPublicTypeRootKind::Function {
             generic_parameter_list_id,
             evaluation,
             ..
         } = &root.kind
-        {
-            let OriginDeclarationId::Function(function_origin) = binding.origin() else {
-                return Err(origin_category_mismatch_error("function", binding));
-            };
-            push_seed(
-                &mut seeds,
-                root.path,
-                function_origin.clone(),
-                generic_parameter_list_id.is_some(),
-                *evaluation,
-                CallableSeedKind::FreeFunction,
-            )?;
-        }
+        else {
+            return Err(origin_category_mismatch_error("function", binding));
+        };
+        push_seed(
+            &mut seeds,
+            root.path,
+            function_origin.clone(),
+            generic_parameter_list_id.is_some(),
+            *evaluation,
+            CallableSeedKind::FreeFunction,
+        )?;
     }
 
     // Receiver-method seeds: iterate the root table's receiver-method entries (already filtered
-    // to public nominal receivers) and resolve each receiver path to its stable origin through
-    // the nominal-type origin index. Receiver seeds are pushed into the same `seeds` vec so
+    // to public nominal receivers) and resolve each receiver path to its exact local origin.
+    // Receiver seeds are pushed into the same `seeds` vec so
     // `push_seed` rejects any duplicate path or origin across free-function and receiver-method
     // seeds.
     let receiver_seed_start = seeds.len();
@@ -186,16 +177,13 @@ pub(super) fn build_callable_seed_table(
                 }
             };
 
-            let receiver_origin = public_nominal_type_origins.get(receiver_path).ok_or_else(
-                || {
-                    InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "callable seed construction: a receiver-method entry's receiver path is \
-                         not in the public nominal-type origin index (path: {:?}); the root \
-                         table should only select public nominal receivers",
-                        receiver_path
-                    ))
-                },
-            )?;
+            let Some(OriginDeclarationId::Type(receiver_origin)) = local_origins.get(receiver_path)
+            else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!("public receiver method has no local type origin at {receiver_path:?}"),
+                ));
+            };
             let _receiver_definition = type_environment
                 .nominal_id_for_path(receiver_path)
                 .and_then(|id| type_environment.custom_type_definition(id))
@@ -312,11 +300,9 @@ pub(super) struct ReceiverProjectionContext<'a> {
     pub(super) projection_context: &'a CanonicalTypeProjectionContext<'a>,
     pub(super) string_table: &'a StringTable,
     pub(super) folded_value_context: &'a FoldedValueJoinContext<'a>,
-    /// Generic templates by declaration path; a generic receiver method's own parameter list is
-    /// read from its template.
+    /// Generic templates by declaration path, with the receiver's aligned parameter contract.
     pub(super) generic_function_templates: &'a FxHashMap<PathId, GenericFunctionTemplate>,
-    /// The declared constraints of each method and the trait identity sources for a generic
-    /// method's bounds, shared with free functions.
+    /// Declared method constraints and limit identity sources, shared with free functions.
     pub(super) root_table: &'a ResolvedPublicTypeRootTable,
     pub(super) public_source_trait_origins: &'a FxHashMap<PathId, OriginTraitId>,
 }
@@ -380,8 +366,8 @@ pub(crate) fn project_receiver_method_signatures(
             canonical_context,
         )?;
 
-        // WHY: a generic method's parameters are its own list rather than the nominal's, so its
-        // bounds are projected from that list. The template is the one that classified the seed.
+        // Alignment was checked during origin registration. Both lists use the same nominal
+        // slots, even if the method's body spellings differ.
         let generic_template = if seed.generic_template {
             let template = context
                 .generic_function_templates
@@ -400,7 +386,6 @@ pub(crate) fn project_receiver_method_signatures(
                 &GenericDeclarationOrigin::nominal_type(receiver_origin.clone())?,
                 &context.root_table.trait_source_facts,
                 context.public_source_trait_origins,
-                template.declaration_span,
             )?;
             Some(PublicGenericTemplateDescriptor {
                 generic_parameters,

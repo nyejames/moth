@@ -7,7 +7,9 @@ Reading = (:
     Sample = ( value I16 ),
 )
 
-Box type T = (
+T = {}
+
+Box of T = (
     value T,
 )
 

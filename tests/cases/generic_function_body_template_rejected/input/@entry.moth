@@ -1,3 +1,5 @@
-display type T {value T  -> String:
+T = {}
+
+display {value T  -> String:
     return [: [value]]
 }

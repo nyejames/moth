@@ -150,8 +150,8 @@ fn string_fixtures() -> Vec<ParityFixture> {
         Schema::record(vec![Field::required("letter", SchemaType::Char)]),
         SourceExpectation::Reject {
             code: "MOTH-SYNTAX-0009",
-            reason: SourceReason::InvalidCharLiteral,
-            site: in_literal(multi_scalar_literal, "'a", 1),
+            reason: SourceReason::UnexpectedCharacterScalar,
+            site: in_literal(multi_scalar_literal, "b", 1),
         },
         MonExpectation::Reject {
             code: MonErrorCode::InvalidCharacter,

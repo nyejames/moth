@@ -121,8 +121,21 @@ pub(super) struct StaticIfSpecialization {
     inactive_generic_requests: Vec<GenericRequestRange>,
     inactive_constraint_regions: Vec<AstConstraintPrunedRegion>,
     selection_count: usize,
+    /// Per-function aggregate for public callables that never reach HIR.
     function_provenance: FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance>,
     authored_selections: StaticIfSelections,
+}
+
+fn merge_provenance_map(
+    target: &mut FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance>,
+    branch_provenance: FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance>,
+) {
+    for (function, provenance) in branch_provenance {
+        target
+            .entry(function)
+            .and_modify(|existing| existing.merge(&provenance))
+            .or_insert(provenance);
+    }
 }
 
 impl StaticIfSpecialization {
@@ -132,22 +145,17 @@ impl StaticIfSpecialization {
         self.inactive_constraint_regions
             .append(&mut other.inactive_constraint_regions);
         self.selection_count += other.selection_count;
-        for (function_path, provenance) in other.function_provenance.drain() {
-            self.function_provenance
-                .entry(function_path)
-                .or_default()
-                .merge(&provenance);
-        }
+        merge_provenance_map(&mut self.function_provenance, other.function_provenance);
     }
 
     pub(super) fn has_selections(&self) -> bool {
         self.selection_count != 0
     }
 
-    pub(super) fn function_provenance(
-        &self,
-    ) -> &FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance> {
-        &self.function_provenance
+    pub(super) fn take_function_provenance(
+        &mut self,
+    ) -> FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance> {
+        std::mem::take(&mut self.function_provenance)
     }
 
     /// Inactive static-`if` branch spans retained for constraint-evidence projection.
@@ -459,11 +467,14 @@ impl StaticIfSpecializer<'_> {
                             None,
                         );
                     }
-                    self.merge_provenance_map(if select_then {
-                        then_provenance
-                    } else {
-                        else_provenance
-                    });
+                    merge_provenance_map(
+                        &mut self.function_provenance,
+                        if select_then {
+                            then_provenance
+                        } else {
+                            else_provenance
+                        },
+                    );
                     let selected_scope = if select_then {
                         Some(branch_metadata.then_scope)
                     } else {
@@ -474,14 +485,14 @@ impl StaticIfSpecializer<'_> {
                     } else {
                         else_body.take().unwrap_or_default()
                     };
-                    Some((body, selected_scope))
+                    Some((body, selected_scope, provenance))
                 } else {
-                    self.merge_provenance_map(then_provenance);
-                    self.merge_provenance_map(else_provenance);
+                    merge_provenance_map(&mut self.function_provenance, then_provenance);
+                    merge_provenance_map(&mut self.function_provenance, else_provenance);
                     None
                 }
             }
-            NodeKind::LexicalScope { body } => {
+            NodeKind::LexicalScope { body, .. } => {
                 let mut nested_environment = environment.clone();
                 self.specialize_body(body, &mut nested_environment)?;
                 None
@@ -591,20 +602,26 @@ impl StaticIfSpecializer<'_> {
             NodeKind::Break | NodeKind::Continue => None,
         };
 
-        if let Some((body, selected_scope)) = selected_body {
+        if let Some((body, selected_scope, condition_provenance)) = selected_body {
             if let Some(selected_scope) = selected_scope {
                 node.scope = selected_scope;
             }
-            node.kind = NodeKind::LexicalScope { body };
+            node.kind = NodeKind::LexicalScope {
+                body,
+                condition_provenance,
+            };
         }
 
-        if let Some((body, scope)) = take_terminal_receiver_body(
+        if let Some((body, scope, condition_provenance)) = take_terminal_receiver_body(
             &node.kind,
             self.resolver.builder(),
             self.resolver.const_values(),
         )? {
             node.scope = scope;
-            node.kind = NodeKind::LexicalScope { body };
+            node.kind = NodeKind::LexicalScope {
+                body,
+                condition_provenance,
+            };
         }
         Ok(())
     }
@@ -782,11 +799,14 @@ impl StaticIfSpecializer<'_> {
                         exclusive_scope,
                         exact_range,
                     );
-                    self.merge_provenance_map(if select_then {
-                        then_provenance
-                    } else {
-                        else_provenance
-                    });
+                    merge_provenance_map(
+                        &mut self.function_provenance,
+                        if select_then {
+                            then_provenance
+                        } else {
+                            else_provenance
+                        },
+                    );
                     let (body, scope) = if select_then {
                         (std::mem::take(&mut value_if.then_body), value_if.then_scope)
                     } else {
@@ -797,10 +817,11 @@ impl StaticIfSpecializer<'_> {
                         scope,
                         result_type_ids: value_if.result_type_ids.clone(),
                         folded_result: false,
+                        condition_provenance: provenance,
                     })
                 } else {
-                    self.merge_provenance_map(then_provenance);
-                    self.merge_provenance_map(else_provenance);
+                    merge_provenance_map(&mut self.function_provenance, then_provenance);
+                    merge_provenance_map(&mut self.function_provenance, else_provenance);
                     None
                 }
             }
@@ -897,35 +918,19 @@ impl StaticIfSpecializer<'_> {
     > {
         let saved_provenance = std::mem::take(&mut self.function_provenance);
         let result = self.specialize_body(body, environment);
-        let branch_provenance = std::mem::take(&mut self.function_provenance);
-        self.function_provenance = saved_provenance;
+        let branch_provenance = std::mem::replace(&mut self.function_provenance, saved_provenance);
         result.map(|()| branch_provenance)
-    }
-
-    fn merge_provenance_map(
-        &mut self,
-        branch_provenance: FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance>,
-    ) {
-        for (identity, provenance) in branch_provenance {
-            if provenance.is_empty() {
-                continue;
-            }
-            self.function_provenance
-                .entry(identity)
-                .or_default()
-                .merge(&provenance);
-        }
     }
 
     fn record_selected_provenance(&mut self, provenance: &SyntheticInterfaceProvenance) {
         if provenance.is_empty() {
             return;
         }
-        let Some(identity) = self.current_function else {
+        let Some(function) = self.current_function else {
             return;
         };
         self.function_provenance
-            .entry(identity)
+            .entry(function)
             .or_default()
             .merge(provenance);
     }
@@ -1063,7 +1068,7 @@ fn collect_node_extent(
                 collect_body_extent(else_body, builder, extent);
             }
         }
-        NodeKind::LexicalScope { body }
+        NodeKind::LexicalScope { body, .. }
         | NodeKind::Function(_, _, body)
         | NodeKind::EntryStart(_, body) => collect_body_extent(body, builder, extent),
         NodeKind::Match { arms, default, .. } => {
@@ -1128,6 +1133,9 @@ fn pending_generic_request_error() -> InfrastructureFailure {
     )
 }
 
+/// A lifted value body with its authored scope and erased-condition provenance.
+type TerminalValueBody = (Vec<AstNode>, PathId, SyntheticInterfaceProvenance);
+
 /// Removes a closed receiver when its selected value body terminates on every path.
 ///
 /// The receiver never observes a value in this case. Keeping a value expression would force HIR
@@ -1136,7 +1144,7 @@ fn take_terminal_receiver_body(
     kind: &NodeKind,
     builder: &AstExpressionBuilder,
     constants: &ConstValueStore,
-) -> Result<Option<(Vec<AstNode>, PathId)>, InfrastructureFailure> {
+) -> Result<Option<TerminalValueBody>, InfrastructureFailure> {
     let expression = match kind {
         NodeKind::VariableDeclaration(declaration) => declaration.value.initializer(),
         NodeKind::Assignment { value, .. }
@@ -1155,13 +1163,17 @@ fn take_terminal_value_body(
     expression: ExprId,
     builder: &AstExpressionBuilder,
     constants: &ConstValueStore,
-) -> Result<Option<(Vec<AstNode>, PathId)>, InfrastructureFailure> {
+) -> Result<Option<TerminalValueBody>, InfrastructureFailure> {
     match builder.view(expression)?.operation() {
         ExpressionOperationView::ValueBlock(ValueBlock::LexicalScope(scope)) => {
             let exits = analyze_control_flow_exits(&scope.body, builder.store(), constants);
             if exits.leaves_without_value() {
                 // The immutable expression may still be read by another candidate.
-                Ok(Some((scope.body.clone(), scope.scope)))
+                Ok(Some((
+                    scope.body.clone(),
+                    scope.scope,
+                    scope.condition_provenance.clone(),
+                )))
             } else {
                 Ok(None)
             }

@@ -16,18 +16,23 @@ weight {this Parcel -> I32:
 }
 
 
-Box type Item is WEIGHS = (contents Item)
+ItemWeighs = WEIGHS
+Item = READS
 
-read type Item is WEIGHS {this Box of Item -> I32:
+Box of ItemWeighs = (contents ItemWeighs)
+
+read {this Box of ItemWeighs -> I32:
     return this.contents.weight()
 }
 
-inspect type Item is READS {item Item -> I32:
+inspect {item Item -> I32:
     return item.read()
 }
 
-parcel = inspect(Box(Parcel(7)))
-guarded = Box(Guarded(3)).read()
+packed Box of Parcel = Box(Parcel(7))
+parcel = inspect(packed)
+guarded_box Box of Guarded = Box(Guarded(3))
+guarded = guarded_box.read()
 
 $runtime
 [:[parcel] | [guarded]]

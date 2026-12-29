@@ -24,10 +24,10 @@ When you apply concrete types to a generic declaration, you get a concrete insta
     )
 
     name Maybe of String = Maybe::Some("Priya")
+    -- Rejected: untyped = Maybe::Empty
+    missing Maybe of String = Maybe::Empty
 ]
 
-`Maybe of String` stores a `String` payload. `Maybe of I32` stores an `I32` payload.
-
-Both variants need a receiving type, even the one without a payload.
-With the declaration above, write `missing Maybe of String = Maybe::Empty`.
-See @#type-application (Type application).
+The `Some` payload stores a `String` in `Maybe of String` and would store
+an `I32` in `Maybe of I32`. Both variants need a receiving type, even
+though `Empty` stores nothing. See @#type-application (Type application).

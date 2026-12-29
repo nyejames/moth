@@ -2,6 +2,8 @@ LABELED = {
     label {This -> String}
 }
 
-show type U is LABELED {value U  -> String:
+U = LABELED
+
+show {value U  -> String:
     return value.label()
 }

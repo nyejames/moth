@@ -49,6 +49,7 @@ pub(crate) use context::{
 };
 pub(crate) use lookup::{
     VisibleTypeNameSources, collect_visible_type_name_candidates, declaration_is_nominal_type,
+    resolve_generic_base_type,
 };
 pub(crate) use maps::validate_map_key_type;
 pub(crate) use resolve_type::{

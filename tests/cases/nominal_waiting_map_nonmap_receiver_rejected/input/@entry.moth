@@ -1,0 +1,18 @@
+Item = {}
+Box of Item = (value Item)
+NumberBox as Box of I32
+
+empty {
+    -> [Item]
+:
+    return []
+}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+known_number NumberBox = Box(1)
+selected = pick(Box(['k' -> empty(), 'p' -> [2]]), known_number)

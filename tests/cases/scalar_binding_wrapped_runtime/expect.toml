@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+flags = ["release"]
+warnings = "forbid"
+rendered_output_exact = "selected=42 relayed=42 half=21 error=unavailable/73/-1 order=12 retained=9007199254740993.01 precise=0.1257 unsigned=18446744073709551615"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_exactly_once = ["function __moth_scalar_second(", "function __moth_scalar_checked_value("]
+must_not_contain = ["__moth_scalar_try_value"]

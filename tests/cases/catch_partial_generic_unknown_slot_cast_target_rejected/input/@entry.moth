@@ -1,4 +1,6 @@
-partial_pair type T {value T  -> U64, T, Error!:
+T = {}
+
+partial_pair {value T  -> U64, T, Error!:
     return 0, value
 }
 consume_u64 {value U64  -> String:

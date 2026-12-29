@@ -1,0 +1,40 @@
+Item = {}
+
+Box of Item = (value Item)
+
+grow {
+    value Item -> U64
+:
+    next Box of Item = Box(value)
+    return grow(next)
+}
+
+empty {
+    -> [Item]
+:
+    return []
+}
+
+choose {
+    candidate Item, witness Item -> Item
+:
+    return candidate
+}
+
+identity {
+    value Item -> Item
+:
+    return value
+}
+
+enabled #= false
+answer ~U64 = 0
+if enabled {
+    seed [I32] = [1]
+    ~answer = grow(choose(empty(), seed))
+else:
+    ~answer = identity(4_294_967_296)
+}
+
+$runtime
+[:active reading: [answer]]

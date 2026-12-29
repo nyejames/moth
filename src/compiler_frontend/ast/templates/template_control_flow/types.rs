@@ -28,6 +28,7 @@ use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::tir::TirSlotLoopSource;
 use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, TemplateIrNodeId};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::comparison_domain;
@@ -247,11 +248,10 @@ pub(crate) enum TemplateControlFlowValidationMode {
 
 /// The direct test a value predicate or capture body applies to one lexical slot binding.
 ///
-/// `C` is what a present capture carries: the authored binding locally, its payload type
-/// once published. `V` is the compared constant: its authored operand as read from a
-/// selector, its completed value in a pattern.
+/// Present captures carry their binding locally and only their payload type once published.
+/// Equality tests carry an expression until the constant is completed.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum BindingTest<C, V> {
+pub(crate) enum BindingTest<C, V, T> {
     /// The Boolean binding itself, or its negation.
     Is(bool),
     /// `is` or `is not` against a constant. `true`, `false` and `none` are constants too.
@@ -259,21 +259,25 @@ pub(crate) enum BindingTest<C, V> {
         value: V,
         negated: bool,
     },
+    /// A choice pattern with no captures tests only the discriminant.
+    ChoiceTag(T),
     Present(C),
 }
 
-impl<C, V> BindingTest<C, V> {
-    pub(crate) fn try_map<D, W, E>(
+impl<C, V, T> BindingTest<C, V, T> {
+    pub(crate) fn try_map<D, W, U, E>(
         &self,
         capture: impl FnOnce(&C) -> Result<D, E>,
         constant: impl FnOnce(&V) -> Result<W, E>,
-    ) -> Result<BindingTest<D, W>, E> {
+        choice_tag: impl FnOnce(&T) -> Result<U, E>,
+    ) -> Result<BindingTest<D, W, U>, E> {
         Ok(match self {
             Self::Is(value) => BindingTest::Is(*value),
             Self::Equals { value, negated } => BindingTest::Equals {
                 value: constant(value)?,
                 negated: *negated,
             },
+            Self::ChoiceTag(tag) => BindingTest::ChoiceTag(choice_tag(tag)?),
             Self::Present(present) => BindingTest::Present(capture(present)?),
         })
     }
@@ -282,7 +286,7 @@ impl<C, V> BindingTest<C, V> {
     pub(crate) fn constant(&self) -> Option<&V> {
         match self {
             Self::Equals { value, .. } => Some(value),
-            Self::Is(_) | Self::Present(_) => None,
+            Self::Is(_) | Self::ChoiceTag(_) | Self::Present(_) => None,
         }
     }
 }
@@ -290,18 +294,18 @@ impl<C, V> BindingTest<C, V> {
 /// A capture's binding and payload type before publication.
 pub(crate) type LocalCapture = (PathId, TypeId);
 
-pub(crate) type LocalBindingTest = BindingTest<LocalCapture, SlotValue<LocalLeaves>>;
+pub(crate) type LocalBindingTest =
+    BindingTest<LocalCapture, SlotValue<LocalLeaves>, ChoiceTag<TypeId, usize>>;
 
 /// A test as a selector spells it, before its compared constant is completed.
-pub(crate) type AuthoredBindingTest = BindingTest<LocalCapture, TestOperand>;
+pub(crate) type AuthoredBindingTest = BindingTest<LocalCapture, ExprId, ChoiceTag<TypeId, usize>>;
 
-/// The constant a selector compares its binding with.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum TestOperand {
-    /// A constant expression the author wrote.
-    Expression(ExprId),
-    /// The variant a choice pattern without captures names, which equals that variant's value.
-    Variant { type_id: TypeId, tag: usize },
+/// A variant selected relative to its exact nominal type. Publication replaces the local index
+/// with the variant's stable name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ChoiceTag<T, V> {
+    pub(crate) type_id: T,
+    pub(crate) variant: V,
 }
 
 /// Reads the constant leaf of a completed constant operand.
@@ -332,6 +336,23 @@ impl TemplateBranchSelector {
         const_values: &mut ConstValueStore,
     ) -> Result<Self, ExpressionConstructionFailure> {
         let (constant, constant_type, operator) = match test {
+            BindingTest::ChoiceTag(ChoiceTag { type_id, variant }) => {
+                if subject_type != type_id {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "A slot choice test was rebuilt for a different nominal type.",
+                    )
+                    .into());
+                }
+                return Ok(Self::Pattern {
+                    scrutinee: subject.id(),
+                    pattern: Box::new(MatchPattern::Custom {
+                        tag: Some(variant),
+                        captures: Vec::new(),
+                        span,
+                    }),
+                });
+            }
             BindingTest::Present((binding_path, inner_type_id)) => {
                 return Ok(Self::Pattern {
                     scrutinee: subject.id(),
@@ -422,8 +443,8 @@ impl TemplateBranchSelector {
         Ok(Self::Bool(condition.id()))
     }
 
-    /// Reads a selection which tests one binding read directly: the read itself, its equality
-    /// or inequality with a constant of its type, their negations, or its present capture.
+    /// Reads a selection which tests one binding directly: a Boolean, a constant comparison,
+    /// a choice tag or a present capture.
     ///
     /// `condition` is this selector's effective condition or scrutinee.
     pub(crate) fn binding_test(
@@ -451,13 +472,10 @@ impl TemplateBranchSelector {
                     tag: Some(tag),
                     captures,
                     ..
-                } if captures.is_empty() => BindingTest::Equals {
-                    value: TestOperand::Variant {
-                        type_id: authored.value_type_id()?,
-                        tag: *tag,
-                    },
-                    negated: false,
-                },
+                } if captures.is_empty() => BindingTest::ChoiceTag(ChoiceTag {
+                    type_id: authored.value_type_id()?,
+                    variant: *tag,
+                }),
                 _ => return Ok(None),
             };
             return Ok(binding_projection(authored)?.map(|read| (read, test)));
@@ -507,7 +525,7 @@ impl TemplateBranchSelector {
         Ok(Some((
             read,
             BindingTest::Equals {
-                value: TestOperand::Expression(constant_view.id()),
+                value: constant_view.id(),
                 negated: negated != (*operator == Operator::NotEqual),
             },
         )))

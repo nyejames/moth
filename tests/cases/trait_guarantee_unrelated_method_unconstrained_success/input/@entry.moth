@@ -17,7 +17,9 @@ divide {this Cell, divisor I32 -> I32:
     return this.value // divisor
 }
 
-read_cell type Item is READS {item Item -> I32:
+Item = READS
+
+read_cell {item Item -> I32:
     return item.read()
 }
 

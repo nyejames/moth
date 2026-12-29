@@ -158,7 +158,7 @@ Much of Moth's expressiveness comes from reusing a small set of language forms:
 
 - **Paths**: Always use `@` paths to import dependencies, embed content and reference assets. Moth handles dependency sorting, resource placement and relative links as part of the build.
 
-- **Custom Types**: one type can declare common fields and a closed set of variants, each with its own payload. Generics and explicit trait conformance provide static reuse.
+- **Custom Types**: one type can declare common fields and a closed set of variants, each with its own payload. Reusable file-private declarations such as `Item = {}` link generic slots. Traits match structurally, without explicit conformance claims.
 
 Moth intentionally leaves out arbitrary macros, operator overloading and dynamic trait objects to keep the rules for reading and understanding code consistent across all Moth codebases.
 

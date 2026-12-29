@@ -1,4 +1,6 @@
-pick type T {value T, make {must NOT_FAIL, item T -> T} -> T:
+T = {}
+
+pick {value T, make {must NOT_FAIL, item T -> T} -> T:
     return make(value)
 }
 

@@ -181,6 +181,7 @@ fn reserved_name_owner_label(reserved_by: ReservedNameOwner) -> &'static str {
         ReservedNameOwner::CoreTrait => "core trait",
         ReservedNameOwner::PredefinedTypeAlias => "predefined type alias",
         ReservedNameOwner::ExecutionConstraint => "execution constraint",
+        ReservedNameOwner::NumericFamily => "numeric family",
     }
 }
 
@@ -276,7 +277,7 @@ pub(crate) fn invalid_function_signature_message(
             "The error return slot must be the final return slot in v1.".to_string()
         }
         InvalidFunctionSignatureReason::GenericWhereConstraintsUnsupported => {
-            "`where` syntax is not part of Moth generic constraints. Use declaration-site bounds such as `type A is TRAIT`."
+            "Moth does not use `where`. Declare a limit such as `Item = TRAIT` at file scope and use `Item` in the signature."
                 .to_string()
         }
         InvalidFunctionSignatureReason::NeverCannotCombine { found } => {
@@ -328,13 +329,10 @@ pub(crate) fn invalid_declaration_message(
         InvalidDeclarationReason::ParameterizedGenericTypeAlias => {
             "Generic type aliases with parameters are not supported. Alias a fully concrete generic instance instead.".to_string()
         }
-        InvalidDeclarationReason::UnusedGenericParameter { parameter_name } => {
-            format!(
-                "Generic parameter '{}' is declared but never used in the public type shape for '{}'.",
-                string_table.resolve(parameter_name),
-                name_text.trim_matches('\'')
-            )
-        }
+        InvalidDeclarationReason::ExpectedReusableGenericParameter { parameter_name } => format!("'{}' is not a reusable generic declared in this file. The `of` list must name reusable generics in type argument order.", string_table.resolve(parameter_name)),
+        InvalidDeclarationReason::UnlistedNominalGenericParameter { parameter_name } => format!("Generic '{}' is used by a field or variant but is missing from the type's `of` list.", string_table.resolve(parameter_name)),
+        InvalidDeclarationReason::GenericParameterOutsideOwner { parameter_name } => format!("Generic '{}' is not in scope here. Use it in the enclosing function signature or the type's `of` list, or provide a concrete type.", string_table.resolve(parameter_name)),
+        InvalidDeclarationReason::UnusedGenericParameter { parameter_name } => format!("Generic parameter '{}' is listed in `of` but not used in a field or variant.", string_table.resolve(parameter_name)),
         InvalidDeclarationReason::RecursiveGenericType => {
             format!(
                 "Recursive generic types are not supported yet. Generic type '{}' cannot contain itself.",
@@ -372,8 +370,20 @@ pub(crate) fn invalid_declaration_message(
             "Generic trait declarations are outside Moth's trait design scope. Trait declarations cannot have generic parameters."
                 .to_string()
         }
-        InvalidDeclarationReason::EmptyTraitDeclaration => {
-            "Traits need at least one field or method requirement. Add a requirement or remove the empty declaration.".to_string()
+        InvalidDeclarationReason::GenericRequiresFileScope => {
+            "Declare the reusable generic at the top level of a source file that allows declarations, outside any body and not in `@config.moth`.".to_string()
+        }
+        InvalidDeclarationReason::GenericMustBePrivate => {
+            "Reusable generics are file-private. Export the function or Custom Type that uses the generic instead.".to_string()
+        }
+        InvalidDeclarationReason::GenericRequiresSingleLimit => {
+            "A reusable generic needs exactly one limit. Use `{}`, a numeric family or one visible trait.".to_string()
+        }
+        InvalidDeclarationReason::GenericCannotBeCopied => {
+            "A reusable generic cannot be copied or aliased. Repeat its name to link types or declare another generic with its own limit.".to_string()
+        }
+        InvalidDeclarationReason::GenericRequiresEquals => {
+            "Declare a reusable generic with `=` and no type or value modifiers, for example `Item = {}` or `Number = NUMERIC`.".to_string()
         }
         InvalidDeclarationReason::RemovedTraitClaim => {
             "Trait claims are no longer supported. Members are checked automatically. Remove this claim.".to_string()
@@ -507,7 +517,7 @@ pub(crate) fn render_invalid_generic_instantiation(
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "Cannot infer type argument(s) for generic type {type_name}: {missing}. Provide an explicit type annotation or constructor arguments with concrete types."
+                "Cannot infer type argument(s) for generic type {type_name}: {missing}. Give this constructor an explicit applied receiving type."
             )
         }
         (
@@ -647,7 +657,7 @@ pub(crate) fn invalid_receiver_declaration_message(
                 .to_string()
         }
         Code::GenericParameterAlignment => {
-            "Generic receiver method parameters must match the receiver type's parameters in count, name, and order."
+            "Generic receiver parameters must match the receiver type's order and limits. A method cannot add independent generic parameters."
                 .to_string()
         }
     }

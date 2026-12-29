@@ -8,4 +8,4 @@ message_contains = ["The trait requires this guarantee. `reduce` must prove it",
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.escaping_error"
 path = "input/@entry.moth"
-line = 14
+line = 16

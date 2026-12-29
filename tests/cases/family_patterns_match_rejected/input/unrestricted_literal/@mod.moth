@@ -1,0 +1,12 @@
+Item = {}
+
+reject_literal {
+    sample Item -> Bool
+:
+    if sample {
+        case 1:
+            return true
+        else:
+            return false
+    }
+}

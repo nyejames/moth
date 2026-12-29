@@ -1,0 +1,19 @@
+@growth grow
+
+Item = {}
+
+$export
+Box of Item = (value Item)
+
+read {
+    this Box of Item -> I32
+:
+    return grow(this.value)
+}
+
+$export
+make_box {
+    seed String -> Box of String
+:
+    return Box(seed)
+}

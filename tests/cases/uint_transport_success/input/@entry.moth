@@ -33,7 +33,9 @@ Count as U32
 
 aliased Count = 11
 
-Box type T = (
+T = {}
+
+Box of T = (
     value T,
 )
 boxed Box of U32 = Box(13)

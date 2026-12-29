@@ -1,7 +1,13 @@
 @provider LEFT_TEXT, RIGHT_TEXT
 
 Label = (text String)
-Box type T = (value T)
+Item = {}
+Left = LEFT_TEXT
+Right = RIGHT_TEXT
+
+Box of Item = (value Item)
+LeftBox of Left = (value Left)
+RightBox of Right = (value Right)
 
 left_text {this Label  -> String:
     return [:left=[this.text]]
@@ -10,9 +16,18 @@ right_text {this Label  -> String:
     return [:right=[this.text]]
 }
 
-first_text type T is LEFT_TEXT {this Box of T  -> String:
-    return this.value.left_text()
+read_left {value Left -> String:
+    return value.left_text()
 }
-second_text type T is RIGHT_TEXT {this Box of T  -> String:
-    return this.value.right_text()
+
+read_right {value Right -> String:
+    return value.right_text()
+}
+
+first_text {this LeftBox of Left -> String:
+    return read_left(this.value)
+}
+
+second_text {this RightBox of Right -> String:
+    return read_right(this.value)
 }

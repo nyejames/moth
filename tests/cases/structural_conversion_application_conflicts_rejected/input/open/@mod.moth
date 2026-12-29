@@ -2,17 +2,20 @@ SIZED = {
     length {This -> I32},
 }
 
-Envelope type Item = (value Item)
+Item = {}
+Caption = {}
+Sized = SIZED
+Envelope of Item, Caption = (value Item, caption Caption)
 
-to_string type Item is SIZED {this Envelope of Item -> String:
-    return "sized"
+to_string {this Envelope of Item, Caption -> Caption:
+    return this.caption
 }
 
-try_to_string type Item {this Envelope of Item -> String, Error!:
+try_to_string {this Envelope of Item, Caption -> String, Error!:
     return "available"
 }
 
-inspect type Item is SIZED {
-    value Envelope of Item
+inspect {
+    value Envelope of Sized, String
 :
 }

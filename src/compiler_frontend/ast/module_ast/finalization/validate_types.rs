@@ -281,7 +281,7 @@ fn expand_node<'a>(
             }
         }
 
-        NodeKind::LexicalScope { body } => push_nodes(body, context, out),
+        NodeKind::LexicalScope { body, .. } => push_nodes(body, context, out),
 
         NodeKind::RangeLoop {
             bindings,
@@ -408,6 +408,12 @@ fn expand_expression<'a>(
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 "pending field default reached completed AST validation",
+            ));
+        }
+        Operation::GenericNumericLiteral => {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "generic numeric literal reached completed AST validation",
             ));
         }
         Operation::Copy(place) => expand_place(place, context, out)?,

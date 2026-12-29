@@ -1,6 +1,15 @@
 @provider DISPLAY_TEXT, LabelBox, make_label
 
+Item = DISPLAY_TEXT
+
+-- Apply the imported nominal without giving this file a name for the concrete argument.
+box_label {
+    label Item -> LabelBox of Item
+:
+    return LabelBox(label)
+}
+
 build_label_box {  -> String:
-    box = LabelBox(make_label("hidden"))
+    box = box_label(make_label("hidden"))
     return box.value.text
 }

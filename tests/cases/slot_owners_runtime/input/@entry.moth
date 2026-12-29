@@ -1,0 +1,49 @@
+choose {
+    value Item, fallback Item, use_fallback Bool -> Item
+:
+    chosen Item = if use_fallback then fallback else value
+    return chosen
+}
+
+exchange {
+    primary Item, alternate Other -> Other, Item
+:
+    return alternate, primary
+}
+
+APPENDABLE = {
+    push {~This, value I32},
+}
+
+record {
+    totals ~APPENDABLE, amount I32
+:
+    ~totals.push(amount)
+}
+
+show {value CASTABLE_TO_STRING -> String: return cast value}
+
+Item = {}
+Other = {}
+
+small I16 = 17
+small_backup I16 = 29
+large I64 = 4_000_000_000
+large_backup I64 = 6_000_000_000
+caption String = "cargo"
+marker String = "spare"
+
+chosen_small = choose(small, small_backup, true)
+chosen_large = choose(large, large_backup, false)
+small_result I16 = chosen_small
+large_result I64 = chosen_large
+mixed_caption, mixed_large = exchange(large_result, caption)
+same_alternate, same_primary = exchange(caption, marker)
+
+ledger ~[I32] = [5]
+record(~ledger, 9)
+last_amount = ledger.get(1)!
+shown = show(last_amount)
+
+$runtime
+[:[small_result]/[mixed_large]/[mixed_caption];[same_alternate]/[same_primary];[ledger.length()]/[shown]]

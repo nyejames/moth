@@ -1,0 +1,20 @@
+Item = {}
+
+identity {
+    value Item -> Item
+:
+    return value
+}
+
+read_u64 {
+    value U64 -> U64
+:
+    return value
+}
+
+reading = identity(1)
+late = read_u64(reading)
+second U64 = identity(4_294_967_296)
+
+$runtime
+[:ledger readings: [late]/[second]]

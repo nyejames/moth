@@ -24,13 +24,16 @@ make_maker {  -> Maker:
     return Maker(label = "maker")
 }
 
+T = KIND_LABEL
+TKindSource = KIND_SOURCE
+
 $export
-show type T is KIND_LABEL {value T  -> String:
+show {value T  -> String:
     return value.label()
 }
 
 $export
-kind_of type T is KIND_SOURCE {value T -> Kind:
+kind_of {value TKindSource -> Kind:
     return value.kind()
 }
 

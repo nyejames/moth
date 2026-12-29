@@ -1,0 +1,1 @@
+choose type T is DISPLAY_TEXT and OTHER {value T -> T: return value}

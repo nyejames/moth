@@ -1,5 +1,7 @@
 @internal identity_impl
 
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return identity_impl(value)
 }

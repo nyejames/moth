@@ -3,12 +3,15 @@
 @receiver Ticket, show_ticket
 @witness CUSTOM_DISPLAY as PRINTABLE, WitnessLabel, WitnessBox, make_label
 
-render type Item is CASTABLE_TO_STRING {item Item  -> String:
+Item = CASTABLE_TO_STRING
+ItemPrintable = PRINTABLE
+
+render {item Item  -> String:
     text String = cast item
     return text
 }
 
-preview type Item is CASTABLE_TO_STRING {
+preview {
     must NOT_FAIL,
     item Item -> String
 :
@@ -20,7 +23,7 @@ preview type Item is CASTABLE_TO_STRING {
     return [:Preview ready ([copies] copies)]
 }
 
-show_label type Item is PRINTABLE {item Item  -> String:
+show_label {item ItemPrintable  -> String:
     return item.display()
 }
 
@@ -39,8 +42,9 @@ assert(cast_card is rendered_card)
 
 $runtime
 [:cast_generic_imported_user_evidence_success [rendered_card]]
+nominal_box Box of Card = Box(Card("boxed"))
 $runtime
-[:imported generic nominal box: [render(Box(Card("boxed")))]]
+[:imported generic nominal box: [render(nominal_box)]]
 $runtime
 [:imported same-name receiver evidence: [ticket_message]]
 $runtime

@@ -1,6 +1,8 @@
 @internal wrap_impl
 
+T = {}
+
 $export
-wrap type T {value T  -> T:
+wrap {value T  -> T:
     return wrap_impl(value)
 }

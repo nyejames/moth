@@ -1,0 +1,15 @@
+Item = {}
+
+empty {
+    -> [Item]
+:
+    return []
+}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+unknown = pick(empty(), empty())

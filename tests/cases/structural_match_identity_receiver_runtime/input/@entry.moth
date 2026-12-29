@@ -1,11 +1,19 @@
 TEXT = { get {This -> String} }
-Holder type V is TEXT = (item V)
-Box type Item = (value Item, text String)
+V = TEXT
+Item = {}
 
-get type Item {this Box of Item -> String:
-    stored = Holder(this)
+Holder of V = (item V)
+Box of Item = (value Item, text String)
+
+hold {item V, stored Holder of V -> Holder of V:
+    return stored
+}
+
+get {this Box of Item -> String:
+    stored = hold(this, Holder(this))
     return stored.item.text
 }
 
+boxed Box of I32 = Box(42, "bound")
 $runtime
-[:[Box(42, "bound").get()]]
+[:[boxed.get()]]

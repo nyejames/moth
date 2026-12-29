@@ -1,0 +1,7 @@
+Item = {}
+
+square {
+    value ~Item -> Error!
+:
+    ~value ^= 2
+}

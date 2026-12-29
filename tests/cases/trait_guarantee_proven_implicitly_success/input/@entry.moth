@@ -21,7 +21,9 @@ base {this Counter -> I8:
     return this.start
 }
 
-compute type T is SAFE_ADD {must NOT_FAIL, value T -> I16:
+T = SAFE_ADD
+
+compute {must NOT_FAIL, value T -> I16:
     return value.add(2)
 }
 

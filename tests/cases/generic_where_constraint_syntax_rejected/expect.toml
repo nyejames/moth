@@ -3,6 +3,6 @@ mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0062"]
 message_contains = [
-    "`where` syntax is not part of Moth generic constraints.",
-    "type A is TRAIT",
+    "Moth does not use `where`.",
+    "Item = TRAIT",
 ]

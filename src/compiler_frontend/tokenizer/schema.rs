@@ -600,7 +600,7 @@ token_schema! {
         None
     ),
     (As, AS, 31, "`as`", Static, 0, TOKEN_CLASS_KEYWORD, None),
-    (Type, TYPE, 32, "`type`", Static, 0, TOKEN_CLASS_KEYWORD, None),
+    // Code 32 belonged to the retired `type` keyword.
     (Of, OF, 33, "`of`", Static, 0, TOKEN_CLASS_KEYWORD, None),
     (
         Variadic,

@@ -24,15 +24,15 @@ use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
-use crate::compiler_frontend::ast::templates::template_control_flow::BindingTest;
+use crate::compiler_frontend::ast::templates::template_control_flow::{BindingTest, ChoiceTag};
 use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_capacity_erasure;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::folded_template::{
     BindingRead, ConstTemplatePattern, LocalBindingField, LocalLeaves, LocalTemplateSites,
-    PublicLeaves, SlotReceiver, SlotValue, TemplateOutput, TemplatePatternKind, TemplatePiece,
-    TemplateReceiverSite, TemplateSites, TemplateSlot,
+    PublicLeaves, SlotReceiver, SlotValue, StoredBindingTest, TemplateOutput, TemplatePatternKind,
+    TemplatePiece, TemplateReceiverSite, TemplateSites, TemplateSlot,
 };
 use crate::compiler_frontend::folded_value::{FoldedSite, FoldedSites};
 use crate::compiler_frontend::folded_value::{
@@ -825,7 +825,7 @@ enum ImportParent<'a> {
     BindingBody(
         PieceList<'a>,
         BindingRead<LocalLeaves>,
-        BindingTest<TypeId, SlotValue<LocalLeaves>>,
+        StoredBindingTest<LocalLeaves>,
     ),
 }
 
@@ -1497,33 +1497,14 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     .into());
                 }
                 let types = materialiser.type_environment();
-                let variant = types
-                .custom_type_for(choice_type_id)
-                .filter(|definition| definition.has_variants())
-                .and_then(|_| types.variants_for(choice_type_id))
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        M::IMPORT_STAGE,
-                        "Imported folded choice value has a non-choice canonical type",
-                    )
-                })?
-                .iter()
-                .find(|variant| string_table.resolve(variant.name) == variant_name)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        M::IMPORT_STAGE,
-                        format!(
-                            "Imported folded choice value names unknown variant '{variant_name}'"
-                        ),
-                    )
-                })?;
+                let tag =
+                    Self::choice_tag_for_name(types, string_table, choice_type_id, variant_name)?;
                 let path = types.nominal_path(choice_type_id).copied().ok_or_else(|| {
                     InfrastructureFailure::internal(
                         M::IMPORT_STAGE,
                         "Imported folded choice type has no consumer-local nominal path",
                     )
                 })?;
-                let tag = variant.tag;
                 self.fields(
                     node(ConstValueKind::Composite),
                     Some((path, tag)),
@@ -1579,6 +1560,34 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
             }
         }
     }
+    fn choice_tag_for_name(
+        types: &TypeEnvironment,
+        strings: &StringTable,
+        type_id: TypeId,
+        variant_name: &str,
+    ) -> Result<usize, InfrastructureFailure> {
+        let variants = types
+            .custom_type_for(type_id)
+            .filter(|definition| definition.has_variants())
+            .and_then(|_| types.variants_for(type_id))
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    M::IMPORT_STAGE,
+                    "Imported folded choice has a non-choice canonical type",
+                )
+            })?;
+        variants
+            .iter()
+            .find(|variant| strings.resolve(variant.name) == variant_name)
+            .map(|variant| variant.tag)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    M::IMPORT_STAGE,
+                    format!("Imported folded choice names unknown variant '{variant_name}'"),
+                )
+            })
+    }
+
     fn template(
         &mut self,
         template: &PublicConstTemplate,
@@ -1810,6 +1819,18 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                             self.materialiser
                                 .intern_canonical_type(identity, self.strings)?,
                         ),
+                        BindingTest::ChoiceTag(ChoiceTag { type_id, variant }) => {
+                            let type_id = self
+                                .materialiser
+                                .intern_canonical_type(type_id, self.strings)?;
+                            let variant = Self::choice_tag_for_name(
+                                self.materialiser.type_environment(),
+                                self.strings,
+                                type_id,
+                                variant,
+                            )?;
+                            BindingTest::ChoiceTag(ChoiceTag { type_id, variant })
+                        }
                         BindingTest::Equals { value, negated } => {
                             self.budget
                                 .charge_scratch(value.provenance.cloned_allocation_bytes())?;

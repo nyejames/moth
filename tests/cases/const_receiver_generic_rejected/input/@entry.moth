@@ -1,5 +1,7 @@
-Box type T = (value T)
+T = {}
 
-read type T #{this Box of T  -> T:
+Box of T = (value T)
+
+read #{this Box of T  -> T:
     return this.value
 }

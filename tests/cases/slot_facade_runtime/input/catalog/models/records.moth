@@ -1,0 +1,44 @@
+Report of Serial, Payload = (
+    payload Payload,
+    serial Serial,
+)
+
+read_payload {
+    this Report of Serial, Payload -> Payload
+:
+    return this.payload
+}
+
+choose_caption {
+    left MEASURE,
+    preferred Caption,
+    right MEASURE,
+    fallback Caption -> Caption
+:
+    return if ready_to_load(left.length(), right.length()) then preferred else fallback
+}
+
+choose_caption_named {
+    left Left,
+    preferred Caption,
+    right Right,
+    fallback Caption -> Caption
+:
+    return if ready_to_load(left.length(), right.length()) then preferred else fallback
+}
+
+ready_to_load {
+    left_size I32, right_size I32 -> Bool
+:
+    return left_size is 2 and right_size is 3
+}
+
+Caption = MEASURE
+Left = MEASURE
+Right = MEASURE
+MEASURE = {
+    length {This -> I32},
+}
+
+Serial = {}
+Payload = {}

@@ -1,0 +1,22 @@
+Whole = INTEGER
+
+classify {
+    sample Whole -> I32
+:
+    if sample {
+        case 1:
+            return 1
+        case 1:
+            return 2
+        else:
+            return 3
+    }
+}
+
+small I8 = 1
+wide U64 = 2
+small_result = classify(small)
+wide_result = classify(wide)
+
+$runtime
+[:[small_result]/[wide_result]]

@@ -1,7 +1,14 @@
--- A named arithmetic result keeps its own origin. A later receiver through a
--- direct generic constructor cannot reach back into that arithmetic.
+-- A named arithmetic result keeps its own origin. A later receiver through an
+-- applied generic factory result cannot reach back into that arithmetic.
 
-Packet type T = (value T)
+T = {}
+Packet of T = (value T)
+
+make_packet {
+    value T -> Packet of T
+:
+    return Packet(value)
+}
 
 read_u64 {value U64  -> String:
     return cast value
@@ -9,7 +16,7 @@ read_u64 {value U64  -> String:
 
 base = 1
 doubled = base + base
-packet = Packet(doubled)
+packet = make_packet(doubled)
 text = read_u64(packet.value)
 $runtime
 [:[text]]

@@ -1,0 +1,34 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0083", "MOTH-RULE-0083", "MOTH-RULE-0099", "MOTH-RULE-0099"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0083"
+occurrence = 1
+reason = "invalid_cast.target_is_generic_parameter"
+path = "input/cast_local_target/@mod.moth"
+line = 6
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0083"
+occurrence = 2
+reason = "invalid_cast.target_is_generic_parameter"
+path = "input/cast_return_target/@mod.moth"
+line = 6
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 1
+path = "input/constant_peer/@mod.moth"
+line = 7
+column = 18
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 2
+path = "input/local_binding_peer/@mod.moth"
+line = 7
+column = 18

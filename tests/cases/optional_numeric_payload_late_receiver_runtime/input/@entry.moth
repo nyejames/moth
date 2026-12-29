@@ -1,4 +1,6 @@
-wrap type T {value T  -> T?:
+T = {}
+
+wrap {value T  -> T?:
     return value
 }
 read_u64 {value U64  -> String:

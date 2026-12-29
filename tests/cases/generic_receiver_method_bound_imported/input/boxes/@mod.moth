@@ -1,62 +1,78 @@
 @traits HEFTS
 @traits WEIGHS
 
+Item = {}
+Other = {}
+Weighed = WEIGHS
+Hefted = HEFTS
+Textual = CASTABLE_TO_STRING
+
 $export
-Pair type A, B is WEIGHS = (
-    left A,
-    right B,
+Pair of Item, Weighed = (
+    left Item,
+    right Weighed,
 )
 
-right_weight type A, B is WEIGHS {this Pair of A, B -> I32:
+right_weight {this Pair of Item, Weighed -> I32:
     return this.right.weigh()
 }
 
 $export
-Crate type T is WEIGHS = (
-    value T,
+Crate of Weighed = (
+    value Weighed,
 )
 
-measure type T is WEIGHS {this Crate of T -> I32:
+measure {this Crate of Weighed -> I32:
     return this.value.weigh()
 }
 
 $export
-Pile type T is WEIGHS = (
-    items [T],
+Pile of Weighed = (
+    items [Weighed],
 )
 
-weights type T is WEIGHS {this Pile of T -> String:
+weights {this Pile of Weighed -> String:
     return [:[loop this.items |item|:<[item.weigh()]>]]
 }
 
--- The type declares no bound. Each method declares its own.
+-- Keep ordinary boxes and loads available without either receiver limit.
 $export
-Box type T = (
-    value T,
-)
+Box of Item = (value Item)
 
-weight type T is WEIGHS {this Box of T -> I32:
+$export
+WeightedBox of Weighed = (value Weighed)
+
+weight {this WeightedBox of Weighed -> I32:
     return this.value.weigh()
 }
 
-text type T is CASTABLE_TO_STRING {this Box of T -> String:
+$export
+TextBox of Textual = (value Textual)
+
+text {this TextBox of Textual -> String:
     text String = cast this.value
     return text
 }
 
 $export
-Load type A, B = (
-    first A,
-    second B,
+Load of Item, Other = (
+    first Item,
+    second Other,
 )
 
-second_weight type A is WEIGHS, B is HEFTS {this Load of A, B -> I32:
+$export
+WeightedLoad of Weighed, Hefted = (
+    first Weighed,
+    second Hefted,
+)
+
+second_weight {this WeightedLoad of Weighed, Hefted -> I32:
     held = this.second
     return held.weigh()
 }
 
 $export
-second_of type A is WEIGHS, B is HEFTS {first A, second B -> String:
+second_of {first Weighed, second Hefted -> String:
     held = second
     return [:[held.label(unit = "g")] after [first.weigh()]]
 }

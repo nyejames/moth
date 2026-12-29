@@ -1,11 +1,11 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0020"]
+diagnostic_codes = ["MOTH-RULE-0043"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0020"
-reason = "invalid_generic_parameter.duplicate_trait_bound"
+code = "MOTH-RULE-0043"
+reason = "invalid_declaration.generic_requires_single_limit"
 path = "input/api/@mod.moth"
-line = 4
-column = 50
+line = 1
+column = 30

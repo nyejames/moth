@@ -1,0 +1,13 @@
+Real = FLOAT
+
+accept {
+    value Real -> Real
+:
+    return value
+}
+
+probe { -> Bool:
+    item I32 = 1
+    kept = accept(item)
+    return true
+}

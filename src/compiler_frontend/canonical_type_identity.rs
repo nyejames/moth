@@ -36,6 +36,9 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use rustc_hash::FxHashMap;
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 
 // ---------------------------------------------------------------------------
 //  Canonical type identity vocabulary
@@ -151,6 +154,12 @@ impl CanonicalTypeIdentity {
             Self::Collection { element, fixed_capacity: None }
                 if **element == Self::Builtin(CanonicalBuiltinType::Char)
         )
+    }
+
+    pub(crate) fn node_count(&self) -> usize {
+        let mut nodes = 0;
+        self.visit(&mut |_| nodes += 1);
+        nodes
     }
 
     /// Visit this identity and every recursively contained canonical type exactly once per
@@ -382,16 +391,9 @@ impl GenericDeclarationOrigin {
 
 /// Owned, hashable, cross-build canonical identity for one exported generic parameter.
 ///
-/// WHAT: derives from the stable origin of the owning generic declaration, the
-/// declaration-local parameter position and the owned authored parameter name. It stores no
-/// `GenericParameterId`, `GenericParameterListId`, `TypeId`, `StringId`, `PathId`,
-/// source location, source file, declaration order outside the parameter list or rendered
-/// display name lookup.
-/// WHY: cross-module interfaces must compare exported generic parameters by their stable
-/// declaration origin and position, not by donor-local `GenericParameterId` values that differ
-/// across module compilations. Two parameters with the same owner, position and authored name
-/// share one identity even when their module-local `GenericParameterId` allocations differ.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// The owning declaration and its parameter position identify the slot. The authored spelling
+/// travels with it for diagnostics only, including the trait spelling for a direct input.
+#[derive(Clone, Debug)]
 pub(crate) struct ExportedGenericParameterIdentity {
     declaration_origin: GenericDeclarationOrigin,
     position: u32,
@@ -401,10 +403,7 @@ pub(crate) struct ExportedGenericParameterIdentity {
 impl ExportedGenericParameterIdentity {
     /// Construct the stable identity for one exported generic parameter.
     ///
-    /// Compiler-internal: the resolver owner builds this from the owning declaration's stable
-    /// origin, the declaration-local parameter position and the owned authored name. The
-    /// `GenericDeclarationOrigin` constructors already reject transparent aliases and receiver
-    /// methods.
+    /// The declaration origin excludes transparent aliases and receiver methods.
     pub(crate) fn new(
         declaration_origin: GenericDeclarationOrigin,
         position: u32,
@@ -422,8 +421,42 @@ impl ExportedGenericParameterIdentity {
         &self.declaration_origin
     }
 
+    pub(crate) fn position(&self) -> u32 {
+        self.position
+    }
+
     pub(crate) fn authored_name(&self) -> &str {
         &self.authored_name
+    }
+
+    fn semantic_key(&self) -> (&GenericDeclarationOrigin, u32) {
+        (&self.declaration_origin, self.position)
+    }
+}
+
+impl PartialEq for ExportedGenericParameterIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.semantic_key() == other.semantic_key()
+    }
+}
+
+impl Eq for ExportedGenericParameterIdentity {}
+
+impl Hash for ExportedGenericParameterIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.semantic_key().hash(state);
+    }
+}
+
+impl PartialOrd for ExportedGenericParameterIdentity {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ExportedGenericParameterIdentity {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.semantic_key().cmp(&other.semantic_key())
     }
 }
 
@@ -679,6 +712,139 @@ impl<'a> CanonicalTypeProjectionContext<'a> {
 //  Projection
 // ---------------------------------------------------------------------------
 
+/// Measures the expanded tree for a local type DAG without building that tree. The memo counts
+/// each repeated edge but examines the underlying type only once per requester environment.
+pub(crate) struct CanonicalTypeProjectionSizes<'a> {
+    types: &'a TypeEnvironment,
+    context: CanonicalTypeProjectionContext<'a>,
+    measured: FxHashMap<TypeId, usize>,
+    pending: Vec<ProjectionSizeFrame<'a>>,
+}
+
+struct ProjectionSizeFrame<'a> {
+    type_id: TypeId,
+    definition: &'a TypeDefinition,
+    next_child: usize,
+    nodes: usize,
+}
+
+impl<'a> CanonicalTypeProjectionSizes<'a> {
+    pub(crate) fn new(
+        types: &'a TypeEnvironment,
+        context: CanonicalTypeProjectionContext<'a>,
+    ) -> Self {
+        Self {
+            types,
+            context,
+            measured: Default::default(),
+            pending: Vec::new(),
+        }
+    }
+
+    pub(crate) fn measure(
+        &mut self,
+        type_id: TypeId,
+        limit: usize,
+    ) -> Result<Option<usize>, InfrastructureFailure> {
+        self.pending.clear();
+        let mut next = Some(type_id);
+        let mut nodes = 0;
+        loop {
+            if let Some(type_id) = next {
+                // Every suspended ancestor and the current node need at least one slot.
+                if self.pending.len() >= limit {
+                    return Ok(None);
+                }
+                nodes = if let Some(&nodes) = self.measured.get(&type_id) {
+                    nodes
+                } else if let Some(identity) = self.context.registered_identity(self.types, type_id)
+                {
+                    let nodes = identity.node_count();
+                    if nodes > 1 {
+                        self.measured.insert(type_id, nodes);
+                    }
+                    nodes
+                } else {
+                    let definition = projection_definition(self.types, type_id)?;
+                    if let Some(child) = projection_child(definition, 0) {
+                        self.pending.push(ProjectionSizeFrame {
+                            type_id,
+                            definition,
+                            next_child: 1,
+                            nodes: 1,
+                        });
+                        next = Some(child);
+                        continue;
+                    }
+                    1
+                };
+            }
+
+            let Some(parent) = self.pending.last_mut() else {
+                return Ok((nodes <= limit).then_some(nodes));
+            };
+            parent.nodes = parent.nodes.saturating_add(nodes);
+            if parent.nodes > limit {
+                return Ok(None);
+            }
+            if let Some(child) = projection_child(parent.definition, parent.next_child) {
+                parent.next_child += 1;
+                next = Some(child);
+            } else {
+                nodes = parent.nodes;
+                self.measured.insert(parent.type_id, nodes);
+                self.pending.pop();
+                next = None;
+            }
+        }
+    }
+
+    pub(crate) fn project(
+        &self,
+        type_id: TypeId,
+    ) -> Result<CanonicalTypeIdentity, InfrastructureFailure> {
+        project_type_id_to_canonical_identity(type_id, self.types, &self.context)
+    }
+}
+
+/// These are the same structural edges the projector owns. Nominal definitions are leaves:
+/// only an applied type's ordered arguments, not the nominal's fields, enter a canonical tree.
+fn projection_child(definition: &TypeDefinition, index: usize) -> Option<TypeId> {
+    match definition {
+        TypeDefinition::Constructed(constructed) => constructed.arguments.get(index).copied(),
+        TypeDefinition::GenericInstance(instance) => instance.arguments.get(index).copied(),
+        TypeDefinition::Function(function) => {
+            if let Some(parameter) = function.parameters.get(index) {
+                return Some(parameter.type_id);
+            }
+            let returns = function.return_contract.ordinary()?;
+            let index = index - function.parameters.len();
+            if index == returns.success().len() {
+                returns.error()
+            } else {
+                returns.success().get(index).copied()
+            }
+        }
+        TypeDefinition::Builtin(_)
+        | TypeDefinition::Custom(_)
+        | TypeDefinition::External(_)
+        | TypeDefinition::GenericParameter(_) => None,
+    }
+}
+
+fn projection_definition(
+    types: &TypeEnvironment,
+    type_id: TypeId,
+) -> Result<&TypeDefinition, InfrastructureFailure> {
+    types.get(type_id).ok_or_else(|| {
+        InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+            "canonical type projection received an unregistered TypeId({}); the TypeEnvironment \
+             has no definition for it, so this is an internal invariant violation",
+            type_id.0
+        ))
+    })
+}
+
 /// Projects a module-local `TypeId` into a canonical cross-module type identity.
 ///
 /// WHAT: reads the `TypeDefinition` for `type_id` from `type_environment`, resolves source
@@ -709,15 +875,7 @@ pub(crate) fn project_type_id_to_canonical_identity(
         return Ok(identity.clone());
     }
 
-    let definition = type_environment.get(type_id).ok_or_else(|| {
-        InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-            "canonical type projection received an unregistered TypeId({}); the TypeEnvironment \
-             has no definition for it, so this is an internal invariant violation",
-            type_id.0
-        ))
-    })?;
-
-    match definition {
+    match projection_definition(type_environment, type_id)? {
         TypeDefinition::Builtin(builtin) => Ok(CanonicalTypeIdentity::Builtin(
             canonical_builtin_for_key(builtin.key),
         )),

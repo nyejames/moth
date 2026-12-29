@@ -1135,6 +1135,8 @@ fn pending_receiver_reports_exact_contract_fact() {
     let receiver = ReceiverKey::Custom(scope);
     let signatures = EarlyConstFunctionSignatures::default();
     let pending = PendingReceiverMethod {
+        generic: false,
+        evaluation: crate::compiler_frontend::datatypes::CallableEvaluation::Const,
         path: method,
         source_file: scope,
         declaration_span: None,

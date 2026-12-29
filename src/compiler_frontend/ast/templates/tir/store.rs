@@ -36,9 +36,8 @@ use crate::compiler_frontend::ast::templates::template::{
     SlotKey, SlotParameter, StoredTemplateKind, Style, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    TemplateBranchSelector, TemplateLoopHeader,
+    TemplateBranchSelector, TemplateLoopHeader, constant_leaf,
 };
-use crate::compiler_frontend::ast::templates::template_control_flow::{TestOperand, constant_leaf};
 use crate::compiler_frontend::ast::templates::tir::FORWARD_SLOT_STEP;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId, TemplateIrId,
@@ -1077,15 +1076,13 @@ impl TemplateIrStore {
         let test = test.try_map(
             |capture| Ok::<_, TemplateError>(*capture),
             |&operand| {
-                let TestOperand::Expression(operand) = operand else {
-                    return Err(broken().into());
-                };
                 let view = expressions.view(operand)?;
                 let ExpressionOperationView::Constant(value) = view.operation() else {
                     return Err(broken().into());
                 };
                 Ok(constant_leaf(view, value, const_values)?)
             },
+            |_| Err(broken().into()),
         )?;
         // The predicate tests its parameter directly, never one of its fields.
         let mut subject = expressions.reference_with_type_id(

@@ -2,6 +2,9 @@
 @source_evidence Label, DomainError, label_from_text, label_to_i32, mapped_label_to_i32
 @generic_nominal Box
 
+LabelBox as Box of Label
+TextBox as Box of String
+
 number_to_i32 {value Dec2  -> I32, Error!:
     return try_to_i32(value)!
 }
@@ -36,15 +39,20 @@ assert(forwarded_result is -1)
 assert(forwarded_error_code is 200)
 recovered_label = recovered_to_i32(forwarded_label)
 assert(recovered_label is -7)
-recovered_boxed_label = recovered_to_i32(Box(forwarded_label))
+boxed_label LabelBox = Box(forwarded_label)
+recovered_boxed_label = recovered_to_i32(boxed_label)
 assert(recovered_boxed_label is -7)
 
-recovered_boxed_text = recovered_to_i32(Box(source_text))
-recovered_boxed_number = recovered_to_i32(Box("42"))
+boxed_text TextBox = Box(source_text)
+boxed_number TextBox = Box("42")
+recovered_boxed_text = recovered_to_i32(boxed_text)
+recovered_boxed_number = recovered_to_i32(boxed_number)
 assert(recovered_boxed_text is -7)
 assert(recovered_boxed_number is 42)
-recovered_nested_label = recovered_to_i32(Box(Box(forwarded_label)))
-recovered_nested_number = recovered_to_i32(Box(Box("42")))
+nested_label Box of LabelBox = Box(Box(forwarded_label))
+nested_number Box of TextBox = Box(Box("42"))
+recovered_nested_label = recovered_to_i32(nested_label)
+recovered_nested_number = recovered_to_i32(nested_number)
 assert(recovered_nested_label is -7)
 assert(recovered_nested_number is 42)
 boxed_number_text String = cast recovered_boxed_number

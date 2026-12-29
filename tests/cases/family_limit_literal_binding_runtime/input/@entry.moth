@@ -1,0 +1,53 @@
+Whole = INTEGER
+
+limit #I32 = 40
+
+take_i32 {
+    value I32 -> I32
+:
+    return value
+}
+
+add_raw {
+    value Whole -> Whole, Error!
+:
+    return value + 40
+}
+
+in_body {
+    value Whole -> Whole, Error!
+:
+    local_bound I32 = 40
+    concrete_sum I32 = local_bound + 2
+    assert(concrete_sum is 42)
+    via_fn I32 = take_i32(local_bound)
+    assert(via_fn is 40)
+    return value + 40
+}
+
+id_whole {
+    value Whole -> Whole
+:
+    return value
+}
+
+-- Raw 40 in value + 40 takes the selected member's exact type.
+u8_v U8 = 200
+raw_u8 U8 = add_raw(u8_v) catch then 0
+i8_v I8 = 50
+raw_i8 I8 = add_raw(i8_v) catch then 0
+assert(raw_u8 is 240 and raw_i8 is 90)
+
+body_u8_v U8 = 200
+body_u8 U8 = in_body(body_u8_v) catch then 0
+assert(body_u8 is 240)
+
+-- Bound constants and prior bindings keep their established I32 family.
+default_bound = 40
+keep_i32 = take_i32(default_bound)
+keep_const_i32 = take_i32(limit)
+bound_out I32 = id_whole(default_bound)
+assert(keep_i32 is 40 and keep_const_i32 is 40 and bound_out is 40)
+
+$runtime
+[:L24 raw=[raw_u8]/[raw_i8] body=[body_u8] bound=[keep_i32]/[keep_const_i32]/[bound_out]]

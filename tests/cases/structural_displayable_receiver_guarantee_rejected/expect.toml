@@ -7,14 +7,24 @@ diagnostic_codes = ["MOTH-RULE-0091"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.trap_assertion"
 path = "input/@entry.moth"
-line = 12
+line = 14
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
-occurrence = 1
+occurrence = 2
+path = "input/provider/@mod.moth"
+line = 29
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 3
+path = "input/provider/@mod.moth"
+line = 21
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 4
 path = "input/@entry.moth"
 line = 6
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
-occurrence = 2
+occurrence = 5
 path = "input/provider/@mod.moth"
 line = 3

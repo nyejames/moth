@@ -8,10 +8,7 @@ use super::parsed_js_module::{
     JsDiagnosticKind, JsParserDiagnostic, JsSourceSpan, ParsedParameter, ParsedReturnClause,
     ParsedReturnType, ParsedSignature,
 };
-use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, naming_violation,
-};
-use moth_lexical::identifier::is_reserved_user_name;
+use crate::compiler_frontend::symbols::identifier_policy::IdentifierNamingKind;
 
 /// Raw head text and the directive byte used for signature diagnostics.
 pub struct SignatureParseInput<'a> {
@@ -22,7 +19,8 @@ pub struct SignatureParseInput<'a> {
 
 /// Result of parsing one signature head.
 pub struct SignatureParseResult {
-    pub signature: ParsedSignature,
+    /// Without an opening brace there is no ABI head to validate.
+    pub signature: Option<ParsedSignature>,
     pub diagnostics: Vec<JsParserDiagnostic>,
 }
 
@@ -53,19 +51,14 @@ impl<'a> SignatureScanner<'a> {
     }
 
     fn parse(mut self) -> SignatureParseResult {
-        let has_unsupported_generic_parameters = self.consume_generic_parameter_preamble();
-
+        self.skip_whitespace();
         if !self.consume_char('{') {
             self.emit_diagnostic(
                 "Signature head must open with `{`.",
                 JsDiagnosticKind::UnsupportedTypeSyntax,
             );
             return SignatureParseResult {
-                signature: ParsedSignature {
-                    parameters: Vec::new(),
-                    return_clause: ParsedReturnClause::default(),
-                    has_unsupported_generic_parameters: false,
-                },
+                signature: None,
                 diagnostics: self.diagnostics,
             };
         }
@@ -95,31 +88,12 @@ impl<'a> SignatureScanner<'a> {
         }
 
         SignatureParseResult {
-            signature: ParsedSignature {
+            signature: Some(ParsedSignature {
                 parameters,
                 return_clause,
-                has_unsupported_generic_parameters,
-            },
+            }),
             diagnostics: self.diagnostics,
         }
-    }
-
-    fn consume_generic_parameter_preamble(&mut self) -> bool {
-        if !self.consume_keyword("type") {
-            return false;
-        }
-
-        self.emit_diagnostic(
-            "External package functions cannot be generic. Expose concrete external functions or wrap them with source Moth generic functions.",
-            JsDiagnosticKind::GenericExternalFunction,
-        );
-
-        // Recover at the ABI head without treating generic parameter names as external types.
-        while !self.is_at_end() && !self.peek_char('{') {
-            self.advance();
-        }
-
-        true
     }
 
     // ------------------------
@@ -214,27 +188,14 @@ impl<'a> SignatureScanner<'a> {
         }
 
         let is_receiver = name == "this";
-        if !is_receiver {
-            let kind = if is_reserved_user_name(name) {
-                Some(JsDiagnosticKind::ReservedMothName {
-                    name: name.to_owned(),
-                })
-            } else {
-                naming_violation(name, IdentifierNamingKind::ValueLike).map(|expected| {
-                    JsDiagnosticKind::InvalidMothName {
-                        name: name.to_owned(),
-                        expected,
-                    }
-                })
-            };
-            if let Some(kind) = kind {
-                let start = self.signature_start + name_start;
-                self.diagnostics.push(JsParserDiagnostic {
-                    message: String::new(),
-                    span: JsSourceSpan::range(start, start + name.len()),
-                    kind,
-                });
-            }
+        if !is_receiver && let Some(kind) = super::name_error(name, IdentifierNamingKind::ValueLike)
+        {
+            let start = self.signature_start + name_start;
+            self.diagnostics.push(JsParserDiagnostic {
+                message: String::new(),
+                span: JsSourceSpan::range(start, start + name.len()),
+                kind,
+            });
         }
         self.skip_whitespace();
 
@@ -467,26 +428,6 @@ impl<'a> SignatureScanner<'a> {
             }
             self.pos += ch.len_utf8();
         }
-    }
-
-    fn consume_keyword(&mut self, expected: &str) -> bool {
-        self.skip_whitespace();
-
-        if !self.peek_str(expected) {
-            return false;
-        }
-
-        let after_keyword = self.pos + expected.len();
-        if self.text[after_keyword..]
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-        {
-            return false;
-        }
-
-        self.pos = after_keyword;
-        true
     }
 
     fn consume_char(&mut self, expected: char) -> bool {

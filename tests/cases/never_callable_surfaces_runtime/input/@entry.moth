@@ -19,7 +19,9 @@ STOPPABLE = {
     stop {This -> !}
 }
 
-stop_controller type T is STOPPABLE {
+T = STOPPABLE
+
+stop_controller {
     value T -> !
 :
     value.stop()

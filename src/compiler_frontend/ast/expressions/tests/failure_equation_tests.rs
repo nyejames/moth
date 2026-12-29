@@ -118,11 +118,12 @@ right_probe {value I32  -> I32:
     return value * 3
 }
 
-handler_identity type T {value T  -> T:
+T = {}
+handler_identity {value T  -> T:
     return value
 }
 
-discarded_identity type T {value T  -> T:
+discarded_identity {value T  -> T:
     return value
 }
 

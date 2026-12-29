@@ -1,7 +1,7 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["named struct generic inference"]
+rendered_output_contains = ["named struct generic inference 1 two 3 four"]
 
 [backends.html_wasm]
 mode = "failure"

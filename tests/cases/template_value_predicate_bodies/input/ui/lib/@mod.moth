@@ -33,3 +33,14 @@ $export
 optional_char #[3 Char] = [:a[from b Char?]]
 $export
 captured_char #[3 Char] = [:a[if from b Char? is |x|:[x]]]
+
+$export
+Event = (
+    serial I32,
+:
+    Stop,
+    Start,
+    Update = (revision I32),
+)
+$export
+event_label #String = [:<[if from event Event? is |x|:[if x is Stop:T][if x is Event::Stop(7):E][if x is Event::Update(7, 1):P]]>]

@@ -1,4 +1,6 @@
-empty_labels type A {  -> [A]:
+A = {}
+
+empty_labels {  -> [A]:
     return []
 }
 

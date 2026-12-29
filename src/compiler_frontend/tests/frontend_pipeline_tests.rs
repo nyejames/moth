@@ -1832,6 +1832,7 @@ fn selected_statement_branch_keeps_its_immediate_scope_before_nested_control_flo
     let selected = &body[1];
     let NodeKind::LexicalScope {
         body: selected_body,
+        ..
     } = &selected.kind
     else {
         panic!("static outer if should become one lexical scope");
@@ -1869,15 +1870,15 @@ fn failure_api_project(source: &str) -> FrontendProject {
 
 #[test]
 fn dormant_generic_bound_method_requires_lexically_needed_guarantees() {
-    const TRAIT: &str = "READER = {\n    read {This -> I32},\n}\n";
+    const TRAIT: &str = "READER = {\n    read {This -> I32},\n}\nT = READER\n";
 
     for (body, expected_constraint) in [
         (
-            "probe type T is READER {must NOT_FAIL, item T -> I32:\n    return item.read()\n}\n",
+            "probe {must NOT_FAIL, item T -> I32:\n    return item.read()\n}\n",
             ExecutionConstraint::NotFail,
         ),
         (
-            "probe type T is READER {item T, ready Bool -> I32:\n\
+            "probe {item T, ready Bool -> I32:\n\
                  must NOT_USE_FAST_MATH\n\
                  if ready {\n        return item.read()\n    }\n\
                  return 0\n}\n",
@@ -1910,12 +1911,11 @@ fn dormant_generic_bound_method_requires_lexically_needed_guarantees() {
 #[test]
 fn dormant_generic_constraints_follow_transitive_selected_helper_calls() {
     const TRAIT: &str = "READER = {\n    read {This -> I32},\n}\n";
-    const HELPERS: &str = "bridge type T is READER {item T -> I32:\n    return read_item(item)\n}\n\
-         read_item type T is READER {item T -> I32:\n    return item.read()\n}\n";
-    const HEAD: &str =
-        "probe type T is READER {must NOT_FAIL, item T -> I32:\n    return bridge(item)\n}\n";
+    const HELPERS: &str = "T = READER\nbridge {item T -> I32:\n    return read_item(item)\n}\n\
+         read_item {item T -> I32:\n    return item.read()\n}\n";
+    const HEAD: &str = "probe {must NOT_FAIL, item T -> I32:\n    return bridge(item)\n}\n";
     const STATEMENT: &str =
-        "probe type T is READER {item T -> I32:\n    must NOT_FAIL\n    return bridge(item)\n}\n";
+        "probe {item T -> I32:\n    must NOT_FAIL\n    return bridge(item)\n}\n";
 
     for source in [
         format!("{TRAIT}{HELPERS}{HEAD}"),
@@ -1952,8 +1952,8 @@ fn dormant_generic_constraints_follow_transitive_selected_helper_calls() {
     assert!(matches!(result, Ok(CompilationOutcome::Success { .. })));
 
     let result = failure_api_project(&format!(
-        "{TRAIT}{HELPERS}safe_value type T {{item T -> I32:\n    return 7\n}}\n\
-         probe type T is READER {{item T -> I32:\n\
+        "{TRAIT}{HELPERS}safe_value {{item T -> I32:\n    return 7\n}}\n\
+         probe {{item T -> I32:\n\
              must NOT_FAIL\n    value = safe_value(item)\n    return bridge(item)\n}}\n",
     ))
     .ast_result();
@@ -1964,18 +1964,20 @@ fn dormant_generic_constraints_follow_transitive_selected_helper_calls() {
 fn dormant_generic_constraint_follows_symbolic_receiver_method() {
     let source = r#"
 READER = { read {This -> I32} }
-Box type T is READER = (value T)
-read_box type T is READER {this Box of T -> I32:
+T = READER
+Box of T = (value T)
+read_box {this Box of T -> I32:
     return this.value.read()
 }
-probe type T is READER {must NOT_FAIL, box Box of T -> I32:
+probe {must NOT_FAIL, box Box of T -> I32:
     return box.read_box()
 }
 "#;
     let via_bound = source.replace("return box.read_box()", "return read_indirect(box)")
         + r#"
 BOX_READER = {read_box {This -> I32}}
-read_indirect type B is BOX_READER {box B -> I32:
+B = BOX_READER
+read_indirect {box B -> I32:
     return box.read_box()
 }
 "#;
@@ -2002,13 +2004,16 @@ read {
     return this.value
 }
 
-read_item type T is READER, N {
+T = READER
+N = {}
+Marker = {}
+read_item {
     item T, count N -> I32
 :
     return item.read()
 }
 
-concrete_call type Marker {
+concrete_call {
     must NOT_FAIL,
     marker Marker -> I32
 :
@@ -2017,11 +2022,11 @@ concrete_call type Marker {
     return read_item(concrete, count)
 }
 
-mixed_arguments type Marker {must NOT_FAIL, marker Marker -> I32:
+mixed_arguments {must NOT_FAIL, marker Marker -> I32:
     return read_item(Item(1), marker)
 }
 
-mixed_calls type T is READER {
+mixed_calls {
     item T -> I32
 :
     concrete Item = Item(1)
@@ -2105,7 +2110,7 @@ fn generic_assertion_messages_and_handlers_preserve_selected_fast_math_obligatio
         ),
     ] {
         let source = format!(
-            "{TRAIT}probe type T is READER {{\n    must NOT_USE_FAST_MATH,\n    \
+            "{TRAIT}T = READER\nprobe {{\n    must NOT_USE_FAST_MATH,\n    \
              item T, ready Bool, amount I32 -> I32\n:\n    {body}\n}}\n"
         );
         let mut project = failure_api_project(&source);
@@ -2158,7 +2163,7 @@ fn dormant_generic_statement_fast_guarantee_needs_a_live_region() {
     ] {
         let source = format!(
             "READER = {{ measure {{This, count I32 -> I32}} }}\n\
-             probe type T is READER {{item T, amount I32 -> I32:\n    {body}\n}}\n"
+             T = READER\nprobe {{item T, amount I32 -> I32:\n    {body}\n}}\n"
         );
         let mut project = failure_api_project(&source);
         if expects_violation {
@@ -2196,7 +2201,8 @@ message_from {{
     return "fallback"
 }}
 
-probe type T is READER {{
+T = READER
+probe {{
     item T, ready Bool
 :
     assert({condition}, message_from({{must NOT_USE_FAST_MATH:
@@ -2222,16 +2228,15 @@ fn inactive_generic_calls_keep_argument_checks_but_not_execution_obligations() {
     for guarantee in ["NOT_SUSPEND", "NOT_FAIL"] {
         let source = format!(
             "READER = {{ measure {{This -> I32}} }}\n\
-             probe type T is READER {{must {guarantee}, item T -> I32:\n\
+             T = READER\nprobe {{must {guarantee}, item T -> I32:\n\
                  return 1 + 2 catch then item.measure()\n}}\n"
         );
         // Neither executable obligation can escape a statically skipped handler.
         let _ = failure_api_project(&source).ast();
     }
 
-    const TRAIT: &str = "READER = {\n    read {This, count I32 -> I32},\n}\n";
-    const PROBE: &str =
-        "probe type T is READER {must NOT_SUSPEND, item T -> I32:\n    if false {\n";
+    const TRAIT: &str = "READER = {\n    read {This, count I32 -> I32},\n}\nT = READER\n";
+    const PROBE: &str = "probe {must NOT_SUSPEND, item T -> I32:\n    if false {\n";
     for (call, reason) in [
         ("return item.read(1)", None),
         (
@@ -2252,9 +2257,9 @@ fn inactive_generic_calls_keep_argument_checks_but_not_execution_obligations() {
     }
 
     let result = failure_api_project(&format!(
-        "{TRAIT}read_item type T is READER {{item T -> I32:\n\
+        "{TRAIT}read_item {{item T -> I32:\n\
              if false {{\n        return item.read(1)\n    }}\n    return 0\n}}\n\
-         probe type T is READER {{must NOT_SUSPEND, item T -> I32:\n    return read_item(item)\n}}\n",
+         probe {{must NOT_SUSPEND, item T -> I32:\n    return read_item(item)\n}}\n",
     ))
     .ast_result();
     assert!(matches!(result, Ok(CompilationOutcome::Success { .. })));
@@ -2266,7 +2271,7 @@ fn dormant_generic_bound_method_uses_effective_guarantees_without_leaking_statem
         "READER = {\n    read {This -> I32},\n}\n\
          SAFE_READER = {\n    must NOT_USE_FAST_MATH,\n\
              read {must NOT_FAIL, This -> I32},\n}\n\
-         probe type A is SAFE_READER, B is READER {first A, second B -> I32:\n\
+         A = SAFE_READER\nB = READER\nprobe {first A, second B -> I32:\n\
              must NOT_USE_FAST_MATH\n    must NOT_FAIL\n    tested = first.read()\n\
              return second.read()\n}\n",
     )
@@ -2277,7 +2282,7 @@ fn dormant_generic_bound_method_uses_effective_guarantees_without_leaking_statem
 #[test]
 fn dormant_generic_core_cast_bound_is_not_a_callable_method() {
     let failure = failure_api_project(
-        "probe type T is CASTABLE_TO_STRING {item T -> String:\n    return item.to_string()\n}\n",
+        "T = CASTABLE_TO_STRING\nprobe {item T -> String:\n    return item.to_string()\n}\n",
     )
     .ast_result()
     .expect_ast_failure("intrinsic cast evidence does not supply an ordinary call");
@@ -2294,8 +2299,9 @@ fn dormant_generic_core_cast_bound_is_not_a_callable_method() {
 
     let result = failure_api_project(
         "TO_TEXT = {\n    to_string {This -> String},\n}\n\
-         probe type T is CASTABLE_TO_STRING and TO_TEXT {item T -> String:\n\
-             return item.to_string()\n}\n",
+         T = TO_TEXT\n\
+         render {item T -> String:\n    return item.to_string()\n}\n\
+         probe {item T -> String:\n    return render(item)\n}\n",
     )
     .ast_result();
     assert!(matches!(result, Ok(CompilationOutcome::Success { .. })));
@@ -5232,8 +5238,9 @@ fn implicit_failure_dormant_generic_assertion_message_rejects_private_failure() 
         ("true", " -> Error!"),
     ] {
         let mut project = failure_api_project(&format!(
-            "message {{left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}}\n\
-             $export\nvalidate type T {{marker T, left I32, right I32, ready Bool {error_slot}:\n\
+            "T = {{}}\n\
+             message {{left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}}\n\
+             $export\nvalidate {{marker T, left I32, right I32, ready Bool {error_slot}:\n\
                  assert({condition}, message(left, right))\n}}\n"
         ));
         let failure = project.ast_result().expect_ast_failure(
@@ -5292,7 +5299,8 @@ fn implicit_failure_infallible_message_keeps_ordinary_assertion() {
 #[test]
 fn implicit_failure_cannot_escape_dormant_generic_never_body() {
     let mut project = failure_project(
-        "stop type T {marker T, left I32, right I32  -> !:\n\
+        "T = {}\n\
+         stop {marker T, left I32, right I32  -> !:\n\
              product = left * right\n\
              assert(false, \"stop\")\n}\n",
     );
@@ -5309,7 +5317,8 @@ fn implicit_failure_cannot_escape_dormant_generic_never_body() {
 #[test]
 fn implicit_failure_dormant_generic_contracts_validate_before_instantiation() {
     let mut project = failure_api_project(
-        "$export\nproduct type T {marker T, left I32, right I32  -> I32:\n\
+        "T = {}\n\
+         $export\nproduct {marker T, left I32, right I32  -> I32:\n\
                  return left * right\n}\n",
     );
     let failure = project
@@ -5329,8 +5338,9 @@ fn implicit_failure_dormant_generic_contracts_validate_before_instantiation() {
     );
 
     let mut project = failure_api_project(
-        "Failure = ( message String )\n\
-         product type T {marker T, left I32, right I32  -> I32, Failure!:\n\
+        "T = {}\n\
+         Failure = ( message String )\n\
+         product {marker T, left I32, right I32  -> I32, Failure!:\n\
              return left * right\n}\n",
     );
     let failure = project
@@ -5348,7 +5358,7 @@ fn implicit_failure_dormant_generic_contracts_validate_before_instantiation() {
     for (is_exported, error_slot) in [(true, ", Error!"), (false, "")] {
         let export_directive = if is_exported { "$export\n" } else { "" };
         let mut project = failure_api_project(&format!(
-            "{export_directive}product type T {{marker T, left I32, right I32 -> I32{error_slot}:\n\
+            "T = {{}}\n{export_directive}product {{marker T, left I32, right I32 -> I32{error_slot}:\n\
                  return left * right\n}}\n"
         ));
         let ast = project.ast();
@@ -5404,7 +5414,8 @@ fn implicit_failure_range_loop_witnesses_retain_origin_labels() {
 
         // Dormant generic boundary: the finalizer reads the AST contributor directly.
         let mut project = failure_api_project(&format!(
-            "$export\nwalk type T {{marker T, start {scalar}, step {scalar}  -> {scalar}:\n\
+            "T = {{}}\n\
+             $export\nwalk {{marker T, start {scalar}, step {scalar}  -> {scalar}:\n\
                      loop start to {end} by step |value| {{\n            return value\n        }}\n\
                      return {zero}\n}}\n"
         ));
@@ -5432,8 +5443,9 @@ fn implicit_failure_range_loop_witnesses_retain_origin_labels() {
 #[test]
 fn implicit_failure_dormant_complete_recursive_graph_without_numeric_origin_is_infallible() {
     let mut project = failure_api_project(
-        "identity {value I32  -> I32:\n    return identity(value)\n}\n\
-         $export\nwrapper type T {marker T, value I32  -> I32:\n\
+        "T = {}\n\
+         identity {value I32  -> I32:\n    return identity(value)\n}\n\
+         $export\nwrapper {marker T, value I32  -> I32:\n\
                  return identity(value)\n}\n",
     );
     // Match concrete HIR convergence: stack exhaustion is fatal, not numeric failure.
@@ -5443,23 +5455,23 @@ fn implicit_failure_dormant_complete_recursive_graph_without_numeric_origin_is_i
 #[test]
 fn implicit_failure_dormant_private_generic_identity_and_transitive_chain_are_infallible() {
     for helpers in [
-        "identity type U {value U  -> U:\n    return value\n}\n",
-        "middle type U {value U  -> U:\n    return identity(value)\n}\n\
-         identity type V {value V  -> V:\n    return value\n}\n",
+        "U = {}\nidentity {value U  -> U:\n    return value\n}\n",
+        "U = {}\nV = {}\n\
+         middle {value U  -> U:\n    return identity(value)\n}\n\
+         identity {value V  -> V:\n    return value\n}\n",
     ] {
-        let target = if helpers.starts_with("middle") {
+        let target = if helpers.contains("middle") {
             "middle"
         } else {
             "identity"
         };
         for helper_first in [true, false] {
-            let wrapper = format!(
-                "$export\nforward type T {{value T  -> T:\n    return {target}(value)\n}}\n"
-            );
+            let wrapper =
+                format!("$export\nforward {{value T  -> T:\n    return {target}(value)\n}}\n");
             let source = if helper_first {
-                format!("{helpers}{wrapper}")
+                format!("T = {{}}\n{helpers}{wrapper}")
             } else {
-                format!("{wrapper}{helpers}")
+                format!("T = {{}}\n{wrapper}{helpers}")
             };
             let mut project = failure_api_project(&source);
             let ast = project.ast();
@@ -5483,11 +5495,12 @@ fn implicit_failure_dormant_private_generic_identity_and_transitive_chain_are_in
 #[test]
 fn implicit_failure_dormant_private_numeric_helper_retains_active_numeric_witness() {
     let mut project = failure_api_project(
-        "identity type U {value U  -> U:\n    return value\n}\n\
+        "T = {}\nU = {}\n\
+         identity {value U  -> U:\n    return value\n}\n\
          multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\
-         private_product type U {marker U, left I32, right I32  -> I32:\n\
+         private_product {marker U, left I32, right I32  -> I32:\n\
              return multiply(left, right)\n}\n\
-         $export\nproduct type T {marker T, left I32, right I32  -> I32:\n\
+         $export\nproduct {marker T, left I32, right I32  -> I32:\n\
                  retained = identity(marker)\n        return private_product(retained, left, right)\n}\n",
     );
     let failure = project
@@ -5513,9 +5526,10 @@ fn implicit_failure_dormant_private_numeric_helper_retains_active_numeric_witnes
 #[test]
 fn implicit_failure_dormant_recursive_chain_with_numeric_origin_is_rejected() {
     let mut project = failure_api_project(
-        "recursive {value I32, ready Bool  -> I32:\n\
+        "T = {}\n\
+         recursive {value I32, ready Bool  -> I32:\n\
              if ready {\n        return value * 2\n    }\n    return recursive(value, ready)\n}\n\
-         $export\nwrapper type T {marker T, value I32, ready Bool  -> I32:\n\
+         $export\nwrapper {marker T, value I32, ready Bool  -> I32:\n\
                  return recursive(value, ready)\n}\n",
     );
     let failure = project
@@ -5701,7 +5715,7 @@ fn implicit_failure_self_recursive_back_edge_keeps_overflow_origin_at_both_bound
 
     // The dormant generic boundary exercises the AST finalizer over the same helper shape.
     let mut project = failure_api_project(&format!(
-        "{HELPER}$export\nwrapper type T {{marker T, value I32, ready Bool  -> I32:\nreturn helper(value, ready)\n}}\n"
+        "T = {{}}\n{HELPER}$export\nwrapper {{marker T, value I32, ready Bool  -> I32:\nreturn helper(value, ready)\n}}\n"
     ));
     let failure = project
         .ast_result()
@@ -5742,7 +5756,7 @@ fn implicit_failure_mutual_recursive_back_edge_keeps_overflow_origin_at_both_bou
     assert_recursive_witness_fixture_sites(&witness, &concrete_source, "first");
 
     let mut project = failure_api_project(&format!(
-        "{HELPERS}$export\nwrapper type T {{marker T, value I32, ready Bool  -> I32:\nreturn first(value, ready)\n}}\n"
+        "T = {{}}\n{HELPERS}$export\nwrapper {{marker T, value I32, ready Bool  -> I32:\nreturn first(value, ready)\n}}\n"
     ));
     let failure = project
         .ast_result()
@@ -5786,7 +5800,8 @@ fn implicit_failure_dormant_custom_error_generic_receiver_uses_closed_trait_requ
     let mut project = failure_project(
         "Failure = ( message String )\n\
          DISPLAY_TEXT = {\n    display {This -> String}\n}\n\
-         render type T is DISPLAY_TEXT {value T  -> String, Failure!:\n\
+         T = DISPLAY_TEXT\n\
+         render {value T  -> String, Failure!:\n\
              return value.display()\n}\n",
     );
     project.ast();
@@ -6082,8 +6097,9 @@ fn implicit_failure_catch_abandons_later_temporaries_without_handler_reads() {
 
 #[test]
 fn implicit_failure_rhs_caught_compound_update_reports_writeback_origin() {
-    const ESCAPING_SOURCE: &str = "risky {amount U16  -> U16, Error!:\n    wide U32 = amount + 200\n    return cast wide\n}\n\
-         $export\nbump type T {marker T, extra U16  -> U8:\n\
+    const ESCAPING_SOURCE: &str = "T = {}\n\
+         risky {amount U16  -> U16, Error!:\n    wide U32 = amount + 200\n    return cast wide\n}\n\
+         $export\nbump {marker T, extra U16  -> U8:\n\
                  total ~U8 = 250\n        ~total += risky(extra) catch then extra\n        return total\n}\n";
     const AST_SOURCE: &str = "risky {amount U16  -> U16, Error!:\n    wide U32 = amount + 200\n    return cast wide\n}\n\
          bump {extra U16  -> U8:\n    total ~U8 = 250\n    ~total += risky(extra) catch then extra\n    return total\n}\n";
@@ -6156,7 +6172,8 @@ fn implicit_failure_uncaught_compound_update_reports_writeback_origin() {
     let mut project = failure_api_project(
         // `y` is a genuinely wider U16 so the uncaught write-back stays a mixed-domain
         // conversion with its own compound write-back producer.
-        "$export\nbump type T {marker T, x U8, y U16  -> U8:\n\
+        "T = {}\n\
+         $export\nbump {marker T, x U8, y U16  -> U8:\n\
                  total ~U8 = x\n        ~total += y\n        return total\n}\n",
     );
     let failure = project
@@ -6174,7 +6191,8 @@ fn implicit_failure_uncaught_compound_update_reports_writeback_origin() {
 #[test]
 fn implicit_failure_plain_return_arithmetic_keeps_operation_origin() {
     let mut project = failure_api_project(
-        "$export\nbump type T {marker T, x I32, y I32  -> I32:\n\
+        "T = {}\n\
+         $export\nbump {marker T, x I32, y I32  -> I32:\n\
                  return x + y\n}\n",
     );
     let failure = project

@@ -1,8 +1,12 @@
-Box type T = (
+T = {}
+Left = {}
+Right = {}
+
+Box of T = (
     value T,
 )
 
-Pair type Left, Right = (
+Pair of Left, Right = (
     left Left,
     right Right,
 )

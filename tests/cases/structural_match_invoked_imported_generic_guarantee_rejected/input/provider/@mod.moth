@@ -1,7 +1,9 @@
-$export
-Box type Item = (label Item, value I32)
+Item = {}
 
-read type Item {this Box of Item -> I32:
+$export
+Box of Item = (label Item, value I32)
+
+read {this Box of Item -> I32:
     assert(this.value > 0)
     return this.value
 }

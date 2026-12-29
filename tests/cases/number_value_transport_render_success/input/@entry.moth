@@ -1,6 +1,7 @@
 @shared huge_value, keep, text_of, private_number_text
 
-NumberBox type T = (
+T = {}
+NumberBox of T = (
     value T,
 )
 

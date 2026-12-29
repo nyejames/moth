@@ -24,6 +24,33 @@ A function with an explicit typed error path marks one return slot with `!`.
 The error slot type is explicit. `Error!` is common, but a compatible custom
 error type can be used when the function contract requires it.
 
+### Generic call contracts
+
+A declared error slot belongs to every instance of a generic signature.
+A concrete success receiving type can help select an instance, but cannot
+add or remove the error slot. Callers handle a declared error even when
+their particular invocation cannot fail.
+
+[codeblock, $code "moth":
+    Item = {}
+
+    require_ready {
+        value Item, ready Bool -> Item, Error!
+    :
+        if not ready {
+            return! Error("Not ready")
+        }
+        return value
+    }
+
+    name = require_ready("Moth", true) catch then "guest"
+    -- Rejected: unhandled = require_ready("Moth", true)
+]
+
+A named generic may supply the error type where the signature and call
+select it, but the slot's presence is never conditional on that type.
+See @../generics/#generic-inference (Generic inference).
+
 ### Returning an error
 
 `return! expression` leaves through the innermost callable invocation's error

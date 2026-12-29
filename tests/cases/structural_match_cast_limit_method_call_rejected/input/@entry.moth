@@ -4,7 +4,9 @@ to_string {this Label -> String:
     return this.text
 }
 
-probe type T is CASTABLE_TO_STRING {item T -> String:
+T = CASTABLE_TO_STRING
+
+probe {item T -> String:
     return item.to_string()
 }
 

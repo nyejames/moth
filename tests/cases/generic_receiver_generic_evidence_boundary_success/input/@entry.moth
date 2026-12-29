@@ -8,9 +8,13 @@ display {this Label  -> String:
     return this.text
 }
 
-render type T is DISPLAY_TEXT {value T  -> String:
+T = DISPLAY_TEXT
+
+render {value T  -> String:
     return value.display()
 }
 
+boxed Box of Label = Box(Label("local"))
+
 $runtime
-[: [render(Box(Label("local")))]]
+[: [render(boxed)]]

@@ -1,0 +1,23 @@
+Item = {}
+
+$export
+Box of Item = (value Item)
+
+read {
+    this Box of Item -> Item
+:
+    return this.value
+}
+
+$export
+choose {
+    value Item -> Item
+:
+    return value
+}
+
+$export
+@helper Box as NumericBox, choose as choose_number
+
+$export @alternate
+@helper Box as AnotherNumericBox

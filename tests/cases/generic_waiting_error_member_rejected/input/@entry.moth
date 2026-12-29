@@ -1,0 +1,14 @@
+Item = {}
+Box of Item = (value Item)
+Lookup as Box of [Char -> [I32]]
+
+probe { -> [Item], Item!:
+    return []
+}
+
+pick {left Item, right Item -> Item:
+    return left
+}
+
+known Lookup = Box(['k' -> [1]])
+result = pick(known, Box(['k' -> probe() catch |err| then [err.code]]))

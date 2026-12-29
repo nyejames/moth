@@ -8,15 +8,18 @@ MARKED = {
     marked {This -> String},
 }
 
-$export
-Envelope type T = (letter T)
+Marked = MARKED
+Wrapped = WRAPPED
 
-wrapped type T is MARKED {this Envelope of T -> String:
+$export
+Envelope of Marked = (letter Marked)
+
+wrapped {this Envelope of Marked -> String:
     return [:envelope with [this.letter.marked()]]
 }
 
 $export
-post type T is WRAPPED {item T -> String:
+post {item Wrapped -> String:
     return item.wrapped()
 }
 
@@ -25,17 +28,20 @@ NAMED = {
     named {This -> String},
 }
 
-Tag type T = (value T)
+Item = {}
+Named = NAMED
+Tag of Item = (value Item)
 
-named type T {this Tag of T -> String:
+named {this Tag of Item -> String:
     return "tagged"
 }
 
-name_of type T is NAMED {item T -> String:
+name_of {item Named -> String:
     return item.named()
 }
 
 $export
-tag type T {value T -> String:
-    return name_of(Tag(value))
+tag {value Item -> String:
+    tagged Tag of Item = Tag(value)
+    return name_of(tagged)
 }

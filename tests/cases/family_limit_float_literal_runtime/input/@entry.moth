@@ -1,0 +1,26 @@
+Real = FLOAT
+
+small {
+    seed Real -> Real
+:
+    return 0.1
+}
+
+one16 F16 = 1.0
+t16 F16 = small(one16)
+one32 F32 = 1.0
+t32 F32 = small(one32)
+one64 F64 = 1.0
+t64 F64 = small(one64)
+
+-- Widening to F64 exposes each destination's direct binary-float rounding.
+w16 F64 = cast t16
+w32 F64 = cast t32
+ok16 = w16 is 0.0999755859375
+ok32 = w32 is 0.10000000149011612
+ok64 = t64 is 0.1
+distinct = w16 is not w32 and w32 is not t64
+assert(ok16 and ok32 and ok64 and distinct)
+
+$runtime
+[:L22 tenth=[t16]/[t32]/[t64] exact=[ok16]/[ok32]/[ok64] distinct=[distinct]]

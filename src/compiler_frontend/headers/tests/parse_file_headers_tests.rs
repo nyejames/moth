@@ -1319,48 +1319,6 @@ fn registry_with_prelude_type_symbol(name: &'static str) -> ExternalPackageRegis
     registry
 }
 
-fn assert_generic_dependency_name_collision(source: &str) {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let file_path = PathBuf::from("src/@entry.moth");
-    let options = HeaderParseOptions::default();
-    let style_directives = StyleDirectiveRegistry::built_ins();
-    let context = HeaderTestPrepareContext {
-        source_id: SourceId::COMPILATION_ROOT,
-        options: &options,
-        style_directives: &style_directives,
-    };
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let diagnostic = match prepare_test_source_file(
-        source,
-        &file_path,
-        &context,
-        &mut string_table,
-        0,
-        0,
-        &mut span_builder,
-        &mut path_fork,
-    ) {
-        Ok(_) => panic!("dependency names must reserve matching generic parameter names"),
-        Err(FileFrontendPrepareFailure::Diagnosed(FileFrontendPrepareError {
-            diagnostic, ..
-        })) => diagnostic,
-        Err(FileFrontendPrepareFailure::Infrastructure(error)) => {
-            panic!("generic-name collision became infrastructure failure: {error:?}")
-        }
-    };
-
-    let diagnostic_bag = diagnostic_view_for_test(diagnostic);
-    let diagnostic = diagnostic_bag
-        .first()
-        .expect("generic-parameter collision diagnostic should compact");
-    assert_eq!(
-        diagnostic.reason_key(),
-        Some("invalid_declaration.generic_parameter_name_collision"),
-        "unexpected dependency-name diagnostic"
-    );
-}
-
 fn malformed_direct_selection_clause(range: DependencySelectionRange) -> RetainedDependencyClause {
     let provider = RetainedDependencyPath {
         span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),

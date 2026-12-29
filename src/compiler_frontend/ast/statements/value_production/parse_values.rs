@@ -15,6 +15,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression::create_express
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, ExpressionTrailingPolicy,
 };
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionCompletion, DeferredExpressionServices, StatementExpression,
     deferred_numeric_expression,
@@ -158,7 +159,11 @@ pub(crate) fn parse_retained_produced_values(
         )
         .with_numeric_deferral_owner()
         .with_mismatch_context(mismatch_context_for_receiver(target.receiver_kind));
-        if known_slot_type.is_none() {
+        if let Some(slot_type_id) = known_slot_type.as_ref() {
+            input = input.with_generic_call_receiver(GenericCallExpectedContext::ImmediateResult(
+                std::slice::from_ref(slot_type_id),
+            ));
+        } else {
             // An unresolved slot has no destination yet, so a literal-only fallback must stay
             // unresolved too; a known slot materialises it through its own expectation.
             input = input.with_retained_pending_numeric_fragment();

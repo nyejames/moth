@@ -3,34 +3,36 @@ Kid = (
     title String,
 )
 
+T = {}
+
 $export
-Box type T = (
+Box of T = (
     item T,
 )
 
 $export
-choose type T {make {must NOT_FAIL, seed I32 -> T} -> T:
+choose {make {must NOT_FAIL, seed I32 -> T} -> T:
     return make(3)
 }
 
 $export
-nest type T {make {must NOT_FAIL, seed I32 -> T} -> T:
+nest {make {must NOT_FAIL, seed I32 -> T} -> T:
     return choose({seed: return make(seed)})
 }
 
 suffix #= "?"
 
 $export
-tag type T {value T, change {must NOT_FAIL, input T, extra String = suffix -> T} -> T:
+tag {value T, change {must NOT_FAIL, input T, extra String = suffix -> T} -> T:
     prefix = "in"
     return change(change(value, extra = prefix))
 }
 
 $export
-edit type T {value ~T, change {must NOT_FAIL, target ~T}:
+edit {value ~T, change {must NOT_FAIL, target ~T}:
     change(~value)
 }
 
-map type T {this Box of T, change {must NOT_FAIL, item T -> T} -> T:
+map {this Box of T, change {must NOT_FAIL, item T -> T} -> T:
     return change(this.item)
 }

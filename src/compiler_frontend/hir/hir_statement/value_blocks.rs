@@ -275,6 +275,7 @@ impl<'a> HirBuilder<'a> {
 
         self.emit_jump_to(entry_block, body_block, span, "static-value-if.enter")?;
         self.set_current_block(body_block)?;
+        self.accumulate_block_provenance(&value_lexical_scope.condition_provenance);
         self.with_active_value_block_target(
             ValueBlockTarget {
                 result_locals: result_locals.clone(),

@@ -8,15 +8,19 @@ PRINTABLE = {
     title String,
 }
 
+Document = PRINTABLE
+Item = TITLED
+Value = {}
+
 $export
-headline type Document is PRINTABLE {document Document -> String:
+headline {document Document -> String:
     return title_of(document)
 }
 
-title_of type Item is TITLED {item Item -> String:
+title_of {item Item -> String:
     return pick(item, 1 + 2).title
 }
 
-pick type Value {item Value, position I32 -> Value:
+pick {item Value, position I32 -> Value:
     return item
 }

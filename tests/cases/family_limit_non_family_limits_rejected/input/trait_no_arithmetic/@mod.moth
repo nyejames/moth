@@ -1,0 +1,11 @@
+SCALED = {
+    scale {This -> I32},
+}
+
+Scaled = SCALED
+
+double_value {
+    value Scaled -> Scaled
+:
+    return value + value
+}

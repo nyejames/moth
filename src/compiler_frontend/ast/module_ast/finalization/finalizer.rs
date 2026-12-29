@@ -72,6 +72,7 @@ use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::traits::environment::CoreTraitKind;
 use crate::compiler_frontend::traits::evidence::environment::InfallibleCastEvidenceContract;
 use crate::timing_scope_attributed_opt;
@@ -262,7 +263,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
 
         let mut specialization = static_candidate.publish(&mut emitted.ast);
-        let static_if_function_provenance = specialization.function_provenance().clone();
 
         // Authored assertion messages and stored insert declarations remain available to the
         // type/TIR boundary validation above. Discard their executable roots only after it succeeds.
@@ -308,6 +308,9 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             self.template_normalization_error_messages(error, &mut emitted.warnings, string_table)
         })?;
         specialization.merge(const_specialization);
+        // Validation-only generic and const bodies never publish HIR blocks. Capture their
+        // selected conditions as well as ordinary callees before committing requests.
+        let static_if_function_provenance = specialization.take_function_provenance();
         // Inactive static branches are gone from every finalised executable body. Retain their
         // conservative authored spans so HIR projection can drop the fast-use evidence and
         // statement boundaries recorded while both branches were still live.
@@ -686,7 +689,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 type_environment,
                 imported_functions_by_local_path: owned_lookups.imported_functions_by_local_path,
                 infallible_cast_evidence,
-                static_if_function_provenance,
             },
             module_resources,
             public_interface_projection_input,
@@ -1086,7 +1088,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                     for (parameter, &argument) in
                         parameters.parameters.iter().zip(&instance.arguments)
                     {
-                        for &bound in &parameter.trait_bounds {
+                        for &bound in parameter.limit.traits() {
                             dependencies.push_back((argument, bound, demand_span, consumer));
                         }
                     }
@@ -1587,15 +1589,9 @@ fn collect_callable_body_provenance(
     const_nodes: &[AstNode],
     static_if_function_provenance: &FxHashMap<
         crate::compiler_frontend::ast::ast_nodes::AstFunctionIdentity,
-        crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
+        SyntheticInterfaceProvenance,
     >,
-) -> Result<
-    FxHashMap<
-        PathId,
-        crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance,
-    >,
-    InfrastructureFailure,
-> {
+) -> Result<FxHashMap<PathId, SyntheticInterfaceProvenance>, InfrastructureFailure> {
     use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, NodeKind};
     use crate::compiler_frontend::ast::expressions::expression_store::{
         ExpressionOperationView, ResolvedCallableTarget,
@@ -1604,7 +1600,6 @@ fn collect_callable_body_provenance(
         TirView, walk_tir_view_expression_payloads,
     };
     use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
-    use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
     let expressions = context.expression_builder.store();
     let const_values = &context.const_values;
@@ -1615,9 +1610,7 @@ fn collect_callable_body_provenance(
     let mut call_edges: Vec<(PathId, PathId)> = Vec::new();
 
     for (identity, provenance) in static_if_function_provenance {
-        if let AstFunctionIdentity::Authored(path) = identity
-            && !provenance.is_empty()
-        {
+        if let AstFunctionIdentity::Authored(path) = identity {
             provenance_by_path
                 .entry(*path)
                 .or_default()

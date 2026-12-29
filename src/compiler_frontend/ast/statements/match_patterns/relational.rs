@@ -59,7 +59,7 @@ pub(super) fn parse_relational_pattern(
     // Reject relational patterns on unsupported subject types before attempting
     // to parse the literal value. This ensures the diagnostic refers to the
     // pattern category (relational) rather than a literal type mismatch.
-    ensure_relational_subject_type(subject_type_id, span, string_table, type_environment)?;
+    ensure_relational_subject_type(subject_type_id, span, type_environment)?;
 
     let value = parse_literal_pattern(
         token_stream,
@@ -107,18 +107,20 @@ pub(super) fn parse_pending_relational_pattern(
 
 /// Ensure the subject type supports relational ordering.
 ///
-/// Char, every fixed-width numeric scalar, Byte and the Dec family have ordered comparisons.
+/// Every member of a closed numeric family supports ordering at its own type.
 fn ensure_relational_subject_type(
     subject_type_id: TypeId,
     span: Option<SourceSpan>,
-    _string_table: &StringTable,
     type_environment: &TypeEnvironment,
 ) -> RelationalPatternResult<()> {
     let builtins = type_environment.builtins();
 
     let is_ordered_scalar = subject_type_id == builtins.char
         || type_environment.fixed_scalar(subject_type_id).is_some()
-        || type_environment.number_scale(subject_type_id).is_some();
+        || type_environment.number_scale(subject_type_id).is_some()
+        || type_environment
+            .numeric_parameter_family(subject_type_id)
+            .is_some();
 
     if !is_ordered_scalar {
         return Err(choices_control_flow::invalid_match_pattern(

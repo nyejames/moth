@@ -26,7 +26,7 @@ pub(super) use generic_bound_methods::{
 };
 pub(super) use shared::{finish_pending_receiver_call_expression, recover_pending_producer};
 pub(crate) use source_methods::{
-    DeferredCallReceiver, DeferredReceiverCall, NumericReceiverFrame, ReservedGenericRequest,
+    DeferredCallReceiver, DeferredReceiverCall, NumericReceiverFrame,
     complete_deferred_receiver_call, resume_deferred_receiver_call,
 };
 pub(in crate::compiler_frontend::ast::field_access) use source_methods::{
@@ -131,6 +131,7 @@ pub(super) fn parse_receiver_method_call_typed(
         source_methods::SourceReceiverMethodCallInput {
             token_stream,
             receiver_node,
+            receiver_type_id,
             member_name,
             member_span,
             receiver_access_mode,

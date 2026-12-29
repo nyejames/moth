@@ -19,6 +19,13 @@ Neither one is source-visible target identity. Moth source cannot ask which phys
 
 A function can be perfectly typed and still require a capability its assigned target lacks.
 
+A concrete scalar binding makes that distinction visible. Exact type
+inference and the binding's declared result and error slots do not depend
+on which adapters are registered. An active call without an adapter for
+the selected target reports `MOTH-RULE-0058`. An inactive call still needs
+source validation but brings no adapter demand. Neither case triggers
+type reselection or a silent fallback to JavaScript.
+
 For the greeting walkthrough, the entry, `greet` and any template runtime work arrive with link facts and capability requirements. Even a humble string page exercises the machinery that larger apps need for the DOM and everything around it.
 
 ## Affinity and propagation
@@ -74,7 +81,8 @@ Determinism matters. The same program should not flip partitions because a hash 
 
 ## Cross-target calls
 
-Mixed output needs bridges.
+The mixed-target design needs bridges. These rules do not mean the separate
+HTML-Wasm lane emits a second JavaScript version of the selected Moth work.
 
 **JavaScript-to-Wasm** calls may use wrappers under explicit ABI rules.
 

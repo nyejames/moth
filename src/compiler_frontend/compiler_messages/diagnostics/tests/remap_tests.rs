@@ -72,16 +72,20 @@ use crate::compiler_frontend::compiler_messages::render::context::compact_label_
 use crate::compiler_frontend::compiler_messages::render::{DiagnosticRenderContext, terse};
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, CapacityResource, CompileTimeEvaluationErrorReason, DiagnosticBag,
-    DiagnosticCapacityResource, DiagnosticCategory, DiagnosticDescriptor, DiagnosticPlace,
-    DiagnosticSeverity, DiagnosticToken, GenericInferenceSubject, ImportPublicSurfaceType,
-    InvalidCallShapeReason, InvalidGenericInstantiationReason, InvalidMultiBindReason,
-    InvalidReceiverCallReason, InvalidReceiverDeclarationReason, InvalidThisUsageReason,
-    InvalidTraitConformanceReason, NonExhaustiveMatchReason, ReceiverCallKind, TokenTag,
+    DiagnosticCapacityResource, DiagnosticCategory, DiagnosticDescriptor, DiagnosticOperator,
+    DiagnosticPlace, DiagnosticSeverity, DiagnosticToken, GenericInferenceSubject,
+    ImportPublicSurfaceType, InvalidCallShapeReason, InvalidGenericInstantiationReason,
+    InvalidMultiBindReason, InvalidReceiverCallReason, InvalidReceiverDeclarationReason,
+    InvalidThisUsageReason, InvalidTraitConformanceReason, NonExhaustiveMatchReason,
+    ReceiverCallKind, TokenTag,
 };
 use crate::compiler_frontend::datatypes::display::TypeDisplayShape;
 use crate::compiler_frontend::datatypes::display::TypeDisplayView;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, builtin_type_ids};
+use crate::compiler_frontend::datatypes::numeric_operators::GenericNumericError;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::datatypes::{CallableEvaluation, FunctionReturnContract};
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, FrozenIdentityContext, SourceId};
 use crate::compiler_frontend::symbols::path_interner::{
@@ -1497,4 +1501,55 @@ fn prepared_rebase_preserves_source_spans_and_strings() {
         DurableLabelMessage::TraitRequirementSite
     ));
     assert!(matches!(label.site, SiteRef::Local(span) if span == related));
+}
+
+#[test]
+fn numeric_family_shapes_remap_only_literal_text_strings() {
+    let mut source_strings = StringTable::new();
+    let source_literal = source_strings.intern("1_000");
+    let source_paths = PathInternerFork::empty();
+    let domain = merge_into_seeded(&source_strings, &source_paths);
+    let type_environment = TypeEnvironment::new();
+    let left_type = builtin_type_ids::fixed_scalar(FixedScalar::I8);
+    let i8_scalar = NumericScalar::Fixed(FixedScalar::I8);
+
+    let paths = domain.paths.freeze();
+    let context = render_context(&domain.strings, &paths);
+
+    let mut remapped_literal = generics_traits_api::generic_numeric_literal(
+        source_literal,
+        NumericFamily::Int32Plus,
+        i8_scalar,
+        None,
+    );
+    remapped_literal.remap_string_ids(&domain.string_remap);
+    let direct_literal = generics_traits_api::generic_numeric_literal(
+        domain.string_remap.get(source_literal),
+        NumericFamily::Int32Plus,
+        i8_scalar,
+        None,
+    );
+    assert_renders_like_direct(remapped_literal, direct_literal, &type_environment, context);
+
+    let operator_draft = || {
+        generics_traits_api::generic_numeric_operator(
+            DiagnosticOperator::Subtract,
+            left_type,
+            None,
+            NumericFamily::Numeric,
+            GenericNumericError::Unsupported {
+                left: i8_scalar,
+                right: None,
+            },
+            None,
+        )
+    };
+    let mut remapped_operator = operator_draft();
+    remapped_operator.remap_string_ids(&domain.string_remap);
+    assert_renders_like_direct(
+        remapped_operator,
+        operator_draft(),
+        &type_environment,
+        context,
+    );
 }

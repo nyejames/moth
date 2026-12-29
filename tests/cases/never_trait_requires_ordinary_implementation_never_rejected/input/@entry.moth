@@ -10,7 +10,9 @@ identify {this Thing  -> !:
     assert(false, "identify")
 }
 
-identify_value type T is IDENTITY {
+T = IDENTITY
+
+identify_value {
     value T -> I32
 :
     return value.identify()

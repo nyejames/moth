@@ -2,6 +2,8 @@ LOCAL_DISPLAY = {
     display {This -> String}
 }
 
-Box type T is LOCAL_DISPLAY = (
+T = LOCAL_DISPLAY
+
+Box of T = (
     value T,
 )

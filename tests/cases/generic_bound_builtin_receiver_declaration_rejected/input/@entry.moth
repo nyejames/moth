@@ -6,7 +6,9 @@ display {this String -> String:
     return this
 }
 
-Box type T is HAS_LENGTH = (
+T = HAS_LENGTH
+
+Box of T = (
     value T,
 )
 

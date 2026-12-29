@@ -5,11 +5,14 @@
 //! and failure discharge is judged against the selected result domain. `Dec`, `Byte` and
 //! mixed-family rejection keep their explicit negative rows.
 
+use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::{
-    NumericOperator, NumericSemantics, binary_operation_domain, checked_result_range,
-    common_fixed_integer, comparison_supported, fast_numeric_trap_codes, negation_domain,
-    numeric_failure_codes, numeric_operation_cannot_fail, numeric_semantics,
-    range_iteration_domain,
+    GenericNumericError, GenericNumericResult, GenericOperand, NumericOperator, NumericSemantics,
+    binary_operation_domain, checked_result_range, common_fixed_integer, comparison_supported,
+    fast_numeric_trap_codes, generic_operation, negation_domain, numeric_failure_codes,
+    numeric_operation_cannot_fail, numeric_semantics, range_iteration_domain,
 };
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use moth_lexical::numeric::decimal::NumberScale;
@@ -490,7 +493,6 @@ fn checked_interval_arithmetic_handles_endpoints_and_unrepresentable_results() {
 
 #[test]
 fn failure_codes_leave_exact_float_negation_and_dec_arithmetic_without_a_failure_edge() {
-    use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
     use NumericOperator as Op;
 
     // Binary-float negation is exact, so it carries no codes while every other binary-float
@@ -642,7 +644,6 @@ fn fast_semantics_selects_only_fixed_integer_and_binary_float_domains() {
 
 #[test]
 fn fast_trap_causes_follow_the_operator_and_domain_table() {
-    use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
     use NumericOperator as Op;
 
     for scalar in FIXED_INTEGERS {
@@ -695,4 +696,255 @@ fn fast_trap_causes_follow_the_operator_and_domain_table() {
             "{operator:?} on Dec must claim no fast trap"
         );
     }
+}
+
+// -----------------------------------------------------------
+//  Closed numeric families and universal generic operators
+// -----------------------------------------------------------
+
+const ALL_NUMERIC_FAMILIES: [NumericFamily; 8] = [
+    NumericFamily::Numeric,
+    NumericFamily::Integer,
+    NumericFamily::SignedInteger,
+    NumericFamily::Float,
+    NumericFamily::Dec,
+    NumericFamily::Int16Plus,
+    NumericFamily::Int32Plus,
+    NumericFamily::Float32Plus,
+];
+
+/// The language inventory, independent of compiler membership and witness selection.
+fn expected_fixed_members(family: NumericFamily) -> &'static [FixedScalar] {
+    match family {
+        NumericFamily::Numeric => &[I8, I16, I32, I64, U8, U16, U32, U64, F16, F32, F64],
+        NumericFamily::Integer => &[I8, I16, I32, I64, U8, U16, U32, U64],
+        NumericFamily::SignedInteger => &[I8, I16, I32, I64],
+        NumericFamily::Float => &[F16, F32, F64],
+        NumericFamily::Dec => &[],
+        NumericFamily::Int16Plus => &[I16, I32, I64, U16, U32, U64],
+        NumericFamily::Int32Plus => &[I32, I64, U32, U64],
+        NumericFamily::Float32Plus => &[F32, F64],
+    }
+}
+
+/// Full expected membership over a scalar, including every canonical Dec scale in tests only.
+fn expected_family_contains(family: NumericFamily, scalar: NumericScalar) -> bool {
+    match scalar {
+        NumericScalar::Fixed(fixed_scalar) => {
+            expected_fixed_members(family).contains(&fixed_scalar)
+        }
+        NumericScalar::Number(_) => matches!(family, NumericFamily::Numeric | NumericFamily::Dec),
+    }
+}
+
+/// Complete member list for tests only (never used by production validation).
+fn all_family_members(family: NumericFamily) -> Vec<NumericScalar> {
+    let fixed = expected_fixed_members(family)
+        .iter()
+        .map(|scalar| NumericScalar::Fixed(*scalar));
+    let decimals: Vec<NumericScalar> =
+        if matches!(family, NumericFamily::Numeric | NumericFamily::Dec) {
+            (0..=NumberScale::MAX).map(number).collect()
+        } else {
+            Vec::new()
+        };
+    fixed.chain(decimals).collect()
+}
+
+#[test]
+fn numeric_family_membership_matches_exact_inventory_and_excludes_byte() {
+    for family in ALL_NUMERIC_FAMILIES {
+        for scalar in FixedScalar::ALL {
+            assert_eq!(
+                family.contains(NumericScalar::Fixed(scalar)),
+                expected_fixed_members(family).contains(&scalar),
+                "{family:?} membership of {scalar:?}"
+            );
+        }
+
+        for scale in 0..=NumberScale::MAX {
+            assert_eq!(
+                family.contains(number(scale)),
+                expected_family_contains(family, number(scale)),
+                "{family:?} membership of Dec scale {scale}"
+            );
+        }
+
+        assert_eq!(
+            family.contains(number(0)),
+            matches!(family, NumericFamily::Numeric | NumericFamily::Dec)
+        );
+    }
+}
+
+#[test]
+fn numeric_family_implication_and_witnesses_match_full_membership() {
+    for source in ALL_NUMERIC_FAMILIES {
+        let members = all_family_members(source);
+        assert!(source.witnesses().eq(
+            members.iter().copied().filter(
+                |member| !matches!(member, NumericScalar::Number(scale) if scale.get() > 1)
+            )
+        ));
+        for target in ALL_NUMERIC_FAMILIES {
+            let outside = members
+                .iter()
+                .find(|&&value| !expected_family_contains(target, value));
+            assert_eq!(
+                source.implies(target),
+                outside.is_none(),
+                "{source:?} -> {target:?}"
+            );
+            assert_eq!(source.counterexample(target), outside.copied());
+        }
+    }
+}
+
+/// Check the compact proof against the complete substitution set, including all
+/// scales. Failure contributors must cover exactly the ordinary checked edges.
+#[test]
+fn shared_parameter_matches_every_concrete_operator_and_failure() {
+    use GenericNumericResult as ResultType;
+    use NumericOperator as Op;
+    let slot = TypeId(900);
+    for family in ALL_NUMERIC_FAMILIES {
+        let operand = GenericOperand::Parameter(slot, family);
+        let members = all_family_members(family);
+        assert_eq!(
+            generic_operation(None, operand, Some(operand), false),
+            Ok((ResultType::Bool, None))
+        );
+        for op in BINARY_OPERATORS.into_iter().chain([Op::Negate]) {
+            for fast in [false, true] {
+                let proof =
+                    generic_operation(Some(op), operand, (!op.is_unary()).then_some(operand), fast);
+                let mut codes = Vec::new();
+                let mut invalid = None;
+                for &left in &members {
+                    let right = (!op.is_unary()).then_some(left);
+                    let domain = if op.is_unary() {
+                        negation_domain(left)
+                    } else {
+                        binary_operation_domain(op, left, left)
+                    };
+                    let Some(domain) = domain else {
+                        invalid = Some(GenericNumericError::Unsupported { left, right });
+                        break;
+                    };
+                    if !numeric_semantics(domain, fast).is_fast()
+                        && !numeric_operation_cannot_fail(op, left, right, domain)
+                    {
+                        for &code in numeric_failure_codes(op, domain) {
+                            if !codes.contains(&code) {
+                                codes.push(code)
+                            }
+                        }
+                    }
+                }
+                if let Some(error) = invalid {
+                    assert_eq!(proof, Err(error), "{family:?} {op:?}");
+                } else {
+                    let expected = if op == Op::Divide && family.implies(NumericFamily::Integer) {
+                        ResultType::Concrete(fixed(F64))
+                    } else {
+                        ResultType::Parameter(slot)
+                    };
+                    let (result, failures) = proof.expect("every substitution was supported");
+                    assert_eq!(result, expected, "{family:?} {op:?}");
+                    let failures = failures.unwrap_or_default();
+                    assert_eq!(failures.len(), codes.len());
+                    assert!(
+                        codes.iter().all(|code| failures.contains(code)),
+                        "{family:?} {op:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_operands_require_a_uniform_relationship_and_full_support() {
+    use GenericNumericError::{Unsupported, VaryingResult};
+    use GenericNumericResult as ResultType;
+    use GenericOperand::{Concrete, Parameter};
+    use NumericFamily::*;
+    use NumericOperator::{Add, Power};
+    let (a, b) = (TypeId(900), TypeId(901));
+    let resolve =
+        |op, left, right| generic_operation(op, left, Some(right), false).map(|(result, _)| result);
+    for family in [Integer, SignedInteger, Float, Float32Plus] {
+        let (left, right) = (Parameter(a, family), Parameter(b, family));
+        assert_eq!(resolve(None, left, right), Ok(ResultType::Bool));
+        let error = resolve(Some(Add), left, right).unwrap_err();
+        if family == Integer {
+            // A later unsupported pair wins over an earlier change of width.
+            assert_eq!(
+                error,
+                Unsupported {
+                    left: fixed(I8),
+                    right: Some(fixed(U64))
+                }
+            );
+        } else {
+            assert!(
+                matches!(error,VaryingResult{left,right,alternate} if left[2] != alternate.unwrap_or(right[2]) && left[0] != left[2] && right[1] != right[2])
+            );
+        }
+    }
+    for op in [None, Some(Add)] {
+        assert_eq!(
+            resolve(op, Parameter(a, Dec), Parameter(b, Dec)),
+            Err(Unsupported {
+                left: number(0),
+                right: Some(number(1))
+            })
+        );
+    }
+    assert_eq!(
+        generic_operation(
+            Some(NumericOperator::Remainder),
+            Parameter(a, Dec),
+            Some(Parameter(b, Integer)),
+            false
+        ),
+        Ok((
+            ResultType::Parameter(a),
+            Some(&[BuiltinErrorCode::DivideByZero][..])
+        ))
+    );
+    let signed = Parameter(a, SignedInteger);
+    let wide = Concrete(fixed(I64));
+    for (lhs, rhs) in [(signed, wide), (wide, signed)] {
+        assert_eq!(
+            resolve(Some(Add), lhs, rhs),
+            Ok(ResultType::Concrete(fixed(I64)))
+        );
+    }
+    assert_eq!(
+        resolve(Some(Add), Concrete(fixed(I8)), signed),
+        Ok(ResultType::Parameter(a))
+    );
+    assert_eq!(
+        resolve(Some(Power), Parameter(a, Dec), Concrete(fixed(I32))),
+        Ok(ResultType::Parameter(a))
+    );
+    assert_eq!(
+        resolve(Some(Add), Parameter(a, Dec), Concrete(number(7))),
+        Err(Unsupported {
+            left: number(0),
+            right: Some(number(7))
+        })
+    );
+    assert_eq!(
+        resolve(Some(Add), Concrete(number(7)), signed),
+        Ok(ResultType::Concrete(number(7)))
+    );
+    assert_eq!(
+        resolve(Some(Power), Parameter(a, Dec), Concrete(fixed(I64))),
+        Err(Unsupported {
+            left: number(0),
+            right: Some(fixed(I64))
+        })
+    );
 }

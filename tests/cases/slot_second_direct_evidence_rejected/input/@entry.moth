@@ -1,0 +1,13 @@
+SIZED = {
+    length {This -> I32},
+}
+
+measure {
+    left SIZED, right SIZED -> I32, I32
+:
+    return left.length(), right.length()
+}
+
+caption String = "ready"
+missing I32 = 7
+left_size, right_size = measure(caption, missing)

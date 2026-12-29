@@ -30,9 +30,10 @@ pub(crate) use receiver_calls::{
     complete_deferred_receiver_call, resume_deferred_receiver_call,
 };
 pub(crate) use retained_postfix::{
-    GenericSuccessSlots, NumericPostfixFrame, RetainedMemberTarget, RetainedOperandContinuation,
-    RetainedOperandInput, RetainedOperandResult, RetainedPostfixFrame, RetainedPostfixStep,
-    RetainedTerminalCall, complete_retained_operand_continuation, grouped_evaluation_expected,
+    GenericSuccessSlots, NumericPostfixFrame, PendingCaptureMember, RetainedMemberTarget,
+    RetainedOperandContinuation, RetainedOperandInput, RetainedOperandResult, RetainedPostfixFrame,
+    RetainedPostfixResultReceiver, RetainedPostfixStep, RetainedTerminalCall,
+    complete_retained_operand_continuation, grouped_evaluation_expected, prepare_capture_member,
     resume_retained_operand_continuation, resume_retained_operand_member_access,
     retain_operand_call_propagation, retain_operand_handling_suffix,
     retain_pending_operand_member_access, retained_member_is_mutable_place, retained_member_target,
@@ -63,7 +64,7 @@ pub(crate) enum ParsedBuiltinMemberCall {
     RetainedOperand(ExpressionRpnItem),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReceiverAccessMode {
     Shared,
     Mutable,
@@ -77,7 +78,7 @@ pub(crate) enum ReceiverAccessMode {
 ///      authored-marker diagnostics can point at `~`; shared entries carry no marker. Grouping the
 ///      two keeps the chain entry signature small and threads the marker through the postfix-chain
 ///      context in one value.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct PostfixChainAccess {
     pub(crate) mode: ReceiverAccessMode,
     pub(crate) authored_marker_span: Option<SourceSpan>,

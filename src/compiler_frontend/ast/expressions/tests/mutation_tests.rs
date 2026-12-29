@@ -220,11 +220,14 @@ fn prefixed_pending_binding_writes_use_the_mutation_owner() {
 
 #[test]
 fn field_write_diagnostics_prioritise_immutable_ready_and_pending_roots() {
+    let pending_point = "T = {}\nPoint of T = (x T)\n\
+        make_point {x T -> Point of T: return Point(x)}\n";
+    let immutable_pending = format!("{pending_point}point = make_point(1)\n");
     for (declaration, prefix) in [
         ("Point = (\n    x I32 = 0,\n)\npoint = Point()\n", ""),
         ("Point = (\n    x I32 = 0,\n)\npoint = Point()\n", "~"),
-        ("Point type T = (x T)\npoint = Point(1)\n", ""),
-        ("Point type T = (x T)\npoint = Point(1)\n", "~"),
+        (&immutable_pending, ""),
+        (&immutable_pending, "~"),
     ] {
         for operator_text in ["=", "+="] {
             let source = format!("{declaration}{prefix}point.x {operator_text} 2\n");
@@ -253,8 +256,9 @@ fn field_write_diagnostics_prioritise_immutable_ready_and_pending_roots() {
             );
         }
     }
-    let failure =
-        parse_single_file_ast_diagnostic("Point type T = (x T)\npoint ~= Point(1)\npoint.x = 2\n");
+    let failure = parse_single_file_ast_diagnostic(&format!(
+        "{pending_point}point ~= make_point(1)\npoint.x = 2\n"
+    ));
     assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0044",

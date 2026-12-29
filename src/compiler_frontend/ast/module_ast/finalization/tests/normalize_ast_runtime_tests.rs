@@ -1481,6 +1481,7 @@ fn nested_value_block_discard_visits_each_owned_edge_once() {
     let mut outer = expressions
         .value_block(
             ValueBlock::LexicalScope(ValueLexicalScope {
+                condition_provenance: Default::default(),
                 body: vec![discard_fixture_then(inner)],
                 scope: PathId::ROOT,
                 result_type_ids: vec![bool_type],
@@ -1821,7 +1822,7 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
     // signatures are the retained normalization owner. Aligned generic receivers cannot yet
     // author an extra defaulted parameter, so the retained template default rides the
     // supported exported generic free function sharing `synchronize_normalized_public_defaults`.
-    let source = "$export\nCell type T = (\n    value T,\n)\n$export\npick type T {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value type T {this Cell of T  -> T:\n    return this.value\n}\n";
+    let source = "T = {}\n$export\nCell of T = (\n    value T,\n)\n$export\npick {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value {this Cell of T  -> T:\n    return this.value\n}\n";
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("generic receiver and function roots with retained defaults should finalize");

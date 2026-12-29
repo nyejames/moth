@@ -1,17 +1,15 @@
-SIZED = {
-    length {This -> I32},
+Item = {}
+Envelope of Item = (value Item)
+
+to_string {this Envelope of Item -> Item:
+    return this.value
 }
 
-Envelope type Item = (value Item)
-
-to_string type Item is SIZED {this Envelope of Item -> String:
-    return "sized"
-}
-
-try_to_string type Item {this Envelope of Item -> String, Error!:
+try_to_string {this Envelope of Item -> String, Error!:
     return "available"
 }
 
-fallback String = cast Envelope(true) catch then "failed"
+envelope Envelope of Bool = Envelope(true)
+fallback String = cast envelope catch then "failed"
 $runtime
 [:[fallback]]

@@ -8,4 +8,4 @@ code = "MOTH-RULE-0051"
 reason = "invalid_fallible_handling.unhandled_builtin_failure_in_custom_error_function"
 count = 1
 path = "input/@entry.moth"
-line = 11
+line = 13

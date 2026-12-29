@@ -23,3 +23,7 @@ declares them.
 Methods belong to the whole type. A method can match its receiver to use a
 variant's payload. Give it a @#mutable-receivers (mutable receiver) when it
 needs to change the value.
+
+A method on a generic Custom Type uses the type's parameters. It cannot
+specialise one concrete instance. Select Advanced in this section to see
+how the `get` method uses its receiver's parameter.

@@ -1,64 +1,89 @@
-A trait limit tells Moth which fields and methods a generic declaration can use.
+A trait limit tells Moth which fields and methods a generic body can use.
 The limit applies to every concrete instance.
 
-### One limit per generic
+### Independent inputs and linked results
 
 [codeblock, $code "moth":
-    DISPLAY_TEXT = {
-        display {This -> String},
+    SIZED = {
+        length {This -> I32},
     }
 
-    Textual = DISPLAY_TEXT
+    Card = (caption String)
 
-    render {
-        item Textual -> String
+    length {
+        this Card -> I32
     :
-        return item.display()
+        return this.caption.length()
     }
-]
 
-`Textual` names a reusable generic. `DISPLAY_TEXT` is its sole limit.
-The limit belongs to that declaration and applies wherever a function or
-Custom Type uses `Textual`. To require several methods, put the requirements
-in one trait. A reusable declaration doesn't combine limits with a list,
-`and`, `or` or `where`.
-
-`Item = {}` admits every eligible argument and promises no members.
-A closed numeric family such as `NUMERIC` is a separate kind of limit.
-Matching methods give no arithmetic privileges.
-See @../generics/#generic-limits (Generic limits).
-
-### Two parameters with the same limit
-
-Using `DISPLAY_TEXT` from above, two names allow the arguments to have
-different types.
-
-[codeblock, $code "moth":
-    render_pair {
-        left DISPLAY_TEXT, right DISPLAY_TEXT -> String
+    same_length {
+        left SIZED, right SIZED -> Bool
     :
-        return [..left.display(), ..right.display()]
+        return left.length() is right.length()
     }
+
+    Sized = SIZED
 
     choose_first {
-        left Textual, right Textual -> Textual
+        left Sized, right Sized -> Sized
     :
         return left
     }
+
+    card = Card("docs")
+    matches = same_length("Moth", card)
+    selected Card = choose_first(card, Card("Guide"))
 ]
 
-Each direct input introduces a fresh parameter. `render_pair` accepts
-different types or the same type twice. Repeating `Textual` in
-`choose_first` ties both inputs and the result to one concrete type.
+Each direct input introduces a fresh parameter in signature order. Here
+`matches` is `true`: the left input uses the public builtin `length()`
+on `String` and the right input uses `Card`'s method. `same_length` also accepts
+two values of the same type. Repeating `Sized` in `choose_first` ties
+both inputs and the result to one exact type. `choose_first(card, "Moth")`
+is invalid.
+
+A direct parameter has no name you can use as a type in the body.
+A bare trait is not a success or error type. Writing `-> SIZED` makes
+the signature invalid. Use a named generic to link the result to an input,
+or a concrete type or variants when the function chooses what to return.
+Open @#trait-design-scope (Trait design scope) and select Advanced for the full boundary.
+
+### One limit per generic
+
+`Sized = SIZED` gives `Sized` one limit. To require several
+members, name them in one trait. A reusable declaration doesn't combine
+limits with a list, `and`, `or` or `where`.
+
+`Item = {}` admits every eligible argument and promises no members.
+A closed numeric family such as `NUMERIC` is a separate kind of limit.
+Matching methods give no arithmetic privileges. See
+@../generics/#generic-limits (Generic limits).
 
 ### Forwarding a limit
 
-A body can pass its parameter to a weaker limit if one declared limit
-already promises every required member and guarantee. A trait requiring
-`display` and a `caption` field implies `DISPLAY_TEXT`. The reverse fails
-even when every caller currently supplies a caption. When a declaration-local
-Alpha parameter has several `and` bounds, Moth checks each bound but cannot
-pool their members to prove a forwarded limit.
+A body can pass its parameter to a weaker limit when the declared limit
+already promises every required member and guarantee. Using `Card` and
+`same_length` above:
+
+[codeblock, $code "moth":
+    CAPTIONED = {
+        caption String,
+        length {This -> I32},
+    }
+
+    Captioned = CAPTIONED
+
+    caption_matches_length {
+        item Captioned -> Bool
+    :
+        return same_length(item, item.caption)
+    }
+
+    matches_caption = caption_matches_length(Card("Moth"))
+]
+
+`CAPTIONED` implies `SIZED` because it includes the same `length`
+requirement. The reverse fails even when every caller supplies a caption.
 
 Moth compares the requirements with the same `This` without merging their
 trait identities. Method parameter names can differ. A named call keeps the
@@ -72,23 +97,9 @@ explicit cast when the body needs conversion.
 ### Evidence travels with values @#evidence-travels-with-values
 
 The compiler can check a value from another package without a local name
-for its type. For example, this type can be passed to `render` above.
-
-[codeblock, $code "moth":
-    Label = (text String)
-
-    display {
-        this Label -> String
-    :
-        return this.text
-    }
-
-    value = render(Label("ok"))
-]
-
-Each requirement selects a concrete method, public builtin operation or
-field at compile time. Access and failure follow the concrete operation.
-See @#conformance (Conformance).
+for its type. Each requirement selects a concrete method, public builtin
+operation or field at compile time. Access and failure follow the concrete
+operation. See @#conformance (Conformance).
 
 ### Public limits
 

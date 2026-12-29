@@ -1,0 +1,15 @@
+Whole = INTEGER
+Item = {}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+choose {
+    known [Whole] -> [Whole]
+:
+    base I32 = 1
+    return pick([base + base], known)
+}

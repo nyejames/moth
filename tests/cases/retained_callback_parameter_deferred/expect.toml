@@ -16,7 +16,7 @@ code = "MOTH-DEFERRED-0001"
 reason = "deferred_feature.callback_slot"
 occurrence = 2
 path = "input/@entry.moth"
-line = 7
+line = 9
 column = 22
 
 [[backends.html.diagnostic_assertions]]
@@ -24,5 +24,5 @@ code = "MOTH-DEFERRED-0001"
 reason = "deferred_feature.callback_slot"
 occurrence = 3
 path = "input/@entry.moth"
-line = 7
+line = 9
 column = 56

@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "L15 r=4999999900/5000000000 ov=-42 L16=300/6000000000/1.75/12.5/0|300/6000000000/1.75/12.5/0"

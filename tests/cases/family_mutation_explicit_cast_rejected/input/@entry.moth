@@ -1,0 +1,7 @@
+Whole = INTEGER
+
+assign {
+    value ~Whole, source F64 -> Error!
+:
+    ~value = cast source
+}

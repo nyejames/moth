@@ -585,8 +585,8 @@ fn prepare_module_retains_header_syntax_for_semantic_compilation() {
     let entry_file = temp_dir.path().join("@mod.moth");
     let parameter_name = format!("value_{}", "x".repeat(1_500));
     let source = format!(
-        "$export\n\
-        identity type T {{{parameter_name} T  -> T:\n\
+        "T = {{}}\n$export\n\
+        identity {{{parameter_name} T  -> T:\n\
             return {parameter_name}\n\
         }}\n"
     );

@@ -1,7 +1,10 @@
 @flow inspect, Box, relay
 @start Seed
 
-answer = inspect(Box(Seed("start")))
-relayed = relay(Seed(true))
+TextSeed as Seed of String
+boxed Box of TextSeed = Box(Seed("start"))
+answer = inspect(boxed)
+flag_seed Seed of Bool = Seed(true)
+relayed = relay(flag_seed)
 $runtime
 [:inspection=[answer]|[relayed]]

@@ -39,7 +39,9 @@ ordered_late { -> String:
     return [:[lab(spread)]/[lab(arithmetic)]]
 }
 
-join type T {values [T] -> [T]:
+T = {}
+
+join {values [T] -> [T]:
     out = [:[..values:[values]]]
     return out
 }

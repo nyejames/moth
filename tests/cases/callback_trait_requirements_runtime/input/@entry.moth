@@ -20,11 +20,14 @@ pick {this Kid, choose {must NOT_FAIL, left Kid, right Kid -> Kid} -> Kid:
     return choose(this, copy this)
 }
 
-describe type T is SHOW {value T, suffix String -> String:
+TShow = SHOW
+T = NAMED
+
+describe {value TShow, suffix String -> String:
     return value.show({kid: return [:[kid.show({other: return "inner"})][suffix]]})
 }
 
-rename type T is SHOW {value ~T:
+rename {value ~TShow:
     ~value.edit({target, label:
         ~target.edit({inner, text: })
     })
@@ -39,7 +42,7 @@ name {this Kid, give {-> String} -> String:
     return give()
 }
 
-provided_name type T is NAMED {
+provided_name {
     value T -> String
 :
     return value.name({: return "given"})

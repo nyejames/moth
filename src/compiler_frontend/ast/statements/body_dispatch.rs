@@ -788,7 +788,10 @@ fn parse_body_draft(
                     ParsedBody::Complete(nodes) => nodes,
                 };
                 draft.push_node(AstNode {
-                    kind: NodeKind::LexicalScope { body },
+                    kind: NodeKind::LexicalScope {
+                        body,
+                        condition_provenance: Default::default(),
+                    },
                     span: Some(span),
                     scope,
                 });

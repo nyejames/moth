@@ -1,3 +1,5 @@
-Box type Error = (
+Error = {}
+
+Box of Error = (
     value Error,
 )

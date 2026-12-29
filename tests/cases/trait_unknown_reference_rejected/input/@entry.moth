@@ -2,6 +2,8 @@ Card = (
     title String,
 )
 
-identity type T is MISSING_TRAIT {value T -> T:
+T = {}
+
+identity {value T, other MISSING_TRAIT -> T:
     return value
 }

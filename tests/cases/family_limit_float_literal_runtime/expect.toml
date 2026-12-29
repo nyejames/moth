@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "L22 tenth=0.1/0.1/0.1 exact=true/true/true distinct=true"

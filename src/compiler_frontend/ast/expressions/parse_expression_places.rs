@@ -17,7 +17,8 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     OwnedExpr, PlaceId, PlaceProjection, PlaceProjectionView, PlaceRecord, PlaceView,
 };
 use crate::compiler_frontend::ast::field_access::{
-    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput, StoredTemplateUse,
+    ParsedPostfixExpression, PostfixChainAccess, RetainedOperandInput,
+    RetainedPostfixResultReceiver, StoredTemplateUse,
     parse_field_access_expression_with_receiver_access, parse_postfix_chain_expression,
     reference_expression_from_declaration, retain_pending_operand_member_access,
 };
@@ -65,7 +66,7 @@ pub(super) enum ParsedCopyPlace {
 //      chain so the backend can pass the receiver by mutable reference.
 #[allow(
     clippy::too_many_arguments,
-    reason = "mutable receiver parsing keeps the token stream, scope, type interner, expression builder, const store, expression output, catch policy, string table, and path fork as separate borrows"
+    reason = "mutable receiver parsing keeps the token stream, scope, builders, expression output, handling and result context, and interners as separate inputs"
 )]
 pub(super) fn parse_mutable_receiver_expression(
     token_stream: &mut AstCursor,
@@ -75,6 +76,7 @@ pub(super) fn parse_mutable_receiver_expression(
     const_values: &mut ConstValueStore,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
+    result_receiver: RetainedPostfixResultReceiver<'_>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
@@ -128,6 +130,7 @@ pub(super) fn parse_mutable_receiver_expression(
                 RetainedOperandInput {
                     chain_access: PostfixChainAccess::mutable_marker(marker_span),
                     value_mode: &ValueMode::MutableReference,
+                    result_receiver: Some(result_receiver),
                 },
                 context,
                 type_interner,

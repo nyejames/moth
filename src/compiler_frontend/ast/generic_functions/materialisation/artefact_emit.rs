@@ -38,9 +38,7 @@ use crate::compiler_frontend::ast::statements::functions::{
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, intern_resolved_function_signature,
 };
-use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTypeIdentity, GenericDeclarationOrigin,
-};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CapacityResource;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -560,11 +558,15 @@ impl GenericTemplateArtefact {
             .materialise(source_file, path_fork)
             .map_err(PreparedFailure::from)?;
         let module_resources = Rc::new(RefCell::new(ModuleResourceTable::new()));
+        let qualified_targets = self
+            .body
+            .qualified_targets(external_package_registry)
+            .map_err(PreparedFailure::from)?;
         let file_value_resolution = generated_file_value_resolution_services(
             Rc::clone(&module_resources),
             context.module_origin.clone(),
             Arc::clone(&materialised_body.resolution_facts),
-            Arc::clone(&materialised_body.qualified_reference_targets),
+            Arc::clone(&qualified_targets),
         );
         let build_context = AstBuildContext {
             external_package_registry: Arc::clone(external_package_registry),
@@ -600,7 +602,7 @@ impl GenericTemplateArtefact {
         let mut binding_environment = self
             .materialise_binding_environment(
                 context,
-                &materialised_body,
+                qualified_targets,
                 &source_file,
                 external_package_registry,
                 path_fork_ref,
@@ -665,7 +667,9 @@ impl GenericTemplateArtefact {
     fn materialise_binding_environment(
         &self,
         context: &ModuleMaterialisationContext,
-        materialised_body: &super::frozen_syntax::MaterialisedBody,
+        qualified_targets: Arc<
+            crate::compiler_frontend::headers::binding_environment::QualifiedReferenceTargets,
+        >,
         source_file: &PathId,
         external_package_registry: &ExternalPackageRegistry,
         path_fork: &mut crate::compiler_frontend::symbols::path_interner::PathInternerFork,
@@ -683,8 +687,7 @@ impl GenericTemplateArtefact {
         // Qualified-reference targets are semantic facts, not donor syntax. Share the exact map
         // the materialised body and its value services use, so generated AST lowering consumes
         // the declaration the authored path selected without copying it or re-resolving a name.
-        environment.qualified_reference_targets =
-            Arc::clone(&materialised_body.qualified_reference_targets);
+        environment.qualified_reference_targets = qualified_targets;
         for binding in &self.declarations {
             let local_path = binding.local_path;
             environment
@@ -864,7 +867,7 @@ impl GenericTemplateArtefact {
         )?;
         for identity in identities {
             let blueprint = &self.nominal_blueprints[identity];
-            if !blueprint.has_parameter_bounds() {
+            if !blueprint.has_trait_limits() {
                 continue;
             }
             let type_id = environment
@@ -873,10 +876,10 @@ impl GenericTemplateArtefact {
                 .ok_or_else(|| {
                     InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
-                        "Materialised nominal bound owner is missing after shell installation",
+                        "Materialised nominal limit owner is missing after shell installation",
                     )
                 })?;
-            blueprint.restore_parameter_bounds(
+            blueprint.restore_parameter_limits(
                 type_id,
                 &mut environment.type_environment,
                 &environment.lookups.trait_environment,
@@ -1187,40 +1190,29 @@ impl GenericTemplateArtefact {
             {
                 continue;
             }
-            let mut resolved_bounds_by_local = FxHashMap::default();
+            let mut resolved_limits_by_local = FxHashMap::default();
             for (slot, parameter) in nested.generic_parameters.iter().enumerate() {
-                let bounds = parameter
-                    .bounds
-                    .iter()
-                    .map(|identity| {
-                        environment
-                            .lookups
-                            .trait_environment
-                            .id_for_canonical_identity(identity)
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::GenericMaterialisation,
-                                    "Materialised generic bound is absent from its trait closure",
-                                )
-                            })
-                    })
-                    .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
-                resolved_bounds_by_local.insert(TypeParameterId(slot as u32), bounds);
+                let limit = parameter.limit.try_map_trait(|identity| {
+                    environment
+                        .lookups
+                        .trait_environment
+                        .id_for_canonical_identity(identity)
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::GenericMaterialisation,
+                                "Materialised generic limit is absent from its trait closure",
+                            )
+                        })
+                })?;
+                resolved_limits_by_local.insert(TypeParameterId(slot as u32), limit);
             }
-            // Public receiver methods and public free functions share the parameter identities
-            // their declaration already interned in this environment. The materialised contract
-            // keeps this template's own names and bounds in a separate list over those parameters.
-            let shared_parameter_owner = if let Some(nominal_origin) = nested
-                .generic_parameter_owner
-                .as_ref()
-                .and_then(GenericDeclarationOrigin::nominal_type_origin)
-            {
-                let nominal_identity = CanonicalTypeIdentity::SourceNominal(nominal_origin.clone());
+            let shared_parameter_owner = if nested.receiver.is_some() {
+                let nominal_identity = nested.signature.generic_receiver_base()?;
                 let nominal_type_id = intern_generated_canonical_type(
-                    &nominal_identity,
+                    nominal_identity,
                     &mut environment.type_environment,
                     external_package_registry,
-                    self,
+                    nested,
                     string_table,
                     path_fork,
                 )
@@ -1231,28 +1223,36 @@ impl GenericTemplateArtefact {
                         Some(&environment.type_environment),
                     )
                 })?;
-                let nominal_parameter_list_id =
-                    match environment.type_environment.get(nominal_type_id) {
-                        Some(TypeDefinition::Custom(definition)) => definition.generic_parameters,
-                        _ => {
-                            return Err(InfrastructureFailure::internal(
+                let blueprint =
+                    nested
+                        .nominal_blueprints
+                        .get(nominal_identity)
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
                                 CompilerStage::GenericMaterialisation,
-                                "Generic receiver template owner is not a nominal type",
+                                "Generic receiver template has no retained nominal owner",
                             )
-                            .into());
-                        }
-                    }
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::GenericMaterialisation,
-                            "Generic receiver template owner has no generic parameter list",
-                        )
-                    })?;
-                Some(nominal_parameter_list_id)
+                        })?;
+                if blueprint.has_trait_limits() {
+                    blueprint.restore_parameter_limits(
+                        nominal_type_id,
+                        &mut environment.type_environment,
+                        &environment.lookups.trait_environment,
+                    )?;
+                }
+                Some(
+                    environment
+                        .type_environment
+                        .generic_parameter_list_id_for_type(nominal_type_id)
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::GenericMaterialisation,
+                                "Generic receiver template owner has no generic parameter list",
+                            )
+                        })?,
+                )
             } else {
-                // WHY: the import projection registers a public free function's parameter list and
-                // exported identities before the closure reinstalls its body. A fresh list here
-                // would give those canonical identities a second TypeId in this environment.
+                // A public free function can have a list from import projection already.
                 environment
                     .lookups
                     .generic_function_templates_by_path
@@ -1262,142 +1262,58 @@ impl GenericTemplateArtefact {
                     })
                     .map(|template| template.generic_parameter_list_id)
             };
-            let (generic_parameter_list_id, generic_parameter_type_ids) =
-                if let Some(owner_list_id) = shared_parameter_owner {
-                    let generic_parameter_type_ids = environment
-                        .type_environment
-                        .generic_parameters(owner_list_id)
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::GenericMaterialisation,
-                                "Shared generic parameter owner has a missing parameter list",
-                            )
-                        })?
-                        .parameters
-                        .iter()
-                        .map(|parameter| {
-                            environment
-                            .type_environment
-                            .type_id_for_generic_parameter(parameter.id)
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::GenericMaterialisation,
-                                    "Shared generic parameter owner parameter has no type handle",
-                                )
-                            })
-                        })
-                        .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
-                    if generic_parameter_type_ids.len() != nested.generic_parameters.len() {
-                        return Err(InfrastructureFailure::internal(
+
+            let names = nested
+                .generic_parameters
+                .iter()
+                .enumerate()
+                .map(|(slot, parameter)| {
+                    (
+                        TypeParameterId(slot as u32),
+                        string_table.intern(&parameter.name),
+                    )
+                });
+            let types = &mut environment.type_environment;
+            let registration = if let Some(owner_list_id) = shared_parameter_owner {
+                // The body keeps its own spelling and template-list identity without minting
+                // parameter IDs separate from the nominal owner or the public declaration.
+                types
+                    .register_generic_parameter_contract(
+                        owner_list_id,
+                        names,
+                        &resolved_limits_by_local,
+                    )
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
                             CompilerStage::GenericMaterialisation,
-                            "Generic template parameter count disagrees with its shared owner",
+                            "Materialised generic contract disagrees with its parameter owner",
                         )
-                        .into());
-                    }
-                    for (parameter, type_id) in nested
-                        .generic_parameters
-                        .iter()
-                        .zip(&generic_parameter_type_ids)
-                    {
-                        if let Some(exported_identity) = parameter.exported_identity.as_ref() {
-                            let expected_identity =
-                                CanonicalTypeIdentity::GenericParameter(exported_identity.clone());
-                            environment
-                                .type_environment
-                                .register_canonical_identity(expected_identity, *type_id)?;
-                        }
-                    }
-                    let registration = environment
-                        .type_environment
-                        .register_generic_parameter_contract(
-                            owner_list_id,
-                            nested.generic_parameters.iter().enumerate().map(
-                                |(slot, parameter)| {
-                                    (
-                                        TypeParameterId(slot as u32),
-                                        string_table.intern(&parameter.name),
-                                    )
-                                },
-                            ),
-                            &resolved_bounds_by_local,
+                    })?
+            } else {
+                types.register_generic_parameter_list(names, &resolved_limits_by_local)
+            };
+            let generic_parameter_list_id = registration.list_id;
+            let mut generic_parameter_type_ids =
+                Vec::with_capacity(nested.generic_parameters.len());
+            for (slot, parameter) in nested.generic_parameters.iter().enumerate() {
+                let type_id = registration
+                    .canonical_by_local
+                    .get(&TypeParameterId(slot as u32))
+                    .and_then(|&id| types.type_id_for_generic_parameter(id))
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::GenericMaterialisation,
+                            "Materialised generic template parameter has no type handle",
                         )
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::GenericMaterialisation,
-                                "Materialised generic contract disagrees with its parameter owner",
-                            )
-                        })?;
-                    (registration.list_id, generic_parameter_type_ids)
-                } else {
-                    // Declarations without a shared owner keep their own declaration-local parameters,
-                    // even when a receiver aligns with a nominal's slots. Reusing the nominal list would
-                    // lose method parameter names and overwrite another declaration's bounds.
-                    let registration = environment
-                        .type_environment
-                        .register_generic_parameter_list(
-                            nested.generic_parameters.iter().enumerate().map(
-                                |(slot, parameter)| {
-                                    (
-                                        TypeParameterId(slot as u32),
-                                        string_table.intern(&parameter.name),
-                                    )
-                                },
-                            ),
-                            &resolved_bounds_by_local,
-                        );
-                    let generic_parameter_type_ids = (0..nested.generic_parameters.len())
-                        .map(|slot| {
-                            let parameter_id = registration
-                                .canonical_by_local
-                                .get(&TypeParameterId(slot as u32))
-                                .copied()
-                                .ok_or_else(|| {
-                                    InfrastructureFailure::internal(
-                                        CompilerStage::GenericMaterialisation,
-                                        "Materialised generic template omitted a parameter slot",
-                                    )
-                                })?;
-                            environment
-                            .type_environment
-                            .type_id_for_generic_parameter(parameter_id)
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::GenericMaterialisation,
-                                    "Materialised generic template parameter has no type handle",
-                                )
-                            })
-                        })
-                        .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
-                    for (slot, parameter) in nested.generic_parameters.iter().enumerate() {
-                        let local_id = TypeParameterId(slot as u32);
-                        let parameter_id = registration
-                            .canonical_by_local
-                            .get(&local_id)
-                            .copied()
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::GenericMaterialisation,
-                                    "Materialised generic template omitted a stable parameter slot",
-                                )
-                            })?;
-                        let parameter_type_id = environment
-                            .type_environment
-                            .type_id_for_generic_parameter(parameter_id)
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::GenericMaterialisation,
-                                    "Materialised generic template parameter has no type identity",
-                                )
-                            })?;
-                        if let Some(exported_identity) = &parameter.exported_identity {
-                            environment.type_environment.register_canonical_identity(
-                                CanonicalTypeIdentity::GenericParameter(exported_identity.clone()),
-                                parameter_type_id,
-                            )?;
-                        }
-                    }
-                    (registration.list_id, generic_parameter_type_ids)
-                };
+                    })?;
+                if let Some(identity) = &parameter.exported_identity {
+                    types.register_canonical_identity(
+                        CanonicalTypeIdentity::GenericParameter(identity.clone()),
+                        type_id,
+                    )?;
+                }
+                generic_parameter_type_ids.push(type_id);
+            }
             let MaterialisedFunctionSignature {
                 signature,
                 function_type_id,
@@ -1451,6 +1367,7 @@ impl GenericTemplateArtefact {
                     .into_generic_body()?
             };
             let template = GenericFunctionTemplate {
+                external_binding: None,
                 function_path: nested_path,
                 source_file,
                 declaration_identity: Some(nested.declaration_identity.clone()),

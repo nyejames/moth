@@ -3,7 +3,8 @@
 value [I32] = [4, 5]
 other [I32] = [6]
 inferred = one(value)
-called = Box(value).rows()
+boxed Box of [I32] = Box(value)
+called = boxed.rows()
 combined = combine(value, [other])
 first = inferred.get(0) catch then []
 from_method = called.get(0) catch then []

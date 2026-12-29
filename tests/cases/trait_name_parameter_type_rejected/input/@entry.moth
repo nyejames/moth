@@ -2,6 +2,6 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-render {value DISPLAY_TEXT  -> String:
+render {callback {value DISPLAY_TEXT -> String} -> String:
     return ""
 }

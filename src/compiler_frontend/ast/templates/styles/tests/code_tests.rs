@@ -651,24 +651,6 @@ fn moth_highlighter_marks_contracts_with_bounded_context() {
             "only a known execution constraint after `must` is a contract: {highlighted}"
         );
     }
-
-    let list = highlight_code_html("type A is SERIALIZABLE and COMPARABLE", CodeLanguage::Moth);
-    assert!(
-        list.contains("<span class='moth-code-contract'>SERIALIZABLE</span>"),
-        "generic bound trait must be a contract, got: {list}"
-    );
-    assert!(
-        list.contains("<span class='moth-code-contract'>COMPARABLE</span>"),
-        "and-continued trait must be a contract, got: {list}"
-    );
-
-    let interrupted = highlight_code_html("type A is FIRST String,\nPI", CodeLanguage::Moth);
-    assert!(interrupted.contains("<span class='moth-code-contract'>FIRST</span>"));
-    assert!(interrupted.contains("<span class='moth-code-type'>String</span>"));
-    assert!(
-        interrupted.ends_with("\n<span class='moth-code-nominal'>PI</span>"),
-        "{interrupted}"
-    );
 }
 
 #[test]
@@ -903,19 +885,25 @@ fn rust_types_no_longer_inherit_typescript_words() {
 }
 
 #[test]
-fn moth_contract_state_resets_at_operator_boundaries() {
-    for operator in ["->", "="] {
-        let highlighted = highlight_code_html(
-            &format!("type A is ONE {operator} and NEXT"),
-            CodeLanguage::Moth,
-        );
+fn moth_execution_constraints_do_not_cross_token_boundaries() {
+    let horizontal_unicode = highlight_code_html("must \u{a0}NOT_FAIL", CodeLanguage::Moth);
+    assert!(horizontal_unicode.ends_with("<span class='moth-code-contract'>NOT_FAIL</span>"));
+    let form_feed = highlight_code_html("must\u{c}NOT_FAIL", CodeLanguage::Moth);
+    assert!(form_feed.ends_with("<span class='moth-code-contract'>NOT_FAIL</span>"));
+    for source in [
+        "asset = @assets/must\u{a0}NOT_FAIL",
+        "asset = @assets/café/must\u{a0}NOT_FAIL",
+    ] {
+        let path = highlight_code_html(source, CodeLanguage::Moth);
+        assert!(!path.contains("moth-code-contract"), "{path}");
+    }
+
+    for separator in ["->", "=", ",", "\n", "\r", ".", "42", "\"text\""] {
+        let highlighted =
+            highlight_code_html(&format!("must {separator} NOT_FAIL"), CodeLanguage::Moth);
         assert!(
-            highlighted.contains("<span class='moth-code-contract'>ONE</span>"),
-            "ONE must stay a contract before {operator}, got: {highlighted}"
-        );
-        assert!(
-            !highlighted.contains("<span class='moth-code-contract'>NEXT</span>"),
-            "and must not continue a bound after {operator}, got: {highlighted}"
+            !highlighted.contains("moth-code-contract"),
+            "{separator:?} must separate the keyword from a later name: {highlighted}"
         );
     }
 }
@@ -1365,53 +1353,70 @@ fn moth_control_subjects_and_captures_stay_plain() {
 }
 
 #[test]
-fn moth_generic_bounds_are_contracts_only_in_generic_declarations() {
-    let comparison = highlight_code_html("value is MAX_SIZE", CodeLanguage::Moth);
-    assert!(
-        !comparison.contains("<span class='moth-code-contract'>MAX_SIZE</span>"),
-        "ordinary is comparison must not colour MAX_SIZE as a contract, got: {comparison}"
-    );
-
-    let generic = highlight_code_html(
-        "render type Item is DISPLAY_TEXT {value A: }",
+fn moth_highlighter_leaves_unresolved_limits_and_direct_trait_inputs_neutral() {
+    let highlighted = highlight_code_html(
+        "Item = DISPLAY_TEXT\nrender {left DISPLAY_TEXT, right DISPLAY_TEXT: }\n\
+         selected = type\nown type = selected\nif type is MAX_SIZE and ready {}",
         CodeLanguage::Moth,
     );
-    assert!(
-        generic.contains("<span class='moth-code-contract'>DISPLAY_TEXT</span>"),
-        "generic bound trait must be a contract, got: {generic}"
-    );
-    assert!(
-        !generic.contains("<span class='moth-code-contract'>A</span>"),
-        "generic parameter after the bound list must not be a contract, got: {generic}"
-    );
+    assert!(!highlighted.contains("moth-code-contract"), "{highlighted}");
+    assert!(!highlighted.contains(">type</span>"), "{highlighted}");
+    assert!(!highlighted.contains(">own</span>"), "{highlighted}");
+    assert!(highlighted.contains("<span class='moth-code-operator'>and</span>"));
+    assert!(highlighted.contains("<span class='moth-code-operator'>is</span> MAX_SIZE"));
 }
 
 #[test]
-fn moth_bound_lists_end_at_commas_and_newlines() {
-    for source in [
-        "type A is FIRST, and SECOND",
-        "type A is FIRST\n    and SECOND",
+fn moth_highlighter_marks_only_exact_numeric_limits() {
+    for family in [
+        "NUMERIC",
+        "INTEGER",
+        "SIGNED_INTEGER",
+        "FLOAT",
+        "DEC",
+        "INT_16_PLUS",
+        "INT_32_PLUS",
+        "FLOAT_32_PLUS",
     ] {
-        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        let source = format!("Amount = {family}");
+        let highlighted = highlight_code_html(&source, CodeLanguage::Moth);
         assert!(
-            !highlighted.contains("<span class='moth-code-contract'>SECOND</span>"),
-            "and must not continue a bound across a comma or newline, got: {highlighted}"
+            highlighted.ends_with(&format!("<span class='moth-code-contract'>{family}</span>")),
+            "{highlighted}"
         );
     }
 
-    let generic = highlight_code_html("type A is FIRST, B is SECOND", CodeLanguage::Moth);
-    assert!(
-        generic.contains("<span class='moth-code-contract'>FIRST</span>"),
-        "FIRST must be a generic bound contract, got: {generic}"
+    let ordinary = highlight_code_html(
+        "Lower = numeric\nTitle = Numeric\nUnderscore = _NUMERIC\nExtended = NUMERICExtra\n\
+         Unicode = NUMERIC帳\nObsolete = DECIMAL\nDecimalName = Decimal\n\
+         Ordinary = ANY\nAnyName = Any\nLowerAny = any\nUnderscoreAny = _ANY",
+        CodeLanguage::Moth,
     );
-    assert!(
-        generic.contains("<span class='moth-code-nominal'>B</span>"),
-        "B must return to a nominal generic parameter after the comma, got: {generic}"
+    assert!(!ordinary.contains("moth-code-contract"), "{ordinary}");
+    assert!(!ordinary.contains("moth-code-type"), "{ordinary}");
+
+    let ambiguous = highlight_code_html(
+        "Number = FLOAT\nMode = (: FLOAT, Fixed)\nmode = Mode::FLOAT\nvalue = number(FLOAT)\nBad = FLOAT + 1",
+        CodeLanguage::Moth,
     );
-    assert!(
-        generic.contains("<span class='moth-code-contract'>SECOND</span>"),
-        "SECOND must be a contract after the second is, got: {generic}"
+    assert_eq!(
+        ambiguous
+            .matches("<span class='moth-code-contract'>FLOAT</span>")
+            .count(),
+        1,
+        "{ambiguous}"
     );
+    assert!(ambiguous.contains(
+        "<span class='moth-code-nominal'>Number</span> <span class='moth-code-operator'>=</span> <span class='moth-code-contract'>FLOAT</span>"
+    ));
+
+    let decimal = highlight_code_html("price Dec = 12", CodeLanguage::Moth);
+    assert!(decimal.contains("<span class='moth-code-type'>Dec</span>"));
+
+    let comment = highlight_code_html("Amount = DEC\u{a0}-- Scale family", CodeLanguage::Moth);
+    assert!(comment.ends_with(
+        "<span class='moth-code-contract'>DEC</span>\u{a0}<span class='moth-code-comment'>-- Scale family</span>"
+    ));
 }
 
 #[test]
@@ -1472,7 +1477,7 @@ fn moth_loop_sources_are_not_function_declarations() {
 #[test]
 fn moth_generic_function_owners_are_functions() {
     let free = highlight_code_html(
-        "identity type A {value A -> A: return value}",
+        "Element = {}\nidentity {value Element -> Element: return value}",
         CodeLanguage::Moth,
     );
     assert!(
@@ -1480,17 +1485,13 @@ fn moth_generic_function_owners_are_functions() {
         "generic free-function owner must be a function, got: {free}"
     );
 
-    let method = highlight_code_html(
-        "render type Item is DISPLAY_TEXT {item Item -> [Char]: return item.display()}",
+    let bounded = highlight_code_html(
+        "Item = DISPLAY_TEXT\nrender {item Item -> [Char]: return item.display()}",
         CodeLanguage::Moth,
     );
     assert!(
-        method.contains("<span class='moth-code-function'>render</span>"),
-        "generic declaration owner must be a function, got: {method}"
-    );
-    assert!(
-        method.contains("<span class='moth-code-contract'>DISPLAY_TEXT</span>"),
-        "generic bound must stay a contract, got: {method}"
+        bounded.contains("<span class='moth-code-function'>render</span>"),
+        "generic declaration owner must be a function, got: {bounded}"
     );
 }
 
@@ -1502,21 +1503,35 @@ fn moth_contract_names_use_compiler_uppercase_policy() {
         "single-letter trait name must be a contract, got: {single}"
     );
 
-    let bound = highlight_code_html("type T is A", CodeLanguage::Moth);
-    assert!(
-        bound.contains("<span class='moth-code-contract'>A</span>"),
-        "single-letter bound name must be a contract, got: {bound}"
-    );
-
-    let titlecase = highlight_code_html("type T is ǅ", CodeLanguage::Moth);
+    let titlecase = highlight_code_html("ǅ = {value I32}", CodeLanguage::Moth);
     assert!(!titlecase.contains("moth-code-contract"), "{titlecase}");
-    for name in ["TRAIT2", "HTTP_2", "帳"] {
-        let highlighted = highlight_code_html(&format!("type T is {name}"), CodeLanguage::Moth);
+    for name in ["TRAIT2", "HTTP_2", "帳", "ANY"] {
+        let highlighted =
+            highlight_code_html(&format!("{name} = {{value I32}}"), CodeLanguage::Moth);
         assert!(
             highlighted.contains(&format!("<span class='moth-code-contract'>{name}</span>")),
             "{name} must be a contract under the compiler naming policy, got: {highlighted}"
         );
     }
+}
+
+#[test]
+fn moth_empty_requirements_are_not_traits_even_with_trait_casing() {
+    for (name, body) in [("A", "{}"), ("帳", "{ -- } stays in the comment\r\n }")] {
+        let highlighted = highlight_code_html(&format!("{name} = {body}"), CodeLanguage::Moth);
+        assert!(
+            highlighted.starts_with(&format!("<span class='moth-code-nominal'>{name}</span>")),
+            "{highlighted}"
+        );
+        assert!(!highlighted.contains("moth-code-contract"), "{highlighted}");
+    }
+
+    let callback = highlight_code_html("call {done {}: done()}", CodeLanguage::Moth);
+    assert!(callback.contains("done <span class='moth-code-delimiter'>{</span>"));
+    assert!(!callback.contains("moth-code-nominal"), "{callback}");
+
+    let closure = highlight_code_html("帳 = {value: return value}", CodeLanguage::Moth);
+    assert!(!closure.contains("moth-code-contract"), "{closure}");
 }
 
 #[test]

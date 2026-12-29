@@ -1,4 +1,6 @@
-Container type A = ( store [A -> I32] )
+A = {}
+
+Container of A = ( store [A -> I32] )
 c = Container of String
 $runtime
 [:test]

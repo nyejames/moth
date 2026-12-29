@@ -10,12 +10,12 @@ message_contains = ["expected U64, found U8"]
 code = "MOTH-TYPE-0001"
 occurrence = 1
 path = "input/binding_boundary/@mod.moth"
-line = 12
+line = 14
 column = 16
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-TYPE-0001"
 occurrence = 2
 path = "input/later_receiver/@mod.moth"
-line = 13
+line = 15
 column = 15

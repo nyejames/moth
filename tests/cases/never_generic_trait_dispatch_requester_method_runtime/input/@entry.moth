@@ -2,7 +2,9 @@ STOPPABLE = {
     stop {This -> !}
 }
 
-abort type T is STOPPABLE {value T  -> !:
+T = STOPPABLE
+
+abort {value T  -> !:
     value.stop()
 }
 

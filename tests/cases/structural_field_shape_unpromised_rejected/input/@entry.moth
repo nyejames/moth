@@ -2,7 +2,9 @@ TEXT_VALUE = {
     value String,
 }
 
-unused_label type Item is TEXT_VALUE {
+Item = TEXT_VALUE
+
+unused_label {
     item Item -> String
 :
     return item.owner

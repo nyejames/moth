@@ -10,7 +10,9 @@ set {
     ~this.slots.set(bin, count)!
 }
 
-update type Store is SET_ENTRY {
+Store = SET_ENTRY
+
+update {
     target ~Store -> Error!
 :
     ~target.set(position = 0)!

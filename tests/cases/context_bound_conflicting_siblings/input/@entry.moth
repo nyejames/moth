@@ -1,0 +1,17 @@
+Item = {}
+
+empty {
+    -> [Item]
+:
+    return []
+}
+
+choose {
+    candidate Item, first Item, second Item -> Item
+:
+    return candidate
+}
+
+narrow [I32] = [1]
+wide [I64] = [2]
+result = choose(empty(), narrow, wide)

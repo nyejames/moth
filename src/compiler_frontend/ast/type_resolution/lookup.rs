@@ -32,6 +32,7 @@ use crate::compiler_frontend::ast::type_resolution::{
     TypeResolutionResult, aliases,
     context::{TypeResolutionContext, TypeResolutionFailureKind},
 };
+use crate::compiler_frontend::builtins::casts::traits::is_core_cast_trait_name;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     generics_traits_api, names_declarations, project_config,
@@ -59,6 +60,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::traits::environment::DISPLAYABLE_TRAIT_NAME;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
@@ -272,24 +274,18 @@ pub(super) fn resolve_named_type_from_context(
     // Alias hits return early, so only lookups that reach here count as visible-type attempts.
     increment_ast_counter(AstCounter::VisibleTypeLookupAttempts);
 
-    // Visible source declarations (path-based first, then name fallback).
     increment_ast_counter(AstCounter::VisibleSourceTypeLookupAttempts);
-    if let Some(visible_source_bindings) = context.visible_source_bindings
-        && let Some(canonical_path) = visible_source_bindings.get(&type_name)
-        && let Some(declaration) = resolve_declaration_by_path(
-            context.declaration_table,
-            context.visible_declaration_ids,
-            canonical_path,
-        )
-    {
-        return resolve_source_declaration_type(type_name, declaration, span, context, false);
-    }
-
-    if let Some(declaration) = visible_declaration_by_name(
-        context.declaration_table,
-        context.visible_declaration_ids,
-        type_name,
-    ) {
+    let source_declaration = match context.visible_source_bindings {
+        Some(bindings) => bindings.get(&type_name).and_then(|target| {
+            resolve_declaration_by_path(
+                context.declaration_table,
+                context.visible_declaration_ids,
+                target.local_path(),
+            )
+        }),
+        None => declaration_by_name_without_file_bindings(context, type_name),
+    };
+    if let Some(declaration) = source_declaration {
         return resolve_source_declaration_type(type_name, declaration, span, context, false);
     }
 
@@ -351,9 +347,9 @@ fn contract_name_used_as_type(
     context: &TypeResolutionContext<'_>,
     string_table: &StringTable,
 ) -> Option<DiagnosticDraft> {
-    if let Some(trait_name) = visible_static_trait_name(type_name, context, string_table) {
+    if is_visible_static_trait_name(type_name, context, string_table) {
         return Some(generics_traits_api::trait_name_used_as_type(
-            trait_name, span,
+            type_name, span,
         ));
     }
 
@@ -365,31 +361,22 @@ fn contract_name_used_as_type(
     )
 }
 
-/// Find a visible trait name matching the supplied identifier.
-///
-/// WHAT: returns the canonical trait name when the identifier is either a user-visible trait or
-///       a core compiler-owned trait such as the cast traits.
-/// WHY: trait names must be reported as trait-name-as-type diagnostics even when they come from
-///      different trait name sources.
-fn visible_static_trait_name(
+fn is_visible_static_trait_name(
     type_name: StringId,
     context: &TypeResolutionContext<'_>,
     string_table: &StringTable,
-) -> Option<StringId> {
+) -> bool {
     if context
         .visible_trait_names
         .is_some_and(|visible_traits| visible_traits.contains_key(&type_name))
     {
-        return Some(type_name);
+        return true;
     }
 
-    let trait_environment = context.trait_environment?;
-
-    if let Some(id) = trait_environment.core_trait_id_for_name(type_name, string_table) {
-        return trait_environment.get(id).map(|definition| definition.name);
-    }
-
-    None
+    // Core trait names are known even during the preliminary type pass, before their
+    // semantic definitions are available. They are not ordinary type names.
+    let spelling = string_table.resolve(type_name);
+    spelling == DISPLAYABLE_TRAIT_NAME || is_core_cast_trait_name(spelling)
 }
 
 /// Resolve a namespace-qualified type name from the current context.
@@ -567,7 +554,7 @@ pub(super) fn resolve_namespaced_type_from_context(
 ///       with generic arguments.
 /// WHY: generic application position has its own lookup rules: the base must name a generic
 ///      nominal declaration, and many valid type names are invalid as generic bases.
-pub(super) fn resolve_generic_base_type(
+pub(crate) fn resolve_generic_base_type(
     type_name: StringId,
     argument_count: usize,
     span: Option<SourceSpan>,
@@ -594,26 +581,17 @@ pub(super) fn resolve_generic_base_type(
         ));
     }
 
-    if let Some(visible_source_bindings) = context.visible_source_bindings
-        && let Some(canonical_path) = visible_source_bindings.get(&type_name)
-    {
+    let source_path = match context.visible_source_bindings {
+        Some(bindings) => bindings
+            .get(&type_name)
+            .map(SourceDeclarationTarget::local_path),
+        None => declaration_by_name_without_file_bindings(context, type_name)
+            .map(|declaration| &declaration.id),
+    };
+    if let Some(canonical_path) = source_path {
         return resolve_generic_base_path(
             Some(type_name),
             canonical_path,
-            argument_count,
-            span,
-            context,
-        );
-    }
-
-    if let Some(declaration) = visible_declaration_by_name(
-        context.declaration_table,
-        context.visible_declaration_ids,
-        type_name,
-    ) {
-        return resolve_generic_base_path(
-            Some(type_name),
-            &declaration.id,
             argument_count,
             span,
             context,
@@ -826,13 +804,14 @@ fn resolve_declaration_by_path<'a>(
         .get_visible_resolved_by_path(canonical_path, visible_declaration_ids.map(Arc::as_ref))
 }
 
-/// Fetch a declaration by bare name, respecting the visible declaration id set.
-fn visible_declaration_by_name<'a>(
-    declaration_table: &'a TopLevelDeclarationTable,
-    visible_declaration_ids: Option<&Arc<FxHashSet<PathId>>>,
+/// Look up a defining name only in contexts without a file's binding map.
+fn declaration_by_name_without_file_bindings<'a>(
+    context: &'a TypeResolutionContext<'_>,
     name: StringId,
 ) -> Option<&'a Declaration> {
-    declaration_table.get_visible_resolved_by_name(name, visible_declaration_ids.map(Arc::as_ref))
+    context
+        .declaration_table
+        .get_visible_resolved_by_name(name, context.visible_declaration_ids.map(Arc::as_ref))
 }
 
 /// Resolve predefined type spellings through their canonical local identities.

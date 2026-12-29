@@ -23,14 +23,14 @@ column = 25
 code = "MOTH-RULE-0002"
 occurrence = 3
 path = "input/pending_choice_alias/@mod.moth"
-line = 15
+line = 23
 column = 29
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0002"
 occurrence = 4
 path = "input/pending_option_trait/@mod.moth"
-line = 11
+line = 19
 column = 30
 
 [[backends.html.diagnostic_assertions]]

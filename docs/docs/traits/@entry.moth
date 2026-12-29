@@ -33,9 +33,8 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Traits
 
-    The first examples use the accepted direct-input syntax. For code
-    you can try now, see the @#alpha-structural-example (Alpha example).
-    @../progress/ (Compiler Progress) tracks current support.
+    See the @#alpha-structural-example (runnable example) for a builtin
+    method and a field. @../progress/ (Compiler Progress) tracks backend support.
 
     Suppose you want to move a unit or a camera to a new position.
     The unit has a speed and the camera has a zoom level. Moving either
@@ -85,16 +84,17 @@ listed = sync_navigation(sidebar_id)!
     To require two values of the same type, declare `Entity = POSITIONED`
     and write `follower ~Entity, target Entity`. The call above would
     then fail, since `Camera` and `Unit` are distinct types.
+    See @#generic-trait-bounds (Generic trait limits) for how a named generic
+    can also link a result to an input.
 
     See @#conformance (Conformance) for builtin methods and generic
     instances or @#conversion-conflicts (Conversion conflicts) if two
     methods match a single cast.
 
-    ## Try structural matching in Alpha @#alpha-structural-example
+    ## Try structural matching @#alpha-structural-example
 
-    Introduce the type parameter on the function with `type`, then give it
-    a trait limit with `is`. This example uses both a common field and a
-    public builtin method. Run it as the entry to an HTML project.
+    This example gives each type parameter a name and a single trait limit.
+    Run it as the entry to an HTML project.
 
     [codeblock, $code "moth":
         SIZED = {
@@ -107,13 +107,16 @@ listed = sync_navigation(sidebar_id)!
 
         Parcel = (size I32)
 
-        count_items type Item is SIZED {
-            items Item -> I32
+        Items = SIZED
+        Item = MEASURED
+
+        count_items {
+            items Items -> I32
         :
             return items.length()
         }
 
-        read_size type Item is MEASURED {
+        read_size {
             item Item -> I32
         :
             return item.size

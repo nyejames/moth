@@ -4,8 +4,10 @@ SAFE_GAUGE = {
     read {must NOT_FAIL, This -> String},
 }
 
+Item = SAFE_GAUGE
+
 $export
-inspect type Item is SAFE_GAUGE {
+inspect {
     item Item -> String
 :
     return item.station

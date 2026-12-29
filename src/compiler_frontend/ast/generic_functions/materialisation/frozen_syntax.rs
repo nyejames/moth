@@ -11,8 +11,13 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
+use crate::compiler_frontend::external_packages::{
+    CanonicalBindingSymbolIdentity, ExternalPackageRegistry,
+};
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
-use crate::compiler_frontend::headers::binding_environment::ResolvedQualifiedReference;
+use crate::compiler_frontend::headers::binding_environment::{
+    QualifiedReferenceTargets, ResolvedQualifiedReference,
+};
 use crate::compiler_frontend::paths::file_references::{
     ResolvedFileReference, ResolvedFileReferenceOutcome, ResolvedFileReferenceTable,
 };
@@ -74,10 +79,14 @@ pub(super) struct StableBodySyntax {
     pub(super) construction_facts: Option<Arc<GenericConstructionFacts>>,
     /// File references captured with their folded content, shared by every materialisation.
     pub(super) resolution_facts: Arc<Stage0ResolutionFacts>,
-    /// Qualified-reference targets authored in this body, keyed by authored path row in source
-    /// order.
-    pub(super) qualified_references: Box<[(PathSyntaxId, ResolvedQualifiedReference)]>,
+    /// Qualified-reference targets keyed by authored path row in source order. External
+    /// selections carry canonical identities rather than IDs issued by the donor registry.
+    pub(super) qualified_references: Box<[(PathSyntaxId, StableQualifiedReference)]>,
 }
+
+pub(super) type StableQualifiedReference =
+    ResolvedQualifiedReference<CanonicalBindingSymbolIdentity>;
+
 impl Clone for StableBodySyntax {
     fn clone(&self) -> Self {
         let source_owner = self.source_owner.clone();
@@ -180,13 +189,6 @@ pub(super) struct MaterialisedBody {
     pub(super) source_path_table: Option<Arc<PathTable>>,
     pub(super) source_string_table: Option<Arc<FrozenStringTable>>,
     pub(super) construction_facts: Option<Arc<GenericConstructionFacts>>,
-    /// Qualified-reference targets keyed by retained donor source and authored path row.
-    ///
-    /// WHAT: one shared map for this body, cloned into generated value services and reinstalled
-    ///       into the materialised binding environment.
-    /// WHY: generated service forks must not copy the map per nested parse.
-    pub(super) qualified_reference_targets:
-        Arc<crate::compiler_frontend::headers::binding_environment::QualifiedReferenceTargets>,
 }
 
 impl MaterialisedBody {
@@ -230,7 +232,7 @@ impl std::fmt::Debug for MaterialisedBody {
 /// WHY: they travel together through every capture call and keep the syntax-owning arguments
 ///      separate from the metadata that is not derived from the token range itself.
 pub(super) struct StableBodyCaptureFacts<'a> {
-    pub(super) qualified_references: &'a [(PathSyntaxId, ResolvedQualifiedReference)],
+    pub(super) qualified_references: Vec<(PathSyntaxId, StableQualifiedReference)>,
     pub(super) stage0_resolution_facts: Option<&'a Stage0ResolutionFacts>,
     pub(super) frozen_identity_handle: FrozenIdentityHandle,
 }
@@ -365,8 +367,33 @@ impl StableBodySyntax {
             resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(
                 resolved_file_references,
             )),
-            qualified_references: qualified_references.to_vec().into_boxed_slice(),
+            qualified_references: qualified_references.into_boxed_slice(),
         })
+    }
+
+    /// Rebind only when parsing this body, not while installing dormant nested templates.
+    pub(super) fn qualified_targets(
+        &self,
+        external_package_registry: &ExternalPackageRegistry,
+    ) -> Result<Arc<QualifiedReferenceTargets>, InfrastructureFailure> {
+        let qualified_reference_targets = self
+            .qualified_references
+            .iter()
+            .map(|(path_syntax, resolved)| {
+                let resolved = resolved.try_map_external_symbol(|identity| {
+                    external_package_registry
+                        .resolve_canonical_symbol(identity)
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::GenericMaterialisation,
+                                "Materialisation qualified external binding is absent from the active registry",
+                            )
+                        })
+                })?;
+                Ok(((self.donor_file_id, *path_syntax), resolved))
+            })
+            .collect::<Result<QualifiedReferenceTargets, InfrastructureFailure>>()?;
+        Ok(Arc::new(qualified_reference_targets))
     }
 
     pub(super) fn materialise(
@@ -389,14 +416,6 @@ impl StableBodySyntax {
             ));
         }
 
-        let qualified_reference_targets = Arc::new(
-            self.qualified_references
-                .iter()
-                .map(|(path_syntax, resolved)| {
-                    ((self.donor_file_id, *path_syntax), resolved.clone())
-                })
-                .collect(),
-        );
         // The parser borrows the canonical donor range and installs the retained strings as
         // TokenPayloadOrigin, translating only payloads it consumes into requester tables. Those
         // strings are always the domain that issued the token payloads: a source body retains its
@@ -415,7 +434,6 @@ impl StableBodySyntax {
             source_path_table,
             source_string_table,
             construction_facts: self.construction_facts.clone(),
-            qualified_reference_targets,
         })
     }
 }

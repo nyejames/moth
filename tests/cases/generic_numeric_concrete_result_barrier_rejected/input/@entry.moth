@@ -1,7 +1,9 @@
+T = {}
+
 -- An explicit I32 generic result is a concrete barrier. A later U64 receiver
 -- cannot reach back through the call to retype the generic argument.
 
-barrier type T {value T  -> I32:
+barrier {value T  -> I32:
     return 0
 }
 

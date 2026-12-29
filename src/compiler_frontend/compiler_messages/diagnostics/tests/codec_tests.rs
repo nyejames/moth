@@ -331,6 +331,7 @@ fn capacity_resource_fact_round_trips_every_group() {
         CapacityResource::Ast(AstCapacityResource::ExpressionRows),
         CapacityResource::PathNodes,
         CapacityResource::CustomTypeNesting,
+        CapacityResource::GeneratedSpecialization,
         CapacityResource::Store(DiagnosticCapacityResource::Records),
         CapacityResource::Store(DiagnosticCapacityResource::FactValue),
         CapacityResource::Store(DiagnosticCapacityResource::TypeDisplays),

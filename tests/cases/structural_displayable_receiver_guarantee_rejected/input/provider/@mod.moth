@@ -4,8 +4,35 @@ SAFE = {
 }
 
 $export
-Box type Item = (item Item)
+READABLE = {
+    read {This -> I32},
+}
 
-display type Item is SAFE {this Box of Item -> String:
-    return "unused"
+Item = {}
+Readable = READABLE
+
+$export
+Box of Item = (item Item)
+
+$export
+DisplayBox of Readable = (item Readable)
+
+display {this DisplayBox of Readable -> String:
+    return [:value [this.item.read()]]
+}
+
+read {this DisplayBox of Readable -> I32:
+    return display_probe(this)
+}
+
+display_probe {item DISPLAYABLE -> I32:
+    text = item.display()
+    return 0
+}
+
+$export
+for_display {
+    boxed Box of Readable -> DisplayBox of Readable
+:
+    return DisplayBox(boxed.item)
 }

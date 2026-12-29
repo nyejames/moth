@@ -1,5 +1,7 @@
+Content = {}
+
 $export
-Packet type Content = (
+Packet of Content = (
     shelf I32 = 1,
     value Content,
     copies I32 = 3,

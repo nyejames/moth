@@ -95,7 +95,7 @@ fn prepared_module(source: &str, package: &str) -> PreparedModule {
 const ALIAS_SOURCE: &str = concat!(
     "Count as I32\n",
     "\n",
-    "probe type T {value T  -> T:\n",
+    "T = {}\nprobe {value T  -> T:\n",
     "    seen Count = 1\n",
     "    return value\n",
     "}\n",
@@ -170,11 +170,11 @@ fn selected_alias_and_folded_default_survive_nested_sibling_release_in_rebased_d
         "Count as I32\n",
         "fallback #I32 = 41\n",
         "hidden #I32 = 7\n",
-        "inner type T {value T, suffix Count = fallback  -> I32:\n",
+        "T = {}\ninner {value T, suffix Count = fallback  -> I32:\n",
         "    seen Count = suffix\n",
         "    return hidden\n",
         "}\n",
-        "outer type T {value T  -> I32:\n",
+        "outer {value T  -> I32:\n",
         "    return inner(value)\n",
         "}\n",
     ))
@@ -378,7 +378,8 @@ fn qualified_const_call_captures_only_its_resolved_helper() {
              @helpers read_value as helper_read\n\
              @other as other\n\
              read_value #{{value I32 -> I32: return value}}\n\
-             probe type T {{ignored T -> I32:\n    {body}\n}}\n"
+             T = {{}}
+             probe {{ignored T -> I32:\n    {body}\n}}\n"
         );
         let (module, paths, strings) = parse_closure_files(&[
             ("@entry.moth", &entry),
@@ -413,10 +414,13 @@ fn private_free_const_capture_requires_a_call_not_a_constructor_label() {
     let source = "Box = (read_value I32)\nread_value #{value I32 -> I32: return value}\n";
     for (body, expected_callables) in [
         (
-            "probe type T {ignored T -> I32: return Box(read_value = 6).read_value}\n",
+            "T = {}\nprobe {ignored T -> I32: return Box(read_value = 6).read_value}\n",
             0,
         ),
-        ("probe type T {ignored T -> I32: return read_value(6)}\n", 1),
+        (
+            "T = {}\nprobe {ignored T -> I32: return read_value(6)}\n",
+            1,
+        ),
     ] {
         let (module, paths, _) = parse_single_file_ast_build_result(&format!("{source}{body}"))
             .expect("valid private function and generic declaration");
@@ -432,13 +436,13 @@ fn private_free_const_capture_requires_a_call_not_a_constructor_label() {
 fn private_const_receiver_capture_requires_a_member_call_in_the_template() {
     let source = "Other = (pick I32)\nBox = (value I32)\npick #{this Box  -> I32:\n    return this.value\n}\n";
     for (body, expected_methods) in [
-        ("probe type T {pick T  -> T:\n    return pick\n}\n", 0),
+        ("T = {}\nprobe {pick T  -> T:\n    return pick\n}\n", 0),
         (
-            "probe type T {ignored T  -> I32:\n    return Other(3).pick\n}\n",
+            "T = {}\nprobe {ignored T  -> I32:\n    return Other(3).pick\n}\n",
             0,
         ),
         (
-            "probe type T {ignored T  -> I32:\n    return Box(6).pick()\n}\n",
+            "T = {}\nprobe {ignored T  -> I32:\n    return Box(6).pick()\n}\n",
             1,
         ),
     ] {

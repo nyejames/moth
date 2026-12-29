@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "first=0/1 second=1/3 result=0/5 order=123456 stopped=7/31"

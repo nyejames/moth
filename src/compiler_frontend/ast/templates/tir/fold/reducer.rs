@@ -35,7 +35,7 @@ use crate::compiler_frontend::ast::templates::styles::escape_html::{
 use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateBindingValue;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    LocalBindingTest, TestOperand, binding_projection, constant_leaf,
+    LocalBindingTest, binding_projection, constant_leaf,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldInterrupt, FoldStep, FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission,
@@ -56,10 +56,8 @@ use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::{TemplateTirPhase, TirView};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
-use crate::compiler_frontend::compiler_messages::{
-    InvalidTemplateStructureReason, SlotLoopOperation,
-};
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
@@ -3098,18 +3096,11 @@ fn publish_insert_operand(
 /// Completes the constant a binding test compares with, as the leaf a pattern holds.
 /// `None` means completing it was refused, which `output` records.
 pub(super) fn complete_test_constant(
-    operand: TestOperand,
-    span: Option<SourceSpan>,
+    operand: ExprId,
     output: &mut FoldOutputState,
     context: &mut TirFoldContext<'_>,
     input: &FoldTraversalInput<'_, '_>,
 ) -> FoldStep<Option<SlotValue<LocalLeaves>>> {
-    let operand = match operand {
-        TestOperand::Expression(operand) => operand,
-        TestOperand::Variant { type_id, tag } => {
-            return publish_variant_constant(type_id, tag, span, context).map(Some);
-        }
-    };
     let expression = match context.expression_builder.view(operand)?.operation() {
         ExpressionOperationView::Choice { .. } | ExpressionOperationView::Struct { .. } => {
             let Some(completed) = complete_selected_value(operand, output, context, input)? else {
@@ -3133,50 +3124,6 @@ pub(super) fn complete_test_constant(
         .into());
     };
     Ok(Some(constant_leaf(view, value, context.const_values)?))
-}
-
-/// Publishes the value of the payload-free variant a choice pattern names.
-fn publish_variant_constant(
-    type_id: TypeId,
-    tag: usize,
-    span: Option<SourceSpan>,
-    context: &mut TirFoldContext<'_>,
-) -> FoldStep<SlotValue<LocalLeaves>> {
-    let choice = context.eager_ordered_types.and_then(|types| {
-        let variant = types.variants_for(type_id)?.get(tag)?;
-        Some((*types.nominal_path(type_id)?, variant.payload.is_empty()))
-    });
-    // A pattern naming a payload variant tests the tag alone, which no constant equals.
-    if let Some((_, false)) = choice {
-        return Err(TemplateError::from(templates::invalid_template_structure(
-            InvalidTemplateStructureReason::SlotCaptureUnsupportedOperation {
-                operation: SlotLoopOperation::Condition,
-            },
-            span,
-        ))
-        .into());
-    }
-    let nominal_path = choice
-        .map(|(nominal_path, _)| nominal_path)
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::ConstantEvaluation,
-                "A choice test lost the choice its pattern names.",
-            )
-        })?;
-    let value = context.const_values.insert_value(
-        ConstValueMetadata::resolved(type_id, None, ValueMode::ImmutableOwned),
-        ConstValuePayload::Choice {
-            nominal_path,
-            tag,
-            fields: Vec::new(),
-        },
-    )?;
-    Ok(SlotValue {
-        type_id,
-        value,
-        provenance: SyntheticInterfaceProvenance::empty(),
-    })
 }
 
 /// Scalar builtins other than String cannot hold a template value.

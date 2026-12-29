@@ -23,13 +23,16 @@ measure {this Label, extra I32 -> I32, String:
     return this.text.length() + extra, this.note
 }
 
-render type Item is DISPLAY_TEXT {
-    item Item -> String
+ItemDisplayText = DISPLAY_TEXT
+Item = DESCRIBED_TEXT
+
+render {
+    item ItemDisplayText -> String
 :
     return item.display()
 }
 
-describe type Item is DESCRIBED_TEXT {
+describe {
     item Item -> String
 :
     width, description = item.measure(padding = 0)

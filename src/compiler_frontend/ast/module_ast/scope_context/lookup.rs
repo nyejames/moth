@@ -218,6 +218,7 @@ impl ScopeContext {
             visibility.visible_source_names.contains_key(&name)
                 || visibility.visible_type_alias_names.contains_key(&name)
                 || visibility.visible_trait_names.contains_key(&name)
+                || visibility.reusable_generics.contains_key(&name)
                 || visibility.visible_external_symbols.contains_key(&name)
                 || visibility.visible_namespace_records.contains_key(&name)
         });
@@ -278,6 +279,9 @@ impl ScopeContext {
     ///      compiler-owned or alias-only views, so they have no authored binding span.
     fn declaration_binding_span(&self, name: StringId) -> Option<SourceSpan> {
         let visibility = self.file_visibility.as_ref()?;
+        if let Some(generic) = visibility.reusable_generics.get(&name) {
+            return Some(generic.span);
+        }
         if let Some(target) = visibility.visible_source_names.get(&name) {
             return self
                 .shared

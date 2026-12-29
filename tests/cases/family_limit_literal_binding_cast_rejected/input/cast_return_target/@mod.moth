@@ -1,0 +1,7 @@
+Number = NUMERIC
+
+convert {
+    value Number, text String -> Number
+:
+    return cast text
+}

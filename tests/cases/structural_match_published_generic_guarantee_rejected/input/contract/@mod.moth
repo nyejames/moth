@@ -3,13 +3,15 @@ READS = {
     read {must NOT_FAIL, This -> I32},
 }
 
+Item = READS
+
 $export
-inspect type Item is READS {item Item -> I32:
+inspect {item Item -> I32:
     return item.read()
 }
 
 
 $export
-inspect_again type Item is READS {item Item -> I32:
+inspect_again {item Item -> I32:
     return item.read()
 }

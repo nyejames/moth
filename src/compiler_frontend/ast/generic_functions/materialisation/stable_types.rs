@@ -24,6 +24,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::execution_constraints::{
     ConstraintObligations, ConstraintSet, RequiredConstraints,
@@ -193,13 +194,44 @@ impl GenericTemplateArtefact {
 pub(super) struct StableGenericParameter {
     pub(super) name: String,
     pub(super) exported_identity: Option<ExportedGenericParameterIdentity>,
-    pub(super) bounds: Box<[CanonicalTraitIdentity]>,
+    pub(super) limit: GenericLimit<CanonicalTraitIdentity>,
 }
+
+impl PartialEq for StableGenericParameter {
+    fn eq(&self, other: &Self) -> bool {
+        // The enclosing list supplies the position. The name is diagnostic provenance.
+        self.exported_identity == other.exported_identity && self.limit == other.limit
+    }
+}
+
+impl Eq for StableGenericParameter {}
 
 #[derive(Clone)]
 pub(super) struct StableFunctionSignature {
     pub(super) parameters: Box<[StableFunctionParameter]>,
     pub(super) return_contract: StableFunctionReturnContract,
+}
+
+impl StableFunctionSignature {
+    /// A generic receiver's first slot retains its canonical base, even for a private nominal.
+    pub(super) fn generic_receiver_base(
+        &self,
+    ) -> Result<&CanonicalTypeIdentity, InfrastructureFailure> {
+        if let Some(StableParameterType::Value(MaterialisationTypeBlueprint::GenericInstance {
+            base,
+            ..
+        })) = self
+            .parameters
+            .first()
+            .map(|parameter| &parameter.parameter_type)
+        {
+            return Ok(base);
+        }
+        Err(InfrastructureFailure::internal(
+            CompilerStage::GenericMaterialisation,
+            "Retained generic receiver has no applied nominal type",
+        ))
+    }
 }
 
 /// Frozen whole return contract of one materialised function signature.

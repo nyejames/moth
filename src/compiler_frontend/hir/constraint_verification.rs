@@ -1200,12 +1200,15 @@ impl<'hir> ConstraintUniverse<'hir> {
                     },
                 }
             }
-            CallTarget::External(function) => match self.external_leaves.get(function) {
-                Some(leaf) => ResolvedTarget::Leaf(leaf),
-                None => ResolvedTarget::Missing {
-                    name: function.name().to_owned(),
-                },
-            },
+            // An unavailable adapter doesn't change the binding's semantic guarantees.
+            CallTarget::External(function) => {
+                match self.external_leaves.get(&function.registry_id()) {
+                    Some(leaf) => ResolvedTarget::Leaf(leaf),
+                    None => ResolvedTarget::Missing {
+                        name: function.name().to_owned(),
+                    },
+                }
+            }
         }
     }
 

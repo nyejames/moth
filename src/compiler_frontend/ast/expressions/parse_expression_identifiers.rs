@@ -20,7 +20,7 @@ use super::function_calls::{
 use super::namespace_access::{NamespaceAccessInput, parse_namespace_access};
 use super::parse_expression_dispatch::{
     ExpressionOperandInput, push_expression_operand, push_expression_operand_with_span,
-    push_pending_numeric_binding, stream_is_boundary_leading,
+    push_pending_numeric_binding,
 };
 use super::source_function_calls::{SourceCallableMemberInput, parse_source_callable_member};
 use crate::compiler_frontend::ast::ScopeContext;
@@ -31,6 +31,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::field_access::{
     StoredTemplateUse, reference_expression_from_declaration,
 };
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::receiver_methods::free_function_receiver_method_call_error;
 use crate::compiler_frontend::ast::statements::fallible_handling::fallible_catch_allowed_in_context;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -68,7 +69,7 @@ pub(super) fn parse_identifier_or_call(
     const_values: &mut ConstValueStore,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
-    expected_result_evidence_allowed: bool,
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
     construction_receiver: Option<TypeId>,
     stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
@@ -178,7 +179,7 @@ pub(super) fn parse_identifier_or_call(
             const_values,
             expression,
             allow_boundary_catch,
-            expected_result_evidence_allowed,
+            generic_call_expected_context,
             construction_receiver,
             stored_template_use,
             string_table,
@@ -213,7 +214,7 @@ pub(super) fn parse_identifier_or_call(
                 const_values,
                 expression,
                 allow_boundary_catch,
-                expected_result_evidence_allowed,
+                generic_call_expected_context,
                 stored_template_use,
                 root_name: identifier,
                 root_record: record,
@@ -257,6 +258,7 @@ pub(super) fn parse_identifier_or_call(
         return lower_external_function_expression(
             function_id,
             host_function_definition,
+            generic_call_expected_context,
             token_stream,
             context,
             type_interner,
@@ -430,6 +432,7 @@ pub(super) fn lower_external_constant_expression(
 pub(super) fn lower_external_function_expression(
     function_id: crate::compiler_frontend::external_packages::ExternalFunctionId,
     function_definition: &ExternalFunctionDef,
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
     token_stream: &mut AstCursor<'_>,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -449,6 +452,8 @@ pub(super) fn lower_external_function_expression(
         token_stream,
         external_function_id: function_id,
         external_function: function_definition,
+        expected_context: generic_call_expected_context,
+        enclosing_groups: expression.len(),
         call_span,
         context,
         value_required: true,
@@ -515,7 +520,7 @@ pub(super) fn lower_resolved_declaration_expression(
     const_values: &mut ConstValueStore,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
-    expected_result_evidence_allowed: bool,
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
     construction_receiver: Option<TypeId>,
     stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
@@ -556,8 +561,16 @@ pub(super) fn lower_resolved_declaration_expression(
                 nominal_path,
                 diagnostic_name: CallDiagnosticName::Interned(identifier),
                 value_mode: declaration.value_mode,
+                waiting_field: false,
+                enclosing_groups: expression.len(),
                 syntax: CustomConstructorSyntax::Named {
                     receiver: construction_receiver,
+                    may_wait: matches!(
+                        generic_call_expected_context,
+                        GenericCallExpectedContext::WaitingArgument
+                            | GenericCallExpectedContext::WaitingField(_)
+                            | GenericCallExpectedContext::WaitingElement(_)
+                    ),
                 },
             };
             match parse_custom_constructor(
@@ -748,8 +761,6 @@ pub(super) fn lower_resolved_declaration_expression(
         Some((signature, evaluation)) => {
             let generic_template = context.lookup_generic_function_template(&declaration.id);
             let call_span = Some(token_stream.current_span());
-            let expression_is_boundary_leading = stream_is_boundary_leading(expression);
-
             parse_source_callable_member(SourceCallableMemberInput {
                 token_stream,
                 function_path: &declaration.id,
@@ -760,9 +771,8 @@ pub(super) fn lower_resolved_declaration_expression(
                 call_span,
                 context,
                 expression,
-                expression_is_boundary_leading,
                 allow_boundary_catch,
-                expected_result_evidence_allowed,
+                generic_call_expected_context,
                 type_interner,
                 expression_builder,
                 const_values,

@@ -249,7 +249,8 @@ fn factored_roles_match_small_exhaustive_oracle() {
         r#"put {dest ~[I32], value ~[I32] :
     ~dest = value
 }
-target type T {a ~[I32], b ~[I32]  -> [T]:
+T = {}
+target {a ~[I32], b ~[I32]  -> [T]:
     left ~= [1]
     right ~= [2]
     put(~a, ~left)

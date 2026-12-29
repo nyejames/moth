@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "cmp extrema=true parity=true f32f64=true logic=false/true/true/false calls=0/1/0/1 not=false/true"

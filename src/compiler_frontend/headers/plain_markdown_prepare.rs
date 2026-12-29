@@ -76,6 +76,7 @@ pub(crate) fn prepare_plain_markdown_file(
         const_template_count: 0,
         runtime_fragment_count: 0,
         start_body_binding_spans: rustc_hash::FxHashMap::default(),
+        reusable_generic_syntax: Default::default(),
     })
 }
 

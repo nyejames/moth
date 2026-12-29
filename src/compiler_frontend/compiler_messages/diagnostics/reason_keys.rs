@@ -13,7 +13,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
     InvalidFallibleHandlingCode, InvalidLoopHeaderCode,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
-    GenericInstantiationShape, InvalidTraitConformanceShape,
+    GenericInstantiationShape, GenericNumericShape, InvalidTraitConformanceShape,
+    NumericFamilyDiagnosticCode,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
     InvalidFunctionSignatureCode, InvalidGenericInstantiationCode, InvalidGenericParameterCode,
@@ -34,7 +35,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::UnexpectedTokenShape;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
-    CommonSyntaxMistakeCode, InvalidStringEscapeCode, NumberLiteralCode,
+    CommonSyntaxMistakeCode, InvalidCharLiteralCode, InvalidStringEscapeCode, NumberLiteralCode,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::IncompatibleChoiceComparisonCode;
 use crate::compiler_frontend::style_directives::DirectiveOccurrence;
@@ -62,6 +63,12 @@ impl StableReasonKey for ConversionAttempt {
 }
 
 impl<Type> StableReasonKey for GenericInstantiationShape<Type> {
+    fn stable_reason_key(&self) -> &'static str {
+        self.code().stable_reason_key()
+    }
+}
+
+impl<Type> StableReasonKey for GenericNumericShape<Type> {
     fn stable_reason_key(&self) -> &'static str {
         self.code().stable_reason_key()
     }
@@ -282,6 +289,11 @@ define_stable_reason_keys! {
     &InvalidStringEscapeCode::PhysicalNewline => "invalid_string_escape.physical_newline",
     &InvalidStringEscapeCode::TrailingBackslash => "invalid_string_escape.trailing_backslash",
     },
+    InvalidCharLiteralCode => {
+    &InvalidCharLiteralCode::Empty => "invalid_char_literal.empty",
+    &InvalidCharLiteralCode::MissingClosingQuote => "invalid_char_literal.missing_closing_quote",
+    &InvalidCharLiteralCode::UnexpectedScalar => "invalid_char_literal.unexpected_scalar",
+    },
 
     GenericApplicationErrorReason => {
     &GenericApplicationErrorReason::OnNonNamedType => "invalid_generic_application.on_non_named_type",
@@ -443,10 +455,7 @@ define_stable_reason_keys! {
     },
     InvalidGenericParameterCode => {
         &InvalidGenericParameterCode::EmptyParameterList => "invalid_generic_parameter.empty_parameter_list",
-        &InvalidGenericParameterCode::BoundsMustUseIs => "invalid_generic_parameter.bounds_must_use_is",
-        &InvalidGenericParameterCode::ListMustStayWithHeader => "invalid_generic_parameter.list_must_stay_with_header",
         &InvalidGenericParameterCode::InvalidToken => "invalid_generic_parameter.invalid_token",
-        &InvalidGenericParameterCode::DuplicateTraitBound => "invalid_generic_parameter.duplicate_trait_bound",
     },
 
     InvalidTemplateDirectiveReason => {
@@ -762,6 +771,9 @@ define_stable_reason_keys! {
         &InvalidDeclarationCode::ExternalTypeLiteralConstruction => "invalid_declaration.external_type_literal_construction",
         &InvalidDeclarationCode::ParameterizedGenericTypeAlias => "invalid_declaration.parameterized_generic_type_alias",
         &InvalidDeclarationCode::UnusedGenericParameter => "invalid_declaration.unused_generic_parameter",
+        &InvalidDeclarationCode::ExpectedReusableGenericParameter => "invalid_declaration.expected_reusable_generic_parameter",
+        &InvalidDeclarationCode::UnlistedNominalGenericParameter => "invalid_declaration.unlisted_nominal_generic_parameter",
+        &InvalidDeclarationCode::GenericParameterOutsideOwner => "invalid_declaration.generic_parameter_outside_owner",
         &InvalidDeclarationCode::RecursiveGenericType => "invalid_declaration.recursive_generic_type",
         &InvalidDeclarationCode::RecursiveRuntimeStruct => "invalid_declaration.recursive_runtime_struct",
         &InvalidDeclarationCode::ExternalTypeAlias => "invalid_declaration.external_type_alias",
@@ -769,7 +781,11 @@ define_stable_reason_keys! {
         &InvalidDeclarationCode::GenericParameterNameCollision => "invalid_declaration.generic_parameter_name_collision",
         &InvalidDeclarationCode::ReservedGenericParameterName => "invalid_declaration.reserved_generic_parameter_name",
         &InvalidDeclarationCode::GenericTraitsUnsupported => "invalid_declaration.generic_traits_unsupported",
-        &InvalidDeclarationCode::EmptyTraitDeclaration => "invalid_declaration.empty_trait_declaration",
+        &InvalidDeclarationCode::GenericRequiresFileScope => "invalid_declaration.generic_requires_file_scope",
+        &InvalidDeclarationCode::GenericMustBePrivate => "invalid_declaration.generic_must_be_private",
+        &InvalidDeclarationCode::GenericRequiresSingleLimit => "invalid_declaration.generic_requires_single_limit",
+        &InvalidDeclarationCode::GenericCannotBeCopied => "invalid_declaration.generic_cannot_be_copied",
+        &InvalidDeclarationCode::GenericRequiresEquals => "invalid_declaration.generic_requires_equals",
         &InvalidDeclarationCode::RemovedTraitClaim => "invalid_declaration.removed_trait_claim",
         &InvalidDeclarationCode::RemovedTraitExclusion => "invalid_declaration.removed_trait_exclusion",
         &InvalidDeclarationCode::MissingInitializerExpression => "invalid_declaration.missing_initializer_expression",
@@ -1169,6 +1185,7 @@ define_stable_reason_keys! {
     InvalidMatchArmReason => {
     &InvalidMatchArmReason::ExpectedArmColon => "invalid_match_arm.expected_arm_colon",
     &InvalidMatchArmReason::MixedCaseAndWhen => "invalid_match_arm.mixed_case_and_when",
+    &InvalidMatchArmReason::CaseInBinaryIf => "invalid_match_arm.case_in_binary_if",
     &InvalidMatchArmReason::ArmAfterElse => "invalid_match_arm.arm_after_else",
     &InvalidMatchArmReason::ArmMustStartNewLine => "invalid_match_arm.arm_must_start_new_line",
     &InvalidMatchArmReason::ExpectedArmHeader => "invalid_match_arm.expected_arm_header",
@@ -1183,6 +1200,7 @@ define_stable_reason_keys! {
     &InvalidLoopHeaderCode::RemovedInclusiveRangeMarker => "invalid_loop_header.removed_inclusive_range_marker",
     &InvalidLoopHeaderCode::MissingClosingPipe => "invalid_loop_header.missing_closing_pipe",
     &InvalidLoopHeaderCode::MalformedBindingPipes => "invalid_loop_header.malformed_binding_pipes",
+    &InvalidLoopHeaderCode::UnexpectedAfterBindings => "invalid_loop_header.unexpected_after_bindings",
     &InvalidLoopHeaderCode::MissingSourceBeforeBindings => "invalid_loop_header.missing_source_before_bindings",
     &InvalidLoopHeaderCode::EmptyBindingList => "invalid_loop_header.empty_binding_list",
     &InvalidLoopHeaderCode::ThisBinding => "invalid_loop_header.this_binding",
@@ -1214,7 +1232,6 @@ define_stable_reason_keys! {
     &InvalidStatementPositionReason::UnexpectedPipe => "invalid_statement_position.unexpected_pipe",
     &InvalidStatementPositionReason::UnexpectedArrow => "invalid_statement_position.unexpected_arrow",
     &InvalidStatementPositionReason::UnexpectedWildcard => "invalid_statement_position.unexpected_wildcard",
-    &InvalidStatementPositionReason::GenericParameterOutsideDeclarationHeader => "invalid_statement_position.generic_parameter_outside_declaration_header",
     &InvalidStatementPositionReason::UnexpectedOf => "invalid_statement_position.unexpected_of",
     &InvalidStatementPositionReason::UnexpectedScopeCloseInExpression => "invalid_statement_position.unexpected_scope_close_in_expression",
     &InvalidStatementPositionReason::UnexpectedScopeCloseInTemplate => "invalid_statement_position.unexpected_scope_close_in_template",
@@ -1342,5 +1359,12 @@ define_stable_reason_keys! {
         &InvalidSourceConstraintReason::SuspensionRecursiveCycle => "invalid_source_constraint.suspension_recursive_cycle",
         &InvalidSourceConstraintReason::CallbackMayFail => "invalid_source_constraint.callback_may_fail",
         &InvalidSourceConstraintReason::CallbackMayUseFastMath => "invalid_source_constraint.callback_may_use_fast_math",
+    },
+
+    NumericFamilyDiagnosticCode => {
+        &NumericFamilyDiagnosticCode::Mismatch => "numeric_family.mismatch",
+        &NumericFamilyDiagnosticCode::UnsupportedOperator => "numeric_family.unsupported_operator",
+        &NumericFamilyDiagnosticCode::VaryingResult => "numeric_family.varying_result",
+        &NumericFamilyDiagnosticCode::InvalidLiteral => "numeric_family.invalid_literal",
     },
 }

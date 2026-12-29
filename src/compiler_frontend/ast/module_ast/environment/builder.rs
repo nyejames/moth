@@ -24,7 +24,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ReceiverMethodCatalog, ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionSignature, deferred_callback_slots, unsupported_callback_parameters,
+    deferred_callback_slots, unsupported_callback_parameters,
 };
 use crate::compiler_frontend::ast::type_resolution::{
     GenericParameterScopeBuildInput, ResolvedFunctionSignature, ResolvedTypeAlias,
@@ -39,12 +39,12 @@ use crate::compiler_frontend::builtins::record_types::{
     BUILTIN_RECORDS, builtin_record_fields, builtin_record_path,
 };
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTypeIdentity, GenericDeclarationOrigin, intern_canonical_builtin,
+    CanonicalTypeIdentity, intern_canonical_builtin,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::InvalidGenericParameterReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, PreparedFailure, PublicGenericOwnerKind,
 };
@@ -53,11 +53,9 @@ use crate::compiler_frontend::datatypes::environment::{
     RegisteredGenericParameterList, TypeEnvironment,
 };
 use crate::compiler_frontend::datatypes::generic_parameters::{
-    GenericParameterList, GenericParameterScope, TypeParameterId,
+    GenericLimit, GenericParameterList, GenericParameterScope, TypeParameterId,
 };
-use crate::compiler_frontend::datatypes::ids::{
-    GenericParameterId, GenericParameterListId, NominalTypeId, TypeId,
-};
+use crate::compiler_frontend::datatypes::ids::{GenericParameterId, NominalTypeId, TypeId};
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::binding_environment::{
@@ -72,10 +70,10 @@ use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
 use crate::compiler_frontend::public_interface::{
     PublicConstantSemantics, PublicCustomSemantics, PublicDeclarationSemantics,
     PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterTypeSlot,
-    PublicReceiverMethodCategory, PublicSymbolicGuaranteeDependency,
+    PublicReceiverMethodCategory,
 };
 use crate::compiler_frontend::semantic_identity::{
-    GeneratedDeclarationIdentity, OriginDeclarationId, OriginFunctionId, OriginTypeId,
+    OriginDeclarationId, OriginFunctionId, OriginTypeId,
 };
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -290,21 +288,6 @@ struct ImportedGenericParameterRegistration {
     canonical_by_local: FxHashMap<TypeParameterId, GenericParameterId>,
 }
 
-/// One imported generic receiver method, whose contract registers once its bounds resolve.
-///
-/// WHY: its bounds name provider traits, which only resolve to trait ids in
-/// `resolve_dependencyed_generic_parameter_bounds`.
-struct PendingImportedGenericMethod {
-    method_path: PathId,
-    declaration_identity: GeneratedDeclarationIdentity,
-    generic_parameter_owner: GenericDeclarationOrigin,
-    signature: FunctionSignature,
-    owner_list_id: GenericParameterListId,
-    parameter_names: Vec<(TypeParameterId, StringId)>,
-    surfaces: Vec<PublicGenericParameterSurface>,
-    symbolic_guarantee_dependencies: Arc<[PublicSymbolicGuaranteeDependency]>,
-}
-
 /// Receiver catalogue cached for const-body preparation.
 ///
 /// WHAT: pairs the catalogue with the count of resolved receiver signatures that produced it.
@@ -421,9 +404,6 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
         TypeId,
     >,
     imported_generic_parameter_registrations: Vec<ImportedGenericParameterRegistration>,
-    // Imported receiver methods register their contracts in the bounds drain, where their
-    // bounds resolve to trait ids.
-    pending_imported_generic_methods: Vec<PendingImportedGenericMethod>,
     pub(super) projected_imported_functions_by_local_path:
         FxHashMap<PathId, AstImportedFunctionContract>,
     /// Every imported receiver-method path, including generic methods without a concrete
@@ -479,7 +459,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             imported_nominal_consumer_spans: FxHashMap::default(),
             imported_generic_parameter_type_ids: FxHashMap::default(),
             imported_generic_parameter_registrations: Vec::new(),
-            pending_imported_generic_methods: Vec::new(),
             projected_imported_functions_by_local_path: FxHashMap::default(),
             projected_imported_receiver_methods_by_local_path: FxHashMap::default(),
             imported_receiver_method_paths_by_origin: FxHashMap::default(),
@@ -687,6 +666,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             string_table,
         ))?;
         prepare!(self.resolve_dependencyed_generic_parameter_bounds(&trait_environment))?;
+        // Constant preparation can build a receiver catalogue, so nominal slots must
+        // already have their declared limits before any method tries to align with them.
+        prepare!(self.resolve_nominal_generic_bounds(
+            &declaration_lanes,
+            sorted_headers,
+            &trait_environment,
+            string_table,
+        ))?;
 
         // -------------------------------------------
         //  Resolve nominal members and constants
@@ -705,15 +692,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
         prepare!(self.check_trait_requirement_defaults(sorted_headers, string_table))?;
 
-        // --------------------------------------
-        //  Resolve nominal generic bound traits
-        // --------------------------------------
-        prepare!(self.resolve_nominal_generic_bounds(
-            &declaration_lanes,
-            sorted_headers,
-            &trait_environment,
-            string_table,
-        ))?;
         prepare!(self.resolve_function_signatures(
             &declaration_lanes,
             sorted_headers,
@@ -1368,29 +1346,22 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         visibility: &FileVisibility,
         trait_environment: &TraitEnvironment,
         string_table: &mut StringTable,
-    ) -> Result<FxHashMap<TypeParameterId, Vec<TraitId>>, ExpressionParseError> {
-        let mut resolved_bounds_by_local = FxHashMap::default();
-
+    ) -> Result<FxHashMap<TypeParameterId, GenericLimit<TraitId>>, ExpressionParseError> {
+        let mut limits = FxHashMap::default();
         for parameter in &generic_parameters.parameters {
-            if parameter.trait_bounds.is_empty() {
-                continue;
+            if parameter.limit != GenericLimit::Unrestricted {
+                let limit = parameter.limit.try_map_trait(|name| {
+                    trait_environment.resolve_visible_trait(
+                        *name,
+                        parameter.limit_span,
+                        visibility,
+                        string_table,
+                    )
+                })?;
+                limits.insert(parameter.id, limit);
             }
-
-            let mut resolved_bounds = Vec::with_capacity(parameter.trait_bounds.len());
-            for trait_bound in &parameter.trait_bounds {
-                let trait_id = trait_environment.resolve_visible_trait(
-                    trait_bound.trait_name,
-                    trait_bound.span,
-                    visibility,
-                    string_table,
-                )?;
-                resolved_bounds.push(trait_id);
-            }
-
-            resolved_bounds_by_local.insert(parameter.id, resolved_bounds);
         }
-
-        Ok(resolved_bounds_by_local)
+        Ok(limits)
     }
 
     /// Names a public generic declaration by its source-path component, for bound diagnostics.
@@ -1417,30 +1388,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         public_root_file: &PathId,
         owner_kind: PublicGenericOwnerKind,
         generic_parameters: &GenericParameterList,
-        resolved_bounds_by_local: &FxHashMap<TypeParameterId, Vec<TraitId>>,
+        resolved_bounds_by_local: &FxHashMap<TypeParameterId, GenericLimit<TraitId>>,
         trait_environment: &TraitEnvironment,
     ) -> Result<(), ExpressionParseError> {
         for parameter in &generic_parameters.parameters {
-            let Some(resolved_bounds) = resolved_bounds_by_local.get(&parameter.id) else {
-                continue;
-            };
-
-            for (index, (trait_bound, trait_id)) in parameter
-                .trait_bounds
-                .iter()
-                .zip(resolved_bounds)
-                .enumerate()
+            if let Some(GenericLimit::Trait { identity, .. }) =
+                resolved_bounds_by_local.get(&parameter.id)
             {
-                // WHY: the exported generic surface stores each bound identity once, so a repeated
-                // bound is reported here at the later bound token rather than during projection.
-                if resolved_bounds[..index].contains(trait_id) {
-                    return Err(generics_traits_api::invalid_generic_parameter(
-                        InvalidGenericParameterReason::DuplicateTraitBound,
-                        trait_bound.span,
-                    )
-                    .into());
-                }
-                let Some(trait_definition) = trait_environment.get(*trait_id) else {
+                let Some(trait_definition) = trait_environment.get(*identity) else {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
                         "Generic bound resolved to missing trait definition.",
@@ -1461,13 +1416,19 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 // The owner name is only rendered on this failure path, so resolve it here
                 // instead of on every call.
                 let owner_name = self.public_generic_declaration_name(header)?;
-                return Err(generics_traits_api::generic_bound_private_surface_leak(
+                let mut diagnostic = generics_traits_api::generic_bound_private_surface_leak(
                     owner_kind,
                     owner_name,
                     trait_definition.name,
-                    trait_bound.span,
-                )
-                .into());
+                    parameter.span,
+                );
+                if parameter.limit_span != parameter.span {
+                    diagnostic = diagnostic.with_label(
+                        parameter.limit_span,
+                        Some(LabelDraftMessage::TraitRequirementSite),
+                    );
+                }
+                return Err(diagnostic.into());
             }
         }
 

@@ -1,19 +1,22 @@
-Box type Item = (value Item)
+Item = {}
+ItemCastableToString = CASTABLE_TO_STRING
 
-to_string type Item {
+Box of Item = (value Item)
+
+to_string {
     this ~Box of Item -> String
 :
     return "mutable lookalike"
 }
 
-try_to_string type Item {
+try_to_string {
     this Box of Item -> Item, Error!
 :
     return this.value
 }
 
-render type Item is CASTABLE_TO_STRING {
-    item Item -> String
+render {
+    item ItemCastableToString -> String
 :
     return cast item
 }

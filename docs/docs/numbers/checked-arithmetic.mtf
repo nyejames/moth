@@ -45,17 +45,22 @@ assignment.
 ]
 
 This known `I8` overflow diagnoses at compile time. Runtime operations use the
-same selected-width check:
+same selected-width check, including when a generic call selects `I8`:
 
 [codeblock, $code "moth":
-    add_i8 {
-        left I8, right I8 -> I8, Error!
+    Number = NUMERIC
+
+    add {
+        left Number, right Number -> Number, Error!
     :
         return left + right
     }
 
-    value I8 = add_i8(127, 1) catch then 0
+    value I8 = add(127, 1) catch then 0
 ]
+
+The result receiver sets `Number` to `I8`. Both arguments fit, but the sum
+doesn't. The call returns an error and the handler supplies `0`.
 
 Negating a signed minimum also fails in its original narrow type:
 

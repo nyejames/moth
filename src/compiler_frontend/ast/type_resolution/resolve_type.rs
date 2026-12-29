@@ -20,15 +20,17 @@ use crate::compiler_frontend::ast::type_resolution::{
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     calls_data, generics_traits_api, names_declarations,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    GenericApplicationErrorReason, InvalidMapTypeReason, InvalidTypeAnnotationReason,
+    GenericApplicationErrorReason, InvalidDeclarationReason, InvalidMapTypeReason,
+    InvalidTypeAnnotationReason,
 };
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::parsed::{ParsedCollectionCapacity, ParsedTypeRef};
 use crate::compiler_frontend::declaration_syntax::type_syntax::TypeAnnotationContext;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 /// Resolve a source-authored annotation directly to canonical identity.
 ///
@@ -175,6 +177,7 @@ fn resolve_parsed_type_ref(
             ..
         } if let Some(type_id) = resolve_bound_local_type(*path, context) => Ok(Some(type_id)),
         ParsedTypeRef::Named { name, .. } => {
+            reject_reusable_generic_outside_owner(*name, span, context, scope_context)?;
             resolve_named_type_from_context(*name, span, context, string_table, failure_kind)
         }
         ParsedTypeRef::Qualified { path, .. } => {
@@ -310,13 +313,19 @@ fn resolve_applied_type(
     scope_context: Option<&ScopeContext>,
     failure_kind: &mut TypeResolutionFailureKind,
 ) -> TypeResolutionResult<Option<TypeId>> {
-    let ParsedTypeRef::Named { name, .. } = base else {
+    let ParsedTypeRef::Named {
+        name,
+        span: base_span,
+        ..
+    } = base
+    else {
         return Err(generics_traits_api::invalid_generic_application(
             GenericApplicationErrorReason::OnNonNamedType,
             span,
         ));
     };
 
+    reject_reusable_generic_outside_owner(*name, base_span.or(span), context, scope_context)?;
     let base_path = resolve_generic_base_type(
         *name,
         arguments.len(),
@@ -351,4 +360,42 @@ fn resolve_applied_type(
         string_table,
     )
     .map(Some)
+}
+
+/// File visibility identifies reusable declarations, but only the owner can establish parameters.
+fn reject_reusable_generic_outside_owner(
+    name: StringId,
+    span: Option<SourceSpan>,
+    context: &TypeResolutionContext<'_>,
+    scope_context: Option<&ScopeContext>,
+) -> TypeResolutionResult<()> {
+    // Preliminary signature/member lowering deliberately retains unresolved names for
+    // the pass that has the owner's parameter scope.
+    if context.skip_unknown_type_name_candidates {
+        return Ok(());
+    }
+    let Some(declaration) = scope_context
+        .and_then(|scope| scope.file_visibility.as_deref())
+        .and_then(|visibility| visibility.reusable_generics.get(&name))
+    else {
+        return Ok(());
+    };
+    if context
+        .generic_parameters
+        .is_some_and(|scope| scope.contains_name(name))
+    {
+        return Ok(());
+    }
+
+    Err(names_declarations::invalid_declaration(
+        InvalidDeclarationReason::GenericParameterOutsideOwner {
+            parameter_name: name,
+        },
+        None,
+        span,
+    )
+    .with_label(
+        Some(declaration.span),
+        Some(LabelDraftMessage::PreviousDeclaration),
+    ))
 }

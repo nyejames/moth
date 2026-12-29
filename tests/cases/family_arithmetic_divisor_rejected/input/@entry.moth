@@ -1,0 +1,2 @@
+T = INTEGER
+add {x T -> T, Error!: return 1 // 0}

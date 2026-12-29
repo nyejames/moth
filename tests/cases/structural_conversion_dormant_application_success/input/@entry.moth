@@ -1,13 +1,15 @@
-LabelBox type Item = (raw U16, value Item)
+Item = {}
 
-to_string type Item {
+LabelBox of Item = (raw U16, value Item)
+
+to_string {
     this LabelBox of Item -> String
 :
     narrowed U8 = cast this.raw
     return [:label-[narrowed]]
 }
 
-try_to_string type Item {
+try_to_string {
     this LabelBox of Item -> Item, Error!
 :
     return this.value

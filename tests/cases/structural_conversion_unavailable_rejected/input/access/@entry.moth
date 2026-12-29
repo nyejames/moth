@@ -1,9 +1,12 @@
-Label type Item = (text Item)
+Item = {}
 
-to_string type Item {
+Label of Item = (text Item)
+
+to_string {
     this ~Label of Item -> String
 :
     return "mutable"
 }
 
-caption String = cast Label("mutable only")
+label Label of String = Label("mutable only")
+caption String = cast label

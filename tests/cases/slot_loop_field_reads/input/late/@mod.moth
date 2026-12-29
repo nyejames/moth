@@ -31,5 +31,7 @@ Opt = (note String?)
 -- A default may apply the wrapper which loops over its own type.
 $export
 Defaulted = (v String, own String = [:[defaulted:]])
+T = {}
+
 $export
-G type T = (v T)
+G of T = (v T)

@@ -1,7 +1,9 @@
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 
-forward type T {value T  -> T:
+forward {value T  -> T:
     return identity(value)
 }

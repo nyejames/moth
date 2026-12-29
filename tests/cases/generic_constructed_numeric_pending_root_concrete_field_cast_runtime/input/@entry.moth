@@ -1,8 +1,14 @@
-Record type T = (pending T, fixed U64)
+T = {}
+Record of T = (pending T, fixed U64)
+make_record {
+    pending T, fixed U64 -> Record of T
+:
+    return Record(pending, fixed)
+}
 read_u64 {value U64  -> String:
     return cast value
 }
-record ~= Record(1, 2)
+record ~= make_record(1, 2)
 ~record.fixed = cast "4294967308" catch then 0
 pending_text = read_u64(record.pending)
 fixed_text = read_u64(record.fixed)

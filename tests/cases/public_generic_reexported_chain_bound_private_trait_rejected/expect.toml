@@ -11,6 +11,6 @@ message_contains = [
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0074"
 path = "input/wrap/mid/leaf/internal.moth"
-line = 5
-column = 20
+line = 7
+column = 17
 count = 1

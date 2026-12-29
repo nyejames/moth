@@ -1,0 +1,111 @@
+@core/io as io
+
+Item = {}
+Box of Item = (value Item)
+Lookup as Box of [Char -> [I32]]
+Failure = (replacement I32)
+RecordLookup as Box of [Char -> [Failure]]
+ErrorLookup as Box of [Char -> [Error]]
+MapFailure = (table [I32 -> Bool])
+MapLookup as Box of [Char -> [MapFailure]]
+WideFailure = (code I32)
+
+probe {
+    -> [Item], Item!
+:
+    io.line("probe")
+    return []
+}
+
+as_count {value I32 -> I32:
+    return value
+}
+
+empty { -> [Item]: return [] }
+
+replace {this Failure, value I32, items [I32] -> Failure:
+    assert(this.replacement >= items.length())
+    return Failure(value)
+}
+
+describe {this Failure -> String:
+    assert(this.replacement >= 0)
+    return "record"
+}
+
+error_character {error Error -> Char:
+    assert(error.message.length() >= 0)
+    return 'x'
+}
+
+fail {this Failure -> I32, WideFailure!: return! WideFailure(this.replacement) }
+
+use_wide {this WideFailure, value U64 -> I32:
+    return this.code
+}
+
+message_fallback {length I32 -> [Error]:
+    assert(length >= 0)
+    return []
+}
+
+pick {left Item, right Item -> Item:
+    return left
+}
+
+observe {lookup Lookup -> Lookup:
+    io.line("known")
+    return lookup
+}
+
+count_at_key {lookup Lookup -> I32:
+    values [I32] = lookup.value.get('k') catch then [99]
+    return values.length()
+}
+
+known Lookup = Box(['k' -> [1, 2, 3]])
+direct Lookup = Box(['k' -> probe() catch |err| then [as_count(err)]])
+forward = pick(Box(['k' -> probe() catch |err| then [as_count(err)]]), observe(known))
+reverse = pick(observe(known), Box(['k' -> probe() catch |err| then [as_count(err)]]))
+
+wide_seed = 0
+known_records RecordLookup = Box(['k' -> [Failure(3)]])
+nominal = pick(
+    Box(['k' -> probe() catch |err| {
+        initial Char = err.describe().get(0) catch |inner| then error_character(inner)
+        assert(initial is not 'z')
+        wide I32 = err.fail() catch |inner| then inner.use_wide(wide_seed)
+        assert(wide >= 0)
+        then [err.replace(value = err.replacement, items = empty())]
+    }]),
+    known_records,
+)
+records [Failure] = nominal.value.get('k') catch then [Failure(99)]
+
+known_errors ErrorLookup = Box(['k' -> [Error("known")]])
+messages = pick(
+    Box(['k' -> probe() catch |err| {
+        index String = "0"
+        first Char = err.message.get(0) catch then 'x'
+        second Char = err.message.get(cast index) catch then 'x'
+        assert(first is second)
+        then message_fallback(err.message.length())
+    }]),
+    known_errors,
+)
+errors [Error] = messages.value.get('k') catch then [Error("missing")]
+
+known_maps MapLookup = Box(['k' -> [MapFailure([0 -> true])]])
+map_result = pick(
+    Box(['k' -> probe() catch |err| {
+        index String = "0"
+        present Bool = err.table.contains(cast index) catch then false
+        assert(present)
+        then [MapFailure([0 -> true])]
+    }]),
+    known_maps,
+)
+maps [MapFailure] = map_result.value.get('k') catch then [MapFailure([0 -> false])]
+
+$runtime
+[:direct=[count_at_key(direct)] forward=[count_at_key(forward)] reverse=[count_at_key(reverse)] records=[records.length()] errors=[errors.length()] maps=[maps.length()]]

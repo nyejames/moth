@@ -1713,7 +1713,10 @@ fn enter_expression<'a>(
             Ok(None)
         }
         ExpressionOperationView::Cast { source, facts } => {
-            if !matches!(facts.evidence, ResolvedCastEvidence::Builtin { .. }) {
+            if matches!(
+                facts.evidence,
+                ResolvedCastEvidence::GenericBound | ResolvedCastEvidence::UserDefined { .. }
+            ) {
                 state.record_source_call(facts.span, true);
             }
             let recovers = !ignores_root && matches!(facts.handling, CastHandling::Recover);
@@ -1950,7 +1953,8 @@ fn enter_expression<'a>(
         }
         ExpressionOperationView::Constant(_)
         | ExpressionOperationView::Reference(_)
-        | ExpressionOperationView::PendingDefault(_) => {
+        | ExpressionOperationView::PendingDefault(_)
+        | ExpressionOperationView::GenericNumericLiteral => {
             finish_expression(exit(false), template_ir_store, state)?;
             Ok(None)
         }
@@ -2500,7 +2504,7 @@ fn collect_inactive_validation_obligations(
                 }
                 NodeKind::RangeLoop { body, .. }
                 | NodeKind::CollectionLoop { body, .. }
-                | NodeKind::LexicalScope { body } => {
+                | NodeKind::LexicalScope { body, .. } => {
                     tasks.push(WalkTask::Body(body));
                     push_expression_roots(node, &mut tasks);
                 }
@@ -2610,9 +2614,10 @@ fn collect_inactive_validation_obligations(
                                 }
                             }
                             ExpressionOperationView::Cast { facts, .. }
-                                if !matches!(
+                                if matches!(
                                     facts.evidence,
-                                    ResolvedCastEvidence::Builtin { .. }
+                                    ResolvedCastEvidence::GenericBound
+                                        | ResolvedCastEvidence::UserDefined { .. }
                                 ) =>
                             {
                                 state.record_source_call(facts.span, false);
@@ -2803,7 +2808,7 @@ fn classify_node_sequence(
                 }
                 effect
             }
-            NodeKind::LexicalScope { body } => classify_nodes(body, template_ir_store, state)?,
+            NodeKind::LexicalScope { body, .. } => classify_nodes(body, template_ir_store, state)?,
             NodeKind::RangeLoop {
                 bindings,
                 range,

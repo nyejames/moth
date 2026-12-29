@@ -14,7 +14,7 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::{
-    ExpressionOperandInput, push_expression_operand_with_span, stream_is_boundary_leading,
+    ExpressionOperandInput, push_expression_operand_with_span,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_identifiers::{
     lower_external_constant_expression, lower_external_function_expression,
@@ -25,6 +25,7 @@ use crate::compiler_frontend::ast::expressions::source_function_calls::{
 use crate::compiler_frontend::ast::field_access::{
     StoredTemplateUse, reference_expression_from_declaration,
 };
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
@@ -67,7 +68,7 @@ pub(super) fn resolve_namespace_value_member(
     value_member: &NamespaceValueMember,
     member_name: StringId,
     member_span: Option<SourceSpan>,
-    expected_result_evidence_allowed: bool,
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
 ) -> Result<(), ExpressionParseError> {
     match value_member {
         NamespaceValueMember::SourceDeclaration(symbol_path) => resolve_source_value_member(
@@ -75,12 +76,16 @@ pub(super) fn resolve_namespace_value_member(
             symbol_path,
             member_name,
             member_span,
-            expected_result_evidence_allowed,
+            generic_call_expected_context,
         ),
 
-        NamespaceValueMember::ExternalSymbol(symbol_id) => {
-            resolve_external_value_member(context, *symbol_id, member_name, member_span)
-        }
+        NamespaceValueMember::ExternalSymbol(symbol_id) => resolve_external_value_member(
+            context,
+            *symbol_id,
+            member_name,
+            member_span,
+            generic_call_expected_context,
+        ),
     }
 }
 
@@ -98,7 +103,7 @@ fn resolve_source_value_member(
     symbol_path: &PathId,
     member_name: StringId,
     member_span: Option<SourceSpan>,
-    expected_result_evidence_allowed: bool,
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
 ) -> Result<(), ExpressionParseError> {
     let LeafDispatchContext {
         token_stream,
@@ -126,8 +131,6 @@ fn resolve_source_value_member(
     // boundary instead of lowering a function declaration shell as a value.
     if let Some((signature, evaluation)) = context.source_callable_contract(declaration) {
         let generic_template = context.lookup_generic_function_template(symbol_path);
-        let expression_is_boundary_leading = stream_is_boundary_leading(expression);
-
         parse_source_callable_member(SourceCallableMemberInput {
             token_stream,
             function_path: symbol_path,
@@ -138,9 +141,8 @@ fn resolve_source_value_member(
             call_span: member_span,
             context,
             expression,
-            expression_is_boundary_leading,
             allow_boundary_catch: *allow_boundary_catch,
-            expected_result_evidence_allowed,
+            generic_call_expected_context,
             type_interner,
             expression_builder,
             const_values,
@@ -196,6 +198,7 @@ fn resolve_external_value_member(
     symbol_id: ExternalSymbolId,
     member_name: StringId,
     member_span: Option<SourceSpan>,
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
 ) -> Result<(), ExpressionParseError> {
     let LeafDispatchContext {
         token_stream,
@@ -230,6 +233,7 @@ fn resolve_external_value_member(
             lower_external_function_expression(
                 function_id,
                 definition,
+                generic_call_expected_context,
                 token_stream,
                 context,
                 type_interner,

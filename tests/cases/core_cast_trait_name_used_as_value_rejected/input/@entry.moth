@@ -1,4 +1,4 @@
-value = CASTABLE_TO_STRING
+value = (CASTABLE_TO_STRING)
 
 $runtime
 [:core_cast_trait_name_used_as_value_rejected [value]]

@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
 };
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::tir::{
@@ -171,7 +172,7 @@ fn hash_in_expression_position_rejected() {
         value_mode: &ValueMode::ImmutableOwned,
         consume_closing_parenthesis: false,
         allow_boundary_catch: true,
-        allow_expected_result_evidence: true,
+        generic_call_expected_context: GenericCallExpectedContext::None,
         expression: &mut expression,
         next_number_negative: &mut next_number_negative,
         numeric_retention: NumericFragmentRetention::UnresolvedOnly,
@@ -249,7 +250,7 @@ fn negative_token_before_identifier_pushes_unary_negation_operator() {
         value_mode: &ValueMode::ImmutableOwned,
         consume_closing_parenthesis: false,
         allow_boundary_catch: true,
-        allow_expected_result_evidence: true,
+        generic_call_expected_context: GenericCallExpectedContext::None,
         expression: &mut expression,
         next_number_negative: &mut next_number_negative,
         numeric_retention: NumericFragmentRetention::UnresolvedOnly,
@@ -726,7 +727,7 @@ fn copy_place_resume_reuses_saved_root_without_materialising_it_again() {
             value_mode: &value_mode,
             consume_closing_parenthesis: false,
             allow_boundary_catch: false,
-            allow_expected_result_evidence: false,
+            generic_call_expected_context: GenericCallExpectedContext::None,
             expression: &mut expression,
             next_number_negative: &mut next_number_negative,
             numeric_retention: NumericFragmentRetention::UnresolvedOnly,

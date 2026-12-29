@@ -1,4 +1,5 @@
-Box type A = (
+A = {}
+Box of A = (
     value A,
 )
 
@@ -6,12 +7,12 @@ warmup #{  -> I32:
     return 0
 }
 
-combine type A {this Box of A
+combine {this Box of A
 , first I32 = 6, second I32  -> I32:
     return first + second
 }
 
-boxed = Box(42)
+boxed Box of I32 = Box(42)
 
 $runtime
 [: generic receiver [boxed.combine(second = 7)]]

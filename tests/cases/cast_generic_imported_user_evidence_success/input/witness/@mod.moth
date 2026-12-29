@@ -8,8 +8,10 @@ WitnessLabel = (
     text String,
 )
 
+T = CUSTOM_DISPLAY
+
 $export
-WitnessBox type T is CUSTOM_DISPLAY = (
+WitnessBox of T = (
     value T,
 )
 
@@ -22,7 +24,7 @@ display {this WitnessLabel  -> String:
     return this.text
 }
 
-to_string type T is CUSTOM_DISPLAY {this WitnessBox of T  -> String:
+to_string {this WitnessBox of T  -> String:
     item T = this.value
     return item.display()
 }

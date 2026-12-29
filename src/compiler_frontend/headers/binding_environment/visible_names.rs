@@ -34,6 +34,7 @@ pub(crate) enum VisibleNameBinding {
     Trait {
         canonical_path: PathId,
     },
+    ReusableGeneric,
     ExternalImport {
         symbol_id: ExternalSymbolId,
     },
@@ -104,6 +105,10 @@ impl VisibleNameRegistry {
     /// Retrieve the binding for a name, if any.
     pub(crate) fn get(&self, name: StringId) -> Option<&VisibleNameBinding> {
         self.names.get(&name).map(|entry| &entry.binding)
+    }
+
+    pub(super) fn authored_span(&self, name: StringId) -> Option<SourceSpan> {
+        self.names.get(&name)?.span
     }
 
     /// Remove a generated same-file declaration that is not part of the source-visible surface.

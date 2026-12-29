@@ -11,7 +11,6 @@
 // are removed; they can be re-added when a genuine caller exists.
 
 use crate::compiler_frontend::datatypes::environment::{BuiltinTypes, TypeEnvironment};
-use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 
 /// Narrow façade over the module-local canonical `TypeEnvironment`.
@@ -65,14 +64,5 @@ impl<'types> AstTypeInterner<'types> {
 
     pub(crate) fn builtins(&self) -> &BuiltinTypes {
         self.type_environment.builtins()
-    }
-
-    pub(crate) fn intern_generic_instance(
-        &mut self,
-        base: NominalTypeId,
-        arguments: Box<[TypeId]>,
-    ) -> TypeId {
-        self.type_environment
-            .intern_generic_instance(base, arguments)
     }
 }

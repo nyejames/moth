@@ -57,10 +57,8 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::InvalidReceiverDeclarationReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
-use crate::compiler_frontend::compiler_messages::{
-    InvalidGenericParameterReason, InvalidReceiverDeclarationReason,
-};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::ReceiverKey;
@@ -68,6 +66,7 @@ use crate::compiler_frontend::datatypes::definitions::{
     CustomTypeDefinition, FieldDefinition, TypeDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, NominalTypeId, TypeId,
 };
@@ -248,36 +247,6 @@ impl TransientGenericParameterOriginResolver {
 
         Ok(())
     }
-
-    /// Register one donor-local `GenericParameterId` under an already-established stable
-    /// identity.
-    ///
-    /// WHAT: used by receiver-method parameter aliasing so the method's local parameter ID
-    /// maps to the receiver nominal's stable exported identity without making the method a
-    /// generic declaration owner. A donor-local ID already registered under the same identity
-    /// is idempotent; under a conflicting identity it is an `InfrastructureFailure`.
-    fn register_aligned_parameter_alias(
-        &mut self,
-        parameter_id: GenericParameterId,
-        identity: ExportedGenericParameterIdentity,
-    ) -> Result<(), InfrastructureFailure> {
-        match self.origins.get(&parameter_id) {
-            Some(existing) if existing == &identity => Ok(()),
-            Some(existing) => Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "defined public type-surface projection: GenericParameterId({}) is already \
-                 registered under a different stable identity ({:?}); receiver-method \
-                 parameter aliasing cannot override an existing registration",
-                    parameter_id.0, existing
-                ),
-            )),
-            None => {
-                self.origins.insert(parameter_id, identity);
-                Ok(())
-            }
-        }
-    }
 }
 
 impl GenericParameterOriginResolver for TransientGenericParameterOriginResolver {
@@ -304,162 +273,110 @@ impl GenericParameterOriginResolver for TransientGenericParameterOriginResolver 
 //  Root-to-binding join index
 // ---------------------------------------------------------------------------
 
-/// Indexes the resolved roots by their public declaration name for deterministic join to export
-/// bindings.
-///
-/// The export bindings are keyed by `public_name: String`, which is the last component of the
-/// root's declaration path. Building this index by name lets the projection iterate over the
-/// already-sorted export bindings and find each matching root without re-scanning headers.
-///
-/// Construction is total: a root without a resolvable name is an `InfrastructureFailure`, and two roots
-/// sharing a public name is a duplicate that is rejected rather than silently overwriting the
-/// first. Roots are removed as bindings consume them, so a root left unmatched after every
-/// binding has joined is a stale/extra root that is reported explicitly.
+/// Joins roots to export bindings by canonical declaration origin, not by public or defining name.
+/// The pre-AST export seed supplies the origin of each exact local path. Projection still
+/// visits bindings in public order, and aliases consume their shared root only once.
 pub(super) struct RootIndex<'a> {
-    roots_by_name: FxHashMap<String, &'a ResolvedPublicTypeRoot>,
+    roots_by_origin: FxHashMap<&'a OriginDeclarationId, &'a ResolvedPublicTypeRoot>,
 }
 
 impl<'a> RootIndex<'a> {
     pub(super) fn new(
         roots: &'a [ResolvedPublicTypeRoot],
-        string_table: &StringTable,
-        path_fork: &PathInternerFork,
+        local_origins: &'a FxHashMap<PathId, OriginDeclarationId>,
     ) -> Result<Self, InfrastructureFailure> {
-        let mut roots_by_name = FxHashMap::default();
+        let mut roots_by_origin = FxHashMap::default();
         for root in roots {
-            let name = path_fork
-                .component(root.path)
-                .map(|component| string_table.resolve(component))
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "defined public type-surface projection: a public type root has no \
-                         resolvable defining name (path: {:?})",
-                            root.path
-                        ),
-                    )
-                })?;
-            if roots_by_name.insert(name.to_owned(), root).is_some() {
-                return Err(InfrastructureFailure::internal(
+            let origin = local_origins.get(&root.path).ok_or_else(|| {
+                InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     format!(
-                        "defined public type-surface projection: two public type roots share the \
-                     public name '{}'; a duplicate public root must not silently overwrite the \
-                     first",
-                        name
+                        "public type root at {:?} has no retained local export origin",
+                        root.path
                     ),
+                )
+            })?;
+            if roots_by_origin.insert(origin, root).is_some() {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    format!("two public type roots share the canonical origin {origin:?}"),
                 ));
             }
         }
-        Ok(Self { roots_by_name })
+        Ok(Self { roots_by_origin })
     }
 
-    /// Remove and return the root for an export binding, or `InfrastructureFailure` when no root matches.
-    ///
-    /// Roots retain their defining declaration names while bindings retain public aliases. The
-    /// stable origin joins those two identities without adding a duplicate alias entry that would
-    /// leave the defining root unmatched after projection.
+    pub(super) fn for_binding(
+        &self,
+        binding: &ExportBinding,
+    ) -> Result<&'a ResolvedPublicTypeRoot, InfrastructureFailure> {
+        self.roots_by_origin
+            .get(binding.origin())
+            .copied()
+            .ok_or_else(|| missing_type_root(binding))
+    }
+
     pub(super) fn take_for_binding(
         &mut self,
         binding: &ExportBinding,
     ) -> Result<&'a ResolvedPublicTypeRoot, InfrastructureFailure> {
-        let defining_name = binding.origin().defining_name();
-        self.roots_by_name.remove(defining_name).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "defined public type-surface projection: the export binding '{}' for defining \
-                 declaration '{}' has no matching public type root; every non-trait binding must \
-                 join exactly one root",
-                    binding.public_name(),
-                    defining_name
-                ),
-            )
-        })
+        self.roots_by_origin
+            .remove(binding.origin())
+            .ok_or_else(|| missing_type_root(binding))
     }
 
-    /// The remaining unmatched root names in deterministic sorted order, for an
-    /// unmatched-extra-root diagnostic. Determinism here is diagnostic-only: it never affects
-    /// the projected surface, only which names appear in the error.
-    pub(super) fn remaining_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.roots_by_name.keys().cloned().collect();
-        names.sort();
-        names
+    /// Sort only on failure: map order must not affect reporting or public projection.
+    pub(super) fn remaining_origins(&self) -> Vec<&OriginDeclarationId> {
+        let mut origins: Vec<_> = self.roots_by_origin.keys().copied().collect();
+        origins.sort_unstable();
+        origins
     }
+}
+
+fn missing_type_root(binding: &ExportBinding) -> InfrastructureFailure {
+    InfrastructureFailure::internal(
+        CompilerStage::AstConstruction,
+        format!(
+            "export binding '{}' for {:?} has no matching public type root",
+            binding.public_name(),
+            binding.origin()
+        ),
+    )
 }
 
 // ---------------------------------------------------------------------------
 //  Generic-parameter origin registration
 // ---------------------------------------------------------------------------
 
-/// Register generic-parameter origins from function and nominal roots, then alias
-/// receiver-method generic parameters to their receiver nominal's stable identities.
-///
-/// Free functions with a `GenericParameterListId` register their parameters under a
-/// `GenericDeclarationOrigin::free_function`. Struct/choice roots register their parameters
-/// under a `GenericDeclarationOrigin::nominal_type`. Receiver methods with a validated
-/// `GenericFunctionTemplate` alias their local `GenericParameterId` values to the receiver
-/// nominal's already-registered stable identities without becoming declaration owners.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "generic origin registration keeps the mutable resolver, root table, export bindings, function templates, nominal resolver, type environment, and string/path state as separate borrows"
-)]
+/// Register generic parameter origins for public free functions and nominal types.
+/// Receiver methods use the canonical slots already owned by their nominal.
 pub(super) fn register_generic_parameter_origins(
     generic_resolver: &mut TransientGenericParameterOriginResolver,
     root_table: &ResolvedPublicTypeRootTable,
-    export_bindings: &[ExportBinding],
+    local_origins: &FxHashMap<PathId, OriginDeclarationId>,
     generic_function_templates: &FxHashMap<PathId, GenericFunctionTemplate>,
     nominal_resolver: &TransientNominalOriginResolver,
     type_environment: &TypeEnvironment,
     string_table: &StringTable,
-    path_fork: &PathInternerFork,
 ) -> Result<(), PublicInterfaceDraftBuildFailure> {
-    // Build a defining-name-to-function-origin lookup from the export bindings. Public aliases
-    // remain spelling only and must not affect generic declaration identity.
-    let mut function_origin_by_name: FxHashMap<&str, &OriginFunctionId> = FxHashMap::default();
-    for binding in export_bindings {
-        if let OriginDeclarationId::Function(function_origin) = binding.origin() {
-            if !function_origin
-                .module_origin()
-                .is_same_structural_module(binding.exporting_module())
-            {
-                continue;
-            }
-            function_origin_by_name.insert(function_origin.defining_name(), function_origin);
-        }
-    }
-
     for root in &root_table.roots {
         match &root.kind {
             ResolvedPublicTypeRootKind::Function {
                 generic_parameter_list_id: Some(list_id),
                 ..
             } => {
-                let function_name = path_fork
-                    .component(root.path)
-                    .map(|component| string_table.resolve(component))
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                            "defined public type-surface projection: a public free-function root \
-                             has no resolvable name (path: {:?})",
+                let Some(OriginDeclarationId::Function(function_origin)) =
+                    local_origins.get(&root.path)
+                else {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "generic free function at {:?} has no local function origin",
                             root.path
-                        ))
-                    })?;
-
-                let function_origin = function_origin_by_name
-                    .get(function_name)
-                    .copied()
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            format!(
-                                "defined public type-surface projection: the generic free \
-                                 function '{}' has no matching export binding",
-                                function_name
-                            ),
-                        )
-                    })?;
+                        ),
+                    )
+                    .into());
+                };
 
                 let declaration_origin =
                     GenericDeclarationOrigin::free_function(function_origin.clone())?;
@@ -490,15 +407,10 @@ pub(super) fn register_generic_parameter_origins(
         }
     }
 
-    // After nominal origins are registered, alias receiver-method local generic parameter IDs
-    // to their receiver nominal's stable identities. Receiver methods must not become
-    // generic declaration owners; they reuse the nominal's parameters by alignment.
-    register_receiver_method_generic_parameter_aliases(
-        generic_resolver,
+    validate_receiver_method_generic_parameter_alignment(
         &root_table.receiver_methods,
         generic_function_templates,
         type_environment,
-        string_table,
     )?;
 
     Ok(())
@@ -539,17 +451,11 @@ fn register_nominal_generic_origins(
     Ok(())
 }
 
-/// Alias receiver-method local generic parameter IDs to their receiver nominal's stable
-/// exported generic parameter identities.
-///
-/// WHAT: for each receiver method with a validated `GenericFunctionTemplate`, joins its
-/// generic parameters to the receiver nominal's stable parameter identities.
-fn register_receiver_method_generic_parameter_aliases(
-    generic_resolver: &mut TransientGenericParameterOriginResolver,
+/// Verify that each generic method uses its receiver's resolved parameter contract.
+fn validate_receiver_method_generic_parameter_alignment(
     receiver_method_entries: &[ReceiverMethodEntry],
     generic_function_templates: &FxHashMap<PathId, GenericFunctionTemplate>,
     type_environment: &TypeEnvironment,
-    string_table: &StringTable,
 ) -> Result<(), PublicInterfaceDraftBuildFailure> {
     for entry in receiver_method_entries {
         let Some(template) = generic_function_templates.get(&entry.function_path) else {
@@ -606,12 +512,10 @@ fn register_receiver_method_generic_parameter_aliases(
             .into());
         };
 
-        alias_aligned_generic_parameters(
-            generic_resolver,
+        validate_aligned_generic_parameters(
             type_environment,
             nominal_list_id,
             template.generic_parameter_list_id,
-            string_table,
             template.declaration_span,
         )?;
     }
@@ -619,14 +523,11 @@ fn register_receiver_method_generic_parameter_aliases(
     Ok(())
 }
 
-/// Alias each receiver-method generic parameter to the receiver nominal's already-registered
-/// stable identity, verifying authored-name alignment at each position.
-fn alias_aligned_generic_parameters(
-    generic_resolver: &mut TransientGenericParameterOriginResolver,
+/// A method may have different body spellings, but not new parameter identities or limits.
+fn validate_aligned_generic_parameters(
     type_environment: &TypeEnvironment,
     nominal_list_id: GenericParameterListId,
     method_list_id: GenericParameterListId,
-    string_table: &StringTable,
     diagnostic_span: Option<SourceSpan>,
 ) -> Result<(), PublicInterfaceDraftBuildFailure> {
     let nominal_list = type_environment
@@ -637,7 +538,7 @@ fn alias_aligned_generic_parameters(
                 format!(
                     "defined public type-surface projection: the receiver nominal's \
                  GenericParameterListId({}) is missing from the TypeEnvironment while \
-                 aliasing receiver-method generic parameters",
+                 checking receiver-method generic alignment",
                     nominal_list_id.0
                 ),
             )
@@ -651,7 +552,7 @@ fn alias_aligned_generic_parameters(
                 format!(
                     "defined public type-surface projection: the receiver method's \
                  GenericParameterListId({}) is missing from the TypeEnvironment while \
-                 aliasing receiver-method generic parameters",
+                 checking receiver-method generic alignment",
                     method_list_id.0
                 ),
             )
@@ -670,21 +571,16 @@ fn alias_aligned_generic_parameters(
         .iter()
         .zip(method_list.parameters.iter())
     {
-        let nominal_name = string_table.resolve(nominal_param.name);
-        let method_name = string_table.resolve(method_param.name);
-        if nominal_name != method_name {
+        if nominal_param.id != method_param.id
+            || nominal_param.limit != method_param.limit
+            || method_param.limit.is_direct()
+        {
             return Err(generics_traits_api::invalid_receiver_declaration(
                 InvalidReceiverDeclarationReason::GenericParameterAlignment,
                 diagnostic_span,
             )
             .into());
         }
-
-        // The nominal's GenericParameterId is already registered; resolve its stable identity
-        // and alias the method's local ID under it.
-        let nominal_identity =
-            generic_resolver.resolve_generic_parameter_origin(nominal_param.id)?;
-        generic_resolver.register_aligned_parameter_alias(method_param.id, nominal_identity)?;
     }
 
     Ok(())
@@ -740,52 +636,27 @@ fn project_trait_source_fact_to_canonical_identity(
     }
 }
 
-/// Project ordered canonical trait bound identities for one generic parameter.
-fn project_generic_parameter_bounds(
-    parameter_id: GenericParameterId,
-    type_environment: &TypeEnvironment,
+/// Only a trait limit needs a cross-context identity lookup.
+fn project_generic_parameter_limit(
+    limit: &GenericLimit<TraitId>,
     trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
     public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
-    diagnostic_span: Option<SourceSpan>,
-) -> Result<Vec<CanonicalTraitIdentity>, PublicInterfaceDraftBuildFailure> {
-    let Some(bounds) = type_environment.trait_bounds_for_generic_parameter(parameter_id) else {
-        return Ok(Vec::new());
-    };
-
-    let mut canonical_bounds = Vec::with_capacity(bounds.len());
-    for trait_id in bounds {
-        let Some(source_fact) = trait_source_facts.get(trait_id) else {
-            return Err(InfrastructureFailure::internal(
+) -> Result<GenericLimit<CanonicalTraitIdentity>, InfrastructureFailure> {
+    limit.try_map_trait(|trait_id| {
+        let source_fact = trait_source_facts.get(trait_id).ok_or_else(|| {
+            InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "defined public type-surface projection: a generic parameter bound TraitId({}) has no retained trait source fact; a missing local mapping is an internal invariant violation",
+                    "defined public type-surface projection: a generic parameter limit TraitId({}) has no retained trait source fact",
                     trait_id.0
                 ),
-            ).into());
-        };
-
-        let canonical_identity = project_trait_source_fact_to_canonical_identity(
-            source_fact,
-            public_source_trait_origins,
-        )?;
-
-        // Reject a duplicate canonical bound identity.
-        if canonical_bounds.contains(&canonical_identity) {
-            return Err(generics_traits_api::invalid_generic_parameter(
-                InvalidGenericParameterReason::DuplicateTraitBound,
-                diagnostic_span,
             )
-            .into());
-        }
-
-        canonical_bounds.push(canonical_identity);
-    }
-
-    Ok(canonical_bounds)
+        })?;
+        project_trait_source_fact_to_canonical_identity(source_fact, public_source_trait_origins)
+    })
 }
 
-/// Project one root's exported generic parameter surfaces (identity plus ordered bounds) in
-/// declaration-local order.
+/// Project one root's parameter slots and their limits in declaration order.
 pub(super) fn project_exported_generic_parameter_surfaces(
     generic_parameter_list_id: Option<GenericParameterListId>,
     type_environment: &TypeEnvironment,
@@ -793,7 +664,6 @@ pub(super) fn project_exported_generic_parameter_surfaces(
     expected_origin: &GenericDeclarationOrigin,
     trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
     public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
-    diagnostic_span: Option<SourceSpan>,
 ) -> Result<Vec<PublicGenericParameterSurface>, PublicInterfaceDraftBuildFailure> {
     let Some(list_id) = generic_parameter_list_id else {
         return Ok(Vec::new());
@@ -806,9 +676,8 @@ pub(super) fn project_exported_generic_parameter_surfaces(
         ))
     })?;
 
-    let mut surfaces: Vec<PublicGenericParameterSurface> =
-        Vec::with_capacity(list.parameters.len());
-    for parameter in &list.parameters {
+    let mut surfaces = Vec::with_capacity(list.parameters.len());
+    for (position, parameter) in list.parameters.iter().enumerate() {
         let identity = generic_resolver.resolve_generic_parameter_origin(parameter.id)?;
 
         if identity.declaration_origin() != expected_origin {
@@ -822,25 +691,23 @@ pub(super) fn project_exported_generic_parameter_surfaces(
             ).into());
         }
 
-        if surfaces.iter().any(|surface| surface.identity == identity) {
+        if identity.position() as usize != position {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "defined public type-surface projection: two exported generic parameters resolved to the same identity {:?}; a duplicate parameter identity must not enter the public type surface",
+                    "defined public type-surface projection: exported generic parameter {:?} does not describe slot {position}",
                     identity,
                 ),
             ).into());
         }
 
-        let bounds = project_generic_parameter_bounds(
-            parameter.id,
-            type_environment,
+        let limit = project_generic_parameter_limit(
+            &parameter.limit,
             trait_source_facts,
             public_source_trait_origins,
-            diagnostic_span,
         )?;
 
-        surfaces.push(PublicGenericParameterSurface { identity, bounds });
+        surfaces.push(PublicGenericParameterSurface { identity, limit });
     }
 
     Ok(surfaces)
@@ -883,7 +750,6 @@ pub(super) fn project_free_function_semantics(
         &expected_origin,
         trait_source_facts,
         public_source_trait_origins,
-        template.and_then(|template| template.declaration_span),
     )?;
 
     let parameters = project_parameter_slots(
@@ -996,7 +862,6 @@ pub(super) fn project_custom_type(
         &expected_origin,
         trait_source_facts,
         public_source_trait_origins,
-        None,
     )?;
 
     let projected_fields = project_fields_with_defaults(

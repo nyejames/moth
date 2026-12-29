@@ -28,6 +28,7 @@ const REQUIRED_RUNTIME_EXPORTS: [(&str, ExternalKind); 5] = [
 
 pub(super) fn validate_html_wasm_baseline_contract(
     index: &BuiltArtifactIndex<'_>,
+    pages: &[super::super::types::WasmRenderedPageExpectation],
 ) -> Option<String> {
     let (html_path, html) =
         match super::artifacts::validate_html_baseline_document(index, "html_wasm") {
@@ -47,8 +48,18 @@ pub(super) fn validate_html_wasm_baseline_contract(
         }
     };
 
-    if let Some(reason) = validate_page_script_include(html) {
-        return Some(reason);
+    // A sole descendant can have a slashless public address. For a page that will run,
+    // the browser URL check owns both include and fetch, not a literal relative spelling.
+    let routed = pages.iter().any(|page| page.directory == sibling_prefix);
+    match wasm_document(&html) {
+        Ok(page) if !routed && page.bootstrap != "./page.js" => {
+            return Some(format!(
+                "html_wasm baseline contract expected './page.js', found '{}'.",
+                page.bootstrap
+            ));
+        }
+        Err(reason) => return Some(reason),
+        _ => {}
     }
 
     let page_js_path = sibling_path("page.js");
@@ -64,7 +75,10 @@ pub(super) fn validate_html_wasm_baseline_contract(
         ));
     };
 
-    for required_fragment in ["__moth_instantiate_wasm", "\"./page.wasm\""] {
+    for required_fragment in ["__moth_instantiate_wasm"]
+        .into_iter()
+        .chain((!routed).then_some("\"./page.wasm\""))
+    {
         if !js.contains(required_fragment) {
             return Some(format!(
                 "html_wasm baseline contract expected '{page_js_path}' to contain '{required_fragment}'."
@@ -126,39 +140,53 @@ pub(super) fn validate_html_wasm_baseline_contract(
     None
 }
 
-/// Requires the page script include exactly once, inside the body.
-fn validate_page_script_include(html: &str) -> Option<String> {
-    const PAGE_SCRIPT_TAG: &str = "<script src=\"./page.js\"></script>";
+#[derive(serde::Serialize)]
+pub(super) struct WasmDocument<'a> {
+    bootstrap: &'a str,
+    other_scripts: Vec<String>,
+    mounts: Vec<&'a str>,
+}
 
-    let occurrences = html.match_indices(PAGE_SCRIPT_TAG).count();
-    if occurrences != 1 {
-        return Some(format!(
-            "html_wasm baseline contract expected the HTML document to include '{PAGE_SCRIPT_TAG}' \
-             exactly once, but found it {occurrences} time(s)."
-        ));
+/// The document shell appends a canonical bootstrap after the runtime placeholders.
+/// Inspect validated markup, not strings embedded in scripts, styles or comments.
+pub(super) fn wasm_document(html: &str) -> Result<WasmDocument<'_>, String> {
+    const INCLUDE: &str = "html_wasm baseline contract expected the HTML document to include page.js exactly once as the final script inside the body.";
+    let (before, last) = html.rsplit_once("\n<script src=\"").ok_or(INCLUDE)?;
+    let (bootstrap, tail) = last.split_once("\"></script>").ok_or(INCLUDE)?;
+    if !tail.trim_start().starts_with("</body>") || bootstrap.rsplit('/').next() != Some("page.js")
+    {
+        return Err(INCLUDE.into());
     }
-
-    // The shell contract already proved `<body style="` and `</body>` each appear once in order,
-    // so these positions are the body's real boundaries.
-    let (Some(script_position), Some(body_open), Some(body_close)) = (
-        html.find(PAGE_SCRIPT_TAG),
-        html.find("<body style=\""),
-        html.find("</body>"),
-    ) else {
-        return Some(
-            "html_wasm baseline contract expected the HTML document to carry the document shell body."
-                .to_string(),
-        );
-    };
-
-    if script_position < body_open || script_position > body_close {
-        return Some(
-            "html_wasm baseline contract expected './page.js' to be included inside the body."
-                .to_string(),
-        );
+    let (_, body) = before.split_once("<body style=\"").ok_or(INCLUDE)?;
+    if html
+        .as_bytes()
+        .windows(6)
+        .any(|tag| tag[..5].eq_ignore_ascii_case(b"<base") && tag[5].is_ascii_whitespace())
+    {
+        return Err("html_wasm harness does not support a document base override.".into());
     }
-
-    None
+    let other_scripts =
+        super::html_scripts::external_script_sources(before).map_err(|error| error.message)?;
+    if other_scripts.iter().any(|src| src == bootstrap) {
+        return Err(INCLUDE.into());
+    }
+    let mounts = body
+        .split("<div id=\"")
+        .skip(1)
+        .filter_map(|tag| {
+            let (id, rest) = tag.split_once('"')?;
+            if !rest.starts_with("></div>") {
+                return None;
+            }
+            let index = id.strip_prefix("moth-slot-")?;
+            (!index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
+        })
+        .collect();
+    Ok(WasmDocument {
+        bootstrap,
+        other_scripts,
+        mounts,
+    })
 }
 
 /// Derives every Wasm export the emitted bootstrap calls at runtime, with its required kind.

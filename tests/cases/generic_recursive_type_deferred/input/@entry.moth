@@ -1,4 +1,6 @@
-Node type T = (
+T = {}
+
+Node of T = (
     value T,
     children [Node of T],
 )

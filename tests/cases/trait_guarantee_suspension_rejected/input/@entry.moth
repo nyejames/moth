@@ -24,8 +24,10 @@ third {this Cell -> I32:
     return add_one(this.value)
 }
 
-select_cell type Item is WHOLE and ONE_METHOD {item Item -> I32: return 42}
+select_whole {item WHOLE -> I32: return 42}
+select_method {item ONE_METHOD -> I32: return 42}
 
-result = select_cell(Cell(1))
+whole = select_whole(Cell(1))
+method = select_method(Cell(1))
 
 io.line("unused")

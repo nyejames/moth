@@ -1,33 +1,40 @@
-Envelope type T = (payload = (value T), settings = (limit I32 = 4))
+T = {}
+U = {}
+
+Envelope of T = (payload = (value T), settings = (limit I32 = 4))
 Outer = (item Envelope of String, child = ())
 View = (: Shown = (item Envelope of String, info = ()))
-Maybe type T = (: Empty, Some = (value T))
-Mixed type T = (label String = "default" : Empty, Some = (value T))
-Split type T, U = (common T, detail = (label String) : Present = (payload U))
-ChildSplit type T, U = (common T : Present = (detail = (value U)))
-Numeric type T, U = (common T, detail = (label String) : Present = (payload U))
+Maybe of T = (: Empty, Some = (value T))
+Mixed of T = (label String = "default" : Empty, Some = (value T))
+Split of T, U = (common T, detail = (label String) : Present = (payload U))
+ChildSplit of T, U = (common T : Present = (detail = (value U)))
+Numeric of T, U = (common T, detail = (label String) : Present = (payload U))
+Defaulted of T = (:
+    WithDefault = (count I32 = 6),
+    WithValue = (value T),
+)
 show {item Envelope of String -> String:
     return item.payload.value
 }
 check_local_inference {:
-    local #= Envelope(payload = (value = "local"))
+    local #Envelope of String = Envelope(payload = (value = "local"))
     assert(local.payload.value is "local")
     assert(local.settings.limit is 4)
 }
 check_local_inference()
 outer = Outer(Envelope(payload = (value = "nested")))
 view = View::Shown(Envelope(payload = (value = "variant")))
-inferred = Envelope(payload = (value = "inferred"))
+inferred Envelope of String = Envelope(payload = (value = "inferred"))
 result = show(Envelope(payload = (value = "argument")))
 first ~Envelope of String = Envelope(payload = (value = "Hello"))
 same Envelope of String = Envelope(payload = (value = "same"), settings = (limit = 9))
 ~first.settings = same.settings
 second Envelope of I32 = Envelope(payload = (value = 7))
-split = Split::Present(common = "common", detail = ((label = "detail")), payload = true)
-child_split = ChildSplit::Present(common = "outer", detail = (value = true))
-numeric = Numeric::Present(common = 4294967297, detail = (label = "number"), payload = "payload")
-numeric_reordered = Numeric::Present(payload = "reordered", common = 4294967299, detail = (label = "order"))
-child_numeric = ChildSplit::Present(common = "outer", detail = (value = 4294967298))
+split Split of String, Bool = Split::Present(common = "common", detail = ((label = "detail")), payload = true)
+child_split ChildSplit of String, Bool = ChildSplit::Present(common = "outer", detail = (value = true))
+numeric Numeric of U64, String = Numeric::Present(common = 4294967297, detail = (label = "number"), payload = "payload")
+numeric_reordered Numeric of U64, String = Numeric::Present(payload = "reordered", common = 4294967299, detail = (label = "order"))
+child_numeric ChildSplit of String, U64 = ChildSplit::Present(common = "outer", detail = (value = 4294967298))
 wide U64 = numeric.common
 reordered_wide U64 = numeric_reordered.common
 assert(reordered_wide is 4294967299)
@@ -78,6 +85,11 @@ if contextual {
     case Some |value|: assert(value is "unused")
 }
 assert(mixed.label is "default")
+defaulted Defaulted of String = Defaulted::WithDefault()
+if defaulted {
+    case WithDefault |count|: assert(count is 6)
+    case WithValue: assert(false)
+}
 if view {
     case Shown |item, info|: assert(item.payload.value is "variant")
 }

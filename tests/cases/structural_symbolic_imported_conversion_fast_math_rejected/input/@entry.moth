@@ -1,6 +1,8 @@
 @provider Card, HEADING
 
-exact_caption type Item is HEADING {
+Item = HEADING
+
+exact_caption {
     must NOT_USE_FAST_MATH,
     item Item -> String
 :

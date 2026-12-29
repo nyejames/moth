@@ -1,0 +1,52 @@
+Whole = INTEGER
+First = {}
+Second = {}
+Item = {}
+Pair of First, Second = (first First, second Second)
+
+make_pair {
+    first First, second Second -> Pair of First, Second
+:
+    return Pair(first, second)
+}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+seed_first {
+    seed Whole -> Pair of Whole, I32
+:
+    return pick(make_pair(seed, 10), make_pair(2, 10))
+}
+
+seed_last {
+    seed Whole -> Pair of Whole, I32
+:
+    return pick(make_pair(3, 11), make_pair(seed, 11))
+}
+
+seed_first_local {
+    seed Whole -> Pair of Whole, I32
+:
+    chosen = pick(make_pair(seed, 12), make_pair(4, 12))
+    return chosen
+}
+
+seed_last_local {
+    seed Whole -> Pair of Whole, I32
+:
+    chosen = pick(make_pair(5, 13), make_pair(seed, 13))
+    return pick(chosen, make_pair(seed, 13))
+}
+
+seed I8 = 7
+first = seed_first(seed)
+last = seed_last(seed)
+first_local = seed_first_local(seed)
+last_local = seed_last_local(seed)
+
+$runtime
+[:[first.first]:[first.second] [last.first]:[last.second] [first_local.first]:[first_local.second] [last_local.first]:[last_local.second]]

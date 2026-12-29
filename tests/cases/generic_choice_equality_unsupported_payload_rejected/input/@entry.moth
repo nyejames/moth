@@ -1,4 +1,6 @@
-Maybe type T = (:
+T = {}
+
+Maybe of T = (:
     Some = ( value T ),
     Empty,
 )

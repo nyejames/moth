@@ -1,4 +1,6 @@
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 recover {value I32  -> I32:

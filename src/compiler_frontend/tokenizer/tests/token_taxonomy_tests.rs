@@ -127,7 +127,7 @@ fn schema_has_all_explicit_tags_once() {
             }
         }
     }
-    for raw in [5, 38, 39, 76, 77, 87, 107] {
+    for raw in [5, 32, 38, 39, 76, 77, 87, 107] {
         assert!(
             !raw_tags.contains(&raw),
             "retired token tag code {raw} must not be reused"
@@ -172,6 +172,12 @@ fn unknown_tags_and_reserved_flags_are_rejected() {
         TokenShape::from_raw_parts(5, 0, 0),
         None,
         "retired token tag code 5 must not decode"
+    );
+    assert_eq!(TokenTag::from_raw(32), None, "retired `type` token tag");
+    assert_eq!(
+        TokenShape::from_raw_parts(32, 0, 0),
+        None,
+        "retired `type` token tag must not decode"
     );
     assert_eq!(TokenTag::from_raw(38), None, "retired token tag code 38");
     assert_eq!(

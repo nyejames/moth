@@ -95,7 +95,12 @@ Formatting must be deterministic and idempotent. After one successful run, anoth
 
 Braces enclose executable scopes or signatures. Canonical formatting puts a named function's signature on a new line after the opening brace, with a separate implementation colon aligned with the declaration. When the head is empty, with no parameters and no return contract, keep the colon beside the opening brace as `name {:`. The grammar also accepts a nonempty head and colon on the opening line. Short callback signatures may remain inline. Callable, callback and trait heads treat internal newlines as whitespace and use commas between members. A signature-only form has no implementation colon.
 
-Trait declarations keep `=` before the outer brace. Format common fields and head-only method requirements one per line in a mixed list. Keep an unrestricted generic compact as `Item = {}`. Preserve direct trait inputs and named generic uses as written. The formatter cannot infer which positions should share a parameter.
+Trait declarations keep `=` before the outer brace. Format common fields and head-only method requirements one per line in a mixed list. Keep an unrestricted generic compact as `Item = {}` when it contains no comments. Preserve comments in comment-only requirements. Use ordinary assignment spacing in `Number = NUMERIC` and `Textual = DISPLAY_TEXT`. Formatting need not resolve a bare name on the right of `=` to distinguish a limit from a value. It preserves direct trait inputs and named generic uses, without deciding which slots should share a parameter.
+
+Keep `of` and the written argument order in both declarations such as
+`Box of Item = (value Item)` and receiving types such as `Box of I32`.
+The formatter neither infers an applied type from constructor arguments nor
+adds or removes an annotation.
 
 Control headers precede their body braces and use ordinary logical-line continuation. The opening brace stays on the control header's logical line. Plain scopes contain statements directly, including an empty `{}`. A binary conditional keeps line-initial `else:` inside the same brace pair, aligned with `if`. Arm headers in matches and subjectless conditionals start logical lines, canonically indented one level, with their statements another level. The first `case` or `when` starts the next logical line after the opening brace. Apply the same layout to ordered predicates and readiness offers.
 

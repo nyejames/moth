@@ -1,0 +1,6 @@
+@core/scalars second
+
+nowhere F32 = second(1.5, 2.75)
+
+$runtime
+[:selected=[nowhere]]

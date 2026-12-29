@@ -1,4 +1,6 @@
-bump type T {marker T, target ~U8, amount U8  -> U8:
+T = {}
+
+bump {marker T, target ~U8, amount U8  -> U8:
     ~target += amount
     return target
 }
@@ -13,7 +15,7 @@ recovered = safe_bump(~kept, 100) catch |err| {
 }
 exact_target ~U8 = 200
 exact = safe_bump(~exact_target, 50) catch then 0
-mixed_bump type T {marker T, target ~U8, amount U16  -> U8:
+mixed_bump {marker T, target ~U8, amount U16  -> U8:
     ~target += amount
     return target
 }

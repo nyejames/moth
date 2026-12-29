@@ -1,0 +1,3 @@
+@core/scalars second
+
+chosen I32 = second(arg0 = 7, arg1 = 42)

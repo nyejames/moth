@@ -396,6 +396,9 @@ impl fmt::Debug for GenericFunctionBody {
 
 #[derive(Clone, Debug)]
 pub(crate) struct GenericFunctionTemplate {
+    /// A trusted scalar contract uses inference but never schedules a source body.
+    pub(crate) external_binding:
+        Option<crate::compiler_frontend::external_packages::ExternalFunctionId>,
     pub(crate) function_path: PathId,
     pub(crate) source_file: PathId,
     /// Imported contracts already know their stable declaration origin. Local templates receive

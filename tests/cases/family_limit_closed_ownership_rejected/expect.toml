@@ -1,0 +1,20 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0099", "MOTH-RULE-0099"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 1
+reason = "numeric_family.mismatch"
+path = "input/dec_wrapper_shape/@mod.moth"
+line = 20
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 2
+reason = "numeric_family.mismatch"
+path = "input/int_wrapper_shape/@mod.moth"
+line = 20

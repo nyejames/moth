@@ -160,8 +160,14 @@ pub(crate) struct ResolvedOperation {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ResolvedOperationKind {
     Numeric(ResolvedNumericOperation),
+    /// Universal proof in a template body. Concrete replay selects the domain and conversions.
+    GenericNumeric {
+        dec_power: bool,
+    },
     Comparison(ResolvedComparisonOperation),
-    Range { domain: NumericScalar },
+    Range {
+        domain: NumericScalar,
+    },
     NonNumeric,
 }
 
@@ -194,7 +200,7 @@ impl ResolvedOperation {
                 operator: NumericOperator::Power,
                 domain: NumericScalar::Number(_),
                 ..
-            })
+            }) | ResolvedOperationKind::GenericNumeric { dec_power: true }
         )
     }
 }

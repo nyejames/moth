@@ -165,6 +165,7 @@
 (field_declaration name: (identifier) @property)
 (generic_parameters "of" @keyword.type)
 (generic_parameter name: (identifier) @type.parameter)
+(numeric_family) @constant.builtin
 (trait_declaration name: (identifier) @type.trait)
 (trait_requirement name: (identifier) @function.method !type)
 (trait_requirement name: (identifier) @property type: (_))

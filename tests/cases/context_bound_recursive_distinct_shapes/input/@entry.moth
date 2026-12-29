@@ -1,0 +1,18 @@
+Item = {}
+
+Box of Item = (value Item)
+
+grow {
+    value Item -> I32
+:
+    next Box of Item = Box(value)
+    return grow(next)
+}
+
+identity {
+    value Item -> Item
+:
+    return value
+}
+
+answer = grow(identity(1))

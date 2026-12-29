@@ -1,0 +1,14 @@
+Item = {}
+Selected = {}
+
+Box of Item = (value Item)
+FixedBox as Box of [4 I32]
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+known FixedBox = Box([4])
+wrong = pick(Box([->]), known)

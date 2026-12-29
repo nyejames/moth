@@ -8,19 +8,14 @@ use crate::projects::html_project::js_path::append_startup_fault_report;
 
 /// Emits `page.js` for HTML Wasm mode.
 ///
-/// WHAT: appends a Wasm bootstrap around lowered JS helpers and slot hydration.
-/// WHY: the compiler-owned entry is exported as "moth_start"; JS calls it directly and uses the
-///      returned fragment list to hydrate slots. No per-function wrapper bindings needed.
+/// The bootstrap supplies browser imports and calls the compiler-owned `moth_start` export.
+/// It hydrates slots from the returned fragment list without generated Moth JS.
 pub(crate) fn generate_wasm_bootstrap_js(
-    js_bundle: &str,
     slot_ids: &[String],
     start_invocation_js: &str,
     wasm_url: &str,
 ) -> String {
     let mut out = String::new();
-    out.push_str(js_bundle);
-    out.push('\n');
-    out.push('\n');
     out.push_str("const __moth_decoder = new TextDecoder(\"utf-8\");\n");
     out.push_str("const __moth_dom_registry = new Map();\n");
     out.push_str("let __moth_next_dom_handle = 1;\n");

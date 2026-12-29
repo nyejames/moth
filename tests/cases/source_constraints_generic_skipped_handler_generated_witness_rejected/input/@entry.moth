@@ -1,10 +1,12 @@
-fast_generic type T {value T  -> I32:
+T = {}
+
+fast_generic {value T  -> I32:
     $fast_math
     doubled I32 = 1 + 1
     return doubled
 }
 
-probe type T {value T  -> I32:
+probe {value T  -> I32:
     must NOT_USE_FAST_MATH
     result I32 = 1 + 1 catch |error| {
         return fast_generic(value)

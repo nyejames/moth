@@ -1,0 +1,90 @@
+@arithmetic next_value, round_value
+
+input_i8 I8 = 2
+next_i8 I8 = next_value(input_i8)!
+exact_i8 I8 = input_i8 + 1
+same_i8 = next_i8 is exact_i8
+
+input_i16 I16 = 2
+next_i16 I16 = next_value(input_i16)!
+exact_i16 I16 = input_i16 + 1
+same_i16 = next_i16 is exact_i16
+
+input_i32 I32 = 2
+next_i32 I32 = next_value(input_i32)!
+exact_i32 I32 = input_i32 + 1
+same_i32 = next_i32 is exact_i32
+
+input_i64 I64 = 2
+next_i64 I64 = next_value(input_i64)!
+exact_i64 I64 = input_i64 + 1
+same_i64 = next_i64 is exact_i64
+
+input_u8 U8 = 2
+next_u8 U8 = next_value(input_u8)!
+exact_u8 U8 = input_u8 + 1
+same_u8 = next_u8 is exact_u8
+
+input_u16 U16 = 2
+next_u16 U16 = next_value(input_u16)!
+exact_u16 U16 = input_u16 + 1
+same_u16 = next_u16 is exact_u16
+
+input_u32 U32 = 2
+next_u32 U32 = next_value(input_u32)!
+exact_u32 U32 = input_u32 + 1
+same_u32 = next_u32 is exact_u32
+
+input_u64 U64 = 2
+next_u64 U64 = next_value(input_u64)!
+exact_u64 U64 = input_u64 + 1
+same_u64 = next_u64 is exact_u64
+
+input_f16 F16 = 2
+next_f16 F16 = next_value(input_f16)!
+exact_f16 F16 = input_f16 + 1
+same_f16 = next_f16 is exact_f16
+
+input_f32 F32 = 2
+next_f32 F32 = next_value(input_f32)!
+exact_f32 F32 = input_f32 + 1
+same_f32 = next_f32 is exact_f32
+
+input_f64 F64 = 2
+next_f64 F64 = next_value(input_f64)!
+exact_f64 F64 = input_f64 + 1
+same_f64 = next_f64 is exact_f64
+
+input_dec Dec = 2
+next_dec Dec = next_value(input_dec)!
+exact_dec Dec = input_dec + 1
+same_dec = next_dec is exact_dec
+
+input_dec2 Dec2 = 2
+next_dec2 Dec2 = next_value(input_dec2)!
+exact_dec2 Dec2 = input_dec2 + 1
+same_dec2 = next_dec2 is exact_dec2
+
+input_dec256 Dec256 = 2
+next_dec256 Dec256 = next_value(input_dec256)!
+exact_dec256 Dec256 = input_dec256 + 1
+same_dec256 = next_dec256 is exact_dec256
+
+-- F64 rounds the source spelling to the F16 midpoint, which would round again to 1.0.
+half F16 = round_value(input_f16)
+single F32 = round_value(input_f32)
+double F64 = round_value(input_f64)
+expected_half F16 = 1.0009765625
+expected_single F32 = 1.00048828125
+expected_double F64 = 1.00048828125
+same_half = half is expected_half
+same_single = single is expected_single
+same_double = double is expected_double
+
+integers = same_i8 and same_i16 and same_i32 and same_i64 and same_u8 and same_u16 and same_u32 and same_u64
+floats = same_f16 and same_f32 and same_f64
+decimals = same_dec and same_dec2 and same_dec256
+rounding = same_half and same_single and same_double
+
+$runtime
+[:integer=[integers] float=[floats] decimal=[decimals] rounding=[rounding]]

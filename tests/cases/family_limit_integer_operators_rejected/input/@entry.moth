@@ -1,0 +1,7 @@
+Whole = INTEGER
+
+ratio_wrong {
+    left Whole, right Whole -> Whole, Error!
+:
+    return left / right
+}

@@ -1,6 +1,6 @@
 @boxes Box, measure_box
 @light Light
 
-light = Box(Light(3))
+light Box of Light = Box(Light(3))
 $runtime
 [:[measure_box(light)]]

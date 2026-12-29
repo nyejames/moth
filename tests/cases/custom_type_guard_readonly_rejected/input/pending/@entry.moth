@@ -1,5 +1,11 @@
-Event type T = (: Open = (amount T))
+T = {}
+Event of T = (: Open = (amount T))
+open_event {
+    amount T -> Event of T
+:
+    return Event::Open(amount)
+}
 edit {value ~U64 -> Bool: ~value += 1
     return true }
-event ~= Event::Open(4294967308)
+event ~= open_event(4294967308)
 if event is Open |~amount| if edit(~amount) { ~amount = 2 }

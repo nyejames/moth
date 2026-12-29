@@ -7,7 +7,9 @@ bump {wide U32, one U32, amount U8  -> U8:
     ~total += risky(amount) catch then amount
     return total
 }
+T = {}
+
 $export
-boundary type T {value T, wide U32, one U32, amount U8  -> U8:
+boundary {value T, wide U32, one U32, amount U8  -> U8:
     return bump(wide, one, amount)
 }

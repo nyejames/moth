@@ -364,6 +364,14 @@ pub(crate) fn parse_return_statement(
             string_table,
             path_fork,
         );
+        // The leading expression may forward every success slot. After its first comma each
+        // expression owns precisely the corresponding destination slot.
+        if type_index != 0 {
+            return_context.expected_result_type_ids.clear();
+            return_context
+                .expected_result_type_ids
+                .push(*expected_type_id);
+        }
         let position = token_stream.position();
         let slot = parse_return_channel_expression(
             token_stream,

@@ -9,12 +9,12 @@ message_contains = ["`HEADING`", "`must NOT_USE_FAST_MATH`", "`heading`"]
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0096"
 path = "input/provider/@mod.moth"
-line = 13
+line = 15
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 4
+line = 6
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2

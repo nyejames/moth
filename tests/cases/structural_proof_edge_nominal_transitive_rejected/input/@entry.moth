@@ -1,14 +1,16 @@
 SAFE = {
-    safe_value {must NOT_FAIL, This -> I32},
+    safe_value {This -> I32},
 }
 
 READS = {
-    read {This -> I32},
+    read {must NOT_FAIL, This -> I32},
 }
 
+Item = SAFE
+Subject = READS
 Bad = (value I32)
-Box type Item = (item Item)
-Inspection type T is READS = (subject T)
+Box of Item = (item Item)
+Inspection of Subject = (subject Subject)
 
 safe_value {
     this Bad -> I32
@@ -17,7 +19,7 @@ safe_value {
     return this.value
 }
 
-read type Item is SAFE {
+read {
     this Box of Item -> I32
 :
     return this.item.safe_value()

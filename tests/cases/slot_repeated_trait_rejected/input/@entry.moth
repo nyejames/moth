@@ -1,0 +1,15 @@
+SIZED = {
+    length {This -> I32},
+}
+
+Item = SIZED
+
+choose {
+    preferred Item, fallback Item -> Item
+:
+    return if preferred.length() is 0 then fallback else preferred
+}
+
+caption String = "ready"
+manifest [I32] = [4, 9]
+result = choose(caption, manifest)

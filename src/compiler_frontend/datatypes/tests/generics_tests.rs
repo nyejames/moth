@@ -6,7 +6,7 @@ use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, Typ
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::generic_parameters::{
-    GenericParameter, GenericParameterList, GenericParameterScope, TypeParameterId,
+    GenericLimit, GenericParameter, GenericParameterList, GenericParameterScope, TypeParameterId,
 };
 use crate::compiler_frontend::datatypes::ids::{
     BuiltinTypeConstructor, FunctionTypeKey, GenericParameterId, GenericParameterListId,
@@ -71,7 +71,8 @@ fn single_generic_parameter_list(
                 id: TypeParameterId(0),
                 name: parameter_name,
                 span: None,
-                trait_bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
+                limit_span: None,
             }],
         },
         parameter_name,
@@ -98,19 +99,22 @@ fn generic_scope_accepts_pascal_case_and_single_uppercase_names() {
                 id: TypeParameterId(0),
                 name: item_name,
                 span: None,
-                trait_bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
+                limit_span: None,
             },
             GenericParameter {
                 id: TypeParameterId(1),
                 name: t_name,
                 span: None,
-                trait_bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
+                limit_span: None,
             },
             GenericParameter {
                 id: TypeParameterId(2),
                 name: error_kind_name,
                 span: None,
-                trait_bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
+                limit_span: None,
             },
         ],
     };
@@ -237,13 +241,15 @@ fn type_bindings_collect_arguments_in_parameter_order() {
                 id: TypeParameterId(0),
                 name: string_table.intern("First"),
                 span: None,
-                trait_bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
+                limit_span: None,
             },
             GenericParameter {
                 id: TypeParameterId(1),
                 name: string_table.intern("Second"),
                 span: None,
-                trait_bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
+                limit_span: None,
             },
         ],
     };
@@ -284,7 +290,8 @@ fn type_environment_allocates_distinct_canonical_ids_for_local_parameter_ids() {
             id: TypeParameterId(0),
             name: first_name,
             span: None,
-            trait_bounds: Vec::new(),
+            limit: GenericLimit::Unrestricted,
+            limit_span: None,
         }],
     };
     let second_list = GenericParameterList {
@@ -292,7 +299,8 @@ fn type_environment_allocates_distinct_canonical_ids_for_local_parameter_ids() {
             id: TypeParameterId(0),
             name: second_name,
             span: None,
-            trait_bounds: Vec::new(),
+            limit: GenericLimit::Unrestricted,
+            limit_span: None,
         }],
     };
 
@@ -378,35 +386,44 @@ fn type_id_bindings_accept_repeated_identical_unification() {
 }
 
 #[test]
-fn type_id_bindings_reject_conflicting_unification() {
+fn type_id_bindings_roll_back_new_bindings_but_keep_prior_evidence_on_conflict() {
     let mut type_environment = TypeEnvironment::new();
     let mut string_table = StringTable::new();
-    let parameter_id = GenericParameterId(0);
-    let parameter_type_id =
-        register_environment_parameter(&mut type_environment, &mut string_table, parameter_id, "T");
-    let int_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let string_type_id = type_environment.builtins().string;
+    let prior = GenericParameterId(0);
+    let new = GenericParameterId(1);
+    let prior_type =
+        register_environment_parameter(&mut type_environment, &mut string_table, prior, "T");
+    let new_type =
+        register_environment_parameter(&mut type_environment, &mut string_table, new, "U");
+    let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let string_type = type_environment.builtins().string;
+    let map = || TypeConstructor::Builtin(BuiltinTypeConstructor::OrderedMap);
+    // T first agrees with the prior evidence, then U receives I32. The final T conflicts.
+    let template_inner =
+        type_environment.intern_constructed(map(), Box::new([new_type, prior_type]));
+    let template =
+        type_environment.intern_constructed(map(), Box::new([prior_type, template_inner]));
+    let actual_inner =
+        type_environment.intern_constructed(map(), Box::new([int_type, string_type]));
+    let actual = type_environment.intern_constructed(map(), Box::new([int_type, actual_inner]));
     let mut bindings = GenericTypeBindings::new();
+    bindings.insert_consistent(prior, int_type).unwrap();
+
+    let conflict = type_environment
+        .try_collect_type_parameter_bindings_typeid(template, actual, &mut bindings)
+        .expect_err("the final occurrence must still conflict with the original binding");
+    assert_eq!(conflict.parameter_id, prior);
+    assert_eq!(conflict.existing_type_id, int_type);
+    assert_eq!(conflict.replacement_type_id, string_type);
+    assert_eq!(bindings.get(prior), Some(int_type));
+    assert_eq!(bindings.get(new), None);
 
     assert!(
         type_environment
-            .try_collect_type_parameter_bindings_typeid(
-                parameter_type_id,
-                int_type_id,
-                &mut bindings,
-            )
+            .try_collect_type_parameter_bindings_typeid(new_type, string_type, &mut bindings)
             .unwrap()
     );
-    assert!(
-        type_environment
-            .try_collect_type_parameter_bindings_typeid(
-                parameter_type_id,
-                string_type_id,
-                &mut bindings,
-            )
-            .is_err()
-    );
-    assert_eq!(bindings.get(parameter_id), Some(int_type_id));
+    assert_eq!(bindings.get(new), Some(string_type));
 }
 
 #[test]
@@ -635,20 +652,34 @@ fn trait_bounds_lookup_succeeds_after_registration() {
                 id: TypeParameterId(0),
                 name: string_table.intern("T"),
                 span: None,
-                trait_bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
+                limit_span: None,
             },
             GenericParameter {
                 id: TypeParameterId(1),
                 name: string_table.intern("U"),
                 span: None,
-                trait_bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
+                limit_span: None,
             },
         ],
     };
 
     let mut resolved_bounds = FxHashMap::default();
-    resolved_bounds.insert(TypeParameterId(0), vec![TraitId(0), TraitId(1)]);
-    resolved_bounds.insert(TypeParameterId(1), vec![TraitId(2)]);
+    resolved_bounds.insert(
+        TypeParameterId(0),
+        GenericLimit::Trait {
+            identity: TraitId(0),
+            direct: true,
+        },
+    );
+    resolved_bounds.insert(
+        TypeParameterId(1),
+        GenericLimit::Trait {
+            identity: TraitId(2),
+            direct: false,
+        },
+    );
 
     let registered = type_environment.register_generic_parameter_list(
         parsed_parameters
@@ -662,7 +693,7 @@ fn trait_bounds_lookup_succeeds_after_registration() {
 
     assert_eq!(
         type_environment.trait_bounds_for_generic_parameter(canonical_t),
-        Some(&[TraitId(0), TraitId(1)][..]),
+        Some(&[TraitId(0)][..]),
     );
     assert_eq!(
         type_environment.trait_bounds_for_generic_parameter(canonical_u),
@@ -670,60 +701,56 @@ fn trait_bounds_lookup_succeeds_after_registration() {
     );
 }
 
-/// Callable bounds must remain independent even when exported nominal parameter identity is shared.
 #[test]
-fn receiver_contract_lists_isolate_bounds_without_allocating_parameter_types() {
-    let mut type_environment = TypeEnvironment::new();
-    let mut string_table = StringTable::new();
-    let local_id = TypeParameterId(0);
-    let nominal_name = string_table.intern("Item");
-    let mut nominal_bounds = FxHashMap::default();
-    nominal_bounds.insert(local_id, vec![TraitId(0)]);
-    let nominal = type_environment
-        .register_generic_parameter_list([(local_id, nominal_name)].into_iter(), &nominal_bounds);
-    let parameter_id = nominal.canonical_by_local[&local_id];
-    let parameter_type_id = type_environment
-        .type_id_for_generic_parameter(parameter_id)
-        .expect("registered nominal parameter has a type");
-    let mut contracts = Vec::new();
-    for (name, bound) in [("LeftItem", TraitId(1)), ("RightItem", TraitId(2))] {
-        let mut bounds = FxHashMap::default();
-        bounds.insert(local_id, vec![bound]);
-        let name = string_table.intern(name);
-        let contract = type_environment
-            .register_generic_parameter_contract(
+fn receiver_contracts_can_rename_slots_but_cannot_change_limits() {
+    let mut env = TypeEnvironment::new();
+    let mut strings = StringTable::new();
+    let local = TypeParameterId(0);
+    let owner_name = strings.intern("Item");
+    let mut limits = FxHashMap::default();
+    limits.insert(
+        local,
+        GenericLimit::Trait {
+            identity: TraitId(0),
+            direct: false,
+        },
+    );
+    let nominal = env.register_generic_parameter_list([(local, owner_name)].into_iter(), &limits);
+    let method_name = strings.intern("Element");
+    let parameters = [(local, method_name)];
+    let method = env
+        .register_generic_parameter_contract(nominal.list_id, parameters.into_iter(), &limits)
+        .expect("equal limits enable positional alignment");
+    assert_ne!(method.list_id, nominal.list_id);
+    assert_eq!(method.canonical_by_local, nominal.canonical_by_local);
+    assert_eq!(
+        env.generic_parameters(nominal.list_id).unwrap().parameters[0].name,
+        owner_name
+    );
+    assert_eq!(
+        env.generic_parameters(method.list_id).unwrap().parameters[0].name,
+        method_name
+    );
+    for incompatible in [
+        GenericLimit::Unrestricted,
+        GenericLimit::Trait {
+            identity: TraitId(1),
+            direct: false,
+        },
+    ] {
+        limits.insert(local, incompatible);
+        assert!(
+            env.register_generic_parameter_contract(
                 nominal.list_id,
-                [(local_id, name)].into_iter(),
-                &bounds,
+                parameters.into_iter(),
+                &limits
             )
-            .expect("receiver contract aligns with its nominal owner");
-        assert_eq!(contract.canonical_by_local[&local_id], parameter_id);
-        contracts.push((contract.list_id, name, bound));
-    }
-    assert_ne!(contracts[0].0, contracts[1].0);
-    for (list_id, name, bound) in contracts {
-        assert_ne!(list_id, nominal.list_id);
-        let parameter = &type_environment
-            .generic_parameters(list_id)
-            .expect("receiver contract list is retained")
-            .parameters[0];
-        assert_eq!(parameter.id, parameter_id);
-        assert_eq!(parameter.name, name);
-        assert_eq!(parameter.trait_bounds, [bound]);
-        assert_eq!(
-            type_environment.type_id_for_generic_parameter(parameter.id),
-            Some(parameter_type_id),
+            .is_none()
         );
     }
-    let nominal_parameter = &type_environment
-        .generic_parameters(nominal.list_id)
-        .expect("nominal list is retained")
-        .parameters[0];
-    assert_eq!(nominal_parameter.name, nominal_name);
-    assert_eq!(nominal_parameter.trait_bounds, [TraitId(0)]);
     assert_eq!(
-        type_environment.trait_bounds_for_generic_parameter(parameter_id),
-        Some(&[TraitId(0)][..]),
+        env.trait_bounds_for_generic_parameter(nominal.canonical_by_local[&local]),
+        Some(&[TraitId(0)][..])
     );
 }
 
@@ -737,7 +764,8 @@ fn trait_bounds_lookup_succeeds_after_update() {
             id: TypeParameterId(0),
             name: string_table.intern("T"),
             span: None,
-            trait_bounds: Vec::new(),
+            limit: GenericLimit::Unrestricted,
+            limit_span: None,
         }],
     };
 
@@ -758,7 +786,13 @@ fn trait_bounds_lookup_succeeds_after_update() {
 
     // Update bounds once trait definitions are resolved.
     let mut updated_bounds = FxHashMap::default();
-    updated_bounds.insert(TypeParameterId(0), vec![TraitId(5)]);
+    updated_bounds.insert(
+        TypeParameterId(0),
+        GenericLimit::Trait {
+            identity: TraitId(5),
+            direct: false,
+        },
+    );
 
     type_environment.update_generic_parameter_bounds(
         registered.list_id,

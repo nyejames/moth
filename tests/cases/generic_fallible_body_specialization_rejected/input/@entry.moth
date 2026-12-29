@@ -2,7 +2,9 @@ parse_number {text String  -> I32, Error!:
     return! Error([: bad [text]])
 }
 
-outer type E {text String  -> I32, E!:
+E = {}
+
+outer {text String  -> I32, E!:
     value = parse_number(text)!
     return value
 }

@@ -1,0 +1,81 @@
+Reading = {}
+Label = {}
+
+mark {
+    activity ~I32, digit I32
+:
+    ~activity = activity * 10 + digit
+}
+
+probe {
+    activity ~I32, digit I32, available Bool -> [Reading], Error!
+:
+    mark(~activity, digit)
+    if not available {
+        return! Error("sensor unavailable", 42)
+    }
+    return []
+}
+
+read_sensor {
+    activity ~I32 -> [I32]
+:
+    mark(~activity, 3)
+    return [copy activity]
+}
+
+publish {
+    sample [Reading], before [Reading], after [Reading], label Label,
+    priority I32 = 7, dispatch ~I32 -> [Reading], Label, I32, Error!
+:
+    assert(before.length() is 0 and after.length() is 0)
+    mark(~dispatch, 4)
+    return sample, label, priority
+}
+
+with_propagation {
+    activity ~I32, available Bool -> String, Error!
+:
+    -- The concrete sample arrives after both probes, but the probes run first.
+    values, tag, rank = publish(
+        before = probe(~activity, 1, true)!,
+        after = probe(~activity, 2, available)!,
+        sample = read_sensor(~activity),
+        label = "reported",
+        dispatch = ~activity
+    )!
+    mark(~activity, 5)
+    return [:[tag]/[rank]/[loop values |reading|:[reading]]]
+}
+
+with_recovery {
+    activity ~I32, available Bool -> String
+:
+    -- The same slots have a different written order. Catch owns the nested probes.
+    values, tag, rank = publish(
+        sample = read_sensor(~activity),
+        after = probe(~activity, 2, available),
+        before = probe(~activity, 1, true),
+        label = true,
+        priority = 9,
+        dispatch = ~activity
+    ) catch |problem| {
+        mark(~activity, 6)
+        return [:caught/[problem.code]]
+    }
+    mark(~activity, 5)
+    return [:[tag]/[rank]/[loop values |reading|:[reading]]]
+}
+
+propagated_ok ~I32 = 0
+propagated_fail ~I32 = 0
+caught_ok ~I32 = 0
+caught_fail ~I32 = 0
+
+first = with_propagation(~propagated_ok, true)!
+second = with_propagation(~propagated_fail, false) catch |problem| then [:exited/[problem.code]]
+third = with_recovery(~caught_ok, true)
+fourth = with_recovery(~caught_fail, false)
+
+$runtime
+[:propagate=[first]@[propagated_ok] fail=[second]@[propagated_fail] catch=[third]@[caught_ok] fail=[fourth]@[caught_fail]]

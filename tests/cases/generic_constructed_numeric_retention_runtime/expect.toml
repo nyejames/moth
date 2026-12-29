@@ -14,5 +14,5 @@ message_contains = ["__moth_collection_get"]
 [[backends.html_wasm.diagnostic_assertions]]
 code = "MOTH-RULE-0058"
 path = "input/@entry.moth"
-line = 20
+line = 23
 column = 27

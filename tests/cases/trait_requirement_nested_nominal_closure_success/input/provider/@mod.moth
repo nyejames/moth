@@ -8,8 +8,10 @@ Helper = (
     text String,
 )
 
+T = {}
+
 $export
-Box type T = (
+Box of T = (
     value T,
 )
 

@@ -7,8 +7,10 @@ failing {value I32  -> I32:
     return value + 1
 }
 
+T = {}
+
 $export
-probe type T {value T  -> I32:
+probe {value T  -> I32:
     return 0
     result = [:[failing(1)]]
     return 1

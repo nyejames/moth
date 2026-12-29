@@ -1,15 +1,18 @@
 @traits TALL
 @traits WIDE
 
+A = WIDE
+B = TALL
+
 -- Substitution makes both parameters Frame, but held uses the second limit.
 $export
-size_second type A is WIDE, B is TALL {first A, second B -> String:
+size_second {first A, second B -> String:
     held = second
     return held.size(width = 1, height = 2)
 }
 
 $export
-size_first type A is WIDE, B is TALL {
+size_first {
     first A, second B -> String
 :
     return first.size(width = 1, height = 2)

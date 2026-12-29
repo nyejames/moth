@@ -165,7 +165,10 @@ pub(super) fn host_type_of_signature_type(
         ExternalSignatureType::Optional(inner) => {
             optional_host_type(host_type_of_signature_type(inner)?)
         }
-        ExternalSignatureType::BuiltinError | ExternalSignatureType::External(_) => None,
+        ExternalSignatureType::BuiltinError
+        | ExternalSignatureType::External(_)
+        | ExternalSignatureType::NumericParameter(_)
+        | ExternalSignatureType::Decimal(_) => None,
     }
 }
 

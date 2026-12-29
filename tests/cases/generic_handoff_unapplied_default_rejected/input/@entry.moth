@@ -1,0 +1,13 @@
+Item = {}
+
+Setting of Item = (value Item)
+
+label {
+    value I32 = Setting(1).value -> I32
+:
+    return value
+}
+
+-- Supplying the parameter does not excuse its invalid folded default.
+$runtime
+[:[label(value = 3)]]

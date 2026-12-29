@@ -1,0 +1,12 @@
+Whole = INTEGER
+
+reject_relational {
+    sample Whole -> Bool
+:
+    if sample {
+        case > 128:
+            return true
+        else:
+            return false
+    }
+}

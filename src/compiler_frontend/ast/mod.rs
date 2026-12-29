@@ -84,8 +84,6 @@ pub(crate) mod expressions {
     pub(crate) mod failure_classification;
     pub(crate) mod failure_facts;
     pub(crate) mod function_calls;
-    pub(crate) mod generic_nominal_inference;
-    pub(crate) mod generic_nominal_retention;
     pub(crate) mod mutation;
     pub(crate) mod namespace_access;
     pub(crate) mod option_propagation;
@@ -201,7 +199,6 @@ use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::tokenizer::line_scanning::ScopeOpening;
 use crate::compiler_frontend::traits::evidence::environment::InfallibleCastEvidenceContract;
 use crate::timing_scope_attributed;
@@ -431,10 +428,6 @@ pub struct Ast {
     pub(crate) imported_functions_by_local_path: FxHashMap<PathId, AstImportedFunctionContract>,
     /// Canonical infallible cast requirements, projected onto local executable method paths.
     pub(crate) infallible_cast_evidence: FxHashMap<PathId, InfallibleCastEvidenceContract>,
-    /// Provenance introduced by static configuration branch selection, keyed by function identity
-    /// until HIR allocates the build-local function IDs.
-    pub(crate) static_if_function_provenance:
-        FxHashMap<AstFunctionIdentity, SyntheticInterfaceProvenance>,
 }
 
 /// Consumer-local semantic contract for one imported concrete source function.

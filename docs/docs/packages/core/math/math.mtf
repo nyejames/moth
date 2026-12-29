@@ -1,5 +1,5 @@
-Import the functions you need from `@core/math`. For example, you
-can limit the opacity of an image without changing its precision.
+Import the functions you need from `@core/math`. The generic `clamp`
+contract illustrates how to limit opacity without changing precision.
 
 [codeblock, $code "moth":
     @core/math clamp

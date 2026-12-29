@@ -3,8 +3,10 @@ HALTABLE = {
     stop {This -> !},
 }
 
+T = HALTABLE
+
 $export
-settle type T is HALTABLE {
+settle {
     value T -> !
 :
     value.stop()

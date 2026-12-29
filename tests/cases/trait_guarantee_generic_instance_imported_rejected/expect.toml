@@ -13,7 +13,7 @@ line = 7
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/boxes/@mod.moth"
-line = 15
+line = 18
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2

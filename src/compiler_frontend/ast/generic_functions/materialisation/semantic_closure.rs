@@ -1510,7 +1510,7 @@ impl ModuleMaterialisationCapture {
                         blueprint
                             .generic_parameters
                             .iter()
-                            .flat_map(|parameter| &parameter.bounds)
+                            .flat_map(|parameter| parameter.limit.traits())
                             .filter(|bound| {
                                 matches!(bound, CanonicalTraitIdentity::ModulePrivate(_))
                             })

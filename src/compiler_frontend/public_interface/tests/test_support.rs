@@ -119,6 +119,25 @@ pub(crate) fn nominal_origins_map(
     map
 }
 
+/// The hand-built flat fixtures have no headers to associate binding origins with their paths.
+pub(super) fn flat_fixture_origins(
+    roots: &[ResolvedPublicTypeRoot],
+    bindings: &[ExportBinding],
+    string_table: &StringTable,
+    path_fork: &PathInternerFork,
+) -> FxHashMap<PathId, OriginDeclarationId> {
+    roots
+        .iter()
+        .filter_map(|root| {
+            let leaf = string_table.resolve(path_fork.component(root.path)?);
+            let binding = bindings
+                .iter()
+                .find(|binding| binding.origin().defining_name() == leaf)?;
+            Some((root.path, binding.origin().clone()))
+        })
+        .collect()
+}
+
 pub(crate) fn trait_origins_map(
     entries: Vec<(&str, OriginTraitId)>,
     string_table: &mut StringTable,

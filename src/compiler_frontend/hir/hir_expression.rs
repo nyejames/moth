@@ -486,6 +486,13 @@ impl<'a> HirBuilder<'a> {
                 .into());
             }
 
+            ExpressionOperationView::GenericNumericLiteral => {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "generic numeric literal reached HIR lowering",
+                )
+                .into());
+            }
+
             ExpressionOperationView::Copy(place) => self.lower_copy_expression(expr, place),
 
             ExpressionOperationView::NumericUnary { .. }
@@ -1499,7 +1506,7 @@ impl<'a> HirBuilder<'a> {
     ///      calls the selected method through the same native success/error channels.
     /// WHY: AST owns the target, evidence, fallibility and optional wrapping facts;
     ///      HIR only makes their resolved value and control-flow delivery explicit.
-    ///      `ResolvedCastEvidence::GenericBound` reaching here is a compiler invariant failure.
+    ///      Validation-only cast evidence must not reach HIR.
     fn lower_cast_expression(
         &mut self,
         source: ExpressionView<'_>,
@@ -1550,10 +1557,13 @@ impl<'a> HirBuilder<'a> {
             }
             ResolvedCastEvidence::UserDefined { method_path } => self
                 .lower_user_defined_cast_expression(source, cast, method_path, expr_type_id, span),
-            ResolvedCastEvidence::GenericBound => Err(InfrastructureFailure::hir_transformation(
-                "Generic-bound cast evidence reached HIR lowering",
-            )
-            .into()),
+            ResolvedCastEvidence::GenericBound
+            | ResolvedCastEvidence::GenericStoreConversion { .. } => {
+                Err(InfrastructureFailure::hir_transformation(
+                    "Validation-only cast evidence reached HIR lowering",
+                )
+                .into())
+            }
         }
     }
 

@@ -16,6 +16,8 @@ use crate::compiler_frontend::ast::module_ast::scope_context::EnclosingCallableO
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::InvalidFallibleHandlingReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::compatibility::is_type_compatible;
@@ -55,6 +57,30 @@ pub(crate) fn parse_option_propagation_suffix_for_expression(
     Ok(propagated)
 }
 
+/// Routes an immediate receiver through `?` without coercing the operand.
+/// An existing optional receiver can already type the operand if its payload
+/// can lift back into that slot and the enclosing return can accept its absence.
+pub(crate) fn option_propagation_operand_receiver(
+    receiver: TypeId,
+    context: &ScopeContext,
+    environment: &mut TypeEnvironment,
+) -> TypeId {
+    if !environment.is_option(receiver) {
+        return environment.intern_option(receiver);
+    }
+
+    if let Ok(return_type) = optional_return_type(context, environment)
+        && !is_type_compatible(return_type, receiver, environment)
+        && let Some(operand) = environment.option_inner_type(return_type)
+        && environment.option_inner_type(operand) == Some(receiver)
+    {
+        // In a nested optional return, the return's payload may itself be
+        // the operand of `?`. Use that extra layer only when required.
+        return operand;
+    }
+    receiver
+}
+
 /// Applies one authored option propagation to a completed operand.
 ///
 /// WHAT: checks the operand's optional shape and the enclosing function's optional return
@@ -88,42 +114,10 @@ pub(crate) fn finish_option_propagation(
         .into());
     };
 
-    let Some(contract) = context
-        .enclosing_callable
-        .as_deref()
-        .filter(|contract| contract.owner == EnclosingCallableOwner::Function)
-    else {
-        return Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::FunctionHasNoOptionalReturn,
-            propagation_span,
-        )
-        .into());
-    };
-    if contract.authored_success_slot_count > 1 {
-        return Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::FunctionHasMultipleSuccessReturns {
-                count: contract.authored_success_slot_count,
-            },
-            propagation_span,
-        )
-        .into());
-    }
-    let [function_return_type_id] = contract.success_types.as_slice() else {
-        return Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::FunctionHasNoOptionalReturn,
-            propagation_span,
-        )
-        .into());
-    };
-    let function_return_type_id = *function_return_type_id;
-
-    if !type_environment.is_option(function_return_type_id) {
-        return Err(choices_control_flow::invalid_fallible_handling(
-            InvalidFallibleHandlingReason::FunctionHasNoOptionalReturn,
-            propagation_span,
-        )
-        .into());
-    }
+    let function_return_type_id =
+        optional_return_type(context, type_environment).map_err(|reason| {
+            choices_control_flow::invalid_fallible_handling(reason, propagation_span)
+        })?;
 
     if !is_type_compatible(
         function_return_type_id,
@@ -138,4 +132,26 @@ pub(crate) fn finish_option_propagation(
     }
 
     Ok(expression_builder.option_propagation_with_type_id(value, inner_type_id, value_span)?)
+}
+
+fn optional_return_type(
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+) -> Result<TypeId, InvalidFallibleHandlingReason> {
+    let contract = context
+        .enclosing_callable
+        .as_deref()
+        .filter(|contract| contract.owner == EnclosingCallableOwner::Function)
+        .ok_or(InvalidFallibleHandlingReason::FunctionHasNoOptionalReturn)?;
+    if contract.authored_success_slot_count > 1 {
+        return Err(
+            InvalidFallibleHandlingReason::FunctionHasMultipleSuccessReturns {
+                count: contract.authored_success_slot_count,
+            },
+        );
+    }
+    match contract.success_types.as_slice() {
+        [type_id] if environment.is_option(*type_id) => Ok(*type_id),
+        _ => Err(InvalidFallibleHandlingReason::FunctionHasNoOptionalReturn),
+    }
 }

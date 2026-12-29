@@ -12,10 +12,12 @@ item_count {
     return this.quantity
 }
 
-$export
-Box type Item = (payload Item)
+Item = COUNTABLE_STOCK
 
-bin_count type Item is COUNTABLE_STOCK {
+$export
+Box of Item = (payload Item)
+
+bin_count {
     this Box of Item -> I32
 :
     return this.payload.item_count()

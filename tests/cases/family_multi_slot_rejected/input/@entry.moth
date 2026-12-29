@@ -1,0 +1,17 @@
+Item = {}
+Whole = INTEGER
+
+split {
+    value Item -> Item, Bool
+:
+    return value, true
+}
+
+apply {
+    seed Whole -> Whole
+:
+    prior = 1
+    number Whole, flag = split(prior)
+    assert(flag and seed > 0)
+    return number
+}

@@ -10,23 +10,23 @@ message_contains = ["through `step_four`"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.fast_evidence_beyond_witness_bound"
 path = "input/@entry.moth"
-line = 24
+line = 26
 column = 5
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 27
+line = 29
 column = 12
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 path = "input/@entry.moth"
-line = 20
+line = 22
 column = 12
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 3
 path = "input/@entry.moth"
-line = 16
+line = 18
 column = 12

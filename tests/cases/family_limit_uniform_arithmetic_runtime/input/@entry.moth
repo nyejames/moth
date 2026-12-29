@@ -1,0 +1,76 @@
+Number = NUMERIC
+
+plus {
+    left Number, right Number -> Number, Error!
+:
+    return left + right
+}
+
+minus {
+    left Number, right Number -> Number, Error!
+:
+    return left - right
+}
+
+times {
+    left Number, right Number -> Number, Error!
+:
+    return left * right
+}
+
+i8_a I8 = 100
+i8_b I8 = 20
+r_i8_add I8 = plus(i8_a, i8_b) catch then 0
+r_i8_sub I8 = minus(i8_a, i8_b) catch then 0
+ord_i8_add I8 = i8_a + i8_b
+assert(r_i8_add is 120 and r_i8_sub is 80 and r_i8_add is ord_i8_add)
+
+i8_mul_a I8 = 10
+i8_mul_b I8 = 12
+r_i8_mul I8 = times(i8_mul_a, i8_mul_b) catch then 0
+assert(r_i8_mul is 120)
+
+i8_ov_a I8 = 100
+i8_ov_b I8 = 30
+i8_fail I8 = plus(i8_ov_a, i8_ov_b) catch then -1
+assert(i8_fail is -1)
+
+u8_a U8 = 200
+u8_b U8 = 55
+r_u8_add U8 = plus(u8_a, u8_b) catch then 0
+u8_c U8 = 3
+u8_d U8 = 10
+u8_underflow U8 = minus(u8_c, u8_d) catch then 42
+assert(r_u8_add is 255 and u8_underflow is 42)
+
+u8_mul_a U8 = 15
+u8_mul_b U8 = 16
+r_u8_mul U8 = times(u8_mul_a, u8_mul_b) catch then 0
+assert(r_u8_mul is 240)
+
+f16_base F16 = 2048.0
+f16_one F16 = 1.0
+f16_sum F16 = plus(f16_base, f16_one) catch then 0.0
+f16_roundtrip F16 = minus(f16_sum, f16_base) catch then 1.0
+ord_f16_sum F16 = f16_base + f16_one
+ord_f16_rt F16 = ord_f16_sum - f16_base
+assert(f16_roundtrip is 0.0 and f16_roundtrip is ord_f16_rt and f16_roundtrip is not f16_one)
+
+f16_max F16 = 65504.0
+f16_ov F16 = plus(f16_max, f16_max) catch then 0.0
+assert(f16_ov is 0.0)
+
+d_a Dec2 = 12.34
+d_b Dec2 = 1.25
+d_sum Dec2 = plus(d_a, d_b) catch then 0
+exp_dec Dec2 = 13.59
+assert(d_sum is exp_dec)
+
+u64_a U64 = 18446744073709551600
+u64_b U64 = 15
+u64_max U64 = 18446744073709551615
+u64_sum U64 = plus(u64_a, u64_b) catch then 0
+assert(u64_sum is u64_max)
+
+$runtime
+[:L04 i8=[r_i8_add] u8=[r_u8_add] f16_rt=[f16_roundtrip] dec=[d_sum] u64max=[u64_sum] fail=[i8_fail]/[u8_underflow]/[f16_ov]]

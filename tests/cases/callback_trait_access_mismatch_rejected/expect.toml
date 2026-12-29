@@ -10,8 +10,8 @@ code = "MOTH-RULE-0073"
 reason = "invalid_trait_conformance.callback_access_mismatch"
 occurrence = 1
 path = "input/@entry.moth"
-line = 19
-column = 9
+line = 21
+column = 16
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1

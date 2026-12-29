@@ -228,7 +228,11 @@ impl<'p> ExpressionCandidate<'p> {
         )?;
         if let Some((left, right, facts, kind)) = input.operation.resolved_edges() {
             let kind_valid = match kind {
-                0 => matches!(facts.kind, ResolvedOperationKind::Numeric(_)),
+                0 => matches!(
+                    facts.kind,
+                    ResolvedOperationKind::Numeric(_)
+                        | ResolvedOperationKind::GenericNumeric { .. }
+                ),
                 1 => matches!(
                     facts.kind,
                     ResolvedOperationKind::Comparison(_) | ResolvedOperationKind::NonNumeric
@@ -421,7 +425,11 @@ impl AstExpressionBuilder {
             .validate_committed(&self.storage, &input.success, OwnedExpr::id)?;
         if let Some((left, right, facts, kind)) = input.operation.resolved_edges() {
             let kind_valid = match kind {
-                0 => matches!(facts.kind, ResolvedOperationKind::Numeric(_)),
+                0 => matches!(
+                    facts.kind,
+                    ResolvedOperationKind::Numeric(_)
+                        | ResolvedOperationKind::GenericNumeric { .. }
+                ),
                 1 => matches!(
                     facts.kind,
                     ResolvedOperationKind::Comparison(_) | ResolvedOperationKind::NonNumeric

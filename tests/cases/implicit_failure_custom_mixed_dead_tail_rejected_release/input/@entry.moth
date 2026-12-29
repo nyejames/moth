@@ -1,5 +1,7 @@
 Failure = ( message String )
-load type T {value T  -> I32, Failure!:
+T = {}
+
+load {value T  -> I32, Failure!:
     return 1
 }
 flaky {value I32  -> I32:

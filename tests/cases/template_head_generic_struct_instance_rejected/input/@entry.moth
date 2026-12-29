@@ -1,6 +1,8 @@
+T = {}
+
 -- Template head rejects generic struct instance
 
-Box type T = (
+Box of T = (
     value T,
 )
 

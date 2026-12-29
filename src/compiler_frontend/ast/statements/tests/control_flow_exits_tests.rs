@@ -380,6 +380,7 @@ fn lexical_scope_propagates_loop_exits() {
     let fx = TestExpressions::new();
     let scoped = node(
         NodeKind::LexicalScope {
+            condition_provenance: Default::default(),
             body: vec![node(NodeKind::Break, None)],
         },
         None,

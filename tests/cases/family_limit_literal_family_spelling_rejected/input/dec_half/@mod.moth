@@ -1,0 +1,7 @@
+Scale = DEC
+
+half {
+    seed Scale -> Scale
+:
+    return 0.5
+}

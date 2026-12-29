@@ -54,6 +54,7 @@ unit_code! {
     impl InvalidMatchArmReason {
         ExpectedArmColon = 9,
         MixedCaseAndWhen = 10,
+        CaseInBinaryIf = 12,
         ArmAfterElse = 11,
         ArmMustStartNewLine = 5,
         ExpectedArmHeader = 6,
@@ -70,7 +71,6 @@ unit_code! {
         UnexpectedPipe = 4,
         UnexpectedArrow = 5,
         UnexpectedWildcard = 6,
-        GenericParameterOutsideDeclarationHeader = 8,
         UnexpectedOf = 9,
         UnexpectedScopeCloseInExpression = 10,
         UnexpectedScopeCloseInTemplate = 11,
@@ -168,6 +168,7 @@ unit_code! {
         RemovedInclusiveRangeMarker = 29,
         MissingClosingPipe = 4,
         MalformedBindingPipes = 5,
+        UnexpectedAfterBindings = 30,
         MissingSourceBeforeBindings = 6,
         EmptyBindingList = 7,
         ThisBinding = 8,
@@ -202,6 +203,7 @@ impl InvalidLoopHeaderCode {
             }
             InvalidLoopHeaderReason::MissingClosingPipe => Self::MissingClosingPipe,
             InvalidLoopHeaderReason::MalformedBindingPipes => Self::MalformedBindingPipes,
+            InvalidLoopHeaderReason::UnexpectedAfterBindings => Self::UnexpectedAfterBindings,
             InvalidLoopHeaderReason::MissingSourceBeforeBindings => {
                 Self::MissingSourceBeforeBindings
             }
@@ -248,6 +250,7 @@ impl InvalidLoopHeaderCode {
             }
             Self::MissingClosingPipe => InvalidLoopHeaderReason::MissingClosingPipe,
             Self::MalformedBindingPipes => InvalidLoopHeaderReason::MalformedBindingPipes,
+            Self::UnexpectedAfterBindings => InvalidLoopHeaderReason::UnexpectedAfterBindings,
             Self::MissingSourceBeforeBindings => {
                 InvalidLoopHeaderReason::MissingSourceBeforeBindings
             }

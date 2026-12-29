@@ -1,0 +1,7 @@
+keep {
+    value Item -> Item
+:
+    return value
+}
+
+Item = {}

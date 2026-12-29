@@ -37,11 +37,13 @@ use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, AstNode, Dec
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
 use crate::compiler_frontend::ast::expressions::closures::UnparsedClosure;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    ExprId, ResolvedCallableTarget,
+};
 use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionContext;
 use crate::compiler_frontend::ast::generic_functions::{
-    GenericFunctionInstanceKey, GenericFunctionInstantiationRequest, GenericRequestRange,
-    GenericRequestSlot, GenericRequestTicket,
+    GenericFunctionInstanceKey, GenericFunctionInstantiationRequest, GenericFunctionTemplate,
+    GenericRequestRange, GenericRequestSlot, GenericRequestTicket,
 };
 use crate::compiler_frontend::ast::module_ast::environment::{
     AstModuleLookups, ResolvedConstantSet, TopLevelDeclarationTable,
@@ -69,9 +71,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticDraft};
-use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::generic_parameters::ActiveGenericTypeContext;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::{CallableEvaluation, ReceiverKey};
 use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantId, ExternalFunctionDef, ExternalFunctionId,
     ExternalPackageRegistry, ExternalSymbolId, ExternalTypeDef, ExternalTypeId,
@@ -102,7 +104,7 @@ use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -301,6 +303,9 @@ pub(crate) type PendingReceiverKey = (ReceiverKey, StringId);
 /// A receiver method identity retained while its signature awaits declaration facts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PendingReceiverMethod {
+    /// Generic contracts cannot be scheduled against provisional nominal limits.
+    pub(crate) generic: bool,
+    pub(crate) evaluation: CallableEvaluation,
     pub(crate) path: PathId,
     pub(crate) source_file: PathId,
     pub(crate) declaration_span: Option<SourceSpan>,
@@ -521,6 +526,18 @@ impl ConstSignatureDependencyContext {
     }
 }
 
+type SignaturesByTypeArguments = FxHashMap<Box<[TypeId]>, Rc<FunctionSignature>>;
+
+/// Immutable call contracts in one emitter's type and path domains. No argument evidence,
+/// execution demand or request tickets are shared between call sites.
+#[derive(Default)]
+pub(crate) struct GenericCallSignatures {
+    pub(crate) scalar_templates:
+        RefCell<FxHashMap<ExternalFunctionId, Arc<GenericFunctionTemplate>>>,
+    retained_sources: RefCell<FxHashMap<PathId, Arc<GenericFunctionTemplate>>>,
+    pub(crate) instances: RefCell<FxHashMap<ResolvedCallableTarget, SignaturesByTypeArguments>>,
+}
+
 /// Shared state common to a scope and all its cloned children.
 ///
 /// WHAT: bundles all state that is identical across child scopes so cloning a
@@ -558,6 +575,7 @@ pub struct ScopeShared {
 
     // External package and frontend services.
     pub(crate) external_package_registry: Arc<ExternalPackageRegistry>,
+    generic_signatures: OnceCell<Rc<GenericCallSignatures>>,
     pub(crate) style_directives: StyleDirectiveRegistry,
     /// Whether this body is a const function body whose operations must all be const-capable.
     pub(crate) const_body: bool,
@@ -766,6 +784,23 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
 }
 
 impl ScopeContext {
+    pub(crate) fn generic_signatures(&self) -> &GenericCallSignatures {
+        self.shared.generic_signatures.get_or_init(Rc::default)
+    }
+
+    /// Retained calls outlive the lookup borrow, but need only one copy per declaration.
+    pub(crate) fn retain_source_template(
+        &self,
+        template: &GenericFunctionTemplate,
+    ) -> Arc<GenericFunctionTemplate> {
+        let mut sources = self.generic_signatures().retained_sources.borrow_mut();
+        Arc::clone(
+            sources
+                .entry(template.function_path)
+                .or_insert_with(|| Arc::new(template.clone())),
+        )
+    }
+
     /// Whether this module declared any const function, even if execution is deferred.
     pub(crate) fn has_const_functions(&self) -> bool {
         self.shared.has_const_functions
@@ -1123,6 +1158,7 @@ impl ScopeContext {
             .generic_function_instantiation_requests
             .borrow_mut()
             .push(GenericRequestSlot::Concrete(request));
+        increment_ast_counter(AstCounter::GenericConcreteRequests);
     }
 
     /// Reserves an ordered ledger slot for a call whose request needs numeric completion first.
@@ -1163,6 +1199,7 @@ impl ScopeContext {
         match *slot {
             GenericRequestSlot::Pending => {
                 *slot = GenericRequestSlot::Concrete(request);
+                increment_ast_counter(AstCounter::GenericConcreteRequests);
                 Ok(())
             }
             GenericRequestSlot::AssertionValidationPending => {
@@ -1388,6 +1425,7 @@ impl ScopeContext {
             has_const_functions: false,
             top_level_declarations,
             external_package_registry,
+            generic_signatures: OnceCell::new(),
             style_directives: StyleDirectiveRegistry::built_ins(),
             const_body: false,
             const_declaration_span: None,

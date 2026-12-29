@@ -2,16 +2,19 @@ READS = {
     to_string {must NOT_USE_FAST_MATH, This -> String},
 }
 
-Label type Tag = (tag Tag, number U8)
+Tag = {}
+T = READS
 
-to_string type Tag {
+Label of Tag = (tag Tag, number U8)
+
+to_string {
     this Label of Tag -> String
 :
     doubled = this.number + this.number
     return [:number=[doubled]]
 }
 
-inspect type T is READS {
+inspect {
     candidate T -> I32
 :
     return 42

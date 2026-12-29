@@ -1,9 +1,11 @@
+T = {}
+
 -- After the Dec keyword cutover the retired Number spellings are ordinary
 -- identifiers again: `Number` names a nominal, `Number` names a variant and
 -- lowercase `number` binds a value, while the Dec spellings carry the exact
 -- decimal values through the same flow.
 
-Number type T = (
+Number of T = (
     value T,
 )
 

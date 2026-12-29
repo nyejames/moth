@@ -86,17 +86,13 @@ process.once("unhandledRejection", error => {{
         } else {
             vec![]
         };
-        let bootstrap = generate_wasm_bootstrap_js(
-            &setup,
-            &slots,
-            "instance.exports.moth_start()",
-            "../a/page.wasm",
-        );
+        let bootstrap =
+            generate_wasm_bootstrap_js(&slots, "instance.exports.moth_start()", "../a/page.wasm");
         assert!(bootstrap.contains("__moth_instantiate_wasm(\"../a/page.wasm\""));
         assert!(!bootstrap.contains("onerror"));
         assert!(!bootstrap.contains("unhandledrejection"));
         let output = std::process::Command::new("node")
-            .args(["--eval", &bootstrap])
+            .args(["--eval", &format!("{setup}\n{bootstrap}")])
             .output()
             .expect("Node.js is required for Wasm bootstrap tests");
         assert!(
@@ -163,14 +159,10 @@ setImmediate(() => {
     console.log(JSON.stringify(events));
 });
 "#;
-    let bootstrap = generate_wasm_bootstrap_js(
-        setup,
-        &[],
-        "instance.exports.moth_start()",
-        "../a/page.wasm",
-    );
+    let bootstrap =
+        generate_wasm_bootstrap_js(&[], "instance.exports.moth_start()", "../a/page.wasm");
     let output = std::process::Command::new("node")
-        .args(["--eval", &bootstrap])
+        .args(["--eval", &format!("{setup}\n{bootstrap}")])
         .output()
         .expect("Node.js is required for Wasm bootstrap tests");
     assert!(

@@ -10,6 +10,8 @@ display {this Label  -> String:
     return this.text
 }
 
-identity type T is DISPLAY_TEXT {value T  -> T:
+T = DISPLAY_TEXT
+
+identity {value T  -> T:
     return value
 }

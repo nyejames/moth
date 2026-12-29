@@ -1,0 +1,7 @@
+Number = NUMERIC
+
+half {
+    seed Number -> Number
+:
+    return 0.5
+}

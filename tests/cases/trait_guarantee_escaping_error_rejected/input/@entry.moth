@@ -14,7 +14,9 @@ load {this Cell -> I32, Error!:
     return this.value
 }
 
-select_cell type Item is LOADS {item Item -> I32: return 42}
+Item = LOADS
+
+select_cell {item Item -> I32: return 42}
 
 result = select_cell(Cell(1))
 

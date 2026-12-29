@@ -1,0 +1,13 @@
+Number = NUMERIC
+Item =
+    {}
+
+$export
+DESCRIBE = {describe {This -> String}}
+
+$export
+select {
+    type I32 -> I32
+:
+    return type
+}

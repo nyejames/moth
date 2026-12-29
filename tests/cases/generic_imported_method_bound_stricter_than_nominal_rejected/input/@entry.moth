@@ -1,5 +1,6 @@
 @utils Box, Label, NOMINAL_DISPLAY, STRICT_DISPLAY
 
-first = Box(Label(text = "a")).render()
+boxed Box of Label = Box(Label(text = "a"))
+first = boxed.render()
 $runtime
 [:[first]]

@@ -2,4 +2,11 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0057"]
-message_contains = ["Generic parameter 'T'", "generic type", "I32", "String"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0057"
+reason = "invalid_generic_instantiation.cannot_infer_arguments"
+path = "input/@entry.moth"
+line = 9
+column = 7
+count = 1

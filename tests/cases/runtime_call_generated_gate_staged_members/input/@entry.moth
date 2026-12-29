@@ -1,6 +1,8 @@
 Holder = (tag I32)
 
-gate type T {left T, right T :
+T = {}
+
+gate {left T, right T :
     return
 }
 

@@ -1,7 +1,6 @@
 entry = "."
 
-# No html_wasm block is declared, so no Wasm outcome is asserted. The tagged path uses a ready
-# U64 marker argument that determines T.
+# No html_wasm block is declared, so no Wasm outcome is asserted.
 
 [backends.html]
 mode = "success"

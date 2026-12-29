@@ -2,12 +2,13 @@ STOPPABLE = {
     stop {This -> !}
 }
 
-Box type T = (
-    value T,
+Item = STOPPABLE
+Box of Item = (
+    value Item,
 )
 
 -- A generic receiver method reaches the requirement on its type argument.
-halt type T is STOPPABLE {this Box of T  -> !:
+halt {this Box of Item -> !:
     this.value.stop()
 }
 
@@ -16,5 +17,6 @@ Thing = (
 )
 
 stop {this Thing  -> !:
-    Box(this).halt()
+    boxed Box of Thing = Box(this)
+    boxed.halt()
 }

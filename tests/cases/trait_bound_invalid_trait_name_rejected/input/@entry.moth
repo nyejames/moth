@@ -2,6 +2,8 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-identity type T is DisplayText {value T  -> T:
+T = {}
+
+identity {value T, other DisplayText  -> T:
     return value
 }

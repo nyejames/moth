@@ -19,15 +19,17 @@ select_amount {
     return 0
 }
 
+Store = SET_ENTRY
+
 $export
-set_positional type Store is SET_ENTRY {
+set_positional {
     target ~Store, position I32, amount I32 -> Error!
 :
     ~target.set(position, amount)!
 }
 
 $export
-set_reordered type Store is SET_ENTRY {
+set_reordered {
     target ~Store, trace ~String, position I32, amount I32 -> Error!
 :
     -- The nested argument keeps its unannotated round pending. Routing must not reorder the effects.

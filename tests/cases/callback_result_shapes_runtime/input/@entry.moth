@@ -48,7 +48,9 @@ stop {ok Bool, text String, halt {input String -> !} -> String:
     halt(text)
 }
 
-fail type T {value T, halt {input T -> !} -> !:
+T = {}
+
+fail {value T, halt {input T -> !} -> !:
     halt(value)
 }
 

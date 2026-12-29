@@ -6,7 +6,9 @@ Label = (
     text String,
 )
 
+T = {}
+
 $export
-duplicate type T {value [T] -> [T]:
+duplicate {value [T] -> [T]:
     return [..value, ..value]
 }

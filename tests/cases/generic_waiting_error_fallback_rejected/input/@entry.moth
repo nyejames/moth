@@ -1,0 +1,19 @@
+Item = {}
+Box of Item = (value Item)
+
+probe { -> [Item], Item!:
+    return []
+}
+
+as_count {value I32 -> I32:
+    return value
+}
+
+pick {left Item, right Item -> Item:
+    return left
+}
+
+result = pick(
+    Box(['k' -> probe() catch |err| then [as_count(err)]]),
+    Box(['k' -> probe() catch then [3]]),
+)

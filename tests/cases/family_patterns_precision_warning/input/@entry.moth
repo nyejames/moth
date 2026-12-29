@@ -1,0 +1,26 @@
+Real = FLOAT
+
+classify {
+    sample Real -> I32
+:
+    if sample {
+        case 0.0:
+            return 0
+        case 0.0:
+            return 4
+        case 1.0:
+            return 1
+        case 1.0001:
+            return 2
+        else:
+            return 3
+    }
+}
+
+wide F32 = 1.0001
+half F16 = 1.0001
+wide_result = classify(wide)
+half_result = classify(half)
+
+$runtime
+[:[wide_result]/[half_result]]

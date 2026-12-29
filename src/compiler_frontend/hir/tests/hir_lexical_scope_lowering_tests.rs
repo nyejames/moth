@@ -81,6 +81,7 @@ fn compiler_generated_scope_lowers_through_child_region_and_rejoins_parent() {
     );
     let lexical_scope = node(
         NodeKind::LexicalScope {
+            condition_provenance: Default::default(),
             body: vec![node(
                 NodeKind::VariableDeclaration(make_test_variable(inner, inner_value, &builder)),
                 None,

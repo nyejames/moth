@@ -1,6 +1,8 @@
+T = {}
+
 -- A typed String-keyed U64 map bound name passed into a generic MapSlot optional-entry field.
-MapSlot type T = (values [String -> T?])
+MapSlot of T = (values [String -> T?])
 values [String -> U64] = ["value" -> 1]
-origin = MapSlot(values)
+origin MapSlot of U64 = MapSlot(values)
 $runtime
 [:bound-map-optional-entry-rejected]

@@ -5,11 +5,9 @@
 
 use super::export_scanner::ExportScanner;
 use super::parsed_js_module::{JsDiagnosticKind, JsParserDiagnostic, JsSourceSpan};
-use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, naming_violation,
-};
+use crate::compiler_frontend::symbols::identifier_policy::IdentifierNamingKind;
 use crate::projects::html_project::external_js::runtime_module_registry::RuntimeModuleRegistry;
-use moth_lexical::identifier::{is_identifier, is_reserved_user_name};
+use moth_lexical::identifier::is_identifier;
 
 /// A single `@moth.*` annotation extracted from a comment block.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,17 +277,7 @@ impl<'a> CommentScanner<'a> {
         directive_span: &JsSourceSpan,
         category: IdentifierNamingKind,
     ) {
-        let kind = if is_reserved_user_name(name) {
-            Some(JsDiagnosticKind::ReservedMothName {
-                name: name.to_string(),
-            })
-        } else {
-            naming_violation(name, category).map(|expected| JsDiagnosticKind::InvalidMothName {
-                name: name.to_string(),
-                expected,
-            })
-        };
-        if let Some(kind) = kind {
+        if let Some(kind) = super::name_error(name, category) {
             let directive_end = line.find(char::is_whitespace).unwrap_or(line.len());
             let remainder = line[directive_end..].trim_start();
             let start = directive_span.byte_start + line.len() - remainder.len();

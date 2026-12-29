@@ -1,15 +1,21 @@
--- Arithmetic over an unannotated numeric origin flows into a direct generic
--- constructor field. The origin is constrained only by later U64 consumers;
--- the constructed field is consumed as U64 and the sum is distinct from origin.
+-- Arithmetic over an unannotated numeric origin flows into the generic
+-- factory result. Only later U64 consumers constrain the origin and the field.
 
-Packet type T = (value T)
+T = {}
+Packet of T = (value T)
+
+make_packet {
+    value T -> Packet of T
+:
+    return Packet(value)
+}
 
 read_u64 {value U64  -> String:
     return cast value
 }
 
 origin = 4294967298
-packet = Packet(origin + origin)
+packet = make_packet(origin + origin)
 packet_text = read_u64(packet.value)
 origin_text = read_u64(origin)
 

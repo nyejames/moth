@@ -112,7 +112,7 @@ Foreign annotations use the same head-only notation within their restricted ABI:
 /** @moth.sig emphasize {text String -> String} */
 ```
 
-The spelling adds no foreign callbacks, generic signatures, async or new result ABI. Moth-facing names follow Moth naming independently of host export names. [Foreign bindings](docs/packages/external-binding-contracts.mtf)
+File annotations remain concrete. They cannot declare generic bindings, add a callback ABI or claim the compiler-owned scalar registration mechanism. Moth-facing names follow Moth naming independently of host export names. See [Foreign bindings](docs/packages/external-binding-contracts.mtf).
 
 ## 3. Contextual closures
 
@@ -213,6 +213,12 @@ failed Request = ::Failed(url = "/home", message = "offline")
 ```
 
 Common fields exist in every variant. A variant section requires its colon and at least one variant. Common fields precede selected payload fields in constructor routing. Supplied expressions run once in authored order. A field-only type uses `Type(...)`, while any variant-bearing type requires variant selection. Count common and payload fields together: zero fields use bare `Type::Variant`, otherwise parentheses are required even when every field defaults. A zero-payload declaration is a bare variant name, not `Variant = ()`.
+
+A generic constructor needs a fully applied receiving type, even for a
+payload-free variant. With `Item = {}`, `Box of Item = (value Item)` and
+`box Box of I32 = Box(42)`, the annotation supplies the application.
+Writing `box = Box(42)` would not. Use `of` in declarations and type
+positions, not as a call-site type argument. See [Type application](docs/generics/type-application.mtf).
 
 Named and anonymous Custom Types remain nominal. Inline children derive stable hidden identities from their owning declaration. Const literal sites may establish their own identities. Runtime values cannot invent anonymous types, even when their initialisers could be folded. A fresh runtime literal under a known anonymous receiver constructs that exact type, while an existing equal-shaped value never converts implicitly. Named types retain named constructors.
 

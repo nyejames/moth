@@ -20,20 +20,22 @@ Label = (
     active Bool,
 )
 
-Point type A = |
+A = {}
+
+Point of A = (
     x A,
     y A,
-|
+)
 
-Box type A = |
+Box of A = (
     value A,
-    next none,
-|
+    next I32? = none,
+)
 
-Maybe type A ::
-    Some | value A, |,
+Maybe of A = (:
+    Some = (value A),
     Empty,
-;
+)
 
 Color ::
     Red,
@@ -68,8 +70,10 @@ FROZEN = {
 }
 
 -- generic limits
-render_text type Item is DISPLAY_TEXT {
-    item Item -> String
+Textual = DISPLAY_TEXT
+
+render_text {
+    item Textual -> String
 :
     return item.display()
 }
@@ -91,10 +95,14 @@ paint |canvas Canvas, color Color| -> Bool:
     return true
 ;
 
-parse |source String| -> Maybe I32:
-    catch number = I32.from_text(source)
-    return Some(number)
-;
+parse {
+    source String -> Maybe of I32
+:
+    number I32 = cast source catch {
+        return Maybe::Empty
+    }
+    return Maybe::Some(number)
+}
 
 total |values [I32]| -> I32:
     copy sum = 0
@@ -118,10 +126,12 @@ compare |this Label, other Label| -> I32:
     ;
 ;
 
-scale |this Point F64| -> Point F64:
-    copy value = this.x * 2.0
-    return Point(value, this.y * 2.0)
-;
+-- A concrete free function, not a specialised receiver method.
+scale {
+    point Point of F64, factor F64 -> Point of F64
+:
+    return Point(point.x * factor, point.y * factor)
+}
 
 push |this [I32], value I32|:
     this += value
@@ -179,10 +189,12 @@ render -> String:
     return title
 ;
 
-Maybe type A ::
-    Some | value A, |,
+-- Separate listing excerpt: a generic choice with and without a payload.
+A = {}
+Maybe of A = (:
+    Some = (value A),
     Empty,
-;
+)
 
 range 1..10
 shifted >> 2
@@ -334,11 +346,14 @@ describe |color Color| -> String:
 ;
 
 -- option handling
-first |values [I32]| -> Maybe I32:
-    if values:
-        return Some(values[0])
-    return Empty
-;
+first {
+    values [I32] -> Maybe of I32
+:
+    if values.length() > 0 {
+        return Maybe::Some(values[0])
+    }
+    return Maybe::Empty
+}
 
 -- mutable access
 set_name |this Label, name String|:
@@ -360,19 +375,22 @@ sum_all |values [I32]| -> I32:
 ;
 
 -- generic functions
-identity type A |value A| -> A:
+identity {
+    value A -> A
+:
     return value
-;
+}
 
-pair type A, B = |
+B = {}
+Pair of A, B = (
     first A,
     second B,
-|
+)
 
 -- aliases
-type Name = String
-type Index = I32
-type Lookup = [String -> I32]
+Name as String
+Index as I32
+Lookup as [String -> I32]
 
 -- casts
 as_int = value as I32
@@ -425,31 +443,29 @@ default_color #= "blue"
 config_path #= "@project/config"
 
 -- trait fields and method requirements
-SHAPE = {
+SHAPE_DRAWABLE = {
     name String,
     area {This -> F64},
     perimeter {This -> F64},
-}
-
-DRAWABLE = {
-    must NOT_FAIL,
-    draw {This, canvas Canvas -> Bool},
+    draw {must NOT_FAIL, This, canvas Canvas -> Bool},
 }
 
 -- generic parameter limits
-describe_shape type Shape is SHAPE and DRAWABLE {
-    shape Shape -> String
+ShapeLike = SHAPE_DRAWABLE
+
+describe_shape {
+    shape ShapeLike -> String
 :
     return shape.name
 }
 
 -- struct construction and fields
 label #= Label("hello", 3, true)
-origin #= Point(0, 0)
-origin_f #= Point(0.0, 0.0)
-boxed #= Box(42, none)
-maybe_int #= Maybe.Some(7)
-maybe_empty #= Maybe.Empty
+origin #Point of I32 = Point(0, 0)
+origin_f #Point of F64 = Point(0.0, 0.0)
+boxed #Box of I32 = Box(42, none)
+maybe_int #Maybe of I32 = Maybe::Some(7)
+maybe_empty #Maybe of I32 = Maybe::Empty
 color #= Color.Rgb(1.0, 0.5, 0.25)
 status #= Status.Running(0.75)
 
@@ -460,10 +476,10 @@ is_active = label.active
 origin_x = origin.x
 origin_y = origin.y
 
--- method calls
+-- method and free function calls
 rendered = label.display()
 comparison = label.compare(other)
-scaled = origin.scale(2.0)
+scaled = scale(origin_f, 2.0)
 pushed = numbers.push(6)
 
 -- namespace access
@@ -964,11 +980,11 @@ for index to 1_000 by 100:
 ;
 
 -- pattern matching with guards
-match result:
-    Some | value, | if value > 0 => io.line(value)
-    Some | value, | => io.line(-value)
-    Empty => io.line("none")
-;
+if maybe_int {
+    case Some |value| if value > 0: io.line(value)
+    case Some |value|: io.line(-value)
+    case Empty: io.line("none")
+}
 
 -- structural demand and ordinary method dispatch
 display_text = render_text(label)
@@ -978,12 +994,12 @@ perimeter_result = circle.perimeter()
 draw_result = circle.draw(canvas)
 
 -- generic instantiation
-int_box #= Box(7)
-float_box #= Box(1.5)
-string_box #= Box("value")
-int_pair #= Pair(1, 2)
-float_pair #= Pair(1.0, 2.0)
-mixed_pair #= Pair("name", 42)
+int_box #Box of I32 = Box(7)
+float_box #Box of F64 = Box(1.5)
+string_box #Box of String = Box("value")
+int_pair #Pair of I32, I32 = Pair(1, 2)
+float_pair #Pair of F64, F64 = Pair(1.0, 2.0)
+mixed_pair #Pair of String, I32 = Pair("name", 42)
 
 -- constant templates
 title_template #= [: <h1>[from title]</h1> ]
@@ -1114,7 +1130,7 @@ w_14 = then
 w_15 = block
 w_16 = checked
 w_17 = cast
-w_18 = type
+w_18 = type -- ordinary identifier
 w_19 = of
 w_20 = must
 w_21 = this
@@ -1179,11 +1195,13 @@ batch |items [I32]| -> I32:
 ;
 
 -- Example: geometry helpers
-distance |a Point F64, b Point F64| -> F64:
-    copy dx = a.x - b.x
-    copy dy = a.y - b.y
+distance {
+    a Point of F64, b Point of F64 -> F64
+:
+    dx = a.x - b.x
+    dy = a.y - b.y
     return (dx * dx + dy * dy) ^ 0.5
-;
+}
 
 -- Example: string utilities
 join |parts [String], separator String| -> String:
@@ -1196,11 +1214,14 @@ join |parts [String], separator String| -> String:
 ;
 
 -- Example: lookup table
-find |table [String -> I32], key String| -> Maybe I32:
-    if key in table:
-        return Some(table[key])
-    return Empty
-;
+find {
+    table [String -> I32], key String -> Maybe of I32
+:
+    value = table.get(key) catch {
+        return Maybe::Empty
+    }
+    return Maybe::Some(value)
+}
 
 -- Example: nested records
 profile #= (
@@ -1232,22 +1253,25 @@ next_state |current String, event String| -> String:
     ;
 ;
 -- Example: cache with fixed capacity
-cache = |
+Cache = (
     capacity I32,
     entries [String -> String],
-|
+)
 
-insert_cache |this cache, key String, value String|:
+insert_cache |this Cache, key String, value String|:
     if this.entries.length() >= this.capacity:
         remove oldest entry
     this.entries.insert(key, value)
 ;
 
-lookup_cache |this cache, key String| -> Maybe String:
-    if key in this.entries:
-        return Some(this.entries[key])
-    return Empty
-;
+lookup_cache {
+    this Cache, key String -> Maybe of String
+:
+    value = this.entries.get(key) catch {
+        return Maybe::Empty
+    }
+    return Maybe::Some(value)
+}
 
 -- Example: tokeniser helpers
 is_letter |char| -> Bool:
@@ -1294,19 +1318,21 @@ choose |weights [F64]| -> I32:
     return 0
 ;
 
--- Example: tree structure
-Node type A ::
-    Leaf | value A, |,
-    Branch | left Node, right Node, |,
-;
+-- Rejected example: a generic Custom Type cannot refer to itself.
+Node of A = (:
+    Leaf = (value A),
+    Branch = (left Node of A, right Node of A),
+)
 
--- Example: tree walk
-walk |node Node I32| -> [I32]:
-    match node:
-        Leaf | value, | => return {value}
-        Branch | left, right, | => return walk(left) + walk(right)
-    ;
-;
+-- Illustrative walk for the unsupported recursive type above.
+walk {
+    node Node of I32 -> [I32]
+:
+    if node {
+        case Leaf |value|: return [value]
+        case Branch |left, right|: return [..walk(left), ..walk(right)]
+    }
+}
 
 -- Example: formatting numbers
 format_float |value F64| -> String:
@@ -1422,11 +1448,11 @@ row_9 #= [4, 4, 4]
 row_10 #= [5, 5, 5]
 
 -- Example: coordinate helpers
-origin_point #= Point(0, 0)
-unit_x #= Point(1, 0)
-unit_y #= Point(0, 1)
-diagonal #= Point(1, 1)
-offset #= Point(10, 20)
+origin_point #Point of I32 = Point(0, 0)
+unit_x #Point of I32 = Point(1, 0)
+unit_y #Point of I32 = Point(0, 1)
+diagonal #Point of I32 = Point(1, 1)
+offset #Point of I32 = Point(10, 20)
 
 -- Example: label records
 label_a #= Label("alpha", 1, true)
@@ -1445,14 +1471,18 @@ handle |status Status| -> String:
 ;
 
 -- Example: option composition
-compose |a Maybe I32, b Maybe I32| -> Maybe I32:
-    match a:
-        Empty => return Empty
-        Some | x, | => match b:
-            Empty => return Empty
-            Some | y, | => return Some(x + y)
-    ;
-;
+compose {
+    a Maybe of I32, b Maybe of I32 -> Maybe of I32
+:
+    if a {
+        case Empty: return Maybe::Empty
+        case Some |value as x|:
+            if b {
+                case Empty: return Maybe::Empty
+                case Some |value as y|: return Maybe::Some(x + y)
+            }
+    }
+}
 
 -- Example: import surface
 @core/io print, line, debug, warn, error, input
@@ -1501,7 +1531,7 @@ FROZEN
 -- This fixture intentionally mixes complete current word groups, planned
 -- non-token words, compound operators, numeric forms, strings with escapes,
 -- unicode identifiers, function declarations, receiver methods, trait
--- declarations, execution guarantees, generic bounds, directives, import paths,
+-- declarations, execution guarantees, generic limits, directives, import paths,
 -- grouped imports, ALL_CAPS constants and plain identifiers so the compile-time
 -- formatter exercises every scanning branch in one deterministic workload.
 -- The body stays balanced and clean because benchmark cases require a clean

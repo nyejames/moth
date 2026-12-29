@@ -17,8 +17,9 @@ Write the name first, then an optional type.
     ~count += 1                -- write an existing binding
 ]
 
-Use `snake_case` for values, constants and functions, `PascalCase` for types
-and variants and `UPPER_CASE` for traits. A name can't shadow a visible name.
+Use `snake_case` for values, constants and functions, `PascalCase` for types,
+variants and reusable generics and `UPPER_CASE` for traits. A name can't
+shadow a visible name.
 Newlines separate statements. Put spaces around binary operators and
 assignments. `--` starts a line comment in code or a template head.
 Use `["[-- note]"]` inside a template body. Start a code line with
@@ -351,45 +352,133 @@ See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
 
-`as` gives an existing type another name without changing its identity.
-In the reusable declaration syntax below, a file-private generic names
-one limit. Use `{}` for any eligible type, `NUMERIC` for numbers or a trait
-for members. A generic constructor needs a receiving type.
-See the @../traits/#alpha-structural-example (Alpha example) for a
-declaration-local trait limit.
+`Name = LIMIT` declares file-private generic metadata, not a value.
+Use `{}` for any eligible type, a closed numeric family for arithmetic or
+a trait for required members. Write one limit. `type` is not an introducer.
+Each free function or Custom Type owns its parameters. Receiver methods use
+the receiver type's parameters in order. Repeating one name within an owner
+links the types. Different names needn't match.
 
 [codeblock, $code "moth":
-    UserId as I32
     Item = {}
     Other = {}
+
+    identity {
+        value Item -> Item
+    :
+        return value
+    }
+
+    count I32 = identity(3)
+    title = identity("Moth")
+
     Pair of Item, Other = (first Item, second Other)
-    pair Pair of String, I32 = Pair("count", 3)
+    Maybe of Item = (:
+        Some = (value Item),
+        Empty,
+    )
 
-    DISPLAY_TEXT = {
-        display {This -> String},
-    }
-
-    Label = (text String)
-    display {
-        this Label -> String
-    :
-        return this.text
-    }
-
-    render {
-        item DISPLAY_TEXT -> String
-    :
-        return item.display()
-    }
-
-    title = render(Label("Moth"))
+    pair Pair of String, I32 = Pair(title, count)
+    missing Maybe of String = Maybe::Empty
+    -- Rejected without an applied receiver: untyped = Pair(title, count)
 ]
 
-Moth matches requirements on the full applied type. A common field and
-a method with the same name are different requirements. Public builtin
-methods can match, such as map `length()` for `length {This -> I32}`.
-Each direct trait input above introduces an independent parameter. Declare
-`Textual = DISPLAY_TEXT` and repeat `Textual` to link types.
+The `of` list fixes argument order. A generic constructor needs an
+applied receiving type even if every argument already has a type or the
+variant takes no arguments. `as` gives a concrete type another name without
+changing its identity. It cannot alias a reusable generic.
+
+[codeblock, $code "moth":
+    Number = NUMERIC
+    Whole = INTEGER
+
+    add {
+        left Number, right Number -> Number, Error!
+    :
+        return left + right
+    }
+
+    ratio {
+        left Whole, right Whole -> F64, Error!
+    :
+        return left / right
+    }
+
+    total I8 = add(100, 28) catch then 0
+    fraction = ratio(7, 2) catch then 0.0
+]
+
+A numeric limit guarantees operations only when every admitted type
+supports them with a uniform result. `add` keeps its selected width even
+when the sum overflows. The raw literal `1` fits every `NUMERIC` type.
+`256` doesn't fit every `INTEGER` type. Unary minus on a `NUMERIC`
+parameter is invalid because the limit includes unsigned types.
+See @../generics/#generic-limits (Numeric limits) for all eight families.
+
+[codeblock, $code "moth":
+    Item = {}
+
+    empty {
+        -> [Item]
+    :
+        return []
+    }
+
+    pick {
+        left Item, right Item -> Item
+    :
+        return left
+    }
+
+    known [I32] = [1, 2]
+    first = pick(empty(), known)
+    second = pick(known, empty())
+    resolved [I32] = pick(empty(), empty())
+    -- Rejected without independent type evidence: unknown = pick(empty(), empty())
+]
+
+A typed sibling argument or immediate receiver can supply the expected
+result of a nested call. Arguments still run once in source order.
+Call syntax doesn't take explicit type arguments such as `pick of I32(...)`.
+
+[codeblock, $code "moth":
+    SIZED = {
+        length {This -> I32},
+    }
+
+    Sized = SIZED
+    Shelf = (books [String])
+
+    length {
+        this Shelf -> I32
+    :
+        return this.books.length()
+    }
+
+    describe_sizes {
+        left SIZED, right SIZED -> String
+    :
+        return [:[left.length()] and [right.length()] items]
+    }
+
+    choose_first {
+        left Sized, right Sized -> Sized
+    :
+        return left
+    }
+
+    shelf = Shelf(["Moth"])
+    scores = ["Priya" -> 10, "Rob" -> 12]
+    summary = describe_sizes(shelf, scores)
+    selected = choose_first(shelf, Shelf(["Docs"]))
+]
+
+Each direct trait input introduces an independent parameter. Here both a
+source method and the map's builtin `length()` meet `SIZED`. A common field
+with the same name wouldn't meet a method requirement. The repeated `Sized`
+name links both inputs and the result. A bare trait return such as
+`-> SIZED` is invalid.
+
 A callback gets its signature from the receiving slot.
 
 [codeblock, $code "moth":

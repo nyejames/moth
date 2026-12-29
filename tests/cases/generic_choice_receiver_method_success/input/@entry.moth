@@ -1,13 +1,15 @@
-Maybe type A = (:
+A = {}
+
+Maybe of A = (:
     Some = ( value A ),
     Missing,
 )
 
-label type A {this Maybe of A  -> String:
+label {this Maybe of A  -> String:
     return "maybe"
 }
 
-value = Maybe::Some(10)
+value Maybe of I32 = Maybe::Some(10)
 
 $runtime
 [: generic choice receiver [value.label()]]

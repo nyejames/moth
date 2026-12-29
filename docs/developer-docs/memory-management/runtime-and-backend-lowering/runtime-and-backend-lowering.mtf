@@ -391,7 +391,7 @@ The boundary classification generates the fixed memory facts. The importer must 
 
 ## Restricted host-binding profile
 
-Existing Core, Builder, JavaScript-provider and curated platform bindings use a restricted host-binding profile.
+Ordinary Core, Builder, JavaScript-provider and curated platform host crossings use a restricted host-binding profile.
 
 - Ordinary Moth values cross by value as non-retained inputs.
 - Host code cannot retain references into ordinary Moth storage.
@@ -407,6 +407,24 @@ Existing Core, Builder, JavaScript-provider and curated platform bindings use a 
 Restricted host-binding V1 permits mutable access only to opaque foreign handles. Ordinary Moth values cross by value as non-retained inputs. A host operation that conceptually changes ordinary Moth data returns a fresh or independent result instead of mutating Moth storage through the boundary.
 
 @../native-host-abi (Native host ABI) owns this profile's physical Wasm32 boundary for native Rust hosts.
+
+## Compiler-owned scalar adapters
+
+An official scalar-parametric registration has a concrete, validated call
+contract before target planning selects its adapter. Shared input access
+and result provenance belong to that semantic contract. For example, a
+Dec selection that returns an input-backed value preserves the backing's
+lifetime. A different carrier does not turn it into a fresh result or add
+storage ownership to the ABI.
+
+The Wasm projection exercised by the integration builder accepts shared
+`I32` inputs and returns the registered operand. The selected test adapter
+returns the second after both inputs have executed once in source order.
+It lowers directly in Wasm, without a host import. This path does not add a
+Wasm Dec layout, a generic foreign signature, an ordinary host return alias
+or a file-backed WAT provider. A missing adapter on a reachable call is a
+target capability diagnostic, not an excuse to change the source type or
+discard evaluation. See @../../../docs/progress/packages-and-builders (Packages and builders progress) for current coverage.
 
 ## Deferred resource-capable profiles
 

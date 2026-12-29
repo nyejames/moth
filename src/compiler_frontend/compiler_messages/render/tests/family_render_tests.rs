@@ -45,30 +45,230 @@ use crate::compiler_frontend::compiler_messages::{
     ExternalJsAnnotationDirective, ExternalJsDeclarationKind, GenericApplicationErrorReason,
     InvalidAssignmentTargetReason, InvalidBuiltinCallReason, InvalidCallShapeReason,
     InvalidCastReason, InvalidChoiceVariantReason, InvalidCollectionTypeReason,
-    InvalidConfigReason, InvalidDependencyClauseReason, InvalidExportRouteReason,
-    InvalidExpressionReason, InvalidExternalModuleReason, InvalidFallibleHandlingReason,
-    InvalidFunctionSignatureReason, InvalidGenericParameterReason, InvalidImportPathReason,
-    InvalidMutableAccessReason, InvalidReceiverCallReason, InvalidSignatureMemberReason,
-    InvalidStandaloneStatementReason, InvalidStatementPositionReason, InvalidStringEscapeReason,
-    InvalidTemplateDirectiveReason, InvalidTemplateStructureReason, InvalidTraitKeywordUsageReason,
-    InvalidTypeAnnotationReason, NameNamespace, NamespaceMemberRole, NamespaceRecordKind,
-    NamespaceTypeValueMisuseKind, PathKind, ReceiverCallKind, TypeAnnotationContext,
-    TypeMismatchContext, UnknownTypeNameSite, ValueReceiverContext,
+    InvalidConfigReason, InvalidDeclarationReason, InvalidDependencyClauseReason,
+    InvalidExportRouteReason, InvalidExpressionReason, InvalidExternalModuleReason,
+    InvalidFallibleHandlingReason, InvalidFunctionSignatureReason, InvalidGenericParameterReason,
+    InvalidImportPathReason, InvalidMutableAccessReason, InvalidReceiverCallReason,
+    InvalidSignatureMemberReason, InvalidStandaloneStatementReason, InvalidStatementPositionReason,
+    InvalidStringEscapeReason, InvalidTemplateDirectiveReason, InvalidTemplateStructureReason,
+    InvalidTraitKeywordUsageReason, InvalidTypeAnnotationReason, NameNamespace,
+    NamespaceMemberRole, NamespaceRecordKind, NamespaceTypeValueMisuseKind, PathKind,
+    ReceiverCallKind, TypeAnnotationContext, TypeMismatchContext, UnknownTypeNameSite,
+    ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, builtin_type_ids};
+use crate::compiler_frontend::datatypes::numeric_operators::GenericNumericError;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityContext, FrozenIdentityHandle, SourceDatabase, SourceId,
 };
 use crate::compiler_frontend::style_directives::DirectiveOccurrence;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::parse::NumberLiteralErrorReason;
 use std::path::Path;
 use std::sync::Arc;
+
+#[test]
+fn numeric_family_renderers_surface_counterexamples_and_guidance() {
+    let mut string_table = StringTable::new();
+    let parameter_a_name = string_table.intern("A");
+    let parameter_b_name = string_table.intern("B");
+    let text_128 = string_table.intern("128");
+    let text_fraction = string_table.intern("0.5");
+    let mut type_environment = TypeEnvironment::new();
+    let parameter_a = type_environment.register_synthetic_generic_parameter(parameter_a_name);
+    let parameter_b = type_environment.register_synthetic_generic_parameter(parameter_b_name);
+    let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let path_table = PathInternerFork::empty().snapshot_table();
+
+    let i32_scalar = NumericScalar::Fixed(FixedScalar::I32);
+    let dec_zero = NumericScalar::Number(NumberScale::ZERO);
+
+    let drafts = [
+        generics_traits_api::numeric_family_mismatch(
+            NumericFamily::Float,
+            parameter_a,
+            Some(i32_scalar),
+            None,
+        ),
+        generics_traits_api::numeric_family_mismatch(NumericFamily::Float, i32_type, None, None),
+        generics_traits_api::generic_numeric_operator(
+            DiagnosticOperator::Subtract,
+            parameter_a,
+            None,
+            NumericFamily::Numeric,
+            GenericNumericError::Unsupported {
+                left: NumericScalar::Fixed(FixedScalar::U8),
+                right: None,
+            },
+            None,
+        ),
+        generics_traits_api::generic_numeric_operator(
+            DiagnosticOperator::Divide,
+            parameter_a,
+            Some(parameter_b),
+            NumericFamily::Dec,
+            GenericNumericError::Unsupported {
+                left: dec_zero,
+                right: Some(dec_zero),
+            },
+            None,
+        ),
+        generics_traits_api::generic_numeric_operator(
+            DiagnosticOperator::Add,
+            parameter_a,
+            Some(parameter_b),
+            NumericFamily::SignedInteger,
+            GenericNumericError::VaryingResult {
+                alternate: None,
+                left: [FixedScalar::I8, FixedScalar::I16, FixedScalar::I16]
+                    .map(NumericScalar::Fixed),
+                right: [FixedScalar::I32, FixedScalar::I8, FixedScalar::I32]
+                    .map(NumericScalar::Fixed),
+            },
+            None,
+        ),
+        generics_traits_api::generic_numeric_literal(
+            text_128,
+            NumericFamily::Integer,
+            NumericScalar::Fixed(FixedScalar::I8),
+            None,
+        ),
+        generics_traits_api::generic_numeric_literal(
+            text_fraction,
+            NumericFamily::Dec,
+            dec_zero,
+            None,
+        ),
+    ];
+    let compact = compact_bag_for_test(
+        DiagnosticBag::from_diagnostics(drafts.into()),
+        Some(&type_environment),
+    );
+    assert_eq!(compact.len(), 7);
+
+    let cases = [
+        (
+            "numeric_family.mismatch",
+            "Expected numeric family `FLOAT`, but `A` also admits `I32`, which is outside `FLOAT`.",
+            "never convert their types",
+        ),
+        (
+            "numeric_family.mismatch",
+            "Type `I32` does not belong to numeric family `FLOAT`.",
+            "never convert their types",
+        ),
+        (
+            "numeric_family.unsupported_operator",
+            "Operator `-` is not supported for `A` over numeric family `NUMERIC`: counterexample operand `U8` does not support `-`.",
+            "concrete numeric type",
+        ),
+        (
+            "numeric_family.unsupported_operator",
+            "Operator `/` is not supported for `A` and `B`. The declared limits include `DEC`: counterexample operands `Dec` and `Dec` cannot be combined with `/`.",
+            "concrete numeric type",
+        ),
+        (
+            "numeric_family.varying_result",
+            "Operator `+` on `A` and `B` has no uniform result type. The declared limits include `SIGNED_INTEGER`: `I8 + I16` produces `I16`, while `I32 + I8` produces `I32`.",
+            "one shared generic parameter",
+        ),
+        (
+            "numeric_family.invalid_literal",
+            "Literal `128` is not valid for every member of numeric family `INTEGER`: `I8` cannot receive it.",
+            "whole declared family",
+        ),
+        (
+            "numeric_family.invalid_literal",
+            "Literal `0.5` is not valid for every member of numeric family `DEC`: `Dec` cannot receive it.",
+            "whole declared family",
+        ),
+    ];
+
+    let mut views = compact.views();
+    for (reason_key, expected_message, expected_guidance) in cases {
+        let view = views.next().expect("draft view exists");
+        assert_eq!(view.descriptor().code, "MOTH-RULE-0099");
+        assert_eq!(view.reason_key(), Some(reason_key));
+        assert!(
+            view.family_view::<generics_traits_api::NumericFamilyView>()
+                .is_some()
+        );
+
+        let context = DiagnosticRenderContext::new(&string_table).with_path_table(&path_table);
+        let terse_line = terse::format_terse_diagnostic_view(view, context);
+        assert!(terse_line.contains(expected_message), "{terse_line}");
+        let guidance = terminal::format_guidance_view(view, context);
+        assert!(
+            guidance.iter().any(|line| line.contains(expected_guidance)),
+            "missing guidance '{expected_guidance}' in {guidance:?}"
+        );
+    }
+    assert!(views.next().is_none());
+}
+
+#[test]
+fn generic_parameter_operator_message_drops_stale_bound_claim() {
+    let mut string_table = StringTable::new();
+    let name_a = string_table.intern("A");
+    let name_b = string_table.intern("B");
+    let mut type_environment = TypeEnvironment::new();
+    let parameter_a = type_environment.register_synthetic_generic_parameter(name_a);
+    let parameter_b = type_environment.register_synthetic_generic_parameter(name_b);
+    let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let path_table = PathInternerFork::empty().snapshot_table();
+
+    let compact = compact_bag_for_test(
+        DiagnosticBag::from_diagnostics(
+            [
+                types_borrows_targets::unsupported_operator_types(
+                    DiagnosticOperator::Add,
+                    parameter_a,
+                    Some(i32_type),
+                    None,
+                ),
+                types_borrows_targets::unsupported_operator_types(
+                    DiagnosticOperator::Add,
+                    parameter_a,
+                    Some(parameter_b),
+                    None,
+                ),
+                types_borrows_targets::unsupported_operator_types(
+                    DiagnosticOperator::Not,
+                    parameter_a,
+                    None,
+                    None,
+                ),
+            ]
+            .into(),
+        ),
+        Some(&type_environment),
+    );
+    let context = DiagnosticRenderContext::new(&string_table).with_path_table(&path_table);
+    let mut views = compact.views();
+    for expected_subject in ["generic parameter `A`", "generic parameters `A` and `B`"] {
+        let view = views.next().expect("operator view exists");
+        let terse_line = terse::format_terse_diagnostic_view(view, context);
+        let expected_prefix = format!("Operator `+` is not available for {expected_subject}.");
+        assert!(terse_line.contains(&expected_prefix), "{terse_line}");
+        assert!(
+            terse_line
+                .contains("numeric family limits admit only operators valid for every member"),
+            "{terse_line}"
+        );
+        assert!(!terse_line.contains("generic bounds do not provide operator support"));
+    }
+    let boolean = terse::format_terse_diagnostic_view(views.next().unwrap(), context);
+    assert!(boolean.contains("requires `Bool`"), "{boolean}");
+    assert!(!boolean.contains("NUMERIC"));
+}
 
 #[test]
 fn immutable_place_renders_the_read_only_restriction_and_source() {
@@ -819,7 +1019,7 @@ fn duplicate_source_modifier_messages_name_the_incoming_conflict() {
 fn syntax_renderers_keep_typed_prose_without_error_conversion() {
     let mut string_table = StringTable::new();
     let path_table = PathInternerFork::empty().snapshot_table();
-    let literal = string_table.intern("1.");
+    let literal = string_table.intern("1.2");
     let fixed_unsigned_literal = string_table.intern("300");
     let fixed_negative_literal = string_table.intern("-1");
     let fixed_signed_literal = string_table.intern("-129");
@@ -843,7 +1043,7 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
                 NumberLiteralErrorReason::MultipleDecimalPoints,
                 None,
             ),
-            "Can't have more than one decimal point in numeric literal '1.'",
+            "Unexpected second decimal point after '1.2'.",
             "MultipleDecimalPoints",
         ),
         (
@@ -1103,11 +1303,11 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
         ),
         (
             generics_traits_api::invalid_generic_parameter(
-                InvalidGenericParameterReason::BoundsMustUseIs,
+                InvalidGenericParameterReason::EmptyParameterList,
                 None,
             ),
-            "Generic parameter bounds use `is`.",
-            "BoundsMustUseIs",
+            "Expected at least one reusable generic name after `of`.",
+            "EmptyParameterList",
         ),
         (
             generics_traits_api::invalid_trait_keyword_usage(
@@ -1627,8 +1827,9 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
             InvalidStandaloneStatementReason::StandaloneTemplate,
             None,
         ),
-        choices_control_flow::invalid_statement_position(
-            InvalidStatementPositionReason::GenericParameterOutsideDeclarationHeader,
+        names_declarations::invalid_declaration(
+            InvalidDeclarationReason::GenericRequiresSingleLimit,
+            None,
             None,
         ),
         choices_control_flow::invalid_statement_position(
@@ -1683,7 +1884,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
         .join("\n");
     for expected in [
         "A standalone template is not a valid statement here",
-        "top-level generic declaration header",
+        "A reusable generic needs exactly one limit",
         "`Box of String`",
         "compatible fallible function",
         "Inspect the optional value with an `if` present-value capture",

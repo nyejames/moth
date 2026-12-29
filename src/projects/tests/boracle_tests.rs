@@ -2000,7 +2000,8 @@ result = shared
 fn boracle_source_generic_call_exposes_generated_typed_boundary() {
     let report = solve_source(
         r#"
-wrap type T {value T  -> [T]:
+T = {}
+wrap {value T  -> [T]:
     return [value]
 }
 

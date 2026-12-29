@@ -1,5 +1,7 @@
+T = {}
+
 $export
-render type T {name T  -> String:
+render {name T  -> String:
     return [: exported private content [@private.mtf::Content] ]
 }
 

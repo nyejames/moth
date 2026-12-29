@@ -1,0 +1,7 @@
+Scale = DEC
+
+real_divide {
+    left Scale, right Scale -> Scale, Error!
+:
+    return left / right
+}

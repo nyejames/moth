@@ -113,7 +113,8 @@ pub(super) fn resolve_map_builtin_member(
         KnownShape::Numeric(_)
         | KnownShape::Collection { .. }
         | KnownShape::Optional { .. }
-        | KnownShape::DeclaredSubstitution { .. } => return Ok(None),
+        | KnownShape::DeclaredSubstitution { .. }
+        | KnownShape::WaitingError => return Ok(None),
     };
 
     let Some(op) = MapBuiltinOp::from_source_name(string_table.resolve(member_name)) else {

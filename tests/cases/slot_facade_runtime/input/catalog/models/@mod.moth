@@ -1,0 +1,11 @@
+$export
+@records Report as Manifest, choose_caption as route, choose_caption_named as route_named, MEASURE as HAS_LENGTH
+
+$export
+keep_count {
+    value Number -> Number
+:
+    return value
+}
+
+Number = NUMERIC

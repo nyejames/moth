@@ -23,21 +23,24 @@ label {
     return [:public reference [this.text]]
 }
 
-private_render type T is LOCAL_DISPLAY {
+T = LOCAL_DISPLAY
+TPublicLabel = PUBLIC_LABEL
+
+private_render {
     value T -> String
 :
     return value.display(after = ")", before = "(")
 }
 
-public_render type T is PUBLIC_LABEL {
-    value T -> String
+public_render {
+    value TPublicLabel -> String
 :
     return value.label()
 }
 
 $export
-outer type T is PUBLIC_LABEL {
-    value T -> String
+outer {
+    value TPublicLabel -> String
 :
     reference = Label("provider")
     return [:[private_render(reference)] | [public_render(reference)] | [private_render(value)] | [public_render(value)]]

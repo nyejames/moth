@@ -1,8 +1,10 @@
-PrivateBox type T is DISPLAY_TEXT = (
+T = DISPLAY_TEXT
+
+PrivateBox of T = (
     value T,
 )
 
-private_label type T is DISPLAY_TEXT {this PrivateBox of T  -> String:
+private_label {this PrivateBox of T  -> String:
     return this.value.display()
 }
 
@@ -12,7 +14,7 @@ DISPLAY_TEXT = {
 }
 
 $export
-make type T is DISPLAY_TEXT {value T  -> String:
-    box = PrivateBox(value)
+make {value T  -> String:
+    box PrivateBox of T = PrivateBox(value)
     return box.private_label()
 }

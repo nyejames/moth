@@ -1777,8 +1777,9 @@ read {must NOT_USE_FAST_MATH, this Box  -> I32:
     return this.value
 }
 
+T = {}
 $fast_math
-identity type T {must NOT_USE_FAST_MATH, must NOT_FAIL, value T  -> T:
+identity {must NOT_USE_FAST_MATH, must NOT_FAIL, value T -> T:
     return value
 }
 ";
@@ -1817,7 +1818,7 @@ fn a_constraint_above_a_declaration_names_its_correct_home() {
     for (target, reason) in [
         ("run {  -> I32:\n    return 1\n}\n", "belongs_in_head"),
         (
-            "same type T {value T  -> T:\n    return value\n}\n",
+            "same {value T -> T:\n    return value\n}\nT = {}\n",
             "belongs_in_head",
         ),
         (

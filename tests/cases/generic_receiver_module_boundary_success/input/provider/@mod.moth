@@ -1,8 +1,9 @@
+T = {}
 $export
-Box type T = (
+Box of T = (
     value T,
 )
 
-label type T {this Box of T  -> String:
+label {this Box of T  -> String:
     return "generic module receiver"
 }

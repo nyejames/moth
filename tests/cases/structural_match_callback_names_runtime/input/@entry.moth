@@ -6,9 +6,13 @@ RENDERER = {
     },
 }
 
-Card type Payload = (title String, payload Payload)
+Payload = {}
+T = {}
+TRenderer = RENDERER
 
-render type Payload {
+Card of Payload = (title String, payload Payload)
+
+render {
     this Card of Payload, first String, last String, units I64, extra Payload,
     decorate {emit {implementation_text String -> String} -> String},
     -> String, I64, Payload
@@ -22,11 +26,11 @@ stamp {sequence ~I32 -> String:
     return [:[sequence]]
 }
 
-hold type T {card T, seed I32 -> T:
+hold {card T, seed I32 -> T:
     return card
 }
 
-exercise type T is RENDERER {card T -> String:
+exercise {card TRenderer -> String:
     sequence ~I32 = 0
     -- Each amount has a wide destination; detail wraps a completed I32 into I32?.
     ready_units = 4_294_967_296

@@ -1,0 +1,32 @@
+@helpers select, DESCRIBE as PRINTABLE
+
+A =
+    {}
+Item = { -- No requirements.
+}
+Textual = DISPLAY_TEXT
+Printable = PRINTABLE
+文字 = DISPLAY_TEXT
+Number = NUMERIC
+Whole = INTEGER
+Signed = SIGNED_INTEGER
+Real = FLOAT
+Decimal = DEC
+Wide = INT_16_PLUS
+Wider = INT_32_PLUS
+Precision = FLOAT_32_PLUS
+
+DISPLAY_TEXT = {display {This -> String}}
+ANY = {show {This}}
+DECIMAL = {describe {This -> String}}
+Type = (value I32)
+Marker = ()
+
+value #Type = Type(40)
+count = value.value
+other = count
+type = select(type = other)
+any = type
+float = any
+$runtime
+[:selected=[float]]

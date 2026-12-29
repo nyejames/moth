@@ -1,4 +1,5 @@
-add_one type T {value T  -> T:
+T = {}
+add_one {value T -> T:
     return value + 1
 }
 

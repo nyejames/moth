@@ -2,7 +2,9 @@ GROWABLE_PUSH = {
     push {~This, value I32},
 }
 
-append type Items is GROWABLE_PUSH {
+Items = GROWABLE_PUSH
+
+append {
     items ~Items, value I32
 :
     ~items.push(value)

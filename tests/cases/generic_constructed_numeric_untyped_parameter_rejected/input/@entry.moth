@@ -1,7 +1,7 @@
--- A declared generic choice whose unit variant supplies no constructor evidence
--- is not inferred from a later typed consumer. Argument inference stays closed.
+-- A later typed consumer is not a receiving context for a bare unit variant.
 
-Outcome type T = (:
+T = {}
+Outcome of T = (:
     Some = (value T),
     Empty,
 )

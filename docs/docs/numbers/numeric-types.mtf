@@ -123,9 +123,10 @@ scales above `256` are invalid.
 - `Dec` exponentiation takes an `I32` exponent. It keeps the exponent separate from the base scale and preserves the existing negative-exponent failure.
 - Canonical text trims fractional trailing zeroes, uses a leading zero before fractions and never uses exponent notation or negative zero.
 
-`Dec` remains an immutable value, not a source-visible `BigInt` or an added
-numeric trait family. See @./#numeric-literals (Numeric literals) and
-@./#operators (Operators) for receiving and operation details.
+`Dec` remains an immutable value, not a source-visible `BigInt`. `DEC` is
+the closed generic limit for all decimal scales, not a trait or a type.
+See @../generics/#generic-limits (Generic limits),
+@./#numeric-literals (Numeric literals) and @./#operators (Operators).
 
 ### MON data boundary
 

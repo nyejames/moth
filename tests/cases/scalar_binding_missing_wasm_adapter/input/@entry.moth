@@ -1,0 +1,6 @@
+@core/scalars second
+
+js_only F64 = second(3.5, 4.25)
+
+$runtime
+[:selected=[js_only]]

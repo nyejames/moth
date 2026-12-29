@@ -2,6 +2,8 @@
 
 `moth-lexical` owns the identifier, reserved-word and numeric-text rules shared by the compiler and standalone MON codec. It depends on neither consumer.
 
+`type` and `ANY` are ordinary identifiers in both Moth and MON. Neither spelling introduces a generic or a wildcard.
+
 `moth_lexical::identifier` checks Unicode identifier shape separately from user-name reservation. Exact source spelling stays case-sensitive without Unicode normalisation. Reservation removes leading underscores and checks whole names without regard to ASCII case, including fixed numeric names and the Dec family with any ASCII-digit suffix. `moth_lexical::words` exposes one neutral source-word inventory without compiler token tags or naming-style diagnostics.
 
 `moth_lexical::is_line_break` shares the logical line boundary used by source

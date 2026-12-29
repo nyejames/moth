@@ -1,9 +1,15 @@
-Response type Ok, Err = (:
+Ok = {}
+Err = {}
+
+Response of Ok, Err = (:
     Done = ( value Ok, error Err ),
 )
 
-response = Response::Done(error = "bad", value = 42)
+response Response of I32, String = Response::Done(error = "bad", value = 42)
 same Response of I32, String = response
+payload String = if same {
+    case Done |value, error|: then [:[value] [error]]
+}
 
 $runtime
-[: named choice generic inference]
+[: named choice generic inference [payload]]

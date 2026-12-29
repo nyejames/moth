@@ -1,0 +1,56 @@
+First = {}
+Second = {}
+
+Pair of First, Second = (
+    label Second,
+    count First,
+)
+
+Batch = (
+    added Pair of U16, String,
+    fallback Pair of U16, String = Pair("fallback", 50),
+)
+
+read_count {
+    pair Pair of U16, String -> U16
+:
+    return pair.count
+}
+
+record {
+    count First, label Second -> Pair of First, Second
+:
+    result Pair of First, Second = Pair(label, count)
+    return result
+}
+
+mirror {
+    value First -> Pair of First, First
+:
+    return Pair(value, value)
+}
+
+select_default {
+    pair Pair of U16, String = Pair("parameter", 60) -> String
+:
+    return [:[pair.label]/[pair.count]]
+}
+
+routed #[Pair of U16, String] = [:[from]]
+wrapped = [routed:[Pair("slot", 80)]]
+
+local Pair of U16, String = Pair(count = 10, label = "local")
+parameter_count = read_count(Pair("parameter", 20))
+batch = Batch(Pair("field", 30))
+queue [Pair of U16, String] = [Pair("element", 40)]
+
+saved_count U16 = 70
+saved = record(saved_count, "saved")
+other = record(true, "flag")
+other_count Bool = other.count
+mirrored = mirror(saved_count)
+mirrored_label U16 = mirrored.label
+mirrored_count U16 = mirrored.count
+
+$runtime
+[:[local.label]/[local.count] call=[parameter_count] [batch.added.label]/[batch.added.count] [batch.fallback.label]/[batch.fallback.count] [loop queue |entry|:[entry.label]/[entry.count]] default=[select_default()] [saved.label]/[read_count(saved)] [other.label]/[other_count] mirror=[mirrored_label]/[mirrored_count] [loop wrapped |row|:[row.label]/[row.count]]]

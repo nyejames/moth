@@ -1,5 +1,6 @@
-Pair type T = (:
+T = {}
+Pair of T = (:
     Both = ( first T, second T ),
 )
 
-bad = Pair::Both(first = 1, second = "two")
+bad Pair of I32 = Pair::Both(first = 1, second = "two")

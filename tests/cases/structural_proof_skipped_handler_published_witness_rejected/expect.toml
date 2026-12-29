@@ -9,13 +9,13 @@ diagnostic_codes = ["MOTH-RULE-0091"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.unavailable_callee_fast_evidence"
 path = "input/@entry.moth"
-line = 24
+line = 28
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 13
+line = 16
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2

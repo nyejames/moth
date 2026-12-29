@@ -194,7 +194,7 @@ pub(crate) fn test_sidecar(
     GeneratedFunctionSidecar::new(identity, module)
 }
 
-pub(crate) fn facts(name: &str) -> GeneratedRequestFacts {
+pub(crate) fn facts(name: &str) -> GeneratedRequestFacts<'static> {
     GeneratedRequestFacts {
         identity: generated_identity(name),
         display_name: name.to_owned(),

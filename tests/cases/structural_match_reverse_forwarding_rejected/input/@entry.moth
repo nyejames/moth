@@ -4,10 +4,13 @@ COMPLETE_LABEL = {
     category {This -> String},
 }
 
-compose type Item is COMPLETE_LABEL {item Item -> String:
+ItemCompleteLabel = COMPLETE_LABEL
+Item = BASIC_LABEL
+
+compose {item ItemCompleteLabel -> String:
     return [:[item.title()] ([item.category()])]
 }
 
-unused type Item is BASIC_LABEL {item Item -> String:
+unused {item Item -> String:
     return compose(item)
 }

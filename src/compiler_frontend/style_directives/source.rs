@@ -1200,10 +1200,7 @@ fn statement_declaration_target(
     let follower_tag = follower.tag();
     let declaration_shape = follower_tag.is_assignment_operator()
         || binding_target_can_start(follower_tag)
-        || matches!(
-            follower_tag,
-            TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::TYPE
-        );
+        || follower_tag == TokenTag::TYPE_PARAMETER_BRACKET;
     if !declaration_shape
         || context.get_reference(&symbol_id).is_some()
         || context

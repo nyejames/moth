@@ -24,7 +24,6 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     imports, names_declarations, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
-use crate::compiler_frontend::compiler_messages::diagnostics::reasons::ReservedNameOwner;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, DiagnosticSeverity, InvalidExternalModuleReason, PreparedFailure,
     SourceSpanCapacityResource,
@@ -508,10 +507,10 @@ fn convert_js_parser_diagnostics(
                 diagnostics.push(diagnostic);
                 continue;
             }
-            JsDiagnosticKind::ReservedMothName { name } => {
+            JsDiagnosticKind::ReservedMothName { name, reserved_by } => {
                 let mut diagnostic = names_declarations::reserved_name_collision(
                     string_table.intern(name),
-                    ReservedNameOwner::Keyword,
+                    *reserved_by,
                     Some(primary),
                 );
                 if let Some(import_site) = import_span {

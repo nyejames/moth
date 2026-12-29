@@ -47,10 +47,11 @@ fn spread_commits_the_lane_and_opens_only_one_level() {
 #[test]
 fn generic_head_spread_keeps_declared_store_and_splice_roles() {
     let source = "\
-join type T {left [T], right [T] -> [T]:
+T = {}
+join {left [T], right [T] -> [T]:
     return [..left, ..right]
 }
-prepend type T {item T, tail [T] -> [T]:
+prepend {item T, tail [T] -> [T]:
     result = [item, ..tail]
     return result
 }
@@ -64,7 +65,7 @@ with_row [[I32]] = prepend(row, joined_rows)
 ";
     parse_single_file_ast(source);
 
-    let source = "invalid type T {items T -> T:\n    return [..items]\n}\n";
+    let source = "T = {}\ninvalid {items T -> T:\n    return [..items]\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,

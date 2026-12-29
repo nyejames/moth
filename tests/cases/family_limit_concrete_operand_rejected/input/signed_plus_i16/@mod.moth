@@ -1,0 +1,7 @@
+Signed = SIGNED_INTEGER
+
+shift {
+    value Signed, narrow I16 -> Signed, Error!
+:
+    return value + narrow
+}

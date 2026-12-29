@@ -172,11 +172,13 @@ $runtime
 [:loops [listed_text, loop [1, 2] |x|:[x]]|[show([listed_values, loop [1, 2] |x|:[x]])]
 ]
 
-ga type T { v T -> [T] :
+T = {}
+
+ga { v T -> [T] :
     wr #[T] = [:[from r T][from r T]]
     return [wr, [in r, v]]
 }
-gb type T { v T -> [T] :
+gb { v T -> [T] :
     wr #[T] = [:[from r T]]
     return [wr:[in r:[v]]]
 }

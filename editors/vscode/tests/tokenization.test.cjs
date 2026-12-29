@@ -128,6 +128,30 @@ test("source retains documentation, guest and raw-body boundaries", async () => 
     assertToken(source[43], 10, "true", "constant.language.boolean.moth");
 });
 
+test("fallback distinguishes numeric limits, ordered of and ordinary type identifiers", async () => {
+    const family = "constant.language.numeric-family.moth";
+    const listingSource = '[$code "moth":Number = NUMERIC]';
+    const [numeric, decimal, floating, applied, ordinary, slot, listing, ...controls] =
+        await tokenize("source.moth", [
+            "Number = NUMERIC", "Amount = DEC", "Floating = FLOAT",
+            "Pair of Element, Item = (first Element, second Item)",
+            "type = 1", "[from, Box of String]", listingSource,
+            "Mode = (: FLOAT, Fixed)", "mode = Mode::FLOAT", "Bad = FLOAT + 1",
+            "Longer = NUMERICExtra", "Unicode = NUMERIC帳", "Lower = numeric",
+            "Legacy = DECIMAL", "Prefixed = _NUMERIC", 'text = "NUMERIC"',
+        ]);
+    assertToken(numeric, 9, "NUMERIC", family);
+    assertToken(decimal, 9, "DEC", family);
+    assertToken(floating, 11, "FLOAT", family);
+    assertToken(applied, 5, "of", "keyword.other.moth");
+    assertToken(ordinary, 0, "type", "variable.other.moth");
+    assertToken(slot, 11, "of", "keyword.other.moth");
+    assertToken(listing, listingSource.indexOf("NUMERIC"), "NUMERIC", family, "meta.embedded.block.code.mothlang.moth");
+    for (const tokens of controls) {
+        assert.ok(!tokens.some(token => token.scopes.includes(family)), tokens.map(token => token.text).join(""));
+    }
+});
+
 test("constraint contracts, directives, typed slots and head comments follow final design", async () => {
     const [constraint, directives, slots, comment] = await tokenize("source.moth", [
         "    must NOT_FAIL",

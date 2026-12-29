@@ -143,13 +143,14 @@ pub enum DiagnosticCapacityResource {
     TypeDisplays,
 }
 
-/// The compact buffer that overflowed, tagged with the stage that owns it.
+/// The compiler buffer or work allowance that was exhausted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CapacityResource {
     Hir(HirCapacityResource),
     Ast(AstCapacityResource),
     PathNodes,
     CustomTypeNesting,
+    GeneratedSpecialization,
     Store(DiagnosticCapacityResource),
 }
 impl From<HirCapacityResource> for CapacityResource {
@@ -908,10 +909,7 @@ pub enum InvalidMapLiteralReason {
 #[derive(Clone, Debug, PartialEq)]
 pub enum InvalidGenericParameterReason {
     EmptyParameterList,
-    BoundsMustUseIs,
-    ListMustStayWithHeader,
     InvalidToken { found: DiagnosticToken },
-    DuplicateTraitBound,
 }
 
 /// Why an authored `$export` public route cannot name a namespace suffix.
@@ -1422,6 +1420,7 @@ pub enum ReservedNameOwner {
     CoreTrait,
     PredefinedTypeAlias,
     ExecutionConstraint,
+    NumericFamily,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1503,6 +1502,9 @@ pub enum InvalidDeclarationReason {
     ExternalTypeLiteralConstruction,
     ParameterizedGenericTypeAlias,
     UnusedGenericParameter { parameter_name: StringId },
+    ExpectedReusableGenericParameter { parameter_name: StringId },
+    UnlistedNominalGenericParameter { parameter_name: StringId },
+    GenericParameterOutsideOwner { parameter_name: StringId },
     RecursiveGenericType,
     RecursiveRuntimeStruct { cycle: Vec<StringId> },
     ExternalTypeAlias { type_name: StringId },
@@ -1510,7 +1512,11 @@ pub enum InvalidDeclarationReason {
     GenericParameterNameCollision { parameter_name: StringId },
     ReservedGenericParameterName { parameter_name: StringId },
     GenericTraitsUnsupported,
-    EmptyTraitDeclaration,
+    GenericRequiresFileScope,
+    GenericMustBePrivate,
+    GenericRequiresSingleLimit,
+    GenericCannotBeCopied,
+    GenericRequiresEquals,
     RemovedTraitClaim,
     RemovedTraitExclusion,
     MissingInitializerExpression,
@@ -2429,6 +2435,7 @@ pub enum NamespaceTypeValueMisuseKind {
 pub enum InvalidMatchArmReason {
     ExpectedArmColon,
     MixedCaseAndWhen,
+    CaseInBinaryIf,
     ArmAfterElse,
     ArmMustStartNewLine,
     ExpectedArmHeader,
@@ -2442,6 +2449,7 @@ pub enum InvalidLoopHeaderReason {
     RemovedInclusiveRangeMarker,
     MissingClosingPipe,
     MalformedBindingPipes,
+    UnexpectedAfterBindings,
     MissingSourceBeforeBindings,
     EmptyBindingList,
     ThisBinding,
@@ -2474,7 +2482,6 @@ pub enum InvalidStatementPositionReason {
     UnexpectedPipe,
     UnexpectedArrow,
     UnexpectedWildcard,
-    GenericParameterOutsideDeclarationHeader,
     UnexpectedOf,
     UnexpectedScopeCloseInExpression,
     UnexpectedScopeCloseInTemplate,

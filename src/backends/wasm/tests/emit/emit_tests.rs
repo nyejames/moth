@@ -1,3 +1,9 @@
+use crate::backends::backend_feature_validation::{
+    BackendFeatureValidationInput, validate_hir_backend_feature_support,
+};
+use crate::backends::external_package_validation::{
+    BackendTarget, validate_hir_external_package_support,
+};
 use crate::backends::wasm::backend::lower_hir_to_wasm_module;
 use crate::backends::wasm::emit::module::emit_lir_to_wasm_module;
 use crate::backends::wasm::emit::sections::{
@@ -31,10 +37,12 @@ use crate::backends::wasm::tests::lowering::test_support::{
 };
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailureKind;
+use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::numeric_operators::NumericOperator;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirVariantFieldRange};
 use crate::compiler_frontend::hir::expressions::{
@@ -48,6 +56,9 @@ use crate::compiler_frontend::hir::numeric::{
     HirNumericOp, HirNumericOperands, NumericFailureMode,
 };
 use crate::compiler_frontend::hir::operators::HirBinOp;
+use crate::compiler_frontend::hir::reachability::{
+    collect_module_function_link_facts, collect_reachability_from_function_link_facts,
+};
 use crate::compiler_frontend::hir::statements::{HirLocalDestination, HirStatementKind};
 use crate::compiler_frontend::hir::terminators::{HirAssertionMessageEvaluation, HirTerminator};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -59,6 +70,150 @@ use moth_lexical::numeric::precision::BinaryFloatPrecision;
 use rustc_hash::FxHashMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+#[test]
+fn registered_wasm_scalar_projection_evaluates_both_operands_and_returns_the_second() {
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut expressions = HirExpressionStore::default();
+    let (type_environment, _) = build_type_environment();
+    let registry = ExternalPackageRegistry::new().with_test_packages_for_integration();
+    let (declaration, _) = registry
+        .resolve_package_function("@core/scalars", "second")
+        .expect("test scalar declaration");
+    let projection = registry
+        .scalar_instance_id(declaration, &[NumericScalar::Fixed(FixedScalar::I32)])
+        .expect("registered I32 projection");
+
+    let path = path_fork
+        .try_intern_portable_path("project", &mut string_table)
+        .expect("test path fits");
+    let entry = FunctionId(0);
+    let region = RegionId(0);
+    let data_type = fixed_scalar_type(FixedScalar::I32);
+    let numerator = i32_expression(42, region, &mut expressions);
+    let divisor = hir_load_local(&mut expressions, LocalId(0), data_type, region);
+    let discarded = hir_load_local(&mut expressions, LocalId(1), data_type, region);
+    let selected = i32_expression(-17, region, &mut expressions);
+    let args = expressions
+        .append_values(&[discarded, selected], None)
+        .unwrap();
+    let returned = hir_load_local(&mut expressions, LocalId(2), data_type, region);
+    let returns = expressions.append_values(&[returned], None).unwrap();
+    let mut parameter = hir_local(0, data_type, region);
+    parameter.mutable = false;
+    let block = HirBlock {
+        id: BlockId(0),
+        region,
+        locals: vec![
+            parameter,
+            hir_local(1, data_type, region),
+            hir_local(2, data_type, region),
+        ],
+        statements: vec![
+            // HIR evaluates the first argument in a prelude. Discarding its value must not
+            // discard the division trap when the caller passes zero.
+            hir_statement(
+                1,
+                HirStatementKind::NumericOp {
+                    op: HirNumericOp::ordinary(
+                        NumericOperator::IntegerDivide,
+                        NumericScalar::Fixed(FixedScalar::I32),
+                    ),
+                    failure_mode: NumericFailureMode::Trap,
+                    operands: HirNumericOperands::Binary {
+                        left: numerator,
+                        right: divisor,
+                    },
+                    result: HirLocalDestination::Define(LocalId(1)),
+                },
+                1,
+            ),
+            hir_statement(
+                2,
+                HirStatementKind::Call {
+                    target: CallTarget::External(projection),
+                    args,
+                    results: vec![HirLocalDestination::Define(LocalId(2))],
+                },
+                1,
+            ),
+        ],
+        terminator: HirTerminator::Return(returns),
+    };
+    let function = HirFunction {
+        id: entry,
+        entry: block.id,
+        params: vec![LocalId(0)],
+        return_contract: HirFunctionReturnContract::Returns(CallableReturnShape::from_slots(
+            vec![data_type],
+            None,
+        )),
+    };
+    let module = build_module(
+        &mut path_fork,
+        &mut string_table,
+        expressions,
+        vec![(function, path, HirFunctionOrigin::EntryStart)],
+        vec![block],
+        entry,
+    );
+    let link_facts = collect_module_function_link_facts(&module).unwrap();
+    let reachability =
+        collect_reachability_from_function_link_facts(&link_facts, &[entry]).unwrap();
+    let mut diagnostic_strings = DiagnosticStringBuilder::new(&mut string_table);
+    validate_hir_external_package_support(
+        &reachability,
+        &registry,
+        BackendTarget::Wasm,
+        &mut diagnostic_strings,
+    )
+    .expect("the registered I32 projection must pass target validation");
+    validate_hir_backend_feature_support(
+        BackendFeatureValidationInput {
+            hir: &module,
+            reachability: &reachability,
+            target: BackendTarget::Wasm,
+            type_environment: Some(&type_environment),
+        },
+        &mut diagnostic_strings,
+    )
+    .expect("the scalar call's concrete types and ordinary return must pass feature validation");
+
+    let request = WasmBackendRequest {
+        external_package_registry: Arc::new(registry),
+        export_policy: WasmExportPolicy {
+            exported_functions: vec![entry],
+            export_names: [(entry, "project".to_owned())].into_iter().collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let lowered = lower_hir_to_wasm_module(
+        &module,
+        &default_borrow_facts(),
+        &default_numeric_proofs(),
+        &request,
+        &string_table,
+        &type_environment,
+        &path_fork.snapshot_table(),
+    )
+    .expect("the scalar projection must emit valid Wasm");
+    assert!(
+        lowered.lir_module.imports.is_empty(),
+        "the projection must not add a host import"
+    );
+    let _ = run_wasm_node_script(
+        &lowered.wasm_bytes.expect("module bytes"),
+        "",
+        r#"
+const assert = require("node:assert/strict");
+assert.equal(instance.exports.project(2), -17);
+assert.throws(() => instance.exports.project(0), WebAssembly.RuntimeError);
+"#,
+    );
+}
 
 #[test]
 fn lowers_hir_to_wasm_module_bytes() {

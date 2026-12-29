@@ -1,0 +1,30 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0099", "MOTH-RULE-0099", "MOTH-RULE-0099"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 1
+reason = "numeric_family.varying_result"
+path = "input/cmp_intermediate/@mod.moth"
+line = 7
+column = 17
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 2
+reason = "numeric_family.varying_result"
+path = "input/float_add/@mod.moth"
+line = 7
+column = 17
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 3
+reason = "numeric_family.varying_result"
+path = "input/signed_add/@mod.moth"
+line = 7
+column = 17

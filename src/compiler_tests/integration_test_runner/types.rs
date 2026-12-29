@@ -105,6 +105,17 @@ pub(crate) struct RenderedOutputExpectation {
     pub runtime_trap_contains: Vec<String>,
     pub entry_error_code: Option<u32>,
     pub math_random_samples: Option<Vec<f64>>,
+    pub wasm_pages: Box<[WasmRenderedPageExpectation]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WasmRenderedPageExpectation {
+    pub directory: String,
+    /// Staged fetch location when the browser URL is not the page-relative `page.wasm`.
+    pub wasm_fetch_path: Option<String>,
+    /// Origin-relative public document path if this is not a directory index.
+    pub document_path: Option<String>,
+    pub exact: String,
 }
 
 impl RenderedOutputExpectation {
@@ -114,6 +125,14 @@ impl RenderedOutputExpectation {
     }
 
     pub(crate) fn assertion_count(&self) -> usize {
+        self.root_assertion_count() + self.wasm_pages.len()
+    }
+
+    pub(crate) fn asserts_exact_output(&self) -> bool {
+        self.exact.is_some() || !self.wasm_pages.is_empty()
+    }
+
+    pub(crate) fn root_assertion_count(&self) -> usize {
         usize::from(self.exact.is_some())
             + self.contains.len()
             + self.not_contains.len()

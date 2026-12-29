@@ -74,6 +74,9 @@ pub(crate) fn classify_const_expression(
         ExpressionOperationView::PropagateOption { .. } => {
             ConstExpressionSafety::Unsupported("option propagation")
         }
+        ExpressionOperationView::GenericNumericLiteral => {
+            ConstExpressionSafety::Unsupported("generic numeric literal")
+        }
         ExpressionOperationView::Constant(_)
         | ExpressionOperationView::Reference(_)
         | ExpressionOperationView::PendingDefault(_)

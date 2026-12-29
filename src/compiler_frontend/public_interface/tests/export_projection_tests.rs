@@ -1297,11 +1297,6 @@ zebra #= 1\n";
         "semantic export bindings must be independent of declaration scheduling"
     );
     assert_eq!(
-        first.public_nominal_type_origins(),
-        second.public_nominal_type_origins(),
-        "public nominal origins must be independent of declaration scheduling"
-    );
-    assert_eq!(
         first
             .export_diagnostic_provenance()
             .iter()

@@ -1,0 +1,8 @@
+Item = {}
+
+Maybe of Item = (:
+    Some = (value Item),
+    Default = (value U16 = 80),
+)
+
+rejected = Maybe::Default()

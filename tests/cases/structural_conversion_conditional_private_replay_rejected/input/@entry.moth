@@ -8,4 +8,11 @@ shout {
     return this.text
 }
 
-result = wrap(Label("local"))
+SHOUTS = { shout {This -> String} }
+
+caption_for {value SHOUTS -> String:
+    return value.shout()
+}
+
+label = Label("local")
+result = wrap(label, caption_for(label))

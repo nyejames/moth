@@ -7,6 +7,9 @@
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
+    InvalidCharLiteralCode, InvalidCharacterContext,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     names_declarations, templates, token_lexical,
 };
@@ -799,17 +802,7 @@ fn get_token_tag(
         }
 
         if current_char == '\'' {
-            if let Some(c) = stream.next()
-                && let Some(&char_after_next) = stream.peek()
-                && char_after_next == '\''
-            {
-                stream.next(); // Consume closing quote
-                return emit_char(stream, c);
-            };
-
-            return Err(
-                token_lexical::invalid_char_literal(Some(current_source_span(stream)?)).into(),
-            );
+            return tokenize_char_literal(stream);
         }
 
         // -----------------
@@ -1329,10 +1322,34 @@ fn get_token_tag(
 
         return Err(token_lexical::invalid_character(
             current_char,
+            InvalidCharacterContext::Ordinary,
             Some(current_source_span(stream)?),
         )
         .into());
     } // 'next_token loop
+}
+
+fn tokenize_char_literal(stream: &mut TokenStream<'_>) -> TokenizeResult<TokenTag> {
+    let character = stream.next();
+    let following = stream.peek().copied();
+    let cursor = stream.byte_offset;
+    let (reason, span) = match (character, following) {
+        // Check for a complete literal first: three single quotes represent one apostrophe.
+        (Some(character), Some('\'')) => {
+            stream.next();
+            return emit_char(stream, character);
+        }
+        (Some('\''), _) => (InvalidCharLiteralCode::Empty, current_source_span(stream)?),
+        (_, None) => (
+            InvalidCharLiteralCode::MissingClosingQuote,
+            source_span_for_bytes(stream, cursor, cursor)?,
+        ),
+        (_, Some(extra)) => (
+            InvalidCharLiteralCode::UnexpectedScalar,
+            source_span_for_bytes(stream, cursor, cursor + extra.len_utf8() as u32)?,
+        ),
+    };
+    Err(token_lexical::invalid_char_literal(reason, Some(span)).into())
 }
 
 fn tokenize_style_directive(
@@ -1351,7 +1368,8 @@ fn tokenize_style_directive(
 
     if !first_char.is_alphabetic() && first_char != '_' {
         return Err(token_lexical::invalid_character(
-            first_char,
+            '$',
+            InvalidCharacterContext::DirectiveNameStart,
             Some(current_source_span(stream)?),
         )
         .into());

@@ -1,0 +1,8 @@
+Left = SIGNED_INTEGER
+Right = SIGNED_INTEGER
+
+add {
+    left Left, right Right -> Left, Error!
+:
+    return left + right
+}

@@ -154,6 +154,8 @@ pub(crate) struct DeferredCatchHandler {
     ///      width, so the class exists at retention and completion reads its merged receiver.
     pub(crate) protected_shape: Option<KnownShapeId>,
     pub(crate) catch_span: Option<SourceSpan>,
+    /// The exact error shape of the completed protected expression, not any proposed call.
+    pub(crate) late_error: Option<KnownShapeId>,
     pub(crate) handler: RetainedCatchHandler,
 }
 
@@ -244,6 +246,7 @@ pub(crate) enum NumericCatchFrame {
     Protected {
         ready_site: Option<ReadyCatchSite>,
         catch_span: Option<SourceSpan>,
+        late_error: Option<KnownShapeId>,
         handler: RetainedCatchHandler,
     },
     Body {
@@ -279,6 +282,7 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
         ready_site,
         protected_shape,
         catch_span,
+        late_error,
         handler,
     } = handler;
 
@@ -299,6 +303,7 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
                 NumericCatchFrame::Protected {
                     ready_site,
                     catch_span,
+                    late_error,
                     handler,
                 },
             )));
@@ -310,6 +315,7 @@ pub(crate) fn complete_deferred_catch_handler<'env>(
         handled_expression,
         ready_site,
         catch_span,
+        late_error,
         handler,
         completion,
     )
@@ -324,6 +330,7 @@ pub(crate) fn resume_deferred_catch_handler<'env>(
         NumericCatchFrame::Protected {
             ready_site,
             catch_span,
+            late_error,
             handler,
         } => {
             let handled_expression = match completion.resume_protected_statement_expression() {
@@ -332,6 +339,7 @@ pub(crate) fn resume_deferred_catch_handler<'env>(
                         NumericCatchFrame::Protected {
                             ready_site,
                             catch_span,
+                            late_error,
                             handler,
                         },
                     )));
@@ -343,6 +351,7 @@ pub(crate) fn resume_deferred_catch_handler<'env>(
                 handled_expression,
                 ready_site,
                 catch_span,
+                late_error,
                 handler,
                 completion,
             )
@@ -369,6 +378,7 @@ fn finish_deferred_catch_protected<'env>(
     handled_expression: OwnedExpr,
     ready_site: Option<ReadyCatchSite>,
     catch_span: Option<SourceSpan>,
+    late_error: Option<KnownShapeId>,
     handler: RetainedCatchHandler,
     completion: &mut impl DeferredExpressionCompletion<'env>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
@@ -396,6 +406,26 @@ fn finish_deferred_catch_protected<'env>(
         }
     };
 
+    if let Some(shape) = late_error {
+        let services = completion.session_services();
+        let mut state = services.context.numeric_state_mut();
+        match state.shape(shape) {
+            KnownShape::WaitingError => state.resolve_waiting_error_shape(
+                shape,
+                KnownShape::Concrete {
+                    type_id: error_return_type_id,
+                    span: catch_span,
+                },
+            ),
+            KnownShape::Concrete { type_id, .. } if type_id == error_return_type_id => {}
+            _ => {
+                crate::compiler_bug!(
+                    crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
+                    "catch capture differs from the completed protected expression",
+                );
+            }
+        }
+    }
     finish_deferred_catch_body(
         handled_expression,
         error_return_type_id,
@@ -1371,9 +1401,9 @@ fn bind_catch_error(
                 path_fork,
             );
         }
-        // A numeric-dependent error has no type until completion, so the binding is a pending row
-        // over the producer's error shape. Its type materialises when the handler body resolves
-        // that shape; no builtin `Error` and no parse-time default is involved.
+        // A retained error binds a type-only row over the producer's shape.
+        // A waiting producer fills that shape when its success slot wakes;
+        // neither a handler read nor fallback can select its type.
         GenericErrorReturn::Retained(shape) => {
             handler_context.declare_pending_caught_error(
                 AuthoredBindingFacts {

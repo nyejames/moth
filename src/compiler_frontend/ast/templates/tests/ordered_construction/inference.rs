@@ -234,7 +234,7 @@ fn ordered_heads_store_named_values_without_replaying_their_initializers() {
 
 #[test]
 fn pending_slot_keeps_a_named_generic_result_in_its_numeric_family() {
-    let source = "identity type T {v T -> T: return v}\n\
+    let source = "T = {}\nidentity {v T -> T: return v}\n\
                   take {v F32 -> F32: return v}\n\
                   run {-> I32:\n    value ~= 1.5\n    other = identity(1)\n    output = [[:[value][from]]:[other]]\n    seen = take(value)\n    return 1\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);

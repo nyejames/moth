@@ -8,7 +8,9 @@ to_string {
     return this.text
 }
 
-stringify type Item is CASTABLE_TO_STRING {
+Item = CASTABLE_TO_STRING
+
+stringify {
     item Item -> String
 :
     return cast item

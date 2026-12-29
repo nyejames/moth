@@ -19,6 +19,7 @@ fn group_marker_reaching_construction_is_an_infrastructure_error() {
 
     let result = expression_from_resolved_items(
         vec![ExpressionRpnItem::GroupOpen { anchor_span: None }],
+        &crate::compiler_frontend::datatypes::environment::TypeEnvironment::new(),
         &mut expressions,
         &mut const_values,
         &mut string_table,

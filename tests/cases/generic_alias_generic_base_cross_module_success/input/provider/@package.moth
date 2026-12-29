@@ -1,4 +1,6 @@
-Box type T = (
+T = {}
+
+Box of T = (
     value T,
 )
 
@@ -9,7 +11,7 @@ make_box {  -> IntBox:
 }
 
 $export
-identity type T {value T  -> T:
+identity {value T  -> T:
     boxed IntBox = make_box()
     io.line([: boxed [boxed.value]])
     return value

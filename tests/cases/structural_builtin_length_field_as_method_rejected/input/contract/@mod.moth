@@ -3,8 +3,10 @@ SIZED = {
     length {This -> I32},
 }
 
+Items = SIZED
+
 $export
-count_items type Items is SIZED {
+count_items {
     items Items -> I32
 :
     return items.length()

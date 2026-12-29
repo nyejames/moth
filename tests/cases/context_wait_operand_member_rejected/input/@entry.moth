@@ -1,0 +1,14 @@
+Item = {}
+
+empty {
+    -> [Item]
+:
+    return []
+}
+
+consume {
+    items [I32]
+:
+}
+
+consume((empty()).length())

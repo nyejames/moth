@@ -1,0 +1,13 @@
+@wrap TEXT_SOURCE, NUMBER_SOURCE, text_of, number_of
+
+Label = (text String)
+Counter = (number I32)
+
+format {
+    label TEXT_SOURCE, count NUMBER_SOURCE -> String
+:
+    return [:[text_of(label)]:[number_of(count)]]
+}
+
+$runtime
+[:[format(Label("docs"), Counter(42))]]

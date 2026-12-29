@@ -7,7 +7,9 @@ Delivery = (:
     Arrived = (receipt I32, value String),
 )
 
-read_value type Item is TEXT_VALUE {
+Item = TEXT_VALUE
+
+read_value {
     item Item -> String
 :
     return item.value

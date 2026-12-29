@@ -6,16 +6,18 @@ HAS_OBSERVED = {
 $export
 Snapshot = (observed I32)
 
-$export
-Gauge type Sample is HAS_OBSERVED = (sample Sample, station String)
+Sample = HAS_OBSERVED
 
-read type Sample is HAS_OBSERVED {
+$export
+Gauge of Sample = (sample Sample, station String)
+
+read {
     this Gauge of Sample -> String
 :
     return read_sample(this.sample)
 }
 
-read_sample type Sample is HAS_OBSERVED {
+read_sample {
     sample Sample -> String
 :
     if sample.observed >= 0 {

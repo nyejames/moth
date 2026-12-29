@@ -9,19 +9,27 @@ Label = (
     text String,
 )
 
+Item = {}
+Labeled = PUBLIC_LABEL
+Displayed = LOCAL_DISPLAY
+
 $export
-Box type T = (
-    value T,
+Box of Item = (
+    value Item,
 )
 
 $export
-make_box {  -> Box of Label:
-    return Box(Label("outer-only"))
+RenderBox of Labeled = (value Labeled)
+
+$export
+make_box {-> RenderBox of Label:
+    boxed Box of Label = Box(Label("outer-only"))
+    return RenderBox(boxed.value)
 }
 
 $export
-outer type T {value T  -> String:
-    return Box(Label("outer-only")).render()
+outer {value Item -> String:
+    return make_box().render()
 }
 
 display {this Label  -> String:
@@ -33,14 +41,14 @@ label {this Label  -> String:
 }
 
 
-private_render type T is LOCAL_DISPLAY {value T  -> String:
+private_render {value Displayed -> String:
     return value.display()
 }
 
-identity type T is PUBLIC_LABEL {value T  -> String:
+identity {value Labeled -> String:
     return value.label()
 }
 
-render type T is PUBLIC_LABEL {this Box of T  -> String:
+render {this RenderBox of Labeled -> String:
     return identity(this.value)
 }

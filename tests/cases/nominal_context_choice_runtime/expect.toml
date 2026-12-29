@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "empty value=90 value=30 default=80 empty value=12 value=15/empty empty/value=21 value=24/empty empty/value=35"

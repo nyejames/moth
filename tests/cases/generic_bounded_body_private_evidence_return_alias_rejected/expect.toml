@@ -9,13 +9,13 @@ diagnostic_codes = ["MOTH-BORROW-0007"]
 code = "MOTH-BORROW-0007"
 reason = "invalid_mutable_access.aliased_value_requires_exclusive_access"
 path = "input/provider/@mod.moth"
-line = 9
+line = 12
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/provider/@mod.moth"
-line = 8
+line = 11
 
 [backends.html_wasm]
 mode = "failure"
@@ -26,10 +26,10 @@ diagnostic_codes = ["MOTH-BORROW-0007"]
 code = "MOTH-BORROW-0007"
 reason = "invalid_mutable_access.aliased_value_requires_exclusive_access"
 path = "input/provider/@mod.moth"
-line = 9
+line = 12
 count = 1
 
 [[backends.html_wasm.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/provider/@mod.moth"
-line = 8
+line = 11

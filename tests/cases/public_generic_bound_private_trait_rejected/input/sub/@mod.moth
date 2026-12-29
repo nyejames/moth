@@ -1,6 +1,8 @@
 @internal PRIVATE_DISPLAY
 
+T = PRIVATE_DISPLAY
+
 $export
-identity type T is PRIVATE_DISPLAY {value T  -> T:
+identity {value T  -> T:
     return value
 }

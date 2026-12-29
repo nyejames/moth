@@ -22,7 +22,9 @@ invert {this Pair -> I32:
     return this.right // this.left
 }
 
-select_pair type Item is RATIO {item Item -> I32: return 42}
+Item = RATIO
+
+select_pair {item Item -> I32: return 42}
 
 result = select_pair(Pair(1, 2))
 

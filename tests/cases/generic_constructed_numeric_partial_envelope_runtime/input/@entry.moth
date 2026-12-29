@@ -1,16 +1,24 @@
--- Only receiver-selected fields leave the generic envelope. In Bundle, the
--- floating collection is pinned to [F32] and used in a loop while the whole
--- field is still pending; the whole field is read afterwards as U64.
+-- Bundle's factory keeps its result slots independent. The floating collection
+-- is pinned to [F32] and used before the whole field is read as U64.
 
-Split type T, U = (
+T = {}
+U = {}
+
+Split of T, U = (
     left T,
     right U,
 )
 
-Bundle type T, U = (
+Bundle of T, U = (
     items T, detail = (label String = "partial"),
     whole U,
 )
+
+make_bundle {
+    items T, whole U -> Bundle of T, U
+:
+    return Bundle(items, whole = whole)
+}
 
 read_u64 {value U64  -> String:
     return cast value
@@ -20,11 +28,11 @@ read_float {value F32  -> String:
     return cast value
 }
 
-split = Split(4294967305, 2.5)
+split Split of U64, F64 = Split(4294967305, 2.5)
 left_text = read_u64(split.left)
 right_text String = cast split.right
 
-bundle = Bundle([1.00000001], whole = 4294967307)
+bundle = make_bundle([1.00000001], whole = 4294967307)
 narrow [F32] = bundle.items
 narrow_text String = [:[loop narrow |item|:[read_float(item)]]]
 wide_text = read_u64(bundle.whole)

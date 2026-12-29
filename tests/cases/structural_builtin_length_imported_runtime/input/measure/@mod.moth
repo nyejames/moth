@@ -8,15 +8,18 @@ LENGTH_FIELD = {
     length I32,
 }
 
+Items = SIZED
+Item = LENGTH_FIELD
+
 $export
-count_items type Items is SIZED {
+count_items {
     items Items -> I32
 :
     return items.length()
 }
 
 $export
-read_count type Item is LENGTH_FIELD {
+read_count {
     item Item -> I32
 :
     return item.length

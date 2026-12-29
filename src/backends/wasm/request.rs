@@ -22,9 +22,7 @@ pub(crate) struct WasmBackendRequest {
     pub emit_options: WasmEmitOptions,
     /// External package metadata visible to this builder.
     ///
-    /// WHAT: lets Wasm lowering name unsupported host calls accurately.
-    /// WHY: dynamic external package IDs are synthetic, so diagnostics need registry
-    /// metadata to avoid reporting only `<synthetic>`.
+    /// Carries the validated scalar projections and names unsupported external calls.
     pub external_package_registry: Arc<ExternalPackageRegistry>,
     /// Builder-rendered text for structural strings in this physical output variant.
     pub(crate) structural_string_urls: Option<Arc<StructuralStringUrlMap>>,

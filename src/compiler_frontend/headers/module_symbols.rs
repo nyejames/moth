@@ -246,6 +246,9 @@ pub(crate) struct ModuleSymbols {
     ///      `declared_paths_by_file`. A constant context still needs to recognise them and
     ///      report a non-constant reference instead of an unknown name.
     pub(crate) start_body_binding_spans_by_file: FxHashMap<PathId, FxHashMap<StringId, SourceSpan>>,
+    /// Candidates remain separate from dependency/export surfaces until file binding completes.
+    pub(super) reusable_generic_syntax_by_file:
+        FxHashMap<PathId, super::reusable_generics::PreparedReusableGenerics>,
     // Source constants detected during header symbol collection.
     // WHY: Moth template's implicit body scope is header-stage visibility over source constants only.
     // AST later decides whether those constants actually fold to plain values or const records.
@@ -253,6 +256,7 @@ pub(crate) struct ModuleSymbols {
     pub(crate) type_alias_paths: FxHashSet<PathId>,
     pub(crate) nominal_type_paths: FxHashSet<PathId>,
     pub(crate) trait_paths: FxHashSet<PathId>,
+    /// Nominal `of` lists are known in preparation; function slots are added during binding.
     pub(crate) generic_declarations_by_path: FxHashMap<PathId, GenericDeclarationKind>,
 
     // Builtin data merged during header parsing.
@@ -425,6 +429,7 @@ impl ModuleSymbols {
             declared_paths_by_file: FxHashMap::default(),
             declared_names_by_file: FxHashMap::default(),
             start_body_binding_spans_by_file: FxHashMap::default(),
+            reusable_generic_syntax_by_file: FxHashMap::default(),
             constant_paths: FxHashSet::default(),
             builtin_visible_symbol_paths: FxHashSet::default(),
             nominal_source_by_path: FxHashMap::default(),

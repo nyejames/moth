@@ -5,14 +5,17 @@ RELABELS = {
     relabel {This, label String -> This},
 }
 
-relabel_contents type Contents is RELABELS {
+Contents = RELABELS
+Item = {}
+
+relabel_contents {
     contents Contents, new_label String -> Contents
 :
     return contents.relabel(label = new_label)
 }
 
 $export
-route_delivery type Item {
+route_delivery {
     delivery Envelope of Item, destination String -> Item, String
 :
     rerouted = relabel_contents(delivery.contents, destination)

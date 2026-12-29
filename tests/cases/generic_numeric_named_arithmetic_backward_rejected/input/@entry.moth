@@ -1,7 +1,9 @@
+T = {}
+
 -- Arithmetic on a named operand is not inferred backward through a generic result.
 -- The unconstrained base stays I32, so the later U64 receiver is rejected.
 
-identity type T {value T  -> T:
+identity {value T  -> T:
     return value
 }
 

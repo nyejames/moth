@@ -261,7 +261,8 @@ pub(crate) fn receiver_key_for_resolved_parameter(
             generic_parameter_list_id,
             type_environment,
         ) {
-            return receiver_key_for_generic_instance_base(receiver_type_id, type_environment)
+            return type_environment
+                .receiver_key_for_type_id(receiver_type_id)
                 .ok_or_else(|| {
                     unsupported_receiver_type_diagnostic(function_name_id, receiver_type_id, span)
                 });
@@ -322,18 +323,6 @@ fn generic_receiver_arguments_align(
     }
 
     true
-}
-
-fn receiver_key_for_generic_instance_base(
-    receiver_type_id: TypeId,
-    type_environment: &TypeEnvironment,
-) -> Option<ReceiverKey> {
-    let TypeDefinition::GenericInstance(instance) = type_environment.get(receiver_type_id)? else {
-        return None;
-    };
-
-    let base_type_id = type_environment.type_id_for_nominal_id(instance.base)?;
-    type_environment.receiver_key_for_type_id(base_type_id)
 }
 
 fn generic_receiver_type_diagnostic(

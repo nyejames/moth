@@ -1,8 +1,11 @@
-select_label type Wire {sample Wire, label String  -> String:
+Wire = {}
+Route = {}
+
+select_label {sample Wire, label String  -> String:
     return label
 }
 
-pass type Route {value Route  -> Route:
+pass {value Route  -> Route:
     return value
 }
 

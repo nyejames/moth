@@ -2,7 +2,7 @@
 //!
 //! WHAT: exercises the final [`PublicDeclarationRecord`] semantics produced by
 //! [`PublicInterfaceDraftBuilder`] that integration output cannot inspect: ordered stable
-//! generic identities and ordered source/core trait bounds on generic free functions,
+//! generic identities and ordered slots with source/core limits on generic free functions,
 //! stability of generic identity across donor-local allocation differences, nested
 //! option/collection and imported public nominal references projecting to canonical
 //! identities, the `InfrastructureFailure` totality failures for missing nominal origin, category
@@ -13,11 +13,12 @@
 //! they own a focused test beside the module rather than an end-to-end case.
 
 use super::super::receiver_projection::{CallableSeedLookup, build_callable_seed_table};
+use super::super::type_projection::RootIndex;
 use super::super::{
     DirectExportSeed, PublicDeclarationRecord, PublicInterfaceDraftBuilder,
     PublicInterfaceDraftBuilderInput,
 };
-use super::test_support::{path, receiver_entry, register_struct};
+use super::test_support::{flat_fixture_origins, path, receiver_entry, register_struct};
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 
 use crate::compiler_frontend::ast::AstPublicInterfaceProjectionInput;
@@ -46,7 +47,9 @@ use crate::compiler_frontend::datatypes::definitions::{
     CustomTypeDefinition, CustomVariantDefinition, FieldDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
+use crate::compiler_frontend::datatypes::generic_parameters::{
+    GenericLimit, NumericFamily, TypeParameterId,
+};
 use crate::compiler_frontend::datatypes::ids::{GenericParameterListId, NominalTypeId, TypeId};
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -68,6 +71,7 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 use rustc_hash::FxHashMap;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------
@@ -369,17 +373,21 @@ fn register_single_param_list(
     register_param_list(env, string_table, &[param_name])
 }
 
-fn register_param_list_with_bounds(
+fn register_param_list_with_limits(
     env: &mut TypeEnvironment,
     string_table: &mut StringTable,
-    param_name: &str,
-    bound_trait_ids: Vec<TraitId>,
+    parameters: &[(&str, GenericLimit<TraitId>)],
 ) -> GenericParameterListId {
-    let mut bounds_by_local: FxHashMap<TypeParameterId, Vec<TraitId>> = FxHashMap::default();
-    bounds_by_local.insert(TypeParameterId(0), bound_trait_ids);
+    let limits = parameters
+        .iter()
+        .enumerate()
+        .map(|(position, (_, limit))| (TypeParameterId(position as u32), *limit))
+        .collect();
     env.register_generic_parameter_list(
-        [(TypeParameterId(0), string_table.intern(param_name))].into_iter(),
-        &bounds_by_local,
+        parameters.iter().enumerate().map(|(position, (name, _))| {
+            (TypeParameterId(position as u32), string_table.intern(name))
+        }),
+        &limits,
     )
     .list_id
 }
@@ -459,6 +467,7 @@ fn build_draft_with_constants(
             templates.insert(
                 root.path,
                 GenericFunctionTemplate {
+                    external_binding: None,
                     function_path: root.path,
                     source_file: PathId::ROOT,
                     declaration_identity: None,
@@ -474,7 +483,9 @@ fn build_draft_with_constants(
             );
         }
     }
-    let export_seed = DirectExportSeed::new(active_module_origin(), bindings, FxHashMap::default());
+    let local_origins =
+        flat_fixture_origins(&table.roots, &bindings, refs.string_table, refs.path_fork);
+    let export_seed = DirectExportSeed::new(active_module_origin(), bindings, local_origins);
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table: table,
         trait_roots: Vec::new(),
@@ -563,33 +574,8 @@ fn project_struct_record(
     )
 }
 
-/// Create a minimal export binding + root for one free function so the builder has a module
-/// origin. Returns the binding and the matching free-function root.
-fn free_fn_binding_and_root(
-    name: &str,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> (ExportBinding, FixtureRoot) {
-    let root = ResolvedPublicTypeRoot {
-        path: path(name, string_table, path_fork),
-        kind: ResolvedPublicTypeRootKind::Function {
-            signature: FunctionSignature::default(),
-            generic_parameter_list_id: None,
-            evaluation: CallableEvaluation::Runtime,
-        },
-    };
-    let binding = export_binding(
-        name,
-        OriginDeclarationId::Function(OriginFunctionId::new_free(
-            module_origin("functions"),
-            name.to_owned(),
-        )),
-    );
-    (binding, root.into())
-}
-
 // ---------------------------------------------------------------------------
-//  Generic free-function ordered identities and ordered bounds
+//  Generic free-function ordered identities and limits
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -820,19 +806,25 @@ fn generic_parameter_identities_are_stable_across_donor_local_allocation() {
 }
 
 #[test]
-fn generic_parameter_with_no_bounds_projects_empty_bound_list() {
+fn unrestricted_and_numeric_slots_project_distinct_public_limits() {
     let mut env = TypeEnvironment::new();
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let param_list_id = register_single_param_list(&mut env, &mut string_table, "T");
-    let generic_type_id = env
-        .type_id_for_generic_parameter(
-            env.generic_parameters(param_list_id).unwrap().parameters[0].id,
-        )
-        .unwrap();
+    let param_list_id = register_param_list_with_limits(
+        &mut env,
+        &mut string_table,
+        &[
+            ("Item", GenericLimit::Unrestricted),
+            ("Number", GenericLimit::Numeric(NumericFamily::Float)),
+        ],
+    );
+    let slots = &env.generic_parameters(param_list_id).unwrap().parameters;
+    let item_type = env.type_id_for_generic_parameter(slots[0].id).unwrap();
+    let number_type = env.type_id_for_generic_parameter(slots[1].id).unwrap();
 
-    let param = param_declaration("value", generic_type_id, &mut string_table, &mut path_fork);
-    let signature = free_function_signature(vec![param], vec![generic_type_id]);
+    let item = param_declaration("item", item_type, &mut string_table, &mut path_fork);
+    let number = param_declaration("number", number_type, &mut string_table, &mut path_fork);
+    let signature = free_function_signature(vec![item, number], vec![item_type, number_type]);
     let root = function_root(
         "identity",
         signature,
@@ -859,13 +851,15 @@ fn generic_parameter_with_no_bounds_projects_empty_bound_list() {
             path_fork: &path_fork,
         },
     )
-    .expect("parameter with no bounds should project");
+    .expect("limits without trait dependencies should project");
 
     let function = declaration_function(&declarations, "identity");
-    assert!(
-        generic_parameters(function)[0].bounds.is_empty(),
-        "a parameter with no bounds must project an empty bound list"
-    );
+    let slots = generic_parameters(function);
+    assert_eq!(slots[0].limit, GenericLimit::Unrestricted);
+    assert_eq!(slots[1].limit, GenericLimit::Numeric(NumericFamily::Float));
+    let mut changed = slots[1].clone();
+    changed.limit = GenericLimit::Numeric(NumericFamily::Float32Plus);
+    assert_ne!(slots[1], changed);
 }
 
 #[test]
@@ -875,8 +869,17 @@ fn generic_parameter_with_source_trait_bound_projects_canonical_source_identity(
     let mut path_fork = PathInternerFork::empty();
 
     let source_trait_id = TraitId(0);
-    let param_list_id =
-        register_param_list_with_bounds(&mut env, &mut string_table, "T", vec![source_trait_id]);
+    let param_list_id = register_param_list_with_limits(
+        &mut env,
+        &mut string_table,
+        &[(
+            "T",
+            GenericLimit::Trait {
+                identity: source_trait_id,
+                direct: false,
+            },
+        )],
+    );
 
     let generic_type_id = env
         .type_id_for_generic_parameter(
@@ -926,8 +929,11 @@ fn generic_parameter_with_source_trait_bound_projects_canonical_source_identity(
 
     let function = declaration_function(&declarations, "render");
     assert_eq!(
-        &generic_parameters(function)[0].bounds,
-        &[CanonicalTraitIdentity::Source(trait_origin("RENDERABLE"))],
+        generic_parameters(function)[0].limit,
+        GenericLimit::Trait {
+            identity: CanonicalTraitIdentity::Source(trait_origin("RENDERABLE")),
+            direct: false,
+        },
         "a source trait bound must project to its canonical source identity"
     );
 }
@@ -939,11 +945,16 @@ fn generic_parameter_with_displayable_core_bound_projects_canonical_core_identit
     let mut path_fork = PathInternerFork::empty();
 
     let displayable_trait_id = TraitId(0);
-    let param_list_id = register_param_list_with_bounds(
+    let param_list_id = register_param_list_with_limits(
         &mut env,
         &mut string_table,
-        "T",
-        vec![displayable_trait_id],
+        &[(
+            "T",
+            GenericLimit::Trait {
+                identity: displayable_trait_id,
+                direct: false,
+            },
+        )],
     );
 
     let generic_type_id = env
@@ -992,16 +1003,17 @@ fn generic_parameter_with_displayable_core_bound_projects_canonical_core_identit
 
     let function = declaration_function(&declarations, "display");
     assert_eq!(
-        &generic_parameters(function)[0].bounds,
-        &[CanonicalTraitIdentity::Core(
-            CanonicalCoreTraitIdentity::Displayable
-        )],
+        generic_parameters(function)[0].limit,
+        GenericLimit::Trait {
+            identity: CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
+            direct: false,
+        },
         "a Displayable core bound must project to its canonical core identity"
     );
 }
 
 #[test]
-fn multiple_bounds_preserve_declaration_order() {
+fn independent_source_and_core_limits_preserve_slot_order() {
     let mut env = TypeEnvironment::new();
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -1010,21 +1022,43 @@ fn multiple_bounds_preserve_declaration_order() {
     let displayable_trait_id = TraitId(1);
     let cast_trait_id = TraitId(2);
 
-    let param_list_id = register_param_list_with_bounds(
+    let param_list_id = register_param_list_with_limits(
         &mut env,
         &mut string_table,
-        "T",
-        vec![source_trait_id, displayable_trait_id, cast_trait_id],
+        &[
+            (
+                "Render",
+                GenericLimit::Trait {
+                    identity: source_trait_id,
+                    direct: false,
+                },
+            ),
+            (
+                "Display",
+                GenericLimit::Trait {
+                    identity: displayable_trait_id,
+                    direct: false,
+                },
+            ),
+            (
+                "Convert",
+                GenericLimit::Trait {
+                    identity: cast_trait_id,
+                    direct: false,
+                },
+            ),
+        ],
     );
 
-    let generic_type_id = env
-        .type_id_for_generic_parameter(
-            env.generic_parameters(param_list_id).unwrap().parameters[0].id,
-        )
-        .unwrap();
-
-    let param = param_declaration("value", generic_type_id, &mut string_table, &mut path_fork);
-    let signature = free_function_signature(vec![param], vec![generic_type_id]);
+    let parameters = ["source", "display", "cast"]
+        .into_iter()
+        .zip(&env.generic_parameters(param_list_id).unwrap().parameters)
+        .map(|(name, parameter)| {
+            let type_id = env.type_id_for_generic_parameter(parameter.id).unwrap();
+            param_declaration(name, type_id, &mut string_table, &mut path_fork)
+        })
+        .collect();
+    let signature = free_function_signature(parameters, Vec::new());
     let root = function_root(
         "multi",
         signature,
@@ -1076,21 +1110,31 @@ fn multiple_bounds_preserve_declaration_order() {
             path_fork: &path_fork,
         },
     )
-    .expect("multiple bounds should project in order");
+    .expect("independent limits should project in slot order");
 
     let function = declaration_function(&declarations, "multi");
-    assert_eq!(
-        &generic_parameters(function)[0].bounds,
-        &[
-            CanonicalTraitIdentity::Source(trait_origin("RENDERABLE")),
-            CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
-            CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Castable {
-                target: BuiltinCastTarget::String,
-                fallibility: BuiltinCastFallibility::Infallible,
-            }),
-        ],
-        "multiple bounds must be projected in declaration-site order"
-    );
+    let expected = [
+        CanonicalTraitIdentity::Source(trait_origin("RENDERABLE")),
+        CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
+        CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Castable {
+            target: BuiltinCastTarget::String,
+            fallibility: BuiltinCastFallibility::Infallible,
+        }),
+    ];
+    for (position, identity) in expected.into_iter().enumerate() {
+        let parameter = &generic_parameters(function)[position];
+        assert_eq!(
+            parameter.limit,
+            GenericLimit::Trait {
+                identity,
+                direct: false
+            }
+        );
+        assert_eq!(
+            function.parameters[position].type_identity,
+            CanonicalTypeIdentity::GenericParameter(parameter.identity.clone()),
+        );
+    }
 }
 
 #[test]
@@ -1100,8 +1144,17 @@ fn missing_trait_source_fact_is_infrastructure_failure() {
     let mut path_fork = PathInternerFork::empty();
 
     let unknown_trait_id = TraitId(99);
-    let param_list_id =
-        register_param_list_with_bounds(&mut env, &mut string_table, "T", vec![unknown_trait_id]);
+    let param_list_id = register_param_list_with_limits(
+        &mut env,
+        &mut string_table,
+        &[(
+            "T",
+            GenericLimit::Trait {
+                identity: unknown_trait_id,
+                direct: false,
+            },
+        )],
+    );
 
     let generic_type_id = env
         .type_id_for_generic_parameter(
@@ -1138,85 +1191,95 @@ fn missing_trait_source_fact_is_infrastructure_failure() {
         },
     );
 
-    assert!(
-        result.is_err(),
-        "a bound TraitId with no retained trait source fact must be an InfrastructureFailure"
-    );
+    let error = expect_infrastructure_failure(result.expect_err("missing trait source fact"));
+    assert!(error.message.contains("has no retained trait source fact"));
 }
 
 #[test]
-fn duplicate_canonical_generic_bound_identity_is_diagnostic() {
-    let mut env = TypeEnvironment::new();
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-
-    let first_trait_id = TraitId(0);
-    let second_trait_id = TraitId(1);
-    let param_list_id = register_param_list_with_bounds(
-        &mut env,
-        &mut string_table,
-        "T",
-        vec![first_trait_id, second_trait_id],
-    );
-
-    let generic_type_id = env
-        .type_id_for_generic_parameter(
-            env.generic_parameters(param_list_id).unwrap().parameters[0].id,
-        )
-        .unwrap();
-    let signature = free_function_signature(
-        vec![param_declaration(
-            "value",
-            generic_type_id,
+fn direct_and_named_inputs_share_contract_only_when_their_relationships_match() {
+    let project = |names: [&str; 3], direct, same_input| {
+        let mut env = TypeEnvironment::new();
+        let mut string_table = StringTable::new();
+        let mut path_fork = PathInternerFork::empty();
+        let trait_id = TraitId(0);
+        let trait_limit = GenericLimit::Trait {
+            identity: trait_id,
+            direct,
+        };
+        let parameters = [
+            (names[0], trait_limit),
+            (names[1], GenericLimit::Unrestricted),
+            (names[2], trait_limit),
+        ];
+        let parameters = if same_input {
+            &parameters[..2]
+        } else {
+            &parameters[..]
+        };
+        let list_id = register_param_list_with_limits(&mut env, &mut string_table, parameters);
+        let parameter_type = |position: usize| {
+            let parameter = &env.generic_parameters(list_id).unwrap().parameters[position];
+            env.type_id_for_generic_parameter(parameter.id).unwrap()
+        };
+        let last_position = if same_input { 0 } else { 2 };
+        let arguments = [0, 1, last_position, 1]
+            .into_iter()
+            .zip(["first", "second", "third", "fourth"])
+            .map(|(position, name)| {
+                param_declaration(
+                    name,
+                    parameter_type(position),
+                    &mut string_table,
+                    &mut path_fork,
+                )
+            })
+            .collect();
+        let root = function_root(
+            "render",
+            free_function_signature(arguments, vec![parameter_type(1)]),
+            Some(list_id),
             &mut string_table,
             &mut path_fork,
-        )],
-        vec![generic_type_id],
-    );
-    let root = function_root(
-        "duplicate_bound",
-        signature,
-        Some(param_list_id),
-        &mut string_table,
-        &mut path_fork,
-    );
-
-    let trait_path = path("RENDERABLE", &mut string_table, &mut path_fork);
-    let mut trait_source_facts = FxHashMap::default();
-    trait_source_facts.insert(
-        first_trait_id,
-        crate::compiler_frontend::ast::ResolvedTraitSourceFact::Source(trait_path),
-    );
-    trait_source_facts.insert(
-        second_trait_id,
-        crate::compiler_frontend::ast::ResolvedTraitSourceFact::Source(trait_path),
-    );
-
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(trait_path, trait_origin("RENDERABLE"));
-
-    let result = build_draft(
-        vec![root],
-        Vec::new(),
-        vec![export_binding(
-            "duplicate_bound",
-            OriginDeclarationId::Function(free_function_origin("duplicate_bound")),
-        )],
-        trait_source_facts,
-        &DraftRefs {
-            nominal_origins: &FxHashMap::default(),
-            trait_origins: &trait_origins,
-            env: &env,
-            string_table: &string_table,
-            path_fork: &path_fork,
-        },
-    )
-    .expect_err("duplicate canonical generic bounds must be rejected");
-
-    let PublicInterfaceDraftBuildFailure::Diagnostic(diagnostic) = result else {
-        panic!("duplicate canonical generic bounds must produce a diagnostic");
+        );
+        let source_fact = crate::compiler_frontend::ast::ResolvedTraitSourceFact::Imported(
+            trait_origin("RENDERABLE"),
+        );
+        build_draft(
+            vec![root],
+            Vec::new(),
+            vec![export_binding(
+                "render",
+                OriginDeclarationId::Function(free_function_origin("render")),
+            )],
+            FxHashMap::from_iter([(trait_id, source_fact)]),
+            &DraftRefs {
+                nominal_origins: &FxHashMap::default(),
+                trait_origins: &FxHashMap::default(),
+                env: &env,
+                string_table: &string_table,
+                path_fork: &path_fork,
+            },
+        )
+        .expect("valid generic parameters project")
     };
-    assert_eq!(diagnostic.code(), "MOTH-SYNTAX-0020");
+
+    let direct = project(["RENDERABLE", "Item", "RENDERABLE"], true, false);
+    let direct = declaration_function(&direct, "render");
+    let named = project(["Text", "Element", "Other"], false, false);
+    let named = declaration_function(&named, "render");
+    let linked = project(["Text", "Element", "Other"], false, true);
+    let linked = declaration_function(&linked, "render");
+    assert_eq!(direct, named);
+    assert_ne!(direct, linked);
+    let slots = generic_parameters(direct);
+    assert_eq!(slots[0].identity.authored_name(), "RENDERABLE");
+    assert_eq!(slots[2].identity.authored_name(), "RENDERABLE");
+    assert!(slots[0].limit.is_direct());
+    assert!(slots[2].limit.is_direct());
+    assert_ne!(slots[0].identity, slots[2].identity);
+    let named_slots = generic_parameters(named);
+    let direct_slots: HashSet<_> = slots.iter().collect();
+    assert!(named_slots.iter().all(|slot| direct_slots.contains(slot)));
 }
 
 #[test]
@@ -1226,8 +1289,17 @@ fn source_trait_bound_resolves_to_provider_module_origin_not_active_origin() {
     let mut path_fork = PathInternerFork::empty();
 
     let source_trait_id = TraitId(0);
-    let param_list_id =
-        register_param_list_with_bounds(&mut env, &mut string_table, "T", vec![source_trait_id]);
+    let param_list_id = register_param_list_with_limits(
+        &mut env,
+        &mut string_table,
+        &[(
+            "T",
+            GenericLimit::Trait {
+                identity: source_trait_id,
+                direct: false,
+            },
+        )],
+    );
 
     let generic_type_id = env
         .type_id_for_generic_parameter(
@@ -1283,8 +1355,11 @@ fn source_trait_bound_resolves_to_provider_module_origin_not_active_origin() {
 
     let function = declaration_function(&declarations, "render");
     assert_eq!(
-        &generic_parameters(function)[0].bounds,
-        &[CanonicalTraitIdentity::Source(provider_trait_origin)],
+        generic_parameters(function)[0].limit,
+        GenericLimit::Trait {
+            identity: CanonicalTraitIdentity::Source(provider_trait_origin),
+            direct: false,
+        },
         "a source-bound trait must resolve to its provider module origin, not the active module origin"
     );
 }
@@ -1868,6 +1943,28 @@ fn unmatched_extra_root_is_infrastructure_failure() {
     );
 }
 
+#[test]
+fn distinct_type_root_paths_cannot_share_a_canonical_origin() {
+    let mut string_table = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let first_path = path("first/box", &mut string_table, &mut path_fork);
+    let second_path = path("second/box", &mut string_table, &mut path_fork);
+    let constant_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let roots = [first_path, second_path].map(|path| ResolvedPublicTypeRoot {
+        path,
+        kind: ResolvedPublicTypeRootKind::Constant {
+            type_id: constant_type,
+        },
+    });
+    let origin = OriginDeclarationId::Constant(constant_origin("box"));
+    let local_origins = FxHashMap::from_iter([(first_path, origin.clone()), (second_path, origin)]);
+
+    let Err(error) = RootIndex::new(&roots, &local_origins) else {
+        panic!("two roots claimed one canonical origin");
+    };
+    assert!(error.message.contains("share the canonical origin"));
+}
+
 // ---------------------------------------------------------------------------
 //  Declaration-owned receiver-method parameter access (non-generic)
 // ---------------------------------------------------------------------------
@@ -1926,11 +2023,8 @@ fn project_struct_with_receiver_method(
     entry.receiver_mutable = receiver_mutable;
 
     let table = root_table(vec![root], vec![entry], FxHashMap::default());
-    let export_seed = DirectExportSeed::new(
-        active_module_origin(),
-        vec![binding],
-        nominal_origins.clone(),
-    );
+    let local_origins = FxHashMap::from_iter([(receiver_path, binding.origin().clone())]);
+    let export_seed = DirectExportSeed::new(active_module_origin(), vec![binding], local_origins);
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table: table,
         trait_roots: Vec::new(),
@@ -2055,9 +2149,15 @@ fn receiver_methods_join_by_exact_origin_not_rendered_name() {
     let shapes_origin = struct_origin("Counter");
     let imports_origin = imported_struct_origin("Counter");
 
-    let nominal_map = FxHashMap::from_iter([
-        (shapes_path, shapes_origin.clone()),
-        (imports_path, imports_origin.clone()),
+    let local_origins = FxHashMap::from_iter([
+        (
+            shapes_path,
+            OriginDeclarationId::Type(shapes_origin.clone()),
+        ),
+        (
+            imports_path,
+            OriginDeclarationId::Type(imports_origin.clone()),
+        ),
     ]);
 
     // A "tick" method on each receiver. Rendered names collide ("Counter::tick"), so only the
@@ -2079,20 +2179,16 @@ fn receiver_methods_join_by_exact_origin_not_rendered_name() {
     let entry_shapes = make_entry(tick_shapes_path, shapes_path, &mut string_table);
     let entry_imports = make_entry(tick_imports_path, imports_path, &mut string_table);
 
-    // A free-function binding + root provides the module origin for the seed builder. The
-    // test exercises receiver-method seeds, not free-function seeds.
-    let (helper_binding, helper_root) =
-        free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
     let table = root_table(
-        vec![helper_root],
+        vec![],
         vec![entry_shapes, entry_imports],
         FxHashMap::default(),
     );
-
+    let roots = RootIndex::new(&table.roots, &local_origins).unwrap();
     let callable_seeds = build_callable_seed_table(
-        std::slice::from_ref(&helper_binding),
-        &active_module_origin(),
-        &nominal_map,
+        &[],
+        &roots,
+        &local_origins,
         &table,
         &FxHashMap::default(),
         CallableSeedLookup {
@@ -2157,11 +2253,10 @@ fn duplicate_receiver_method_entry_is_infrastructure_failure() {
         None,
         &mut path_fork,
     );
-    let nominal_map = nominal_origins_map(
-        vec![("Counter", struct_origin("Counter"))],
-        &mut string_table,
-        &mut path_fork,
-    );
+    let local_origins = FxHashMap::from_iter([(
+        receiver_path,
+        OriginDeclarationId::Type(struct_origin("Counter")),
+    )]);
 
     let method_path = path("tick", &mut string_table, &mut path_fork);
     let param = param_declaration("delta", int_id, &mut string_table, &mut path_fork);
@@ -2181,18 +2276,12 @@ fn duplicate_receiver_method_entry_is_infrastructure_failure() {
     );
     let entry_b = receiver_entry(method_path, ReceiverKey::Custom(receiver_path), signature);
 
-    let (helper_binding, helper_root) =
-        free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
-    let table = root_table(
-        vec![helper_root],
-        vec![entry_a, entry_b],
-        FxHashMap::default(),
-    );
-
+    let table = root_table(vec![], vec![entry_a, entry_b], FxHashMap::default());
+    let roots = RootIndex::new(&table.roots, &local_origins).unwrap();
     let result = build_callable_seed_table(
-        std::slice::from_ref(&helper_binding),
-        &active_module_origin(),
-        &nominal_map,
+        &[],
+        &roots,
+        &local_origins,
         &table,
         &FxHashMap::default(),
         CallableSeedLookup {
@@ -2243,23 +2332,20 @@ fn duplicate_exact_seed_path_with_distinct_origins_is_infrastructure_failure() {
         signature,
     );
 
-    let nominal_map = FxHashMap::from_iter([
-        (alpha_path, struct_origin("Alpha")),
-        (beta_path, struct_origin("Beta")),
+    let local_origins = FxHashMap::from_iter([
+        (
+            alpha_path,
+            OriginDeclarationId::Type(struct_origin("Alpha")),
+        ),
+        (beta_path, OriginDeclarationId::Type(struct_origin("Beta"))),
     ]);
 
-    let (helper_binding, helper_root) =
-        free_fn_binding_and_root("helper", &mut string_table, &mut path_fork);
-    let table = root_table(
-        vec![helper_root],
-        vec![entry_alpha, entry_beta],
-        FxHashMap::default(),
-    );
-
+    let table = root_table(vec![], vec![entry_alpha, entry_beta], FxHashMap::default());
+    let roots = RootIndex::new(&table.roots, &local_origins).unwrap();
     let result = build_callable_seed_table(
-        std::slice::from_ref(&helper_binding),
-        &active_module_origin(),
-        &nominal_map,
+        &[],
+        &roots,
+        &local_origins,
         &table,
         &FxHashMap::default(),
         CallableSeedLookup {

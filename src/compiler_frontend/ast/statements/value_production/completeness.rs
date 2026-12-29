@@ -155,7 +155,7 @@ pub fn visit_authored_then_values_mut<E>(
                 }
             }
 
-            NodeKind::LexicalScope { body } => visit_authored_then_values_mut(body, visitor)?,
+            NodeKind::LexicalScope { body, .. } => visit_authored_then_values_mut(body, visitor)?,
 
             _ => {}
         }
@@ -225,7 +225,7 @@ fn visit_statement_then_values<E>(
             Ok(())
         }
 
-        NodeKind::LexicalScope { body } => {
+        NodeKind::LexicalScope { body, .. } => {
             visit_reachable_then_values_in_scratch(body, visitor, expressions, constants, scratch)
         }
 

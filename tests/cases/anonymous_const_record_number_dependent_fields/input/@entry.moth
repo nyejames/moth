@@ -1,26 +1,38 @@
--- Each field settles its own numbers, because no later receiver can type them.
+-- Give each constructor its own receiver while keeping the anonymous record origins.
 @helper shared
-Box type T = (value T)
-Maybe type T = (value T?, name String)
+
+T = {}
+Box of T = (value T)
+Maybe of T = (value T?, name String)
 
 wide #U64 = 5
+whole_box #Box of I32 = Box(1)
+real_box #Box of F64 = Box(1.5)
+wide_box #Box of U64 = Box(wide)
+maybe_seven #Maybe of I32 = Maybe(7, "seven")
+listed_boxes #[Box of I32] = [Box(2), Box(3)]
+inner_box #Box of I32 = Box(4)
+empty_box #Box of [I32] = Box([])
 fields #= (
-    whole = Box(1),
-    real = Box(1.5),
-    wide = Box(wide),
-    maybe = Maybe(7, "seven"),
-    listed = [Box(2), Box(3)],
-    nested = (inner = Box(4)),
+    whole = whole_box,
+    real = real_box,
+    wide = wide_box,
+    maybe = maybe_seven,
+    listed = listed_boxes,
+    nested = (inner = inner_box),
     lines = [:[loop 0 to 3 |index|:[index]]],
 )
--- The record waits for const calls between fields and inside a fragment.
-called #= (first = Box(next(1) + 1), plain = next(5), rest = [Box(next(8))])
+-- These constants still depend on the later const function.
+called_first #Box of I32 = Box(next(1) + 1)
+called_rest #[Box of I32] = [Box(next(8))]
+called #= (first = called_first, plain = next(5), rest = called_rest)
 next #{value I32 -> I32:
     return value + 1
 }
 
 local {-> String:
-    body #= (only = Box(6), count = 2)
+    only_box #Box of I32 = Box(6)
+    body #= (only = only_box, count = 2)
     return [:[body.only.value][: [body.count]]]
 }
 
@@ -32,6 +44,7 @@ sum {boxes [Box of I32] -> I32:
     return total
 }
 
+assert(empty_box.value.length() is 0)
 $runtime
 [:[fields.whole.value] [fields.real.value] [fields.wide.value] [fields.maybe.name]]
 $runtime

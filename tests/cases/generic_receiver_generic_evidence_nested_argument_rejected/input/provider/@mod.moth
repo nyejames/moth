@@ -3,11 +3,13 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
+T = DISPLAY_TEXT
+
 $export
-Box type T is DISPLAY_TEXT = (
+Box of T = (
     value T,
 )
 
-display type T is DISPLAY_TEXT {this Box of T  -> String:
+display {this Box of T  -> String:
     return "generic receiver evidence"
 }

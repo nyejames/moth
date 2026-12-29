@@ -53,17 +53,19 @@ See @../mon/#mon-format (MON format).
 
 ### Numeric and generic extensions @#numeric-and-generic-extensions
 
-A generic function uses its declared signature, arguments and immediate
-expected result. A concrete type can reach a nested call through a known
-parameter, including one fixed by another argument. A numeric
-literal can carry an unresolved numeric choice through a signature such as
-`A -> A`. A later use in the same body can settle that choice. Moth never
-searches trait implementations or reads a callee's body to choose the type.
+A generic call uses the declared signature, arguments and immediate
+expected success types. A concrete type can reach a nested call through
+a parameter fixed by another argument. Only an existing numeric origin
+can carry a choice through a signature such as `A -> A` to a later
+eligible use in the same body. Moth doesn't inspect callee bodies or
+search for traits, conversions or target implementations to choose types.
 
-A numeric operation keeps its usual result and failure rules in generic
-code. In particular, real division of integers and operations that change
-decimal scale need their own result rules. A cast around a call to an
-`F64` function still performs the computation at `F64` precision.
+A generic numeric operation must be valid for every admitted substitution.
+Its result must follow one existing parameter or one concrete type. Integer
+`/` still gives `F64` when valid. `DEC` doesn't guarantee `/` because it
+includes `Dec0`. A cast destination can't infer a generic type argument
+for its operand or change the precision of calculations inside it.
+A declared error slot stays present for every instance.
 
 An arithmetic `catch` remains legal when the operation is provably safe.
 Its handler must still type-check. A tool can point out that the handler

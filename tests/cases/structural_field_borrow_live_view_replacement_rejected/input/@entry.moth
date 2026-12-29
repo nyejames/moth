@@ -6,7 +6,9 @@ HAS_PENDING = {
     pending Queue,
 }
 
-pending_view type T is HAS_PENDING {
+T = HAS_PENDING
+
+pending_view {
     batch T -> Queue
 :
     return batch.pending

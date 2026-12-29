@@ -2,17 +2,21 @@ GET_TEXT = {
     get {This -> String},
 }
 
-Box type Item = (value Item)
+Item = {}
+ItemGetText = GET_TEXT
 
-get type Item {this Box of Item -> Item:
+Box of Item = (value Item)
+
+get {this Box of Item -> Item:
     return this.value
 }
 
-read_text type Item is GET_TEXT {item Item -> String:
+read_text {item ItemGetText -> String:
     return item.get()
 }
 
-valid = read_text(Box("accepted"))
+accepted Box of String = Box("accepted")
+valid = read_text(accepted)
 boxed Box of I32 = Box(17)
 text = read_text(boxed)
 

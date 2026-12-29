@@ -134,6 +134,13 @@ or perform another module-discovery pass. Source identity, package registration,
 tracked input access and diagnostic locations come from the supplied services,
 not from private string or path interners.
 
+Provider registration does not grant trusted scalar-parametric registration.
+An annotated JavaScript function keeps its concrete host signature and cannot
+assert a linked numeric limit, an official adapter or trusted `must` evidence.
+The compiler's internal scalar bindings do not make WAT files accepted
+providers. See @../../docs/progress/packages-and-builders (Packages and builders progress)
+for current targets and provider support.
+
 Registration conflicts are diagnosed rather than resolved by whichever
 provider runs first. Provider work records all semantic inputs needed for
 invalidation. Runtime assets share ordinary resource and output ownership with

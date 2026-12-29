@@ -6,7 +6,8 @@ Plain = (
     text String,
 )
 
-Box type T is DISPLAY_TEXT = (
+T = DISPLAY_TEXT
+Box of T = (
     value T,
 )
 

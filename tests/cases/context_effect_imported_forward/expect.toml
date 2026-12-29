@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "flags=(true)(false) names=(nuts)(bolts) dependent=(false)(true)(false) independent=(false)(true)(true)(true)(true)(false)(true)(false)"

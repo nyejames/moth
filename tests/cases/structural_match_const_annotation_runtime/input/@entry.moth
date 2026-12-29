@@ -7,7 +7,8 @@ score {this Score -> I32:
     return this.value
 }
 
-Label type Item = (value Item)
+Item = SCORED
+Label of Item = (value Item)
 AppliedLabel as Label of Score
 
 result #I32 = prepare_label()
@@ -19,12 +20,12 @@ CAPACITY_CHECK = {
 }
 
 prepare_label #{ -> I32:
-    inferred = Box(Label(Score(7)))
+    inferred Box of AppliedLabel = Box(Label(Score(7)))
     stored Box of AppliedLabel = inferred
     return stored.item.value.value
 }
 
-items type Item is SCORED {this Label of Item -> [width I32]:
+items {this Label of Item -> [width I32]:
     return [this.value.score()]
 }
 

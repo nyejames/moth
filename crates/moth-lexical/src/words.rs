@@ -100,7 +100,6 @@ macro_rules! define_source_words {
 }
 
 define_source_words! {
-    Type => ("type", Keyword, None);
     Of => ("of", Keyword, None);
     As => ("as", Keyword, None);
     Copy => ("copy", Keyword, None);

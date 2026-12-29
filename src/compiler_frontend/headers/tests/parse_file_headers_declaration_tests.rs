@@ -136,8 +136,8 @@ fn non_generic_headers_keep_generic_parameter_lists_empty() {
 #[test]
 fn generic_custom_header_requires_its_opening_parenthesis() {
     for (source, offending) in [
-        ("Item type T = junk value T)\n", "junk"),
-        ("Item type T = value T)\n", "value"),
+        ("Item of T = junk value T)\n", "junk"),
+        ("Item of T = value T)\n", "value"),
     ] {
         let errors = expect_header_error(
             parse_single_file_headers_with_entry(source, "@entry.moth", "@entry.moth"),
@@ -184,16 +184,20 @@ fn grouped_defaults_preserve_multi_argument_types_in_callable_heads() {
 #[test]
 fn generic_declaration_headers_parse_parameter_lists() {
     let (headers, string_table) = parse_single_file_headers_with_table(
-        "identity type T {value T  -> T:\n\
+        "identity {value T -> T:\n\
              return value\n\
          }\n\
-         Box type Item = (\n\
+         Box of Item = (\n\
              value Item,\n\
          )\n\
-         ResultShape type OkType, ErrType = (:\n\
-             Ok = (value OkType),\n\
+         ResultShape of OkType, ErrType = (:\n\
              Err = (error ErrType),\n\
-         )\n",
+             Ok = (payload = (value OkType)),\n\
+         )\n\
+         T = {}\n\
+         Item = {}\n\
+         OkType = NUMERIC\n\
+         ErrType = {}\n",
     );
 
     let mut generic_parameter_counts = Vec::new();
@@ -261,9 +265,68 @@ fn generic_declaration_headers_parse_parameter_lists() {
 }
 
 #[test]
+fn nominal_generic_list_requires_exactly_the_generics_used_in_its_contract() {
+    for (source, parameter, occurrence, reason) in [
+        (
+            "Box of Unknown = (value I32)\n",
+            "Unknown",
+            0,
+            "expected_reusable_generic_parameter",
+        ),
+        (
+            "Concrete = ()\nBox of Concrete = (value Concrete)\n",
+            "Concrete",
+            1,
+            "expected_reusable_generic_parameter",
+        ),
+        (
+            "Item = {}\nBox of Item, Item = (value Item)\n",
+            "Item",
+            2,
+            "duplicate_generic_parameter",
+        ),
+        (
+            "Item = {}\nBox of Item = (value I32)\n",
+            "Item",
+            1,
+            "unused_generic_parameter",
+        ),
+        (
+            "Item = {}\nBox = (child = (values [Item]))\n",
+            "Item",
+            1,
+            "unlisted_nominal_generic_parameter",
+        ),
+        (
+            "First = {}\nSecond = {}\nBox of First = (a First : Some = (b Second))\n",
+            "Second",
+            1,
+            "unlisted_nominal_generic_parameter",
+        ),
+    ] {
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
+            "an invalid nominal parameter list must fail before ordering",
+        );
+        let diagnostic = errors.diagnostics.first().expect("nominal list diagnostic");
+        let expected_reason = format!("invalid_declaration.{reason}");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some(expected_reason.as_str()),
+            "{source}"
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, parameter, occurrence)),
+            "{source}",
+        );
+    }
+}
+
+#[test]
 fn malformed_generic_parameter_retains_exact_multibyte_extended_span() {
     let long_parameter = format!("d{}", "é".repeat(600));
-    let source = format!("-- é🦋\nidentity type {long_parameter} {{:}}\n");
+    let source = format!("-- é🦋\n{long_parameter} = {{}}\n");
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
@@ -277,7 +340,7 @@ fn malformed_generic_parameter_retains_exact_multibyte_extended_span() {
         style_directives: &style_directives,
     };
 
-    let failure = prepare_test_source_file(
+    let output = prepare_test_source_file(
         &source,
         file_path,
         &context,
@@ -287,13 +350,19 @@ fn malformed_generic_parameter_retains_exact_multibyte_extended_span() {
         &mut span_builder,
         &mut path_fork,
     )
+    .expect("generic candidate should prepare before naming is validated");
+    let diagnostics = prepare_and_bind_headers_result(
+        vec![output],
+        std::slice::from_mut(&mut span_builder),
+        &ExternalPackageRegistry::new(),
+        ExternalImportSourceResolutions::default(),
+        None,
+        &mut string_table,
+        &mut path_fork,
+    )
     .err()
-    .expect("a lowercase generic parameter should be rejected");
-    let FileFrontendPrepareFailure::Diagnosed(error) = failure else {
-        panic!("expected the malformed generic parameter to remain a source diagnostic");
-    };
-
-    let diagnostic_bag = diagnostic_view_for_test(error.diagnostic);
+    .expect("a lowercase reusable generic should be rejected once bound");
+    let diagnostic_bag = compact_bag_for_test(diagnostics, None);
     let diagnostic = diagnostic_bag
         .first()
         .expect("generic-parameter diagnostic should compact");

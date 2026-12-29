@@ -129,16 +129,11 @@ fn build_traits(
     // The builder rejects a trait root with no matching export binding through its leftover
     // check in `project_declaration_records`. Mirror that check here so the focused trait
     // helper proves the same totality invariant without the full declaration join.
-    let leftover_traits = projection.remaining_names();
+    let leftover_traits = projection.remaining_origins();
     if !leftover_traits.is_empty() {
-        let mut names: Vec<String> = leftover_traits.into_iter().map(String::from).collect();
-        names.sort();
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
-            format!(
-                "public-interface draft trait projection: the trait root '{}' has no matching export binding; every direct trait root must join exactly one binding",
-                names.join(", ")
-            ),
+            format!("trait roots {leftover_traits:?} have no matching export binding"),
         ));
     }
     Ok(semantics)
@@ -676,7 +671,7 @@ fn rejects_trait_binding_without_matching_root() {
 }
 
 #[test]
-fn rejects_duplicate_trait_roots_sharing_a_name() {
+fn rejects_duplicate_trait_roots_sharing_an_origin() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut env = TypeEnvironment::new();
@@ -703,7 +698,7 @@ fn rejects_duplicate_trait_roots_sharing_a_name() {
 
     assert!(result.is_err());
     let message = result.unwrap_err().message.clone();
-    assert!(message.contains("two trait roots share the public name"));
+    assert!(message.contains("two public trait roots share the canonical origin"));
 }
 
 #[test]
@@ -732,7 +727,7 @@ fn rejects_trait_root_without_matching_binding() {
 
     assert!(result.is_err());
     let message = result.unwrap_err().message.clone();
-    assert!(message.contains("has no matching export binding"));
+    assert!(message.contains("have no matching export binding"));
 }
 
 #[test]
@@ -768,7 +763,7 @@ fn rejects_trait_binding_origin_mismatching_root_resolved_origin() {
 
     assert!(result.is_err());
     let message = result.unwrap_err().message.clone();
-    assert!(message.contains("disagrees with its root resolved origin"));
+    assert!(message.contains("no matching trait root"));
 }
 
 #[test]

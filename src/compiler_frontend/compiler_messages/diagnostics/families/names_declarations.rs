@@ -80,6 +80,7 @@ unit_code! {
         CoreTrait = 3,
         PredefinedTypeAlias = 4,
         ExecutionConstraint = 5,
+        NumericFamily = 6,
     }
 }
 /// Assignment reasons, including the authored write operator, fit one word.
@@ -184,9 +185,16 @@ unit_code! {
         ConstFunctionUnsupportedParameter = 23,
         ConstFunctionCannotReturnError = 24,
         ConstFunctionCannotReturnNever = 25,
-        EmptyTraitDeclaration = 26,
         RemovedTraitClaim = 27,
         RemovedTraitExclusion = 28,
+        GenericRequiresFileScope = 29,
+        GenericMustBePrivate = 30,
+        GenericRequiresSingleLimit = 31,
+        GenericCannotBeCopied = 32,
+        GenericRequiresEquals = 33,
+        ExpectedReusableGenericParameter = 34,
+        UnlistedNominalGenericParameter = 35,
+        GenericParameterOutsideOwner = 36,
     }
 }
 
@@ -214,6 +222,16 @@ impl InvalidDeclarationCode {
                 (Self::UnusedGenericParameter, Some(*parameter_name))
             }
             InvalidDeclarationReason::RecursiveGenericType => (Self::RecursiveGenericType, None),
+            InvalidDeclarationReason::ExpectedReusableGenericParameter { parameter_name } => (
+                Self::ExpectedReusableGenericParameter,
+                Some(*parameter_name),
+            ),
+            InvalidDeclarationReason::UnlistedNominalGenericParameter { parameter_name } => {
+                (Self::UnlistedNominalGenericParameter, Some(*parameter_name))
+            }
+            InvalidDeclarationReason::GenericParameterOutsideOwner { parameter_name } => {
+                (Self::GenericParameterOutsideOwner, Some(*parameter_name))
+            }
             InvalidDeclarationReason::RecursiveRuntimeStruct { .. } => {
                 (Self::RecursiveRuntimeStruct, None)
             }
@@ -232,7 +250,15 @@ impl InvalidDeclarationCode {
             InvalidDeclarationReason::GenericTraitsUnsupported => {
                 (Self::GenericTraitsUnsupported, None)
             }
-            InvalidDeclarationReason::EmptyTraitDeclaration => (Self::EmptyTraitDeclaration, None),
+            InvalidDeclarationReason::GenericRequiresFileScope => {
+                (Self::GenericRequiresFileScope, None)
+            }
+            InvalidDeclarationReason::GenericMustBePrivate => (Self::GenericMustBePrivate, None),
+            InvalidDeclarationReason::GenericRequiresSingleLimit => {
+                (Self::GenericRequiresSingleLimit, None)
+            }
+            InvalidDeclarationReason::GenericCannotBeCopied => (Self::GenericCannotBeCopied, None),
+            InvalidDeclarationReason::GenericRequiresEquals => (Self::GenericRequiresEquals, None),
             InvalidDeclarationReason::RemovedTraitClaim => (Self::RemovedTraitClaim, None),
             InvalidDeclarationReason::RemovedTraitExclusion => (Self::RemovedTraitExclusion, None),
             InvalidDeclarationReason::MissingInitializerExpression => {
@@ -271,6 +297,21 @@ impl InvalidDeclarationCode {
                 parameter_name: detail?,
             },
             Self::RecursiveGenericType => InvalidDeclarationReason::RecursiveGenericType,
+            Self::ExpectedReusableGenericParameter => {
+                InvalidDeclarationReason::ExpectedReusableGenericParameter {
+                    parameter_name: detail?,
+                }
+            }
+            Self::UnlistedNominalGenericParameter => {
+                InvalidDeclarationReason::UnlistedNominalGenericParameter {
+                    parameter_name: detail?,
+                }
+            }
+            Self::GenericParameterOutsideOwner => {
+                InvalidDeclarationReason::GenericParameterOutsideOwner {
+                    parameter_name: detail?,
+                }
+            }
             // The cycle is carried separately in this family's `StringIds` extra.
             Self::RecursiveRuntimeStruct => {
                 InvalidDeclarationReason::RecursiveRuntimeStruct { cycle: Vec::new() }
@@ -294,7 +335,13 @@ impl InvalidDeclarationCode {
                 }
             }
             Self::GenericTraitsUnsupported => InvalidDeclarationReason::GenericTraitsUnsupported,
-            Self::EmptyTraitDeclaration => InvalidDeclarationReason::EmptyTraitDeclaration,
+            Self::GenericRequiresFileScope => InvalidDeclarationReason::GenericRequiresFileScope,
+            Self::GenericMustBePrivate => InvalidDeclarationReason::GenericMustBePrivate,
+            Self::GenericRequiresSingleLimit => {
+                InvalidDeclarationReason::GenericRequiresSingleLimit
+            }
+            Self::GenericCannotBeCopied => InvalidDeclarationReason::GenericCannotBeCopied,
+            Self::GenericRequiresEquals => InvalidDeclarationReason::GenericRequiresEquals,
             Self::RemovedTraitClaim => InvalidDeclarationReason::RemovedTraitClaim,
             Self::RemovedTraitExclusion => InvalidDeclarationReason::RemovedTraitExclusion,
             Self::MissingInitializerExpression => {
@@ -939,7 +986,7 @@ diagnostic_family! {
             name: OptStringFact,
             detail: OptStringFact,
         ],
-        labels: [],
+        labels: [LabelMessageCode::PREVIOUS_DECLARATION],
         extra: StringIds,
         ctor: manual,
         reason_key: code,

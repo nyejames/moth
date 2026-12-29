@@ -1,3 +1,5 @@
-identity_impl type T {value T  -> T:
+T = {}
+
+identity_impl {value T  -> T:
     return value
 }

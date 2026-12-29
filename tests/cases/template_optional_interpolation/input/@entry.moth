@@ -73,10 +73,12 @@ probe {-> String:
     return [:[text][show(nums)] [log]]
 }
 
-keep type T { t T? -> [T?] :
+T = {}
+
+keep { t T? -> [T?] :
     return [:[t]]
 }
-unwrap type T { t T? -> [T] :
+unwrap { t T? -> [T] :
     return [:[t]]
 }
 generic {-> String:

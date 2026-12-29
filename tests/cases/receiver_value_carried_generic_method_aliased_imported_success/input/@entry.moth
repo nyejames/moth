@@ -1,6 +1,8 @@
 @helper make_box, Box as Container
 
-wrap type T {value T  -> String:
+T = {}
+
+wrap {value T  -> String:
     return make_box().label()
 }
 

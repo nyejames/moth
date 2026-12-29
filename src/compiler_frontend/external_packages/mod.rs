@@ -15,6 +15,7 @@
 //! - `abi`: backend-agnostic ABI types (`ExternalAbiType`, `ExternalParameter`, etc.)
 //! - `definitions`: function/type/constant definitions and lowering metadata
 //! - `registry`: `ExternalPackageRegistry` with registration and lookup APIs
+//! - `scalar_bindings`: trusted scalar declaration and exact target adapter admission
 //! - `symbol_path`: structured multi-component external symbol path (`ExternalSymbolPath`)
 //! - `packages/`: test-only package definition files
 
@@ -22,6 +23,7 @@ mod abi;
 mod definitions;
 mod ids;
 mod registry;
+mod scalar_bindings;
 mod symbol_path;
 
 mod packages;
@@ -33,6 +35,10 @@ pub use abi::*;
 pub use definitions::*;
 pub use ids::*;
 pub use registry::*;
+pub(crate) use scalar_bindings::{
+    SCALAR_ADAPTER_VERSION, ScalarBindingContract, ScalarBindingMapping, ScalarBindingTarget,
+    ScalarJsAdapter, ScalarJsImplementation, ScalarPhysicalIdentity, ScalarWasmProjection,
+};
 pub use symbol_path::*;
 
 /// Builds the mandatory external package registry used by normal frontend compilation.

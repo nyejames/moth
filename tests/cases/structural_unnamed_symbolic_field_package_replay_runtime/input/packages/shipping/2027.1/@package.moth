@@ -1,7 +1,9 @@
-$export
-Box type Item = (payload Item, label String)
+Item = {}
 
-relabel type Item {
+$export
+Box of Item = (payload Item, label String)
+
+relabel {
     this Box of Item, replacement String -> Box of Item
 :
     updated Box of Item = Box(this.payload, replacement)
@@ -9,10 +11,10 @@ relabel type Item {
 }
 
 $export
-Envelope type Item = (contents Box of Item)
+Envelope of Item = (contents Box of Item)
 
 $export
-make_delivery type Item {
+make_delivery {
     value Item, old_label String -> Envelope of Item
 :
     boxed Box of Item = Box(value, old_label)

@@ -1,0 +1,18 @@
+Item = {}
+Box of Item = (value Item)
+Lookup as Box of [String -> [I32]]
+
+empty {
+    -> [Item]
+:
+    return []
+}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+known_lookup Lookup = Box(["known" -> [1]])
+selected = pick(Box([empty() -> [1]]), known_lookup)

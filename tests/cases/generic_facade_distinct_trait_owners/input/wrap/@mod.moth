@@ -1,0 +1,9 @@
+$export
+@library READABLE as TEXT_SOURCE, NUMBER_READABLE as NUMBER_SOURCE, text_of
+
+$export
+number_of {
+    value NUMBER_SOURCE -> I32
+:
+    return value.number
+}

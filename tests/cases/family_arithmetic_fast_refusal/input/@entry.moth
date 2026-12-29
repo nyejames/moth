@@ -1,0 +1,6 @@
+Scale = DEC
+$fast_math
+trap {seed Scale -> Scale, Error!: return (2 ^ (1 // 0)) % 0}
+
+$runtime
+[:unselected]

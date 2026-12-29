@@ -13,11 +13,13 @@ render {items [I32] -> String:
     return [loop items |item|:[:[item],]]
 }
 
-join type T {prefix [T], suffix [T] -> [T]:
+T = {}
+
+join {prefix [T], suffix [T] -> [T]:
     return [..prefix, ..suffix]
 }
 
-prepend type T {item T, tail [T] -> [T]:
+prepend {item T, tail [T] -> [T]:
     inferred = [item, ..tail]
     return inferred
 }

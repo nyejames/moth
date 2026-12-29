@@ -1,0 +1,2 @@
+Scale = DEC
+raise {base Scale -> Scale, Error!: return (base ^ (2 ^ 31)) + (1 % 0)}

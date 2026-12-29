@@ -21,4 +21,8 @@ plain b
 imported const <{a}{}{b}><{a}{}{b}>zabaaca
 imported runtime <{a}{}{b}><{a}{}{b}>zabaaca
 local const <{a}{}{b}><{a}{}{b}>zabaaca
-local runtime <{a}{}{b}><{a}{}{b}>zabaaca"""
+local runtime <{a}{}{b}><{a}{}{b}>zabaaca
+event imported const <TE><T><><P><><>
+event imported runtime <TE><T><><P><><>
+event local const <TE><T><><P><><>
+event local runtime <TE><T><><P><><>"""

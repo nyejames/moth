@@ -1,0 +1,5 @@
+F = FLOAT
+Box of F = (value F)
+
+payload I32 = 1
+rejected Box of I32 = Box(payload)

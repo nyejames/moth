@@ -1,5 +1,7 @@
+T = CASTABLE_TO_I64
+
 $fast_math
-bump type T is CASTABLE_TO_I64 {value T, target I32, increment I64  -> I32:
+bump {value T, target I32, increment I64  -> I32:
     amount I64 = cast value
     local ~I32 = copy target
     ~local += amount

@@ -1,0 +1,16 @@
+Wide = INT_16_PLUS
+
+take_u16 {
+    value U16
+:
+    assert(value is 1)
+}
+
+unused {
+    value Wide -> Wide, Error!
+:
+    small = 1
+    take_u16(small)
+    result Wide = small + 1_000
+    return result
+}

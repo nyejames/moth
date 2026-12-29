@@ -1,0 +1,56 @@
+Signed = SIGNED_INTEGER
+Real = FLOAT
+
+neg_int {
+    value Signed -> Signed, Error!
+:
+    return -value
+}
+
+neg_float {
+    value Real -> Real, Error!
+:
+    return -value
+}
+
+-- SIGNED_INTEGER negation keeps N and checks the signed minimum at I8, I16 and I64.
+i8_v I8 = -127
+n_i8 I8 = neg_int(i8_v) catch then 0
+i8_min I8 = -128
+n_i8_min I8 = neg_int(i8_min) catch then -1
+assert(n_i8 is 127 and n_i8_min is -1)
+
+i16_v I16 = -12345
+n_i16 I16 = neg_int(i16_v) catch then 0
+i16_min I16 = -32768
+n_i16_min I16 = neg_int(i16_min) catch then 1
+assert(n_i16 is 12345 and n_i16_min is 1)
+
+i64_v I64 = -9000000000
+n_i64 I64 = neg_int(i64_v) catch then 0
+i64_min I64 = -9223372036854775808
+n_i64_min I64 = neg_int(i64_min) catch then 42
+assert(n_i64 is 9000000000 and n_i64_min is 42)
+
+-- FLOAT negation preserves each binary precision including F16 values.
+f16_v F16 = -1.5
+nf16 F16 = neg_float(f16_v) catch then 0.0
+f16_ulp F16 = 0.0009765625
+nf16_ulp F16 = neg_float(f16_ulp) catch then 0.0
+exp_ulp F16 = -0.0009765625
+assert(nf16 is 1.5 and nf16_ulp is exp_ulp)
+
+f32_v F32 = -2.5
+nf32 F32 = neg_float(f32_v) catch then 0.0
+f64_v F64 = -0.125
+nf64 F64 = neg_float(f64_v) catch then 0.0
+assert(nf32 is 2.5 and nf64 is 0.125)
+
+ord_i8 I8 = -i8_v
+ord_f16 F16 = -f16_v
+assert(n_i8 is ord_i8 and nf16 is ord_f16)
+
+caught_ok = n_i8_min is -1 and n_i16_min is 1 and n_i64_min is 42
+
+$runtime
+[:neg i8=[n_i8] i64=[n_i64] f16=[nf16] f32=[nf32] f64=[nf64] caught=[caught_ok]]

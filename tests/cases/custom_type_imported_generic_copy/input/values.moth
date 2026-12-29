@@ -1,2 +1,4 @@
-Box type A = (value A)
-record #= (nested = Box("hello"))
+A = {}
+Box of A = (value A)
+boxed #Box of String = Box("hello")
+record #= (nested = boxed)

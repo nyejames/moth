@@ -7,8 +7,11 @@
 pub(crate) mod io;
 mod math;
 pub(crate) mod random;
+mod scalars;
 pub(crate) mod text;
 pub(crate) mod time;
+
+pub(crate) use scalars::ScalarHelperDemands;
 
 use crate::backends::js::JsEmitter;
 use crate::compiler_frontend::external_packages::ExternalJsLowering;
@@ -32,6 +35,7 @@ pub(crate) fn core_javascript_helpers() -> Vec<CoreJsHelper> {
     helpers.extend_from_slice(io::CORE_IO_JS_HELPERS);
     helpers.push(io::core_io_input_js_helper());
     helpers.push(math::core_math_js_helper());
+    helpers.extend(scalars::scalar_javascript_helpers());
     helpers.extend(
         time::core_time_js_helpers()
             .iter()
@@ -50,6 +54,7 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_core_random_helpers();
         self.emit_core_time_helpers();
         self.emit_core_math_helpers();
+        self.emit_scalar_helpers();
     }
 
     pub(super) fn referenced_external_runtime_function(&self, js_name: &str) -> bool {

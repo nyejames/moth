@@ -10,6 +10,9 @@
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValuePayload, ConstValueStore,
 };
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExpressionOp,
+};
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, PendingOptionPattern,
 };
@@ -102,6 +105,7 @@ pub(crate) struct MatchArmCoverageRecord {
 ///      `U64` values above `i64::MAX`, signed zero and `Dec` coefficients cannot collide.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum LiteralPatternKey {
+    Recipe(StringId, moth_lexical::numeric::grammar::NumericLiteralSign),
     FixedScalar(FixedScalarValue),
     Number(NumberValue),
     StringSlice(StringId),
@@ -112,27 +116,6 @@ enum LiteralPatternKey {
 impl MatchArmCoverageTracker {
     pub(crate) fn facts(&self) -> &MatchExhaustivenessFacts {
         &self.facts
-    }
-
-    /// Record one fully materialised arm.
-    ///
-    /// WHAT: takes an already-built pattern and guard presence so duplicate/unreachable facts use
-    ///       their exact literal values.
-    /// WHY: the parse path uses it for patterns whose values exist then, and the completion path
-    ///      uses it again for retained numeric patterns once the subject type is selected.
-    pub(crate) fn record_arm(
-        &mut self,
-        pattern: &MatchPattern,
-        guard_is_present: bool,
-        matched_choice_variant: Option<StringId>,
-        const_values: &ConstValueStore,
-    ) -> MatchArmCoverageRecord {
-        self.record_materialised_pattern(
-            pattern,
-            guard_is_present,
-            matched_choice_variant,
-            const_values,
-        )
     }
 
     /// Record one parsed arm whose pattern is built or retained and whose guard is only known by
@@ -147,13 +130,15 @@ impl MatchArmCoverageTracker {
         pattern: &DeferredArmPattern,
         guard_is_present: bool,
         matched_choice_variant: Option<StringId>,
+        expressions: &AstExpressionBuilder,
         const_values: &ConstValueStore,
     ) -> MatchArmCoverageRecord {
         match pattern {
-            DeferredArmPattern::Ready(pattern) => self.record_materialised_pattern(
+            DeferredArmPattern::Ready(pattern) => self.record_arm(
                 pattern,
                 guard_is_present,
                 matched_choice_variant,
+                expressions,
                 const_values,
             ),
             DeferredArmPattern::Retained(_) => {
@@ -205,11 +190,21 @@ impl MatchArmCoverageTracker {
         MatchArmCoverageRecord { unreachable }
     }
 
-    fn record_materialised_pattern(
+    fn record_literal(&mut self, key: LiteralPatternKey, guarded: bool) -> bool {
+        if guarded {
+            self.matched_unguarded_literal_patterns.contains(&key)
+        } else {
+            !self.matched_unguarded_literal_patterns.insert(key)
+        }
+    }
+
+    /// Ready and retained patterns share the same coverage keys at completion.
+    pub(crate) fn record_arm(
         &mut self,
         pattern: &MatchPattern,
         guard_is_present: bool,
         matched_choice_variant: Option<StringId>,
+        expressions: &AstExpressionBuilder,
         const_values: &ConstValueStore,
     ) -> MatchArmCoverageRecord {
         let option_present_arm_after_catch_all =
@@ -236,13 +231,9 @@ impl MatchArmCoverageTracker {
             }
 
             if let MatchPattern::Literal(value) = pattern
-                && let Some(key) = extract_literal_key(value, const_values)
+                && let Some(key) = extract_literal_key(value, expressions, const_values)
             {
-                if self.matched_unguarded_literal_patterns.contains(&key) {
-                    unreachable = true;
-                } else if !guard_is_present {
-                    self.matched_unguarded_literal_patterns.insert(key);
-                }
+                unreachable = self.record_literal(key, guard_is_present);
             }
 
             match pattern {
@@ -264,17 +255,32 @@ impl MatchArmCoverageTracker {
     }
 }
 
-/// The literal identity of one pattern value, read from its constant content.
+/// The literal identity of a constant value or an identical signed recipe.
 ///
 /// WHAT: a constant scalar, bool, char or plain text keys its literal; a runtime value has no
 ///       compile-time content, so it never takes part in duplicate-literal detection.
 /// WHY: literal arms compare exact constant content, so two occurrences of one value share a key.
 fn extract_literal_key(
     value: &PatternValue,
+    expressions: &AstExpressionBuilder,
     const_values: &ConstValueStore,
 ) -> Option<LiteralPatternKey> {
-    let PatternValueKind::Constant(id) = value.kind else {
-        return None;
+    let id = match value.kind {
+        PatternValueKind::Constant(id) => id,
+        PatternValueKind::Runtime(id) => {
+            // An identical symbolic recipe always matches the same value. Only
+            // replay can discover additional precision-dependent collisions.
+            return match expressions
+                .view(id)
+                .expect("current match arm")
+                .operation_id()
+            {
+                ExpressionOp::GenericNumericLiteral { normalized, sign } => {
+                    Some(LiteralPatternKey::Recipe(normalized, sign))
+                }
+                _ => None,
+            };
+        }
     };
     match const_values.payload(id)? {
         ConstValuePayload::FixedScalar(scalar) => Some(LiteralPatternKey::FixedScalar(*scalar)),

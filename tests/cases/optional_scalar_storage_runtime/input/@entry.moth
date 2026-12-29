@@ -1,8 +1,10 @@
+T = {}
+
 -- Optional scalar storage keeps annotated, aliased and directed payloads exact.
 -- Pending literal origins take their I32 or U64 type from the annotation or
 -- receiver that reaches them. Presence and payload are read by full match.
 
-wrap type T {value T  -> T?:
+wrap {value T  -> T?:
     return value
 }
 read_i32 {value I32  -> String:

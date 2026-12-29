@@ -26,10 +26,10 @@ path = "row_facade/assets/icon.svg"
 kind = "binary"
 
 [[backends.html_wasm.artifact_assertions]]
-path = "docs/page.js"
-kind = "js"
-must_contain = ["<tr data-site=\\\"/moth/\\\" data-icon=\\\"./row_facade/assets/icon.svg\\\" style=\\\"background: blue;\\\">nested"]
-
-[[backends.html_wasm.artifact_assertions]]
 path = "docs/row_facade/assets/icon.svg"
 kind = "binary"
+
+[[backends.html_wasm.rendered_wasm_pages]]
+directory = "docs"
+wasm_fetch_path = "moth/docs/page.wasm"
+rendered_output_exact = '<tr data-site="/moth/" data-icon="./row_facade/assets/icon.svg" style="background: blue;">nested</tr>'

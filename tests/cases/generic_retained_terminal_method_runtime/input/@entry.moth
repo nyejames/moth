@@ -1,0 +1,95 @@
+T = {}
+Packet of T = (value T)
+MaybeU64 as U64?
+
+wrap_packet {
+    value T -> Packet of T
+:
+    return Packet(value)
+}
+
+empty {
+    -> [T]
+:
+    return []
+}
+
+take {
+    this Packet of T, items [T] -> T
+:
+    assert(items.length() is 0)
+    return this.value
+}
+
+take_both {
+    this Packet of T, items [T] -> T, T
+:
+    assert(items.length() is 0)
+    return this.value, this.value
+}
+
+take_packet {
+    this Packet of T, items [T] -> T, Packet of T
+:
+    assert(items.length() is 0)
+    return this.value, Packet(this.value)
+}
+
+wrap_optional {
+    value T -> T?
+:
+    return value
+}
+
+take_checked {
+    this Packet of T, items [T], fail Bool -> T, Error!
+:
+    assert(items.length() is 0)
+    if fail {
+        return! Error("Unavailable packet", 73)
+    }
+    return this.value
+}
+
+show_u64 {
+    value U64 -> String
+:
+    return [:[value]]
+}
+
+propagate {
+    fail Bool -> U64, Error!
+:
+    return (wrap_packet(4294967297).take_checked(items = empty(), fail = fail)!)
+}
+
+mixed_returns {
+    -> U64?, U64
+:
+    packet = wrap_packet(4294967299)
+    known U64 = packet.value
+    return packet.take_both(empty())
+}
+
+reversed_returns {
+    -> U64, U64?
+:
+    return wrap_packet(4294967300).take_both(empty())
+}
+
+optional_returns {
+    -> U64?, Packet of MaybeU64
+:
+    return wrap_packet(wrap_optional(4294967301)).take_packet(empty())
+}
+
+answer U64 = wrap_packet(1).take(empty())
+argument = show_u64((wrap_packet(4294967296).take(empty())))
+propagated = propagate(false) catch then 0
+propagated_failure = propagate(true) catch |problem| then cast problem.code
+caught U64 = wrap_packet(4294967298).take_checked(empty(), true) catch |problem| then cast problem.code
+mixed_first, mixed_second = mixed_returns()
+reversed_first, reversed_second = reversed_returns()
+optional_first, optional_packet = optional_returns()
+$runtime
+[:[answer]/[argument]/[propagated]/[propagated_failure]/[caught]/[mixed_first]/[mixed_second]/[reversed_first]/[reversed_second]/[optional_first]/[optional_packet.value]]

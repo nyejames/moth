@@ -110,9 +110,10 @@
         loop collection.items |item| {}
         loop get_items() |item| {}
 
-        -- generic function declarations
-        identity type A {
-            value A -> A
+        -- reusable generic declarations and uses
+        Element = {}
+        identity {
+            value Element -> Element
         :
             return value
         }
@@ -121,7 +122,8 @@
         :
             return this.text
         }
-        render_label type Item is DISPLAY_TEXT {
+        Item = DISPLAY_TEXT
+        render_label {
             item Item -> [Char]
         :
             return item.display()
@@ -132,12 +134,21 @@
         A = {value I32}
         TRAIT2 = {size {This -> I32}}
 
-        -- generic bound lists continue with and
-        summarize type Item is SERIALIZABLE and COMPARABLE {
-            value Item -> [Char]
+        Number = NUMERIC
+        Amount = DEC
+        Floating = FLOAT
+        Mode = (: FLOAT, Fixed)
+        Pair of Element, Item = (first Element, second Item)
+
+        render_both {
+            left DISPLAY_TEXT, right DISPLAY_TEXT -> [Char]
         :
-            return value.text
+            return [..left.display(), ..right.display()]
         }
+
+        type = 1
+        other = type
+        ready = type is 1 and other is 1
 
         -- Unicode path boundaries stay visible when attached to identifiers
         π@core/io

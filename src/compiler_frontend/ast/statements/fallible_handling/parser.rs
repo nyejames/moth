@@ -302,6 +302,7 @@ pub(crate) fn retain_catch_handler(
                     ready_site: Some(site),
                     protected_shape: None,
                     catch_span: span,
+                    late_error: None,
                     handler,
                 },
             ))),
@@ -350,6 +351,7 @@ pub(crate) fn retain_pending_catch_handler(
         ready_site: None,
         protected_shape,
         catch_span,
+        late_error: None,
         handler,
     })
 }

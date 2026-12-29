@@ -71,6 +71,7 @@ pub(crate) fn commit_constant_result_block(
     };
     let block = builder.append_value_block(
         ValueBlock::LexicalScope(ValueLexicalScope {
+            condition_provenance: Default::default(),
             body,
             scope,
             result_type_ids,

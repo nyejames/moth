@@ -1,6 +1,8 @@
 @internal keep
 
+T = {}
+
 $export
-exported_keep type T {value T  -> T?:
+exported_keep {value T  -> T?:
     return keep(value)
 }

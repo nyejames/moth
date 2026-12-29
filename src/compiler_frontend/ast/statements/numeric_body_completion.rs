@@ -30,7 +30,7 @@ use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
 use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, NumericDeferral};
 use crate::compiler_frontend::ast::expressions::eval_expression::evaluate_expression;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
-    ExpressionRpnItem, single_operand, single_operand_mut,
+    ExpressionRpnItem, single_operand_mut,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, OwnedExpr, PlaceId,
@@ -43,20 +43,22 @@ use crate::compiler_frontend::ast::expressions::function_calls::{
     validate_const_call_arguments,
 };
 use crate::compiler_frontend::ast::expressions::mutation::{
-    CompoundAssignmentReadyInput, evaluate_compound_assignment_with_ready_rhs,
+    CompoundAssignmentReadyInput, compound_rhs_expectation,
+    evaluate_compound_assignment_with_ready_rhs,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression::validate_completed_typed_errors;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
 use crate::compiler_frontend::ast::expressions::parse_expression_places::{
     place_expression_from_expression, place_expression_is_mutable,
 };
+use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericRequestRange, IfGenericRequestRanges,
 };
 use crate::compiler_frontend::ast::numeric_construction::NumericPolicy;
 use crate::compiler_frontend::ast::numeric_construction::{
     AssignmentContinuation, BindingContinuation, BodyDraft, BodyEntry, CallCompletion,
-    CompletedExpression, CompoundAssignmentContinuation, DeferredArmPattern,
+    CapturePreflight, CompletedExpression, CompoundAssignmentContinuation, DeferredArmPattern,
     DeferredAssignmentTarget, DeferredBody, DeferredCall, DeferredCallArgument,
     DeferredCallHandling, DeferredConstruct, DeferredExpression, DeferredExpressionCompletion,
     DeferredExpressionServices, DeferredExpressionSuffix, DeferredIf, DeferredLoop,
@@ -64,14 +66,15 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredNumericExpression, DeferredRangeHeader, DeferredRangeSpec, DeferredSourceCall,
     ExpressionStatementContinuation, ForwardProducerId, MultiBindContinuation, NumericBindingId,
     NumericConstructionState, NumericContinuation, NumericContinuationId, NumericRecipe,
-    PendingBindingRow, PendingMultiBindProducer, PendingMultiBindProducerKind, ReturnContinuation,
-    StatementExpression, accept_forward_binding_result, binding_annotation_type,
-    binding_known_shape, directed_annotation_destination, merged_receiver_type,
-    numeric_witness_type, resolve_raw_binding, union_alias_classes,
+    PendingBindingRow, PendingCaptureMemberRef, PendingMultiBindProducer,
+    PendingMultiBindProducerKind, ReturnContinuation, StatementExpression, TypedErrorFact,
+    accept_forward_binding_result, binding_annotation_type, binding_known_shape,
+    directed_annotation_destination, merged_receiver_type, numeric_witness_type,
+    resolve_raw_binding, union_alias_classes,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
-    KnownShape, KnownShapeId, materialise_known_shape, numeric_class_type, pin_numeric_leaves,
-    register_ordered_shape_witness,
+    KnownShape, KnownShapeId, exact_shape_type, materialise_known_shape, numeric_class_type,
+    pin_numeric_leaves, register_ordered_shape_witness,
 };
 use crate::compiler_frontend::ast::statements::body_expr_stmt::validate_resumed_statement_expression;
 use crate::compiler_frontend::ast::statements::condition_validation::{
@@ -219,6 +222,8 @@ struct Completion<'a, 'env> {
 /// services from the declaration driver; dropping a failed turn releases its domain.
 pub(crate) struct NumericProgress {
     state: Rc<RefCell<NumericConstructionState>>,
+    capture_preflight: std::vec::IntoIter<CapturePreflight>,
+    interrupted_capture_preflight: Option<CapturePreflight>,
     next_binding: usize,
     bindings: Vec<BindingSlot>,
     resumed: Vec<ContinuationResolution>,
@@ -368,8 +373,6 @@ pub(crate) enum NumericFrame {
     Fragment {
         prefix: Vec<ExpressionRpnItem>,
         remaining: std::vec::IntoIter<ExpressionRpnItem>,
-
-        direct_receiver: Option<TypeId>,
     },
     Template(Rc<DeferredTemplateConstruction>),
     Suffix(DeferredExpressionSuffix),
@@ -548,8 +551,11 @@ impl NumericProgress {
         let state = context.numeric_construction_handle();
         let binding_count = state.borrow().bindings().len();
         let continuation_count = state.borrow().continuation_count();
+        let capture_preflight = state.borrow_mut().take_capture_preflight().into_iter();
         Self {
             state,
+            capture_preflight,
+            interrupted_capture_preflight: None,
             next_binding: 0,
             bindings: (0..binding_count).map(|_| BindingSlot::Pending).collect(),
             range_specs: (0..binding_count).map(|_| None).collect(),
@@ -819,12 +825,15 @@ fn invalid_template_intake(message: &str) -> ExpressionParseError {
 
 impl Completion<'_, '_> {
     fn prepare(&mut self, resuming: bool) -> Result<(), ExpressionParseError> {
-        if !resuming {
-            self.link_alias_classes()?;
-            self.progress
-                .state
-                .borrow_mut()
-                .apply_template_literal_constraints(self.type_interner.environment());
+        if !resuming || self.progress.interrupted_capture_preflight.is_some() {
+            if !resuming {
+                self.link_alias_classes()?;
+                self.progress
+                    .state
+                    .borrow_mut()
+                    .apply_template_literal_constraints(self.type_interner.environment());
+            }
+            self.prepare_captures()?;
         } else if self.progress.next_binding < self.progress.bindings.len() {
             self.resume_numeric_binding()?;
         } else {
@@ -832,6 +841,94 @@ impl Completion<'_, '_> {
         }
         self.resolve_bindings()?;
         self.complete_template_intakes()
+    }
+
+    fn prepare_captures(&mut self) -> Result<(), ExpressionParseError> {
+        while let Some(work) = self
+            .progress
+            .interrupted_capture_preflight
+            .take()
+            .or_else(|| self.progress.capture_preflight.next())
+        {
+            let result = match &work {
+                CapturePreflight::Member(member) => {
+                    crate::compiler_frontend::ast::field_access::prepare_capture_member(
+                        &mut member.borrow_mut(),
+                        None,
+                        self.session_services(),
+                    )
+                }
+                CapturePreflight::Catch {
+                    shape,
+                    members,
+                    first,
+                } => self.prepare_catch_capture(*shape, members, *first),
+            };
+            if matches!(result, Err(ExpressionParseError::DirectiveOperand(_))) {
+                self.progress.interrupted_capture_preflight = Some(work);
+            }
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Supply a common declared error only when all candidate contracts agree. Never pick between
+    /// incompatible producers here: ordinary catch completion owns their authored ordering and
+    /// diagnostics, and resolves private failures from the actual protected expression.
+    fn prepare_catch_capture(
+        &mut self,
+        shape: KnownShapeId,
+        members: &[PendingCaptureMemberRef],
+        first: Option<TypedErrorFact>,
+    ) -> Result<(), ExpressionParseError> {
+        let declared = first.map(|fact| match fact {
+            TypedErrorFact::Completed(producer) => {
+                GenericErrorReturn::Concrete(producer.error_type_id)
+            }
+            TypedErrorFact::Pending { error_return, .. } => {
+                GenericErrorReturn::Retained(error_return)
+            }
+        });
+        let candidates = members
+            .iter()
+            .map(|member| member.borrow().prepared_error())
+            .chain(std::iter::once(Some(declared)));
+        let mut state = self.progress.state.borrow_mut();
+        let mut common = None;
+        for candidate in candidates {
+            let Some(error) = candidate else {
+                return Ok(()); // An opaque receiver has not selected its member contract yet.
+            };
+            let type_id = match error {
+                Some(GenericErrorReturn::Concrete(type_id)) => type_id,
+                Some(GenericErrorReturn::Retained(error)) => {
+                    let Some(type_id) = exact_shape_type(
+                        &mut state,
+                        self.type_interner.environment_mut_for_derived_types(),
+                        error,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    type_id
+                }
+                None => continue, // A selected infallible member does not produce a typed error.
+            };
+            if common.is_some_and(|expected| expected != type_id) {
+                return Ok(());
+            }
+            common = Some(type_id);
+        }
+        if let Some(type_id) = common {
+            state.resolve_waiting_error_shape(
+                shape,
+                KnownShape::Concrete {
+                    type_id,
+                    span: None,
+                },
+            );
+        }
+        Ok(())
     }
 
     fn prove_capacities(&mut self) -> Result<(), ExpressionParseError> {
@@ -1240,9 +1337,17 @@ impl Completion<'_, '_> {
     fn resolve_bindings(&mut self) -> Result<(), ExpressionParseError> {
         let binding_count = self.progress.state.borrow().bindings().len();
         while self.progress.next_binding < binding_count {
-            self.ensure_binding_resolved(NumericBindingId::from_dense_index(
-                self.progress.next_binding,
-            )?)?;
+            let binding = NumericBindingId::from_dense_index(self.progress.next_binding)?;
+            let pending_catch = self
+                .progress
+                .state
+                .borrow()
+                .binding(binding)
+                .policy
+                .pending_catch;
+            if !pending_catch {
+                self.ensure_binding_resolved(binding)?;
+            }
             self.progress.next_binding += 1;
         }
         Ok(())
@@ -2137,7 +2242,7 @@ impl Completion<'_, '_> {
             return Err(immutable_binding_diagnostic(declaration_span, span).into());
         }
         let ty = self.expression_builder.place(target)?.metadata().type_id;
-        let result = self.complete_mutation_value(value, ty);
+        let result = self.complete_mutation_value(value, ty, operator);
         self.finish_assignment(target, operator.map(|op| (op, mode)), span, scope, result)
     }
 
@@ -2859,7 +2964,10 @@ impl Completion<'_, '_> {
         })?;
         Ok(vec![AstNode {
             scope,
-            kind: NodeKind::LexicalScope { body },
+            kind: NodeKind::LexicalScope {
+                body,
+                condition_provenance: Default::default(),
+            },
             span: Some(span),
         }])
     }
@@ -3633,15 +3741,14 @@ impl Completion<'_, '_> {
 
     /// Complete one mutation right-hand side against the now-selected target type.
     ///
-    /// WHAT: a value that already built is reused as authored; a retained fragment completes with
-    ///       the target's exact type as its literal destination.
-    /// WHY: the mutation target's receiving context is only known after the body root selected the
-    ///      binding's single static type, and a raw literal right-hand side must materialise in
-    ///      that selected domain rather than at the language default.
+    /// WHAT: a built value is reused as authored; a retained fragment follows the same literal
+    ///       context as a ready mutation, including the exception for Dec power.
+    /// WHY: the target's static type may only be known once the body root completes it.
     fn complete_mutation_value(
         &mut self,
         value: StatementExpression,
         destination: TypeId,
+        operator: Option<Operator>,
     ) -> Result<OwnedExpr, ExpressionParseError> {
         match value {
             StatementExpression::Built(built) => {
@@ -3649,9 +3756,17 @@ impl Completion<'_, '_> {
                 Ok(self.expression_builder.own(built))
             }
             StatementExpression::Retained(deferred) => {
+                let expected = match operator {
+                    Some(operator) => compound_rhs_expectation(
+                        operator,
+                        destination,
+                        self.type_interner.environment(),
+                    ),
+                    None => ExpectedType::NumericLiteral(destination),
+                };
                 let value = self.complete_items_with_suffix(
                     deferred.items,
-                    ExpectedType::NumericLiteral(destination),
+                    expected,
                     &deferred.value_mode,
                     deferred.suffix,
                 )?;
@@ -3848,8 +3963,6 @@ impl Completion<'_, '_> {
         mismatch_context: TypeMismatchContext,
     ) -> Result<CompletedExpression, ExpressionParseError> {
         let items = self.substitute_bindings(items)?;
-        let destination = expected.known_type_id();
-        let direct_receiver = single_operand(&items).and(destination);
         self.finish_expression(
             items.into_iter(),
             Vec::new(),
@@ -3857,7 +3970,6 @@ impl Completion<'_, '_> {
             expected,
             mismatch_context,
             *value_mode,
-            direct_receiver,
         )
     }
 
@@ -3867,30 +3979,13 @@ impl Completion<'_, '_> {
         else {
             return Err(DirectiveFrame::wrong_owner().into());
         };
-        let NumericFrame::Fragment {
-            prefix,
-            remaining,
-            direct_receiver,
-        } = take_numeric_frame(self.context)?
-        else {
+        let NumericFrame::Fragment { prefix, remaining } = take_numeric_frame(self.context)? else {
             return Err(DirectiveFrame::wrong_owner().into());
         };
         let _policy = self.context.enter_numeric_policy(policy);
-        self.finish_expression(
-            remaining,
-            prefix,
-            true,
-            expected,
-            mismatch,
-            mode,
-            direct_receiver,
-        )
+        self.finish_expression(remaining, prefix, true, expected, mismatch, mode)
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the unfinished fragment and its exact receiving policy belong to one expression"
-    )]
     fn finish_expression(
         &mut self,
         remaining: std::vec::IntoIter<ExpressionRpnItem>,
@@ -3899,7 +3994,6 @@ impl Completion<'_, '_> {
         expected: ExpectedType,
         mismatch_context: TypeMismatchContext,
         mode: ValueMode,
-        direct_receiver: Option<TypeId>,
     ) -> Result<CompletedExpression, ExpressionParseError> {
         let value_mode = &mode;
         let context = self.context;
@@ -3917,7 +4011,6 @@ impl Completion<'_, '_> {
                     resuming,
                     value_mode,
                     expected.known_type_id(),
-                    direct_receiver,
                 ),
                 || {
                     DirectiveFrame::Numeric(Box::new(NumericFrame::Expression(
@@ -4227,7 +4320,6 @@ impl Completion<'_, '_> {
         mut resuming: bool,
         value_mode: &ValueMode,
         literal_destination: Option<TypeId>,
-        direct_receiver: Option<TypeId>,
     ) -> Result<Vec<ExpressionRpnItem>, ExpressionParseError> {
         completed.reserve(remaining.len());
         loop {
@@ -4240,13 +4332,7 @@ impl Completion<'_, '_> {
                     })
                 })
             } else if let Some(item) = remaining.next() {
-                self.complete_fragment_item(
-                    item,
-                    value_mode,
-                    literal_destination,
-                    direct_receiver,
-                    &mut completed,
-                )
+                self.complete_fragment_item(item, value_mode, literal_destination, &mut completed)
             } else {
                 break;
             };
@@ -4255,7 +4341,6 @@ impl Completion<'_, '_> {
                     .push(DirectiveFrame::Numeric(Box::new(NumericFrame::Fragment {
                         prefix: completed,
                         remaining,
-                        direct_receiver,
                     })));
                 return Err(ExpressionParseError::DirectiveOperand(wait));
             }
@@ -4328,7 +4413,6 @@ impl Completion<'_, '_> {
         item: ExpressionRpnItem,
         value_mode: &ValueMode,
         literal_destination: Option<TypeId>,
-        direct_receiver: Option<TypeId>,
         completed: &mut Vec<ExpressionRpnItem>,
     ) -> Result<(), ExpressionParseError> {
         match item {
@@ -4349,6 +4433,9 @@ impl Completion<'_, '_> {
                         );
                         cast_destination_for_context(context, span)?
                     }
+                    CastDestination::PendingArgument => {
+                        return Err(DirectiveFrame::wrong_owner().into());
+                    }
                     concrete => concrete,
                 };
                 let source = self.complete_items(source, ExpectedType::Infer, value_mode);
@@ -4356,7 +4443,7 @@ impl Completion<'_, '_> {
                 completed.push(ExpressionRpnItem::Operand(cast.id()));
             }
             ExpressionRpnItem::PendingNumericCall { call, .. } => {
-                match self.finish_deferred_call(*call, direct_receiver)? {
+                match self.finish_deferred_call(*call)? {
                     CompletedExpression::Value(expression) => {
                         completed.push(ExpressionRpnItem::Operand(expression.id()));
                     }
@@ -4367,9 +4454,8 @@ impl Completion<'_, '_> {
                     }
                 }
             }
-            ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
-                // Rebuild the exact authored value-block/catch constructor through its owning
-                // module; the retained expression owns its bodies and is consumed once.
+            ExpressionRpnItem::PendingNumericExpression { expression, span } => {
+                // Resume the expression through its ordinary construction owner.
                 let value = match *expression {
                     DeferredExpression::ValueBlock(block) => {
                         crate::compiler_frontend::ast::statements::value_production::complete_deferred_value_block(block, self)?
@@ -4393,6 +4479,11 @@ impl Completion<'_, '_> {
                     DeferredExpression::Map(literal) => {
                         crate::compiler_frontend::ast::statements::collections::complete_deferred_map(*literal, literal_destination, self)?
                     }
+                    DeferredExpression::WaitingFieldLiteral(literal) => {
+                        crate::compiler_frontend::ast::statements::collections::complete_waiting_field_literal(
+                            literal, literal_destination, span, *value_mode, self,
+                        )?
+                    }
                 };
                 completed.push(ExpressionRpnItem::Operand(value.id()));
             }
@@ -4404,13 +4495,15 @@ impl Completion<'_, '_> {
     fn finish_deferred_call(
         &mut self,
         call: DeferredCall,
-        receiver: Option<TypeId>,
     ) -> Result<CompletedExpression, ExpressionParseError> {
         // The retained record's own contract-derived fact decides value versus termination; no
         // outer marker may disagree with it.
         let completion = call.completion();
         match call {
-            DeferredCall::Source(mut deferred) => { let result = self.begin_arguments(std::mem::take(&mut deferred.arguments)); self.finish_arguments(ArgumentOwner::Source(*deferred),result) },
+            DeferredCall::Source(mut deferred) => {
+                let result = self.begin_arguments(std::mem::take(&mut deferred.arguments));
+                self.finish_arguments(ArgumentOwner::Source(*deferred), result)
+            }
             // The concrete-receiver producer owns the method constructor and its slot routing;
             // it resumes through this session's shared call-argument completion service.
             DeferredCall::Receiver(deferred) => {
@@ -4421,11 +4514,7 @@ impl Completion<'_, '_> {
             // The external-call producer owns the host constructor and its ABI slot routing; it
             // resumes through this session's shared call-argument completion service. Its retained
             // record carries the contract-derived completion kind so completion is not re-decided.
-            DeferredCall::External(deferred) => {
-                complete_deferred_external_call(
-                    *deferred, self,
-                )
-            }
+            DeferredCall::External(deferred) => complete_deferred_external_call(*deferred, self),
             // The generic-call producer owns the instantiation lane and its reserved request
             // ticket; it resumes through this session's shared call-argument completion service,
             // and the completed signature's return contract decides value versus Never.
@@ -4434,14 +4523,9 @@ impl Completion<'_, '_> {
                     *deferred, self,
                 )
             }
-            DeferredCall::Custom(mut deferred) => { let result = self.begin_arguments(std::mem::take(&mut deferred.arguments)); self.finish_arguments(ArgumentOwner::Custom(*deferred),result) }
-            // The generic nominal producer owns the generic struct/choice instance and its seeded
-            // bindings; it resumes through this session's shared call-argument completion service.
-            DeferredCall::GenericNominal(deferred) => {
-                crate::compiler_frontend::ast::expressions::generic_nominal_retention::complete_deferred_generic_nominal_call(
-                    *deferred, receiver, self,
-                )
-                .map(CompletedExpression::Value)
+            DeferredCall::Custom(mut deferred) => {
+                let result = self.begin_arguments(std::mem::take(&mut deferred.arguments));
+                self.finish_arguments(ArgumentOwner::Custom(*deferred), result)
             }
         }
     }

@@ -1,5 +1,15 @@
+Value = {}
+
 $export
-Done type Value = (value Value)
-step type Value {this Done of Value -> I32:
+Done of Value = (value Value)
+
+step {this Done of Value -> I32:
     return 0
+}
+
+$export
+make_done {
+    value Value -> Done of Value
+:
+    return Done(value)
 }

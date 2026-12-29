@@ -1,0 +1,38 @@
+Item = {}
+Left = {}
+Right = {}
+
+identity {
+    value Item -> Item
+:
+    return value
+}
+
+reconcile {
+    left Left, right Right, left_witness Left, right_witness Right -> Left, Right
+:
+    return left, right
+}
+
+wide U64 = 10
+signed I64 = -10
+before_left, before_right = reconcile(
+    left_witness = wide,
+    right_witness = signed,
+    left = identity(18_446_744_073_709_551_615),
+    right = identity(-4_294_967_297),
+)
+after_left, after_right = reconcile(
+    right = identity(-4_294_967_298),
+    left = identity(18_446_744_073_709_551_614),
+    right_witness = signed,
+    left_witness = wide,
+)
+
+no_value { -> Item?: return none}
+pick {fallback Item?, value Item -> Item: return value}
+answer I64 = identity(pick(no_value(), 4_294_967_297))
+peer I64 = identity(pick(value = 4_294_967_298, fallback = no_value()))
+
+$runtime
+[:reconciled: [before_left]/[before_right]; [after_left]/[after_right]; [answer]/[peer]]

@@ -1,2 +1,1 @@
-Card = (title String)
-Cards type Item is NOT_FAIL = (item Item)
+@definitions Cards

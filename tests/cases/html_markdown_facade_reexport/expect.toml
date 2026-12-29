@@ -8,8 +8,4 @@ rendered_output_contains = ["html_markdown_facade_reexport facade content", "Fac
 [backends.html_wasm]
 mode = "success"
 warnings = "forbid"
-
-[[backends.html_wasm.artifact_assertions]]
-path = "page.js"
-kind = "js"
-must_contain = ["html_markdown_facade_reexport facade content", "Facade reexport"]
+rendered_output_contains = ["html_markdown_facade_reexport facade content", "Facade reexport"]

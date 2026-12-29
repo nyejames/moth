@@ -1,4 +1,6 @@
-Envelope type T = (payload = (value T))
+T = {}
+
+Envelope of T = (payload = (value T))
 
 edit {change {target ~Envelope of String}, target ~Envelope of String:
     change(~target)

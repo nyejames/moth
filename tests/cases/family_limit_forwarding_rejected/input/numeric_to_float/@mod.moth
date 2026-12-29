@@ -1,0 +1,14 @@
+Number = NUMERIC
+Real = FLOAT
+
+is_positive {
+    value Real -> Bool
+:
+    return value > 0.0
+}
+
+relay {
+    value Number -> Bool
+:
+    return is_positive(value)
+}

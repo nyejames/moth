@@ -1,4 +1,6 @@
-flaky type T {value I32, witness T  -> I32:
+T = {}
+
+flaky {value I32, witness T  -> I32:
     marker I32 = value + 1
     return marker
 }

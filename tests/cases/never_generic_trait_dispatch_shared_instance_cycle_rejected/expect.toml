@@ -10,5 +10,5 @@ message_contains = [
 code = "MOTH-RULE-0055"
 reason = "invalid_return_shape.never_proof_depends_on_cycle"
 path = "input/@entry.moth"
-line = 23
+line = 25
 column = 1

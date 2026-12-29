@@ -3,5 +3,7 @@ ITEM_ARRAY = {
     items {This -> [2 I32]},
 }
 
+Item = ITEM_ARRAY
+
 $export
-Box type Item is ITEM_ARRAY = (item Item)
+Box of Item = (item Item)

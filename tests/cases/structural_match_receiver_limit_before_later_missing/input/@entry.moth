@@ -7,22 +7,30 @@ BOTH = {
     second {This -> I32},
 }
 
-Box type Item = (value Item)
+Readable = READER
+Subject = BOTH
+Box of Readable = (value Readable)
 
-first type Item is READER {
-    this Box of Item -> I32
+first {
+    this Box of Readable -> I32
 :
     return this.value.read()
 }
 
-use_both type Item is BOTH {
-    item Item -> I32
+use_both {
+    item Subject -> I32
 :
     return item.first()
 }
 
-boxed Box of I32 = Box(17)
-result = use_both(boxed)
+make_box {
+    value Readable -> Box of Readable
+:
+    return Box(value)
+}
+
+value I32 = 17
+result = use_both(make_box(value))
 
 $runtime
 [:[result]]

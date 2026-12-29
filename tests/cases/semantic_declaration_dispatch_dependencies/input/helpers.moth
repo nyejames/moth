@@ -1,8 +1,10 @@
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 
-Box type T = (
+Box of T = (
     value T,
     label String = "default",
 )

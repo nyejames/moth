@@ -1,6 +1,9 @@
 @provider combine
-@impl Label, Box
+@impl Label, Box, LeftBox, RightBox
 
-result = combine(Box(Label("payload")))
+boxed Box of Label = Box(Label("payload"))
+left LeftBox of Label = LeftBox(boxed.value)
+right RightBox of Label = RightBox(boxed.value)
+result = combine(left, right)
 $runtime
 [:result=[result]]

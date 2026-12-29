@@ -1,5 +1,7 @@
-Box type T = (
+T = {}
+
+Box of T = (
     value T,
 )
 
-Boxed type T as Box of T
+Boxed as Box of T

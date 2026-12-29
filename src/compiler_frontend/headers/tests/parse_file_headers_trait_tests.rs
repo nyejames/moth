@@ -60,22 +60,507 @@ fn trait_declaration_headers_parse_requirement_shells() {
 }
 
 #[test]
-fn empty_trait_declaration_is_rejected_before_casing() {
-    for (source, name) in [
-        ("MARKER = {}\n", "MARKER"),
-        ("Item = {\n    -- no requirements\n}\n", "Item"),
+fn function_generic_slots_follow_retained_signature_order() {
+    use crate::compiler_frontend::datatypes::generic_parameters::{
+        GenericLimit, NumericFamily, TypeParameterId,
+    };
+
+    let source = "\
+merge {
+    first ~DISPLAY_TEXT,
+    names [Item],
+    second DISPLAY_TEXT,
+    again Item,
+    format {key Key -> [Textual]},
+    -> Item, Output, Failure!
+:
+    body_only BodyOnly = again
+}
+Box of First, Second = (second Second, first First)
+get {
+    this Box of First, Second
+    -> Second
+:
+    return this.second
+}
+BodyOnly = {}
+First = {}
+Second = NUMERIC
+Item = {}
+Key = {}
+Textual = DISPLAY_TEXT
+Output = {}
+Failure = {}
+DISPLAY_TEXT = {text String}
+";
+    let (headers, strings) = parse_single_file_headers_with_table(source);
+    let parameters = |name| {
+        headers
+            .headers
+            .iter()
+            .find_map(|header| {
+                if header.name_span != Some(source_span_for(source, name, 0)) {
+                    return None;
+                }
+                match &header.kind {
+                    HeaderKind::Function {
+                        generic_parameters, ..
+                    } => Some(&generic_parameters.parameters),
+                    _ => None,
+                }
+            })
+            .expect("function header")
+    };
+
+    let slots = parameters("merge");
+    let expected = [
+        ("DISPLAY_TEXT", 0, true),
+        ("Item", 0, false),
+        ("DISPLAY_TEXT", 1, true),
+        ("Key", 0, false),
+        ("Textual", 0, false),
+        ("Output", 0, false),
+        ("Failure", 0, false),
+    ];
+    assert_eq!(slots.len(), expected.len());
+    for (index, (slot, (name, occurrence, direct))) in slots.iter().zip(expected).enumerate() {
+        assert_eq!(slot.id, TypeParameterId(index as u32));
+        let display = match index {
+            0 => "first",
+            2 => "second",
+            _ => name,
+        };
+        assert_eq!(strings.resolve(slot.name), display);
+        assert_eq!(slot.span, Some(source_span_for(source, name, occurrence)));
+        assert_eq!(slot.limit.is_direct(), direct);
+    }
+    assert_eq!(slots[0].limit, slots[2].limit);
+    assert_eq!(strings.resolve(slots[0].limit.traits()[0]), "DISPLAY_TEXT");
+    assert_eq!(slots[4].limit.traits(), slots[0].limit.traits());
+    assert_eq!(
+        slots[4].limit_span,
+        Some(source_span_for(source, "DISPLAY_TEXT", 2))
+    );
+
+    let method_slots = parameters("get");
+    assert_eq!(
+        method_slots
+            .iter()
+            .map(|slot| (strings.resolve(slot.name), slot.limit))
+            .collect::<Vec<_>>(),
+        [
+            ("First", GenericLimit::Unrestricted),
+            ("Second", GenericLimit::Numeric(NumericFamily::Numeric)),
+        ],
+    );
+}
+
+#[test]
+fn ordinary_displayable_type_takes_precedence_over_the_implicit_trait() {
+    for (declaration, direct) in [
+        ("DISPLAYABLE = (value I32)", false),
+        ("DISPLAYABLE as I32", false),
+        ("", true),
+    ] {
+        let headers =
+            parse_single_file_headers(&format!("{declaration}\naccept {{value DISPLAYABLE: }}\n"));
+        let parameters = headers
+            .headers
+            .iter()
+            .find_map(|header| match &header.kind {
+                HeaderKind::Function {
+                    generic_parameters, ..
+                } => Some(&generic_parameters.parameters),
+                _ => None,
+            })
+            .expect("function declaration");
+        assert_eq!(parameters.len(), usize::from(direct), "{declaration}");
+    }
+}
+
+#[test]
+fn only_required_bare_trait_inputs_of_runtime_free_functions_make_slots() {
+    let headers = parse_single_file_headers(
+        "\
+DISPLAY_TEXT = {text String}
+Box = (value DISPLAY_TEXT)
+defaulted {value DISPLAY_TEXT = 1: }
+nested {value [DISPLAY_TEXT], callback {value DISPLAY_TEXT}: }
+result {-> DISPLAY_TEXT, DISPLAY_TEXT!: }
+method {this Box, value DISPLAY_TEXT: }
+constant #{value DISPLAY_TEXT -> I32: return 0}
+",
+    );
+    for header in &headers.headers {
+        if let HeaderKind::Function {
+            generic_parameters, ..
+        }
+        | HeaderKind::Custom {
+            generic_parameters, ..
+        } = &header.kind
+        {
+            assert!(generic_parameters.is_empty(), "{:?}", header.name_span);
+        }
+    }
+}
+
+#[test]
+fn selected_trait_limits_order_the_consumer_after_the_real_declaration() {
+    let sources = [
+        (
+            "\
+@helper DISPLAY_TEXT as SHOWN
+inspect {left SHOWN, right Item: }
+Item = SHOWN
+"
+            .to_owned(),
+            "src/@entry.moth".to_owned(),
+        ),
+        (
+            "\
+DISPLAY_TEXT = {text String}
+other {value Item: }
+Item = INTEGER
+"
+            .to_owned(),
+            "src/helper.moth".to_owned(),
+        ),
+    ];
+
+    use crate::compiler_frontend::datatypes::generic_parameters::{GenericLimit, NumericFamily};
+
+    let (result, strings) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+    let headers = result.expect("trait selection and independent same-spelled generics must bind");
+    let trait_header = headers
+        .headers
+        .iter()
+        .find(|header| matches!(header.kind, HeaderKind::Trait { .. }))
+        .unwrap();
+    let function_slots = |source| {
+        let header = headers
+            .headers
+            .iter()
+            .find(|header| {
+                header.tokens.source() == source
+                    && matches!(header.kind, HeaderKind::Function { .. })
+            })
+            .unwrap();
+        let HeaderKind::Function {
+            generic_parameters, ..
+        } = &header.kind
+        else {
+            unreachable!();
+        };
+        (header, &generic_parameters.parameters)
+    };
+    let (consumer, slots) = function_slots(SourceId::COMPILATION_ROOT);
+    let [direct, named] = slots.as_slice() else {
+        panic!("expected a fresh direct slot and a named slot");
+    };
+    assert!(direct.limit.is_direct());
+    assert!(!named.limit.is_direct());
+    assert_eq!(direct.limit.traits(), named.limit.traits());
+    assert_eq!(strings.resolve(direct.limit.traits()[0]), "SHOWN");
+    assert!(
+        consumer
+            .local_ordering_hints
+            .iter()
+            .any(|hint| hint.path() == trait_header.declaration_path)
+    );
+
+    let (_, provider_slots) = function_slots(trait_header.tokens.source());
+    assert_eq!(provider_slots[0].name, named.name);
+    assert_eq!(
+        provider_slots[0].limit,
+        GenericLimit::Numeric(NumericFamily::Integer)
+    );
+}
+
+#[test]
+fn reusable_limits_are_not_executable_or_dependency_bindable() {
+    let source = "\
+A = {}
+Item = {
+    -- no requirements
+}
+Number = NUMERIC
+Textual = DISPLAY_TEXT
+Pair of Textual, Item = (second Item, first Textual)
+ANY = {show {This}}
+DISPLAY_TEXT = {text String}
+Marker = ()
+callback { format {}: }
+count = 1
+other = count
+";
+    let (bound, strings) = parse_single_file_headers_with_table(source);
+    let file = bound.module_symbols.source_paths_by_source_id[&SourceId::COMPILATION_ROOT];
+    let visibility = bound.binding_environment.visibility_for(&file).unwrap();
+    let limit = |spelling, token, occurrence| {
+        let declaration = visibility
+            .reusable_generics
+            .values()
+            .find(|declaration| strings.resolve(declaration.name) == spelling)
+            .unwrap();
+        assert_eq!(declaration.span, source_span_for(source, spelling, 0));
+        assert_eq!(
+            declaration.limit_span,
+            source_span_for(source, token, occurrence)
+        );
+        let name = declaration.name;
+        assert!(!visibility.visible_source_names.contains_key(&name));
+        assert!(!visibility.visible_trait_names.contains_key(&name));
+        assert!(!visibility.start_body_binding_spans.contains_key(&name));
+        declaration.limit
+    };
+
+    use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
+    use crate::compiler_frontend::headers::reusable_generics::ReusableGenericLimit;
+    assert_eq!(limit("A", "{", 0), ReusableGenericLimit::Unrestricted);
+    assert_eq!(limit("Item", "{", 1), ReusableGenericLimit::Unrestricted);
+    assert_eq!(
+        limit("Number", "NUMERIC", 0),
+        ReusableGenericLimit::Numeric(NumericFamily::Numeric)
+    );
+    let ReusableGenericLimit::Trait {
+        identity: name,
+        direct: false,
+    } = limit("Textual", "DISPLAY_TEXT", 0)
+    else {
+        panic!("expected the forward reference to resolve as a trait limit");
+    };
+    assert_eq!(strings.resolve(name), "DISPLAY_TEXT");
+    let trait_path = *visibility.visible_trait_names[&name].local_path();
+    let pair = bound
+        .headers
+        .iter()
+        .find(|header| header.name_span == Some(source_span_for(source, "Pair", 0)))
+        .unwrap();
+    let HeaderKind::Custom {
+        generic_parameters, ..
+    } = &pair.kind
+    else {
+        panic!("the ordered nominal list must belong to the Custom Type shell");
+    };
+    let order: Vec<_> = generic_parameters
+        .parameters
+        .iter()
+        .map(|parameter| strings.resolve(parameter.name))
+        .collect();
+    assert_eq!(order, ["Textual", "Item"]);
+    assert!(
+        pair.local_ordering_hints
+            .iter()
+            .any(|hint| hint.path() == trait_path)
+    );
+    assert!(
+        !bound
+            .headers
+            .iter()
+            .any(|header| matches!(header.kind, HeaderKind::Constant { .. }))
+    );
+    let root = start_function_header(&bound);
+    let owner = &bound.source_token_owners[&SourceId::COMPILATION_ROOT];
+    let body = owner
+        .tokens_ref()
+        .token_sequence(root.token_sequence.unwrap())
+        .unwrap();
+    let body_symbols: Vec<_> = body
+        .ranges()
+        .flat_map(|range| {
+            let mut cursor = owner.cursor(range).unwrap();
+            std::iter::from_fn(move || cursor.advance()).take_while(|token| !token.is_eof())
+        })
+        .filter_map(|token| token.string_id())
+        .map(|symbol| strings.resolve(symbol))
+        .collect();
+    assert_eq!(body_symbols, ["count", "other", "count"]);
+}
+
+#[test]
+fn metadata_in_a_facade_does_not_admit_ordinary_runtime_binding() {
+    let source = "Item = {}\nNumber = NUMERIC\nother = count\n";
+    let outcome = parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+    let reported = expect_header_error(outcome, "other = count is runtime work in a facade");
+    let diagnostic = reported.diagnostics.first().unwrap();
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "other", 0))
+    );
+}
+
+#[test]
+fn misplaced_field_limit_reports_the_field_not_its_owner() {
+    for source in [
+        "Box = (Item = {})\n",
+        "Box = (value I32, Item =\n {})\n",
+        "Box = (value I32, Item\n = {})\n",
+        "Box = (value I32, Item = INTEGER)\n",
+        "Box = (Item = NUMERIC)\n",
+        "READABLE = {size I32}\nBox = (Item = READABLE, size I32)\n",
+        "Box = (Item = READABLE, next = value, size I32)\nREADABLE = {size I32}\n",
+        "Box = (Item = READABLE, child = (), size I32)\nREADABLE = {size I32}\n",
+        "Box = (size I32, Item = NUMERIC, Later = {})\n",
+        "Box = (size I32, Item = READABLE, Later = {})\nREADABLE = {size I32}\n",
+        "Box = (Item = READABLE : Ready)\nREADABLE = {size I32}\n",
+        "Box = (: Ready = (Item = READABLE), Failed = (Later = {}))\nREADABLE = {size I32}\n",
+        "Box = (: Ready = (count I32 = 1 +\n2, Item = READABLE), Failed = (Later = {}))\nREADABLE = {size I32}\n",
+        "Box = (: Ready = (child = (count I32 = 1 +\n2), Item = READABLE), Failed = (Later = {}))\nREADABLE = {size I32}\n",
+        "Box = (size I32, Item = READABLE)\nREADABLE = {size I32}\n",
+        "Box = (: Named = (Item =\n READABLE\n))\nREADABLE = {size I32}\n",
     ] {
         let result =
             parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
-        let errors = expect_header_error(result, "empty braces do not declare a marker or generic");
+        let errors = expect_header_error(result, "a field cannot declare a generic");
+        let diagnostic = errors.diagnostics.first().unwrap();
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_declaration.generic_requires_file_scope")
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, "Item", 0))
+        );
+    }
+}
+
+#[test]
+fn misplaced_field_values_are_not_reported_as_limits() {
+    for (source, primary, occurrence) in [
+        ("Box = (anchor I32, count = make())\n", "make", 0),
+        (
+            "count #= 1\nBox = (anchor I32, value = count)\n",
+            "count",
+            1,
+        ),
+        ("Box = (anchor I32, value = READABLE)\n", "READABLE", 0),
+    ] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "an ordinary field default still needs a type");
+        let diagnostic = errors.diagnostics.first().unwrap();
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, primary, occurrence)),
+            "{source}"
+        );
         assert!(
-            errors.diagnostics.views().any(|diagnostic| {
-                diagnostic.reason_key() == Some("invalid_declaration.empty_trait_declaration")
-                    && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, name, 0))
-            }),
+            diagnostic_has_family::<token_lexical::UnexpectedTokenView>(&diagnostic),
             "{source}"
         );
     }
+
+    let source = "count #= 1\nBox = (anchor I32, Item = count)\n";
+    let result = parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+    let errors = expect_header_error(result, "a value RHS does not change the field's naming");
+    let diagnostic = errors.diagnostics.first().unwrap();
+    assert!(diagnostic_has_family::<
+        names_declarations::IdentifierNamingConventionView,
+    >(&diagnostic));
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "Item", 0))
+    );
+}
+
+#[test]
+fn reusable_limits_preserve_authored_collision_order() {
+    for source in [
+        "A = {}\nA = ()\n",
+        "A = ()\nA = {}\n",
+        "A = {}\nA = {}\n",
+        "A = {}\nA = {}\nA = ()\n",
+        "A = {}\nA = ()\nA = {}\n",
+        "A = {}\nA = ()\nA = ()\n",
+        "A as I32\nA = NUMERIC\n",
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+        let errors = expect_header_error(outcome, "the later name is a duplicate");
+        let diagnostic = errors.diagnostics.first().unwrap();
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, "A", 1))
+        );
+        assert_eq!(
+            diagnostic_previous_declaration_span(diagnostic),
+            Some(source_span_for(source, "A", 0))
+        );
+    }
+}
+
+#[test]
+fn reusable_limits_do_not_hide_duplicate_headers_behind_an_ordinary_read() {
+    for source in [
+        "name = count\nname {:}\nname {:}\n",
+        "Box = (size I32)\nname = count\nname {this Box:}\nname {this Box:}\n",
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(outcome, "a value read is not a generic declaration");
+        let diagnostic = errors.diagnostics.first().unwrap();
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, "name", 2))
+        );
+        assert_eq!(
+            diagnostic_previous_declaration_span(diagnostic),
+            Some(source_span_for(source, "name", 1))
+        );
+    }
+}
+
+#[test]
+fn reusable_limits_reject_binding_modifiers() {
+    for (source, marker) in [
+        ("Item #= {}\n", "#"),
+        ("Number #Type = NUMERIC\n", "#"),
+        ("Number = ()\nNumber #= NUMERIC\n", "#"),
+        ("Number ~= NUMERIC\n", "~"),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(outcome, "metadata cannot be typed, mutable or constant");
+        let diagnostic = errors.diagnostics.first().unwrap();
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_declaration.generic_requires_equals")
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, marker, 0))
+        );
+    }
+}
+
+#[test]
+fn reusable_limits_do_not_fragment_entry_lookahead() {
+    use std::fmt::Write;
+    let mut source = String::from("count ~I32 = 1\n~count = 2\n");
+    for index in 0..256 {
+        writeln!(&mut source, "Number{index} = NUMERIC").unwrap();
+    }
+    source.push_str("other = count\n");
+    let (bound, _) = parse_single_file_headers_with_table(&source);
+    let owner = &bound.source_token_owners[&SourceId::COMPILATION_ROOT];
+    let root = start_function_header(&bound);
+    let body = owner
+        .tokens_ref()
+        .token_sequence(root.token_sequence.unwrap())
+        .unwrap();
+    // Only the two executable runs remain; there is no segment per skipped line.
+    assert_eq!(body.ranges().count(), 2);
+}
+
+#[test]
+fn malformed_requirements_do_not_become_an_empty_generic_limit() {
+    let source = "Item = {,}\n";
+    let result = parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+    let errors = expect_header_error(result, "a comma isn't an empty requirement list");
+    assert_eq!(
+        diagnostic_primary_span(errors.diagnostics.first().unwrap()),
+        Some(source_span_for(source, ",", 0))
+    );
 }
 
 #[test]

@@ -1,4 +1,6 @@
-accept_try_string type T is TRY_CASTABLE_TO_STRING {value T  -> T:
+T = TRY_CASTABLE_TO_STRING
+
+accept_try_string {value T  -> T:
     return value
 }
 

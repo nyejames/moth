@@ -1,7 +1,7 @@
 //! Tests for the shared exact source-word inventory.
 
 use super::{SourceWord, SourceWordClass, classify_source_word};
-use crate::identifier::is_reserved_user_name;
+use crate::identifier::{is_identifier, is_reserved_user_name};
 
 #[test]
 fn non_word_spellings_stay_unclassified() {
@@ -60,6 +60,7 @@ fn exact_word_identity_preserves_case_and_literal_type_distinctions() {
 fn structural_words_are_exact_keywords_and_reserve_case_variants() {
     for (spelling, word) in [
         ("case", SourceWord::Case),
+        ("of", SourceWord::Of),
         ("from", SourceWord::From),
         ("in", SourceWord::In),
         ("into", SourceWord::Into),
@@ -118,11 +119,13 @@ fn structural_words_are_exact_keywords_and_reserve_case_variants() {
 }
 
 #[test]
-fn retired_block_and_readiness_words_are_ordinary_names() {
+fn retired_and_unreserved_spellings_are_ordinary_names() {
     for ordinary in [
         "select", "Select", "_SELECT", "async", "Async", "__ASYNC", "yield", "Yield", "__yield",
-        "checked", "Checked", "_CHECKED",
+        "checked", "Checked", "_CHECKED", "type", "Type", "TYPE", "_type", "any", "Any", "_ANY",
+        "ANY",
     ] {
+        assert!(is_identifier(ordinary), "{ordinary:?}");
         assert_eq!(classify_source_word(ordinary), None, "{ordinary:?}");
         assert!(!is_reserved_user_name(ordinary), "{ordinary:?}");
     }

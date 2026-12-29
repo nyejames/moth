@@ -1,16 +1,17 @@
--- An imported method reads the bounds it declares, whatever its type or its module's traits declare.
-@boxes Box
-@boxes Crate
-@boxes Load
-@boxes Pair
-@boxes Pile
-@boxes second_of
+-- Each imported receiver carries its own exact nominal limits.
+@boxes Box, WeightedBox, TextBox, Crate, Load, WeightedLoad, Pair, Pile, second_of
 @light Light
 
-box = Box(Light(3))
-pair = Pair("left", Light(4))
-pile = Pile([Light(5), Light(6)])
+box Box of Light = Box(Light(3))
+weighted WeightedBox of Light = WeightedBox(box.value)
+crate Crate of Light = Crate(Light(8))
+pair Pair of String, Light = Pair("left", Light(4))
+pile Pile of Light = Pile([Light(5), Light(6)])
+plain_number Box of I32 = Box(7)
+textual TextBox of I32 = TextBox(plain_number.value)
+load Load of Light, Light = Load(Light(1), Light(2))
+weighted_load WeightedLoad of Light, Light = WeightedLoad(load.first, load.second)
 $runtime
-[:[box.weight()] [Crate(Light(8)).measure()] [pair.right_weight()] [pile.weights()] [Box(7).text()]]
+[:[weighted.weight()] [crate.measure()] [pair.right_weight()] [pile.weights()] [textual.text()]]
 $runtime
-[:[Load(Light(1), Light(2)).second_weight()] [second_of(Light(4), Light(9))]]
+[:[weighted_load.second_weight()] [second_of(Light(4), Light(9))]]

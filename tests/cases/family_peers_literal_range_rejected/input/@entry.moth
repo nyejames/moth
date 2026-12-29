@@ -1,0 +1,13 @@
+Whole = INTEGER
+
+pick {
+    left Whole, right Whole -> Whole
+:
+    return left
+}
+
+unused {
+    value Whole -> Whole
+:
+    return pick(128, value)
+}

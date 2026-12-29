@@ -1,5 +1,7 @@
+Item = {}
+
 $export
-StoredCount type Item = (
+StoredCount of Item = (
     payload Item,
     length I32,
 )

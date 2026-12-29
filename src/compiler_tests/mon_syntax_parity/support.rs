@@ -115,7 +115,7 @@ pub(super) enum SourceReason {
     InvalidExpression(InvalidExpressionReason),
     ExpectedToken,
     InvalidCharacter,
-    InvalidCharLiteral,
+    UnexpectedCharacterScalar,
     InvalidStringEscape(InvalidStringEscapeReason),
     DuplicateDeclaration,
     DuplicateMapKey,
@@ -133,10 +133,10 @@ impl SourceReason {
             | Self::UnknownTypeName
             | Self::ExpectedToken
             | Self::InvalidCharacter
-            | Self::InvalidCharLiteral
             | Self::DuplicateDeclaration
             | Self::TypeMismatch
             | Self::UnexpectedToken => None,
+            Self::UnexpectedCharacterScalar => Some("invalid_char_literal.unexpected_scalar"),
             Self::UnknownVariant => Some("invalid_choice_variant.unknown_variant"),
             Self::InvalidChoiceVariant(reason) => Some(reason.stable_reason_key()),
             Self::NamedArgumentNotFound => Some("invalid_call_shape.named_argument_not_found"),
@@ -851,7 +851,7 @@ fn assert_source_payload_facts(
                 .family_view::<DuplicateDeclarationView>()
                 .expect("duplicate-declaration diagnostic should retain its family");
         }
-        SourceReason::InvalidCharLiteral => {
+        SourceReason::UnexpectedCharacterScalar => {
             diagnostic
                 .family_view::<InvalidCharLiteralView>()
                 .expect("invalid-char-literal diagnostic should retain its family");

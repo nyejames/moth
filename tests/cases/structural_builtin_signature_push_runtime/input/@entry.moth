@@ -6,13 +6,16 @@ FIXED_PUSH = {
     push {~This, value I32 -> Error!},
 }
 
-append_growable type Items is GROWABLE_PUSH {
-    items ~Items, value I32
+ItemsGrowablePush = GROWABLE_PUSH
+Items = FIXED_PUSH
+
+append_growable {
+    items ~ItemsGrowablePush, value I32
 :
     ~items.push(value)
 }
 
-append_fixed type Items is FIXED_PUSH {
+append_fixed {
     items ~Items, value I32 -> Error!
 :
     ~items.push(value)!

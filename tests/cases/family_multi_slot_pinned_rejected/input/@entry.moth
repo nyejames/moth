@@ -1,0 +1,10 @@
+Item = {}
+Whole = INTEGER
+identity {value Item -> Item: return value}
+split {left Item, value Item -> Item, Bool: return value, true}
+apply {value Whole -> Whole:
+ named = 1
+ number Whole, flag = split(named, 2)
+ assert(flag)
+ return number
+}

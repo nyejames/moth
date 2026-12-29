@@ -23,9 +23,7 @@ listed = sync_navigation(sidebar_id)!
       Alpha borrow checking, the JavaScript backend, HTML builds and docs-style
       static site generation. HTML-Wasm remains experimental behind
       `--html-wasm`.
-    - **Alpha vs final design:** Alpha still uses declaration-local `type` and
-      `is` bounds. Reusable declarations
-      (`Item = {}`) and direct trait inputs remain deferred.
+    - **Alpha vs final design:**
       Value-producing scopes (`{ ... then value }`) remain pending design.
       Channel syntax (`>>`, `<<`, `when`) is accepted design with deferred
       execution. Callbacks last for one call. Retained handlers stay
@@ -61,8 +59,8 @@ listed = sync_navigation(sidebar_id)!
       always checked, unrecoverable, `assert(false)` terminal, lazy JS failure
       messages, literal-true messages pruned to typed `none`), named arguments
       with call-site `~` for existing mutable places, compile-time parameter
-      and field defaults (`=`), `Char` (minor malformed-char diagnostics remain
-      cleanup) and `as` keyword domains. See @../language-overview/ (Language
+      and field defaults (`=`), `Char` (distinct errors for empty, unterminated
+      and multi-scalar literals) and `as` keyword domains. See @../language-overview/ (Language
       basics), @../bindings/ (Values and bindings), @../branching/ (Branching),
       @../loops/ (Loops) and @../functions/ (Functions).
     - **Data, types and constants:** exact numeric types (`I32`/`F64` defaults,
@@ -76,12 +74,12 @@ listed = sync_navigation(sidebar_id)!
       `\\`, `\"`, `\n`, `\r` and `\t`, `+` never concatenates text), bracket
       construction with one-level `..` spreads, fixed and growable collections
       (`get`, `set`, `push`, `remove`, `length` with infallible growable `push`
-      and fallible fixed `push`), generic `TypeId` infrastructure and
-      declaration-site `is` bounds over `type` parameters. See @../numbers/
+      and fallible fixed `push`), reusable generic declarations and
+      explicit `of` lists on generic Custom Types. See @../numbers/
       (Numbers), @../casts/ (Casts), @../constants/ (Constants),
       @../custom-types/ (Custom Types), @../collections/ (Collections and
       maps), @../aliases/ (Aliases) and @../generics/ (Generics).
-    - **Structural traits:** `show type Item is DISPLAY_TEXT` checks the
+    - **Structural traits:** `Item = DISPLAY_TEXT` checks the
       fully applied type against the trait's common fields and methods. A
       type needs no claim. Generic calls can forward a stronger limit to a
       weaker one, even across packages. Named arguments use the requirement's
@@ -265,10 +263,24 @@ listed = sync_navigation(sidebar_id)!
 
 
         [matrix_data:
-            [: Generic functions]
+            [: Generic functions and Custom Types]
             [:[status_partial]]
             [: Frontend / HIR / HTML-JS]
-            [$md: Free functions and aligned receiver templates infer types from immediate evidence and materialise concrete requests only. Explicit call-site type application and general later-result inference remain outside this Alpha rule. See @../generics/ (Generics).]
+            [$md: HTML-JS runs reusable functions, aligned methods and generic Custom Types. `context_wait_calls_runtime` checks nested calls with an immediate receiver or an independent sibling in either order. Direct construction still requires an applied receiver. HTML-Wasm rejects generated calls, separate from its support for registered scalar projections. See @../generics/ (Generics).]
+        ]
+
+        [matrix_data:
+            [: Reusable generics and direct trait inputs]
+            [:[status_partial]]
+            [: Frontend / HIR / HTML-JS]
+            [$md: `slot_owners_runtime` and `slot_facade_runtime` exercise file-private names, repeated slots and independent direct trait inputs. Only required shared or mutable parameters of ordinary free functions accept a direct trait. `trait_name_return_type_rejected` rejects a bare trait result. A named parameter can link the result to an input. `type` and `ANY` are ordinary names in Moth and MON. See @../traits/ (Traits).]
+        ]
+
+        [matrix_data:
+            [: Numeric families and scalar bindings]
+            [:[status_partial]]
+            [: Frontend / HIR / HTML-JS and selected HTML-Wasm calls]
+            [$md: `family_limit_membership_runtime` covers the eight closed limits. Operators and literals must work for every member, including all admitted decimal scales. `scalar_binding_i32_parity` executes the same registered projection on JS and Wasm. These test bindings do not make generic Math or file-backed WAT available. See @./packages-and-builders (Packages and Builders Progress).]
         ]
 
         [matrix_data:
@@ -357,13 +369,6 @@ listed = sync_navigation(sidebar_id)!
     [matrix_table:
         [matrix_header:[: Surface][: Status][: Validated on][: Gap and current scope]]
 
-
-        [matrix_data:
-            [: Reusable generics and direct trait inputs]
-            [:[status_deferred]]
-            [: None (design only)]
-            [$md: Accepted @../generics/ (Reusable declarations) follow structural matching with `Item = {}` for unrestricted generics and independent direct trait inputs on required shared/mutable parameters of ordinary free functions. Releases `type` as an ordinary identifier. Alpha uses declaration-local `type` parameters.]
-        ]
 
         [matrix_data:
             [: Channels]

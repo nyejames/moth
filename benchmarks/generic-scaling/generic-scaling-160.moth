@@ -1,9 +1,9 @@
 -- generic-scaling-160.moth
 -- Generic instantiation scaling fixture.
 --
--- Declares 160 distinct concrete types and drives each through the same seven
--- generic call sites, so every site presents a substitution mapping and a
--- generated-function identity nothing else in the module shares.
+-- Declares 160 distinct concrete types and drives each through five generic
+-- function calls and two generic constructors with explicit receiving types.
+-- Each driver supplies a distinct substitution for every function template.
 --
 -- One driver per concrete type, each with the same statement count, so the
 -- series grows the instantiation count and holds function body size fixed.
@@ -20,34 +20,48 @@
 -- Deterministic pattern; regenerate the whole series rather than hand editing.
 
 -- Generic constructors: one parameter and two parameters.
-Cell type T = (
+T = {}
+A = {}
+B = {}
+
+Cell of T = (
     value T,
 )
 
-Pair type A, B = (
+Pair of A, B = (
     first A,
     second B,
 )
 
 -- Generic functions. Each parameter shape wraps one generic application in a
 -- different structural nest, so substitution recurses to a different depth.
-unwrap type T {cell Cell of T  -> T:
+unwrap {
+    cell Cell of T -> T
+:
     return cell.value
 }
 
-count_cells type T {cells [Cell of T]  -> I32:
+count_cells {
+    cells [Cell of T] -> I32
+:
     return cells.length()
 }
 
-count_nested type T {cells [[Cell of T]]  -> I32:
+count_nested {
+    cells [[Cell of T]] -> I32
+:
     return cells.length()
 }
 
-left type A, B {pair Pair of A, B  -> A:
+left {
+    pair Pair of A, B -> A
+:
     return pair.first
 }
 
-right type A, B {pair Pair of A, B  -> B:
+right {
+    pair Pair of A, B -> B
+:
     return pair.second
 }
 
@@ -699,9 +713,9 @@ Kind0159 = (
 drive0000 {  -> I32:
     sum ~= 0
     v = Kind0000(0)
-    c = Cell(v)
+    c Cell of Kind0000 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0001(0))
+    p Pair of Kind0000, Kind0001 = Pair(v, Kind0001(0))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0000] = []
@@ -714,9 +728,9 @@ drive0000 {  -> I32:
 drive0001 {  -> I32:
     sum ~= 0
     v = Kind0001(1)
-    c = Cell(v)
+    c Cell of Kind0001 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0002(1))
+    p Pair of Kind0001, Kind0002 = Pair(v, Kind0002(1))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0001] = []
@@ -729,9 +743,9 @@ drive0001 {  -> I32:
 drive0002 {  -> I32:
     sum ~= 0
     v = Kind0002(2)
-    c = Cell(v)
+    c Cell of Kind0002 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0003(2))
+    p Pair of Kind0002, Kind0003 = Pair(v, Kind0003(2))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0002] = []
@@ -744,9 +758,9 @@ drive0002 {  -> I32:
 drive0003 {  -> I32:
     sum ~= 0
     v = Kind0003(3)
-    c = Cell(v)
+    c Cell of Kind0003 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0004(3))
+    p Pair of Kind0003, Kind0004 = Pair(v, Kind0004(3))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0003] = []
@@ -759,9 +773,9 @@ drive0003 {  -> I32:
 drive0004 {  -> I32:
     sum ~= 0
     v = Kind0004(4)
-    c = Cell(v)
+    c Cell of Kind0004 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0005(4))
+    p Pair of Kind0004, Kind0005 = Pair(v, Kind0005(4))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0004] = []
@@ -774,9 +788,9 @@ drive0004 {  -> I32:
 drive0005 {  -> I32:
     sum ~= 0
     v = Kind0005(5)
-    c = Cell(v)
+    c Cell of Kind0005 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0006(5))
+    p Pair of Kind0005, Kind0006 = Pair(v, Kind0006(5))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0005] = []
@@ -789,9 +803,9 @@ drive0005 {  -> I32:
 drive0006 {  -> I32:
     sum ~= 0
     v = Kind0006(6)
-    c = Cell(v)
+    c Cell of Kind0006 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0007(6))
+    p Pair of Kind0006, Kind0007 = Pair(v, Kind0007(6))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0006] = []
@@ -804,9 +818,9 @@ drive0006 {  -> I32:
 drive0007 {  -> I32:
     sum ~= 0
     v = Kind0007(7)
-    c = Cell(v)
+    c Cell of Kind0007 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0008(7))
+    p Pair of Kind0007, Kind0008 = Pair(v, Kind0008(7))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0007] = []
@@ -819,9 +833,9 @@ drive0007 {  -> I32:
 drive0008 {  -> I32:
     sum ~= 0
     v = Kind0008(8)
-    c = Cell(v)
+    c Cell of Kind0008 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0009(8))
+    p Pair of Kind0008, Kind0009 = Pair(v, Kind0009(8))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0008] = []
@@ -834,9 +848,9 @@ drive0008 {  -> I32:
 drive0009 {  -> I32:
     sum ~= 0
     v = Kind0009(9)
-    c = Cell(v)
+    c Cell of Kind0009 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0010(9))
+    p Pair of Kind0009, Kind0010 = Pair(v, Kind0010(9))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0009] = []
@@ -849,9 +863,9 @@ drive0009 {  -> I32:
 drive0010 {  -> I32:
     sum ~= 0
     v = Kind0010(10)
-    c = Cell(v)
+    c Cell of Kind0010 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0011(10))
+    p Pair of Kind0010, Kind0011 = Pair(v, Kind0011(10))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0010] = []
@@ -864,9 +878,9 @@ drive0010 {  -> I32:
 drive0011 {  -> I32:
     sum ~= 0
     v = Kind0011(11)
-    c = Cell(v)
+    c Cell of Kind0011 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0012(11))
+    p Pair of Kind0011, Kind0012 = Pair(v, Kind0012(11))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0011] = []
@@ -879,9 +893,9 @@ drive0011 {  -> I32:
 drive0012 {  -> I32:
     sum ~= 0
     v = Kind0012(12)
-    c = Cell(v)
+    c Cell of Kind0012 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0013(12))
+    p Pair of Kind0012, Kind0013 = Pair(v, Kind0013(12))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0012] = []
@@ -894,9 +908,9 @@ drive0012 {  -> I32:
 drive0013 {  -> I32:
     sum ~= 0
     v = Kind0013(13)
-    c = Cell(v)
+    c Cell of Kind0013 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0014(13))
+    p Pair of Kind0013, Kind0014 = Pair(v, Kind0014(13))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0013] = []
@@ -909,9 +923,9 @@ drive0013 {  -> I32:
 drive0014 {  -> I32:
     sum ~= 0
     v = Kind0014(14)
-    c = Cell(v)
+    c Cell of Kind0014 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0015(14))
+    p Pair of Kind0014, Kind0015 = Pair(v, Kind0015(14))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0014] = []
@@ -924,9 +938,9 @@ drive0014 {  -> I32:
 drive0015 {  -> I32:
     sum ~= 0
     v = Kind0015(15)
-    c = Cell(v)
+    c Cell of Kind0015 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0016(15))
+    p Pair of Kind0015, Kind0016 = Pair(v, Kind0016(15))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0015] = []
@@ -939,9 +953,9 @@ drive0015 {  -> I32:
 drive0016 {  -> I32:
     sum ~= 0
     v = Kind0016(16)
-    c = Cell(v)
+    c Cell of Kind0016 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0017(16))
+    p Pair of Kind0016, Kind0017 = Pair(v, Kind0017(16))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0016] = []
@@ -954,9 +968,9 @@ drive0016 {  -> I32:
 drive0017 {  -> I32:
     sum ~= 0
     v = Kind0017(17)
-    c = Cell(v)
+    c Cell of Kind0017 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0018(17))
+    p Pair of Kind0017, Kind0018 = Pair(v, Kind0018(17))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0017] = []
@@ -969,9 +983,9 @@ drive0017 {  -> I32:
 drive0018 {  -> I32:
     sum ~= 0
     v = Kind0018(18)
-    c = Cell(v)
+    c Cell of Kind0018 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0019(18))
+    p Pair of Kind0018, Kind0019 = Pair(v, Kind0019(18))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0018] = []
@@ -984,9 +998,9 @@ drive0018 {  -> I32:
 drive0019 {  -> I32:
     sum ~= 0
     v = Kind0019(19)
-    c = Cell(v)
+    c Cell of Kind0019 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0020(19))
+    p Pair of Kind0019, Kind0020 = Pair(v, Kind0020(19))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0019] = []
@@ -999,9 +1013,9 @@ drive0019 {  -> I32:
 drive0020 {  -> I32:
     sum ~= 0
     v = Kind0020(20)
-    c = Cell(v)
+    c Cell of Kind0020 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0021(20))
+    p Pair of Kind0020, Kind0021 = Pair(v, Kind0021(20))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0020] = []
@@ -1014,9 +1028,9 @@ drive0020 {  -> I32:
 drive0021 {  -> I32:
     sum ~= 0
     v = Kind0021(21)
-    c = Cell(v)
+    c Cell of Kind0021 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0022(21))
+    p Pair of Kind0021, Kind0022 = Pair(v, Kind0022(21))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0021] = []
@@ -1029,9 +1043,9 @@ drive0021 {  -> I32:
 drive0022 {  -> I32:
     sum ~= 0
     v = Kind0022(22)
-    c = Cell(v)
+    c Cell of Kind0022 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0023(22))
+    p Pair of Kind0022, Kind0023 = Pair(v, Kind0023(22))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0022] = []
@@ -1044,9 +1058,9 @@ drive0022 {  -> I32:
 drive0023 {  -> I32:
     sum ~= 0
     v = Kind0023(23)
-    c = Cell(v)
+    c Cell of Kind0023 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0024(23))
+    p Pair of Kind0023, Kind0024 = Pair(v, Kind0024(23))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0023] = []
@@ -1059,9 +1073,9 @@ drive0023 {  -> I32:
 drive0024 {  -> I32:
     sum ~= 0
     v = Kind0024(24)
-    c = Cell(v)
+    c Cell of Kind0024 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0025(24))
+    p Pair of Kind0024, Kind0025 = Pair(v, Kind0025(24))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0024] = []
@@ -1074,9 +1088,9 @@ drive0024 {  -> I32:
 drive0025 {  -> I32:
     sum ~= 0
     v = Kind0025(25)
-    c = Cell(v)
+    c Cell of Kind0025 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0026(25))
+    p Pair of Kind0025, Kind0026 = Pair(v, Kind0026(25))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0025] = []
@@ -1089,9 +1103,9 @@ drive0025 {  -> I32:
 drive0026 {  -> I32:
     sum ~= 0
     v = Kind0026(26)
-    c = Cell(v)
+    c Cell of Kind0026 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0027(26))
+    p Pair of Kind0026, Kind0027 = Pair(v, Kind0027(26))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0026] = []
@@ -1104,9 +1118,9 @@ drive0026 {  -> I32:
 drive0027 {  -> I32:
     sum ~= 0
     v = Kind0027(27)
-    c = Cell(v)
+    c Cell of Kind0027 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0028(27))
+    p Pair of Kind0027, Kind0028 = Pair(v, Kind0028(27))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0027] = []
@@ -1119,9 +1133,9 @@ drive0027 {  -> I32:
 drive0028 {  -> I32:
     sum ~= 0
     v = Kind0028(28)
-    c = Cell(v)
+    c Cell of Kind0028 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0029(28))
+    p Pair of Kind0028, Kind0029 = Pair(v, Kind0029(28))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0028] = []
@@ -1134,9 +1148,9 @@ drive0028 {  -> I32:
 drive0029 {  -> I32:
     sum ~= 0
     v = Kind0029(29)
-    c = Cell(v)
+    c Cell of Kind0029 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0030(29))
+    p Pair of Kind0029, Kind0030 = Pair(v, Kind0030(29))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0029] = []
@@ -1149,9 +1163,9 @@ drive0029 {  -> I32:
 drive0030 {  -> I32:
     sum ~= 0
     v = Kind0030(30)
-    c = Cell(v)
+    c Cell of Kind0030 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0031(30))
+    p Pair of Kind0030, Kind0031 = Pair(v, Kind0031(30))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0030] = []
@@ -1164,9 +1178,9 @@ drive0030 {  -> I32:
 drive0031 {  -> I32:
     sum ~= 0
     v = Kind0031(31)
-    c = Cell(v)
+    c Cell of Kind0031 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0032(31))
+    p Pair of Kind0031, Kind0032 = Pair(v, Kind0032(31))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0031] = []
@@ -1179,9 +1193,9 @@ drive0031 {  -> I32:
 drive0032 {  -> I32:
     sum ~= 0
     v = Kind0032(32)
-    c = Cell(v)
+    c Cell of Kind0032 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0033(32))
+    p Pair of Kind0032, Kind0033 = Pair(v, Kind0033(32))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0032] = []
@@ -1194,9 +1208,9 @@ drive0032 {  -> I32:
 drive0033 {  -> I32:
     sum ~= 0
     v = Kind0033(33)
-    c = Cell(v)
+    c Cell of Kind0033 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0034(33))
+    p Pair of Kind0033, Kind0034 = Pair(v, Kind0034(33))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0033] = []
@@ -1209,9 +1223,9 @@ drive0033 {  -> I32:
 drive0034 {  -> I32:
     sum ~= 0
     v = Kind0034(34)
-    c = Cell(v)
+    c Cell of Kind0034 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0035(34))
+    p Pair of Kind0034, Kind0035 = Pair(v, Kind0035(34))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0034] = []
@@ -1224,9 +1238,9 @@ drive0034 {  -> I32:
 drive0035 {  -> I32:
     sum ~= 0
     v = Kind0035(35)
-    c = Cell(v)
+    c Cell of Kind0035 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0036(35))
+    p Pair of Kind0035, Kind0036 = Pair(v, Kind0036(35))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0035] = []
@@ -1239,9 +1253,9 @@ drive0035 {  -> I32:
 drive0036 {  -> I32:
     sum ~= 0
     v = Kind0036(36)
-    c = Cell(v)
+    c Cell of Kind0036 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0037(36))
+    p Pair of Kind0036, Kind0037 = Pair(v, Kind0037(36))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0036] = []
@@ -1254,9 +1268,9 @@ drive0036 {  -> I32:
 drive0037 {  -> I32:
     sum ~= 0
     v = Kind0037(37)
-    c = Cell(v)
+    c Cell of Kind0037 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0038(37))
+    p Pair of Kind0037, Kind0038 = Pair(v, Kind0038(37))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0037] = []
@@ -1269,9 +1283,9 @@ drive0037 {  -> I32:
 drive0038 {  -> I32:
     sum ~= 0
     v = Kind0038(38)
-    c = Cell(v)
+    c Cell of Kind0038 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0039(38))
+    p Pair of Kind0038, Kind0039 = Pair(v, Kind0039(38))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0038] = []
@@ -1284,9 +1298,9 @@ drive0038 {  -> I32:
 drive0039 {  -> I32:
     sum ~= 0
     v = Kind0039(39)
-    c = Cell(v)
+    c Cell of Kind0039 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0040(39))
+    p Pair of Kind0039, Kind0040 = Pair(v, Kind0040(39))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0039] = []
@@ -1299,9 +1313,9 @@ drive0039 {  -> I32:
 drive0040 {  -> I32:
     sum ~= 0
     v = Kind0040(40)
-    c = Cell(v)
+    c Cell of Kind0040 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0041(40))
+    p Pair of Kind0040, Kind0041 = Pair(v, Kind0041(40))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0040] = []
@@ -1314,9 +1328,9 @@ drive0040 {  -> I32:
 drive0041 {  -> I32:
     sum ~= 0
     v = Kind0041(41)
-    c = Cell(v)
+    c Cell of Kind0041 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0042(41))
+    p Pair of Kind0041, Kind0042 = Pair(v, Kind0042(41))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0041] = []
@@ -1329,9 +1343,9 @@ drive0041 {  -> I32:
 drive0042 {  -> I32:
     sum ~= 0
     v = Kind0042(42)
-    c = Cell(v)
+    c Cell of Kind0042 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0043(42))
+    p Pair of Kind0042, Kind0043 = Pair(v, Kind0043(42))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0042] = []
@@ -1344,9 +1358,9 @@ drive0042 {  -> I32:
 drive0043 {  -> I32:
     sum ~= 0
     v = Kind0043(43)
-    c = Cell(v)
+    c Cell of Kind0043 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0044(43))
+    p Pair of Kind0043, Kind0044 = Pair(v, Kind0044(43))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0043] = []
@@ -1359,9 +1373,9 @@ drive0043 {  -> I32:
 drive0044 {  -> I32:
     sum ~= 0
     v = Kind0044(44)
-    c = Cell(v)
+    c Cell of Kind0044 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0045(44))
+    p Pair of Kind0044, Kind0045 = Pair(v, Kind0045(44))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0044] = []
@@ -1374,9 +1388,9 @@ drive0044 {  -> I32:
 drive0045 {  -> I32:
     sum ~= 0
     v = Kind0045(45)
-    c = Cell(v)
+    c Cell of Kind0045 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0046(45))
+    p Pair of Kind0045, Kind0046 = Pair(v, Kind0046(45))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0045] = []
@@ -1389,9 +1403,9 @@ drive0045 {  -> I32:
 drive0046 {  -> I32:
     sum ~= 0
     v = Kind0046(46)
-    c = Cell(v)
+    c Cell of Kind0046 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0047(46))
+    p Pair of Kind0046, Kind0047 = Pair(v, Kind0047(46))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0046] = []
@@ -1404,9 +1418,9 @@ drive0046 {  -> I32:
 drive0047 {  -> I32:
     sum ~= 0
     v = Kind0047(47)
-    c = Cell(v)
+    c Cell of Kind0047 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0048(47))
+    p Pair of Kind0047, Kind0048 = Pair(v, Kind0048(47))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0047] = []
@@ -1419,9 +1433,9 @@ drive0047 {  -> I32:
 drive0048 {  -> I32:
     sum ~= 0
     v = Kind0048(48)
-    c = Cell(v)
+    c Cell of Kind0048 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0049(48))
+    p Pair of Kind0048, Kind0049 = Pair(v, Kind0049(48))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0048] = []
@@ -1434,9 +1448,9 @@ drive0048 {  -> I32:
 drive0049 {  -> I32:
     sum ~= 0
     v = Kind0049(49)
-    c = Cell(v)
+    c Cell of Kind0049 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0050(49))
+    p Pair of Kind0049, Kind0050 = Pair(v, Kind0050(49))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0049] = []
@@ -1449,9 +1463,9 @@ drive0049 {  -> I32:
 drive0050 {  -> I32:
     sum ~= 0
     v = Kind0050(50)
-    c = Cell(v)
+    c Cell of Kind0050 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0051(50))
+    p Pair of Kind0050, Kind0051 = Pair(v, Kind0051(50))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0050] = []
@@ -1464,9 +1478,9 @@ drive0050 {  -> I32:
 drive0051 {  -> I32:
     sum ~= 0
     v = Kind0051(51)
-    c = Cell(v)
+    c Cell of Kind0051 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0052(51))
+    p Pair of Kind0051, Kind0052 = Pair(v, Kind0052(51))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0051] = []
@@ -1479,9 +1493,9 @@ drive0051 {  -> I32:
 drive0052 {  -> I32:
     sum ~= 0
     v = Kind0052(52)
-    c = Cell(v)
+    c Cell of Kind0052 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0053(52))
+    p Pair of Kind0052, Kind0053 = Pair(v, Kind0053(52))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0052] = []
@@ -1494,9 +1508,9 @@ drive0052 {  -> I32:
 drive0053 {  -> I32:
     sum ~= 0
     v = Kind0053(53)
-    c = Cell(v)
+    c Cell of Kind0053 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0054(53))
+    p Pair of Kind0053, Kind0054 = Pair(v, Kind0054(53))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0053] = []
@@ -1509,9 +1523,9 @@ drive0053 {  -> I32:
 drive0054 {  -> I32:
     sum ~= 0
     v = Kind0054(54)
-    c = Cell(v)
+    c Cell of Kind0054 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0055(54))
+    p Pair of Kind0054, Kind0055 = Pair(v, Kind0055(54))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0054] = []
@@ -1524,9 +1538,9 @@ drive0054 {  -> I32:
 drive0055 {  -> I32:
     sum ~= 0
     v = Kind0055(55)
-    c = Cell(v)
+    c Cell of Kind0055 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0056(55))
+    p Pair of Kind0055, Kind0056 = Pair(v, Kind0056(55))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0055] = []
@@ -1539,9 +1553,9 @@ drive0055 {  -> I32:
 drive0056 {  -> I32:
     sum ~= 0
     v = Kind0056(56)
-    c = Cell(v)
+    c Cell of Kind0056 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0057(56))
+    p Pair of Kind0056, Kind0057 = Pair(v, Kind0057(56))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0056] = []
@@ -1554,9 +1568,9 @@ drive0056 {  -> I32:
 drive0057 {  -> I32:
     sum ~= 0
     v = Kind0057(57)
-    c = Cell(v)
+    c Cell of Kind0057 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0058(57))
+    p Pair of Kind0057, Kind0058 = Pair(v, Kind0058(57))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0057] = []
@@ -1569,9 +1583,9 @@ drive0057 {  -> I32:
 drive0058 {  -> I32:
     sum ~= 0
     v = Kind0058(58)
-    c = Cell(v)
+    c Cell of Kind0058 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0059(58))
+    p Pair of Kind0058, Kind0059 = Pair(v, Kind0059(58))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0058] = []
@@ -1584,9 +1598,9 @@ drive0058 {  -> I32:
 drive0059 {  -> I32:
     sum ~= 0
     v = Kind0059(59)
-    c = Cell(v)
+    c Cell of Kind0059 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0060(59))
+    p Pair of Kind0059, Kind0060 = Pair(v, Kind0060(59))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0059] = []
@@ -1599,9 +1613,9 @@ drive0059 {  -> I32:
 drive0060 {  -> I32:
     sum ~= 0
     v = Kind0060(60)
-    c = Cell(v)
+    c Cell of Kind0060 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0061(60))
+    p Pair of Kind0060, Kind0061 = Pair(v, Kind0061(60))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0060] = []
@@ -1614,9 +1628,9 @@ drive0060 {  -> I32:
 drive0061 {  -> I32:
     sum ~= 0
     v = Kind0061(61)
-    c = Cell(v)
+    c Cell of Kind0061 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0062(61))
+    p Pair of Kind0061, Kind0062 = Pair(v, Kind0062(61))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0061] = []
@@ -1629,9 +1643,9 @@ drive0061 {  -> I32:
 drive0062 {  -> I32:
     sum ~= 0
     v = Kind0062(62)
-    c = Cell(v)
+    c Cell of Kind0062 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0063(62))
+    p Pair of Kind0062, Kind0063 = Pair(v, Kind0063(62))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0062] = []
@@ -1644,9 +1658,9 @@ drive0062 {  -> I32:
 drive0063 {  -> I32:
     sum ~= 0
     v = Kind0063(63)
-    c = Cell(v)
+    c Cell of Kind0063 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0064(63))
+    p Pair of Kind0063, Kind0064 = Pair(v, Kind0064(63))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0063] = []
@@ -1659,9 +1673,9 @@ drive0063 {  -> I32:
 drive0064 {  -> I32:
     sum ~= 0
     v = Kind0064(64)
-    c = Cell(v)
+    c Cell of Kind0064 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0065(64))
+    p Pair of Kind0064, Kind0065 = Pair(v, Kind0065(64))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0064] = []
@@ -1674,9 +1688,9 @@ drive0064 {  -> I32:
 drive0065 {  -> I32:
     sum ~= 0
     v = Kind0065(65)
-    c = Cell(v)
+    c Cell of Kind0065 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0066(65))
+    p Pair of Kind0065, Kind0066 = Pair(v, Kind0066(65))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0065] = []
@@ -1689,9 +1703,9 @@ drive0065 {  -> I32:
 drive0066 {  -> I32:
     sum ~= 0
     v = Kind0066(66)
-    c = Cell(v)
+    c Cell of Kind0066 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0067(66))
+    p Pair of Kind0066, Kind0067 = Pair(v, Kind0067(66))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0066] = []
@@ -1704,9 +1718,9 @@ drive0066 {  -> I32:
 drive0067 {  -> I32:
     sum ~= 0
     v = Kind0067(67)
-    c = Cell(v)
+    c Cell of Kind0067 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0068(67))
+    p Pair of Kind0067, Kind0068 = Pair(v, Kind0068(67))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0067] = []
@@ -1719,9 +1733,9 @@ drive0067 {  -> I32:
 drive0068 {  -> I32:
     sum ~= 0
     v = Kind0068(68)
-    c = Cell(v)
+    c Cell of Kind0068 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0069(68))
+    p Pair of Kind0068, Kind0069 = Pair(v, Kind0069(68))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0068] = []
@@ -1734,9 +1748,9 @@ drive0068 {  -> I32:
 drive0069 {  -> I32:
     sum ~= 0
     v = Kind0069(69)
-    c = Cell(v)
+    c Cell of Kind0069 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0070(69))
+    p Pair of Kind0069, Kind0070 = Pair(v, Kind0070(69))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0069] = []
@@ -1749,9 +1763,9 @@ drive0069 {  -> I32:
 drive0070 {  -> I32:
     sum ~= 0
     v = Kind0070(70)
-    c = Cell(v)
+    c Cell of Kind0070 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0071(70))
+    p Pair of Kind0070, Kind0071 = Pair(v, Kind0071(70))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0070] = []
@@ -1764,9 +1778,9 @@ drive0070 {  -> I32:
 drive0071 {  -> I32:
     sum ~= 0
     v = Kind0071(71)
-    c = Cell(v)
+    c Cell of Kind0071 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0072(71))
+    p Pair of Kind0071, Kind0072 = Pair(v, Kind0072(71))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0071] = []
@@ -1779,9 +1793,9 @@ drive0071 {  -> I32:
 drive0072 {  -> I32:
     sum ~= 0
     v = Kind0072(72)
-    c = Cell(v)
+    c Cell of Kind0072 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0073(72))
+    p Pair of Kind0072, Kind0073 = Pair(v, Kind0073(72))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0072] = []
@@ -1794,9 +1808,9 @@ drive0072 {  -> I32:
 drive0073 {  -> I32:
     sum ~= 0
     v = Kind0073(73)
-    c = Cell(v)
+    c Cell of Kind0073 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0074(73))
+    p Pair of Kind0073, Kind0074 = Pair(v, Kind0074(73))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0073] = []
@@ -1809,9 +1823,9 @@ drive0073 {  -> I32:
 drive0074 {  -> I32:
     sum ~= 0
     v = Kind0074(74)
-    c = Cell(v)
+    c Cell of Kind0074 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0075(74))
+    p Pair of Kind0074, Kind0075 = Pair(v, Kind0075(74))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0074] = []
@@ -1824,9 +1838,9 @@ drive0074 {  -> I32:
 drive0075 {  -> I32:
     sum ~= 0
     v = Kind0075(75)
-    c = Cell(v)
+    c Cell of Kind0075 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0076(75))
+    p Pair of Kind0075, Kind0076 = Pair(v, Kind0076(75))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0075] = []
@@ -1839,9 +1853,9 @@ drive0075 {  -> I32:
 drive0076 {  -> I32:
     sum ~= 0
     v = Kind0076(76)
-    c = Cell(v)
+    c Cell of Kind0076 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0077(76))
+    p Pair of Kind0076, Kind0077 = Pair(v, Kind0077(76))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0076] = []
@@ -1854,9 +1868,9 @@ drive0076 {  -> I32:
 drive0077 {  -> I32:
     sum ~= 0
     v = Kind0077(77)
-    c = Cell(v)
+    c Cell of Kind0077 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0078(77))
+    p Pair of Kind0077, Kind0078 = Pair(v, Kind0078(77))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0077] = []
@@ -1869,9 +1883,9 @@ drive0077 {  -> I32:
 drive0078 {  -> I32:
     sum ~= 0
     v = Kind0078(78)
-    c = Cell(v)
+    c Cell of Kind0078 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0079(78))
+    p Pair of Kind0078, Kind0079 = Pair(v, Kind0079(78))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0078] = []
@@ -1884,9 +1898,9 @@ drive0078 {  -> I32:
 drive0079 {  -> I32:
     sum ~= 0
     v = Kind0079(79)
-    c = Cell(v)
+    c Cell of Kind0079 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0080(79))
+    p Pair of Kind0079, Kind0080 = Pair(v, Kind0080(79))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0079] = []
@@ -1899,9 +1913,9 @@ drive0079 {  -> I32:
 drive0080 {  -> I32:
     sum ~= 0
     v = Kind0080(80)
-    c = Cell(v)
+    c Cell of Kind0080 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0081(80))
+    p Pair of Kind0080, Kind0081 = Pair(v, Kind0081(80))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0080] = []
@@ -1914,9 +1928,9 @@ drive0080 {  -> I32:
 drive0081 {  -> I32:
     sum ~= 0
     v = Kind0081(81)
-    c = Cell(v)
+    c Cell of Kind0081 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0082(81))
+    p Pair of Kind0081, Kind0082 = Pair(v, Kind0082(81))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0081] = []
@@ -1929,9 +1943,9 @@ drive0081 {  -> I32:
 drive0082 {  -> I32:
     sum ~= 0
     v = Kind0082(82)
-    c = Cell(v)
+    c Cell of Kind0082 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0083(82))
+    p Pair of Kind0082, Kind0083 = Pair(v, Kind0083(82))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0082] = []
@@ -1944,9 +1958,9 @@ drive0082 {  -> I32:
 drive0083 {  -> I32:
     sum ~= 0
     v = Kind0083(83)
-    c = Cell(v)
+    c Cell of Kind0083 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0084(83))
+    p Pair of Kind0083, Kind0084 = Pair(v, Kind0084(83))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0083] = []
@@ -1959,9 +1973,9 @@ drive0083 {  -> I32:
 drive0084 {  -> I32:
     sum ~= 0
     v = Kind0084(84)
-    c = Cell(v)
+    c Cell of Kind0084 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0085(84))
+    p Pair of Kind0084, Kind0085 = Pair(v, Kind0085(84))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0084] = []
@@ -1974,9 +1988,9 @@ drive0084 {  -> I32:
 drive0085 {  -> I32:
     sum ~= 0
     v = Kind0085(85)
-    c = Cell(v)
+    c Cell of Kind0085 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0086(85))
+    p Pair of Kind0085, Kind0086 = Pair(v, Kind0086(85))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0085] = []
@@ -1989,9 +2003,9 @@ drive0085 {  -> I32:
 drive0086 {  -> I32:
     sum ~= 0
     v = Kind0086(86)
-    c = Cell(v)
+    c Cell of Kind0086 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0087(86))
+    p Pair of Kind0086, Kind0087 = Pair(v, Kind0087(86))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0086] = []
@@ -2004,9 +2018,9 @@ drive0086 {  -> I32:
 drive0087 {  -> I32:
     sum ~= 0
     v = Kind0087(87)
-    c = Cell(v)
+    c Cell of Kind0087 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0088(87))
+    p Pair of Kind0087, Kind0088 = Pair(v, Kind0088(87))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0087] = []
@@ -2019,9 +2033,9 @@ drive0087 {  -> I32:
 drive0088 {  -> I32:
     sum ~= 0
     v = Kind0088(88)
-    c = Cell(v)
+    c Cell of Kind0088 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0089(88))
+    p Pair of Kind0088, Kind0089 = Pair(v, Kind0089(88))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0088] = []
@@ -2034,9 +2048,9 @@ drive0088 {  -> I32:
 drive0089 {  -> I32:
     sum ~= 0
     v = Kind0089(89)
-    c = Cell(v)
+    c Cell of Kind0089 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0090(89))
+    p Pair of Kind0089, Kind0090 = Pair(v, Kind0090(89))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0089] = []
@@ -2049,9 +2063,9 @@ drive0089 {  -> I32:
 drive0090 {  -> I32:
     sum ~= 0
     v = Kind0090(90)
-    c = Cell(v)
+    c Cell of Kind0090 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0091(90))
+    p Pair of Kind0090, Kind0091 = Pair(v, Kind0091(90))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0090] = []
@@ -2064,9 +2078,9 @@ drive0090 {  -> I32:
 drive0091 {  -> I32:
     sum ~= 0
     v = Kind0091(91)
-    c = Cell(v)
+    c Cell of Kind0091 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0092(91))
+    p Pair of Kind0091, Kind0092 = Pair(v, Kind0092(91))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0091] = []
@@ -2079,9 +2093,9 @@ drive0091 {  -> I32:
 drive0092 {  -> I32:
     sum ~= 0
     v = Kind0092(92)
-    c = Cell(v)
+    c Cell of Kind0092 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0093(92))
+    p Pair of Kind0092, Kind0093 = Pair(v, Kind0093(92))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0092] = []
@@ -2094,9 +2108,9 @@ drive0092 {  -> I32:
 drive0093 {  -> I32:
     sum ~= 0
     v = Kind0093(93)
-    c = Cell(v)
+    c Cell of Kind0093 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0094(93))
+    p Pair of Kind0093, Kind0094 = Pair(v, Kind0094(93))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0093] = []
@@ -2109,9 +2123,9 @@ drive0093 {  -> I32:
 drive0094 {  -> I32:
     sum ~= 0
     v = Kind0094(94)
-    c = Cell(v)
+    c Cell of Kind0094 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0095(94))
+    p Pair of Kind0094, Kind0095 = Pair(v, Kind0095(94))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0094] = []
@@ -2124,9 +2138,9 @@ drive0094 {  -> I32:
 drive0095 {  -> I32:
     sum ~= 0
     v = Kind0095(95)
-    c = Cell(v)
+    c Cell of Kind0095 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0096(95))
+    p Pair of Kind0095, Kind0096 = Pair(v, Kind0096(95))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0095] = []
@@ -2139,9 +2153,9 @@ drive0095 {  -> I32:
 drive0096 {  -> I32:
     sum ~= 0
     v = Kind0096(96)
-    c = Cell(v)
+    c Cell of Kind0096 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0097(96))
+    p Pair of Kind0096, Kind0097 = Pair(v, Kind0097(96))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0096] = []
@@ -2154,9 +2168,9 @@ drive0096 {  -> I32:
 drive0097 {  -> I32:
     sum ~= 0
     v = Kind0097(97)
-    c = Cell(v)
+    c Cell of Kind0097 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0098(97))
+    p Pair of Kind0097, Kind0098 = Pair(v, Kind0098(97))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0097] = []
@@ -2169,9 +2183,9 @@ drive0097 {  -> I32:
 drive0098 {  -> I32:
     sum ~= 0
     v = Kind0098(98)
-    c = Cell(v)
+    c Cell of Kind0098 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0099(98))
+    p Pair of Kind0098, Kind0099 = Pair(v, Kind0099(98))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0098] = []
@@ -2184,9 +2198,9 @@ drive0098 {  -> I32:
 drive0099 {  -> I32:
     sum ~= 0
     v = Kind0099(99)
-    c = Cell(v)
+    c Cell of Kind0099 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0100(99))
+    p Pair of Kind0099, Kind0100 = Pair(v, Kind0100(99))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0099] = []
@@ -2199,9 +2213,9 @@ drive0099 {  -> I32:
 drive0100 {  -> I32:
     sum ~= 0
     v = Kind0100(100)
-    c = Cell(v)
+    c Cell of Kind0100 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0101(100))
+    p Pair of Kind0100, Kind0101 = Pair(v, Kind0101(100))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0100] = []
@@ -2214,9 +2228,9 @@ drive0100 {  -> I32:
 drive0101 {  -> I32:
     sum ~= 0
     v = Kind0101(101)
-    c = Cell(v)
+    c Cell of Kind0101 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0102(101))
+    p Pair of Kind0101, Kind0102 = Pair(v, Kind0102(101))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0101] = []
@@ -2229,9 +2243,9 @@ drive0101 {  -> I32:
 drive0102 {  -> I32:
     sum ~= 0
     v = Kind0102(102)
-    c = Cell(v)
+    c Cell of Kind0102 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0103(102))
+    p Pair of Kind0102, Kind0103 = Pair(v, Kind0103(102))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0102] = []
@@ -2244,9 +2258,9 @@ drive0102 {  -> I32:
 drive0103 {  -> I32:
     sum ~= 0
     v = Kind0103(103)
-    c = Cell(v)
+    c Cell of Kind0103 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0104(103))
+    p Pair of Kind0103, Kind0104 = Pair(v, Kind0104(103))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0103] = []
@@ -2259,9 +2273,9 @@ drive0103 {  -> I32:
 drive0104 {  -> I32:
     sum ~= 0
     v = Kind0104(104)
-    c = Cell(v)
+    c Cell of Kind0104 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0105(104))
+    p Pair of Kind0104, Kind0105 = Pair(v, Kind0105(104))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0104] = []
@@ -2274,9 +2288,9 @@ drive0104 {  -> I32:
 drive0105 {  -> I32:
     sum ~= 0
     v = Kind0105(105)
-    c = Cell(v)
+    c Cell of Kind0105 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0106(105))
+    p Pair of Kind0105, Kind0106 = Pair(v, Kind0106(105))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0105] = []
@@ -2289,9 +2303,9 @@ drive0105 {  -> I32:
 drive0106 {  -> I32:
     sum ~= 0
     v = Kind0106(106)
-    c = Cell(v)
+    c Cell of Kind0106 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0107(106))
+    p Pair of Kind0106, Kind0107 = Pair(v, Kind0107(106))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0106] = []
@@ -2304,9 +2318,9 @@ drive0106 {  -> I32:
 drive0107 {  -> I32:
     sum ~= 0
     v = Kind0107(107)
-    c = Cell(v)
+    c Cell of Kind0107 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0108(107))
+    p Pair of Kind0107, Kind0108 = Pair(v, Kind0108(107))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0107] = []
@@ -2319,9 +2333,9 @@ drive0107 {  -> I32:
 drive0108 {  -> I32:
     sum ~= 0
     v = Kind0108(108)
-    c = Cell(v)
+    c Cell of Kind0108 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0109(108))
+    p Pair of Kind0108, Kind0109 = Pair(v, Kind0109(108))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0108] = []
@@ -2334,9 +2348,9 @@ drive0108 {  -> I32:
 drive0109 {  -> I32:
     sum ~= 0
     v = Kind0109(109)
-    c = Cell(v)
+    c Cell of Kind0109 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0110(109))
+    p Pair of Kind0109, Kind0110 = Pair(v, Kind0110(109))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0109] = []
@@ -2349,9 +2363,9 @@ drive0109 {  -> I32:
 drive0110 {  -> I32:
     sum ~= 0
     v = Kind0110(110)
-    c = Cell(v)
+    c Cell of Kind0110 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0111(110))
+    p Pair of Kind0110, Kind0111 = Pair(v, Kind0111(110))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0110] = []
@@ -2364,9 +2378,9 @@ drive0110 {  -> I32:
 drive0111 {  -> I32:
     sum ~= 0
     v = Kind0111(111)
-    c = Cell(v)
+    c Cell of Kind0111 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0112(111))
+    p Pair of Kind0111, Kind0112 = Pair(v, Kind0112(111))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0111] = []
@@ -2379,9 +2393,9 @@ drive0111 {  -> I32:
 drive0112 {  -> I32:
     sum ~= 0
     v = Kind0112(112)
-    c = Cell(v)
+    c Cell of Kind0112 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0113(112))
+    p Pair of Kind0112, Kind0113 = Pair(v, Kind0113(112))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0112] = []
@@ -2394,9 +2408,9 @@ drive0112 {  -> I32:
 drive0113 {  -> I32:
     sum ~= 0
     v = Kind0113(113)
-    c = Cell(v)
+    c Cell of Kind0113 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0114(113))
+    p Pair of Kind0113, Kind0114 = Pair(v, Kind0114(113))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0113] = []
@@ -2409,9 +2423,9 @@ drive0113 {  -> I32:
 drive0114 {  -> I32:
     sum ~= 0
     v = Kind0114(114)
-    c = Cell(v)
+    c Cell of Kind0114 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0115(114))
+    p Pair of Kind0114, Kind0115 = Pair(v, Kind0115(114))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0114] = []
@@ -2424,9 +2438,9 @@ drive0114 {  -> I32:
 drive0115 {  -> I32:
     sum ~= 0
     v = Kind0115(115)
-    c = Cell(v)
+    c Cell of Kind0115 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0116(115))
+    p Pair of Kind0115, Kind0116 = Pair(v, Kind0116(115))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0115] = []
@@ -2439,9 +2453,9 @@ drive0115 {  -> I32:
 drive0116 {  -> I32:
     sum ~= 0
     v = Kind0116(116)
-    c = Cell(v)
+    c Cell of Kind0116 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0117(116))
+    p Pair of Kind0116, Kind0117 = Pair(v, Kind0117(116))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0116] = []
@@ -2454,9 +2468,9 @@ drive0116 {  -> I32:
 drive0117 {  -> I32:
     sum ~= 0
     v = Kind0117(117)
-    c = Cell(v)
+    c Cell of Kind0117 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0118(117))
+    p Pair of Kind0117, Kind0118 = Pair(v, Kind0118(117))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0117] = []
@@ -2469,9 +2483,9 @@ drive0117 {  -> I32:
 drive0118 {  -> I32:
     sum ~= 0
     v = Kind0118(118)
-    c = Cell(v)
+    c Cell of Kind0118 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0119(118))
+    p Pair of Kind0118, Kind0119 = Pair(v, Kind0119(118))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0118] = []
@@ -2484,9 +2498,9 @@ drive0118 {  -> I32:
 drive0119 {  -> I32:
     sum ~= 0
     v = Kind0119(119)
-    c = Cell(v)
+    c Cell of Kind0119 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0120(119))
+    p Pair of Kind0119, Kind0120 = Pair(v, Kind0120(119))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0119] = []
@@ -2499,9 +2513,9 @@ drive0119 {  -> I32:
 drive0120 {  -> I32:
     sum ~= 0
     v = Kind0120(120)
-    c = Cell(v)
+    c Cell of Kind0120 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0121(120))
+    p Pair of Kind0120, Kind0121 = Pair(v, Kind0121(120))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0120] = []
@@ -2514,9 +2528,9 @@ drive0120 {  -> I32:
 drive0121 {  -> I32:
     sum ~= 0
     v = Kind0121(121)
-    c = Cell(v)
+    c Cell of Kind0121 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0122(121))
+    p Pair of Kind0121, Kind0122 = Pair(v, Kind0122(121))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0121] = []
@@ -2529,9 +2543,9 @@ drive0121 {  -> I32:
 drive0122 {  -> I32:
     sum ~= 0
     v = Kind0122(122)
-    c = Cell(v)
+    c Cell of Kind0122 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0123(122))
+    p Pair of Kind0122, Kind0123 = Pair(v, Kind0123(122))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0122] = []
@@ -2544,9 +2558,9 @@ drive0122 {  -> I32:
 drive0123 {  -> I32:
     sum ~= 0
     v = Kind0123(123)
-    c = Cell(v)
+    c Cell of Kind0123 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0124(123))
+    p Pair of Kind0123, Kind0124 = Pair(v, Kind0124(123))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0123] = []
@@ -2559,9 +2573,9 @@ drive0123 {  -> I32:
 drive0124 {  -> I32:
     sum ~= 0
     v = Kind0124(124)
-    c = Cell(v)
+    c Cell of Kind0124 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0125(124))
+    p Pair of Kind0124, Kind0125 = Pair(v, Kind0125(124))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0124] = []
@@ -2574,9 +2588,9 @@ drive0124 {  -> I32:
 drive0125 {  -> I32:
     sum ~= 0
     v = Kind0125(125)
-    c = Cell(v)
+    c Cell of Kind0125 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0126(125))
+    p Pair of Kind0125, Kind0126 = Pair(v, Kind0126(125))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0125] = []
@@ -2589,9 +2603,9 @@ drive0125 {  -> I32:
 drive0126 {  -> I32:
     sum ~= 0
     v = Kind0126(126)
-    c = Cell(v)
+    c Cell of Kind0126 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0127(126))
+    p Pair of Kind0126, Kind0127 = Pair(v, Kind0127(126))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0126] = []
@@ -2604,9 +2618,9 @@ drive0126 {  -> I32:
 drive0127 {  -> I32:
     sum ~= 0
     v = Kind0127(127)
-    c = Cell(v)
+    c Cell of Kind0127 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0128(127))
+    p Pair of Kind0127, Kind0128 = Pair(v, Kind0128(127))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0127] = []
@@ -2619,9 +2633,9 @@ drive0127 {  -> I32:
 drive0128 {  -> I32:
     sum ~= 0
     v = Kind0128(128)
-    c = Cell(v)
+    c Cell of Kind0128 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0129(128))
+    p Pair of Kind0128, Kind0129 = Pair(v, Kind0129(128))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0128] = []
@@ -2634,9 +2648,9 @@ drive0128 {  -> I32:
 drive0129 {  -> I32:
     sum ~= 0
     v = Kind0129(129)
-    c = Cell(v)
+    c Cell of Kind0129 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0130(129))
+    p Pair of Kind0129, Kind0130 = Pair(v, Kind0130(129))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0129] = []
@@ -2649,9 +2663,9 @@ drive0129 {  -> I32:
 drive0130 {  -> I32:
     sum ~= 0
     v = Kind0130(130)
-    c = Cell(v)
+    c Cell of Kind0130 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0131(130))
+    p Pair of Kind0130, Kind0131 = Pair(v, Kind0131(130))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0130] = []
@@ -2664,9 +2678,9 @@ drive0130 {  -> I32:
 drive0131 {  -> I32:
     sum ~= 0
     v = Kind0131(131)
-    c = Cell(v)
+    c Cell of Kind0131 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0132(131))
+    p Pair of Kind0131, Kind0132 = Pair(v, Kind0132(131))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0131] = []
@@ -2679,9 +2693,9 @@ drive0131 {  -> I32:
 drive0132 {  -> I32:
     sum ~= 0
     v = Kind0132(132)
-    c = Cell(v)
+    c Cell of Kind0132 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0133(132))
+    p Pair of Kind0132, Kind0133 = Pair(v, Kind0133(132))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0132] = []
@@ -2694,9 +2708,9 @@ drive0132 {  -> I32:
 drive0133 {  -> I32:
     sum ~= 0
     v = Kind0133(133)
-    c = Cell(v)
+    c Cell of Kind0133 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0134(133))
+    p Pair of Kind0133, Kind0134 = Pair(v, Kind0134(133))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0133] = []
@@ -2709,9 +2723,9 @@ drive0133 {  -> I32:
 drive0134 {  -> I32:
     sum ~= 0
     v = Kind0134(134)
-    c = Cell(v)
+    c Cell of Kind0134 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0135(134))
+    p Pair of Kind0134, Kind0135 = Pair(v, Kind0135(134))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0134] = []
@@ -2724,9 +2738,9 @@ drive0134 {  -> I32:
 drive0135 {  -> I32:
     sum ~= 0
     v = Kind0135(135)
-    c = Cell(v)
+    c Cell of Kind0135 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0136(135))
+    p Pair of Kind0135, Kind0136 = Pair(v, Kind0136(135))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0135] = []
@@ -2739,9 +2753,9 @@ drive0135 {  -> I32:
 drive0136 {  -> I32:
     sum ~= 0
     v = Kind0136(136)
-    c = Cell(v)
+    c Cell of Kind0136 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0137(136))
+    p Pair of Kind0136, Kind0137 = Pair(v, Kind0137(136))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0136] = []
@@ -2754,9 +2768,9 @@ drive0136 {  -> I32:
 drive0137 {  -> I32:
     sum ~= 0
     v = Kind0137(137)
-    c = Cell(v)
+    c Cell of Kind0137 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0138(137))
+    p Pair of Kind0137, Kind0138 = Pair(v, Kind0138(137))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0137] = []
@@ -2769,9 +2783,9 @@ drive0137 {  -> I32:
 drive0138 {  -> I32:
     sum ~= 0
     v = Kind0138(138)
-    c = Cell(v)
+    c Cell of Kind0138 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0139(138))
+    p Pair of Kind0138, Kind0139 = Pair(v, Kind0139(138))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0138] = []
@@ -2784,9 +2798,9 @@ drive0138 {  -> I32:
 drive0139 {  -> I32:
     sum ~= 0
     v = Kind0139(139)
-    c = Cell(v)
+    c Cell of Kind0139 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0140(139))
+    p Pair of Kind0139, Kind0140 = Pair(v, Kind0140(139))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0139] = []
@@ -2799,9 +2813,9 @@ drive0139 {  -> I32:
 drive0140 {  -> I32:
     sum ~= 0
     v = Kind0140(140)
-    c = Cell(v)
+    c Cell of Kind0140 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0141(140))
+    p Pair of Kind0140, Kind0141 = Pair(v, Kind0141(140))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0140] = []
@@ -2814,9 +2828,9 @@ drive0140 {  -> I32:
 drive0141 {  -> I32:
     sum ~= 0
     v = Kind0141(141)
-    c = Cell(v)
+    c Cell of Kind0141 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0142(141))
+    p Pair of Kind0141, Kind0142 = Pair(v, Kind0142(141))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0141] = []
@@ -2829,9 +2843,9 @@ drive0141 {  -> I32:
 drive0142 {  -> I32:
     sum ~= 0
     v = Kind0142(142)
-    c = Cell(v)
+    c Cell of Kind0142 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0143(142))
+    p Pair of Kind0142, Kind0143 = Pair(v, Kind0143(142))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0142] = []
@@ -2844,9 +2858,9 @@ drive0142 {  -> I32:
 drive0143 {  -> I32:
     sum ~= 0
     v = Kind0143(143)
-    c = Cell(v)
+    c Cell of Kind0143 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0144(143))
+    p Pair of Kind0143, Kind0144 = Pair(v, Kind0144(143))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0143] = []
@@ -2859,9 +2873,9 @@ drive0143 {  -> I32:
 drive0144 {  -> I32:
     sum ~= 0
     v = Kind0144(144)
-    c = Cell(v)
+    c Cell of Kind0144 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0145(144))
+    p Pair of Kind0144, Kind0145 = Pair(v, Kind0145(144))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0144] = []
@@ -2874,9 +2888,9 @@ drive0144 {  -> I32:
 drive0145 {  -> I32:
     sum ~= 0
     v = Kind0145(145)
-    c = Cell(v)
+    c Cell of Kind0145 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0146(145))
+    p Pair of Kind0145, Kind0146 = Pair(v, Kind0146(145))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0145] = []
@@ -2889,9 +2903,9 @@ drive0145 {  -> I32:
 drive0146 {  -> I32:
     sum ~= 0
     v = Kind0146(146)
-    c = Cell(v)
+    c Cell of Kind0146 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0147(146))
+    p Pair of Kind0146, Kind0147 = Pair(v, Kind0147(146))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0146] = []
@@ -2904,9 +2918,9 @@ drive0146 {  -> I32:
 drive0147 {  -> I32:
     sum ~= 0
     v = Kind0147(147)
-    c = Cell(v)
+    c Cell of Kind0147 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0148(147))
+    p Pair of Kind0147, Kind0148 = Pair(v, Kind0148(147))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0147] = []
@@ -2919,9 +2933,9 @@ drive0147 {  -> I32:
 drive0148 {  -> I32:
     sum ~= 0
     v = Kind0148(148)
-    c = Cell(v)
+    c Cell of Kind0148 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0149(148))
+    p Pair of Kind0148, Kind0149 = Pair(v, Kind0149(148))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0148] = []
@@ -2934,9 +2948,9 @@ drive0148 {  -> I32:
 drive0149 {  -> I32:
     sum ~= 0
     v = Kind0149(149)
-    c = Cell(v)
+    c Cell of Kind0149 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0150(149))
+    p Pair of Kind0149, Kind0150 = Pair(v, Kind0150(149))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0149] = []
@@ -2949,9 +2963,9 @@ drive0149 {  -> I32:
 drive0150 {  -> I32:
     sum ~= 0
     v = Kind0150(150)
-    c = Cell(v)
+    c Cell of Kind0150 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0151(150))
+    p Pair of Kind0150, Kind0151 = Pair(v, Kind0151(150))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0150] = []
@@ -2964,9 +2978,9 @@ drive0150 {  -> I32:
 drive0151 {  -> I32:
     sum ~= 0
     v = Kind0151(151)
-    c = Cell(v)
+    c Cell of Kind0151 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0152(151))
+    p Pair of Kind0151, Kind0152 = Pair(v, Kind0152(151))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0151] = []
@@ -2979,9 +2993,9 @@ drive0151 {  -> I32:
 drive0152 {  -> I32:
     sum ~= 0
     v = Kind0152(152)
-    c = Cell(v)
+    c Cell of Kind0152 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0153(152))
+    p Pair of Kind0152, Kind0153 = Pair(v, Kind0153(152))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0152] = []
@@ -2994,9 +3008,9 @@ drive0152 {  -> I32:
 drive0153 {  -> I32:
     sum ~= 0
     v = Kind0153(153)
-    c = Cell(v)
+    c Cell of Kind0153 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0154(153))
+    p Pair of Kind0153, Kind0154 = Pair(v, Kind0154(153))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0153] = []
@@ -3009,9 +3023,9 @@ drive0153 {  -> I32:
 drive0154 {  -> I32:
     sum ~= 0
     v = Kind0154(154)
-    c = Cell(v)
+    c Cell of Kind0154 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0155(154))
+    p Pair of Kind0154, Kind0155 = Pair(v, Kind0155(154))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0154] = []
@@ -3024,9 +3038,9 @@ drive0154 {  -> I32:
 drive0155 {  -> I32:
     sum ~= 0
     v = Kind0155(155)
-    c = Cell(v)
+    c Cell of Kind0155 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0156(155))
+    p Pair of Kind0155, Kind0156 = Pair(v, Kind0156(155))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0155] = []
@@ -3039,9 +3053,9 @@ drive0155 {  -> I32:
 drive0156 {  -> I32:
     sum ~= 0
     v = Kind0156(156)
-    c = Cell(v)
+    c Cell of Kind0156 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0157(156))
+    p Pair of Kind0156, Kind0157 = Pair(v, Kind0157(156))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0156] = []
@@ -3054,9 +3068,9 @@ drive0156 {  -> I32:
 drive0157 {  -> I32:
     sum ~= 0
     v = Kind0157(157)
-    c = Cell(v)
+    c Cell of Kind0157 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0158(157))
+    p Pair of Kind0157, Kind0158 = Pair(v, Kind0158(157))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0157] = []
@@ -3069,9 +3083,9 @@ drive0157 {  -> I32:
 drive0158 {  -> I32:
     sum ~= 0
     v = Kind0158(158)
-    c = Cell(v)
+    c Cell of Kind0158 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0159(158))
+    p Pair of Kind0158, Kind0159 = Pair(v, Kind0159(158))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0158] = []
@@ -3084,9 +3098,9 @@ drive0158 {  -> I32:
 drive0159 {  -> I32:
     sum ~= 0
     v = Kind0159(159)
-    c = Cell(v)
+    c Cell of Kind0159 = Cell(v)
     ~sum += unwrap(c).slot
-    p = Pair(v, Kind0000(159))
+    p Pair of Kind0159, Kind0000 = Pair(v, Kind0000(159))
     ~sum += left(p).slot
     ~sum += right(p).slot
     cells ~[Cell of Kind0159] = []

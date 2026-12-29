@@ -37,3 +37,17 @@ Inline anonymous fields can derive their defaults from their children:
 `ordinary` uses 1280 by 720. `wide` replaces the width and keeps the
 height's default of 720. Each construction gets independent default storage.
 A field without a default still needs a value.
+
+### Constructing a generic type
+
+[codeblock, $code "moth":
+    Item = {}
+    Box of Item = (value Item)
+
+    caption String = "Moth"
+    box Box of String = Box(caption)
+]
+
+`Box of String` tells the constructor which type to use for `Item`.
+`box = Box(caption)` is invalid even though `caption` is already a `String`.
+See @../generics/#type-application (Type application).

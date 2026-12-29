@@ -1,4 +1,7 @@
-Pair type Left, Right = (
+Left = {}
+Right = {}
+
+Pair of Left, Right = (
     left Left,
     right Right,
 )

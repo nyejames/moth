@@ -13,13 +13,15 @@ use crate::compiler_frontend::builtins::casts::targets::builtin_cast_target_for_
 use crate::compiler_frontend::compiler_messages::InvalidGenericInstantiationReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
-    invalid_generic_instantiation, invalid_trait_conformance,
+    invalid_generic_instantiation, invalid_trait_conformance, numeric_family_mismatch,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     GenericSubstitutionDiagnostic, LabelDraftMessage,
 };
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::{GenericParameter, TypeEnvironment};
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 
 use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -97,6 +99,33 @@ pub(crate) enum SelectionMode {
     NominalProbe,
 }
 
+/// A limit validates a selected argument. It is never a source of inference
+/// evidence, and numeric membership never creates a trait dictionary.
+pub(super) fn validate_numeric_limit(
+    parameter: &GenericParameter,
+    actual: TypeId,
+    types: &TypeEnvironment,
+    span: Option<SourceSpan>,
+) -> GenericBoundValidationResult<()> {
+    let GenericLimit::Numeric(required) = parameter.limit else {
+        return Ok(());
+    };
+    let witness = if let Some(family) = types.numeric_parameter_family(actual) {
+        if family.implies(required) {
+            return Ok(());
+        }
+        family.counterexample(required)
+    } else {
+        if NumericScalar::from_type_id(actual, types)
+            .is_some_and(|scalar| required.contains(scalar))
+        {
+            return Ok(());
+        }
+        None
+    };
+    Err(numeric_family_mismatch(required, actual, witness, span))
+}
+
 pub(crate) fn applied_receiver_arguments<'a>(
     template: &GenericFunctionTemplate,
     receiver: TypeId,
@@ -147,7 +176,13 @@ impl<'a> BoundLookup<'a> {
             return Ok(false);
         };
         for (index, (parameter, argument)) in arguments.enumerate() {
-            for &bound in &parameter.trait_bounds {
+            if let Err(diagnostic) = validate_numeric_limit(parameter, argument, types, span) {
+                if self.mode == SelectionMode::Demand {
+                    return Err(diagnostic);
+                }
+                return Ok(false);
+            }
+            for &bound in parameter.limit.traits() {
                 // A method's own receiver is not an unrestricted type application.
                 // On an open slot only the nominal declaration's limits can make
                 // both signatures applicable for every possible substitution.
@@ -162,7 +197,8 @@ impl<'a> BoundLookup<'a> {
                     };
                     let required = traits.get(bound).expect("resolved receiver limit");
                     if !owner.parameters[index]
-                        .trait_bounds
+                        .limit
+                        .traits()
                         .iter()
                         .any(|id| supplies(*id, required, types, traits))
                     {
@@ -216,7 +252,7 @@ impl<'a> BoundLookup<'a> {
         for (parameter, argument) in arguments {
             // The generated domain already knows builtin operations. Only a named
             // receiver or an argument that could become one needs a retained check.
-            if parameter.trait_bounds.is_empty()
+            if parameter.limit.traits().is_empty()
                 || !matches!(
                     types.get(argument),
                     Some(
@@ -229,7 +265,7 @@ impl<'a> BoundLookup<'a> {
                 continue;
             }
             let open = types.contains_generic_parameter(argument);
-            for &bound in &parameter.trait_bounds {
+            for &bound in parameter.limit.traits() {
                 let resolution = if open {
                     ConversionProbeResolution::AfterSubstitution
                 } else if select_bound(
@@ -314,7 +350,7 @@ impl<'a> BoundLookup<'a> {
                 };
                 for (parameter, &argument) in parameters.parameters.iter().zip(&instance.arguments)
                 {
-                    for &bound in &parameter.trait_bounds {
+                    for &bound in parameter.limit.traits() {
                         let selection = self
                             .evidence
                             .lookup(argument, bound)
@@ -628,7 +664,7 @@ pub(crate) fn select_bound(
             .parameters
             .and_then(|id| types.generic_parameters(id))
             .and_then(|list| list.parameters.iter().find(|slot| slot.id == parameter))
-            .map(|slot| slot.trait_bounds.as_slice())
+            .map(|slot| slot.limit.traits())
             .or_else(|| types.trait_bounds_for_generic_parameter(parameter))
             .unwrap_or_default();
         if bounds
@@ -984,7 +1020,8 @@ pub(super) fn validate_instance_bounds(
     };
 
     for (parameter, concrete_type_id) in parameter_list.parameters.iter().zip(&instance.arguments) {
-        for trait_id in &parameter.trait_bounds {
+        validate_numeric_limit(parameter, *concrete_type_id, context.type_environment, span)?;
+        for trait_id in parameter.limit.traits() {
             validate_single_bound(
                 instance_name,
                 parameter.name,

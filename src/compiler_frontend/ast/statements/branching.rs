@@ -628,7 +628,7 @@ pub(crate) fn parse_binary_decision(
                 .into());
             }
             if token_stream.current_tag() != TokenTag::ELSE {
-                consume_decision_close(token_stream, opening)?;
+                consume_binary_decision_close(token_stream, opening)?;
                 return Ok(ParsedBinaryDecision {
                     predicate,
                     then_body: body.into_deferred(),
@@ -686,7 +686,7 @@ pub(crate) fn parse_binary_decision(
         }
     };
     let else_end = context.generic_request_checkpoint();
-    consume_decision_close(token_stream, opening)?;
+    consume_binary_decision_close(token_stream, opening)?;
     Ok(ParsedBinaryDecision {
         predicate,
         then_body,
@@ -946,12 +946,14 @@ pub(crate) fn parse_match_block(
                     &parsed.pattern,
                     parsed.guard.is_some(),
                     parsed.matched_choice_variant,
+                    expression_builder,
                     const_values,
                 );
-                if coverage.unreachable {
-                    warnings.push(choices_control_flow::unreachable_match_arm(
-                        parsed.pattern_span,
-                    ));
+                if coverage.unreachable
+                    && let Some(warning) =
+                        unreachable_match_arm_warning(&match_context, parsed.pattern_span)
+                {
+                    warnings.push(warning);
                 }
                 arms.push(parsed);
             }
@@ -998,6 +1000,19 @@ pub(crate) fn parse_match_block(
         exhaustiveness,
         match_context.scope,
     )
+}
+
+fn unreachable_match_arm_warning(
+    context: &ScopeContext,
+    span: Option<SourceSpan>,
+) -> Option<DiagnosticDraft> {
+    if let Some(span) = span
+        && let Some(facts) = &context.generic_construction
+        && !facts.should_report_unreachable_match_arm(span)
+    {
+        return None;
+    }
+    Some(choices_control_flow::unreachable_match_arm(span))
 }
 
 enum MatchArmBody {
@@ -1402,12 +1417,17 @@ fn finish_match_guard<'env>(
         let services = completion.session_services();
         if frame
             .coverage
-            .record_arm(&pattern, guard.is_some(), None, services.const_values)
+            .record_arm(
+                &pattern,
+                guard.is_some(),
+                None,
+                services.expression_builder,
+                services.const_values,
+            )
             .unreachable
+            && let Some(warning) = unreachable_match_arm_warning(services.context, pattern.span())
         {
-            services
-                .context
-                .emit_warning(choices_control_flow::unreachable_match_arm(pattern.span()));
+            services.context.emit_warning(warning);
         }
     }
     let body_scope = body.scope;
@@ -1471,6 +1491,20 @@ pub(crate) fn consume_decision_open(
     let opening = scope_opening_at(token_stream, token_stream.position(), construct)?;
     token_stream.advance();
     Ok(opening)
+}
+
+fn consume_binary_decision_close(
+    token_stream: &mut AstCursor,
+    opening: ScopeOpening,
+) -> BranchingResult<()> {
+    if token_stream.current_tag() == TokenTag::CASE {
+        return Err(choices_control_flow::invalid_match_arm(
+            InvalidMatchArmReason::CaseInBinaryIf,
+            Some(token_stream.current_span()),
+        )
+        .into());
+    }
+    consume_decision_close(token_stream, opening)
 }
 
 pub(crate) fn consume_decision_close(

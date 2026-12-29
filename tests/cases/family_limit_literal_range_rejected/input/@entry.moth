@@ -1,0 +1,7 @@
+Whole = INTEGER
+
+limit {
+    seed Whole -> Whole
+:
+    return 128
+}

@@ -1,0 +1,66 @@
+Item = {}
+
+identity {
+    value Item -> Item
+:
+    return value
+}
+
+empty {
+    label String -> [Item]
+:
+    io.line(label)
+    return []
+}
+
+fetch {
+    label String -> [Item], Error!
+:
+    io.line(label)
+    return []
+}
+
+pick {
+    left Item, right Item -> Item
+:
+    return right
+}
+
+consume {
+    items [I32]
+:
+    io.line([:items=[items.length()]])
+}
+
+split {
+    -> [I32], [Bool]
+:
+    return identity(empty("first slot")), identity(empty("second slot"))
+}
+
+pair {
+    -> [Item], Bool
+:
+    io.line("pair")
+    return [], true
+}
+
+forward {
+    -> [I32], Bool
+:
+    return pair()
+}
+
+known [I32] = [17]
+consume(
+    (empty("grouped"))
+)
+consume(pick((empty("sibling")), known))
+consume(pick((fetch("inside propagation")!), known))
+consume(pick((fetch("outside propagation"))!, known))
+first, second = split()
+consume(first)
+io.line([:flags=[second.length()]])
+forwarded, ready = forward()
+consume(forwarded)
+io.line([:ready=[ready]])

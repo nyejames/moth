@@ -4,7 +4,9 @@ FIXED_PUSH = {
     push {~This, value I32 -> CapacityFailure!},
 }
 
-append type Items is FIXED_PUSH {
+Items = FIXED_PUSH
+
+append {
     items ~Items, value I32
 :
     ~items.push(value) catch {

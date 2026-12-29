@@ -1,0 +1,137 @@
+Item = {}
+
+Envelope of Item = (payload = (items Item))
+
+empty {
+    label String -> [Item]
+:
+    io.line(label)
+    return []
+}
+
+optional_items {
+    present Bool -> [Item]?
+:
+    if present {
+        items [Item] = []
+        return items
+    }
+    return none
+}
+
+report_optional {
+    payload [I32]?
+:
+    if payload is |items| {
+        io.line([:optional count=[items.length()]])
+    else:
+        io.line("optional absent")
+    }
+}
+
+fallback_items {
+    -> [I32]
+:
+    io.line("else selected")
+    return [31, 47]
+}
+
+choose_items {
+    use_empty Bool -> [I32]
+:
+    return if use_empty {
+        then empty("then selected")
+    else:
+        then fallback_items()
+    }
+}
+
+envelope Envelope of [I32] = Envelope(payload = (items = empty("field receiver")))
+io.line([:field count=[envelope.payload.items.length()]])
+
+prefer {fallback Item?, value Item -> Item: return value}
+known [I32] = [1, 2]
+report_optional(prefer(none, known))
+choose {candidate Item, witness Item -> Item: return candidate}
+keep {value [I32] -> [I32]: return value}
+propagate {present Bool -> [I32]?: return keep((optional_items(present))?) }
+report_optional(propagate(true))
+report_optional(propagate(false))
+
+keep_optional {
+    value [I32]?, label String -> [I32]?
+:
+    io.line(label)
+    return value
+}
+
+propagate_direct {
+    present Bool -> [I32]?
+:
+    return keep_optional(optional_items(present)?, "direct optional receiver")
+}
+
+propagate_grouped {
+    present Bool -> [I32]?
+:
+    return keep_optional((optional_items(present))?, "grouped optional receiver")
+}
+
+sibling_items {
+    -> [I32]
+:
+    io.line("direct sibling evaluated")
+    return [71]
+}
+
+sibling_optional {
+    -> [I32]?
+:
+    io.line("grouped optional sibling evaluated")
+    return none
+}
+
+propagate_direct_sibling {
+    present Bool -> [I32]?
+:
+    return choose(optional_items(present)?, sibling_items())
+}
+
+propagate_grouped_sibling {
+    present Bool -> [I32]?
+:
+    return choose(((optional_items(present))?), sibling_optional())
+}
+
+report_optional(propagate_direct(true))
+report_optional(propagate_direct(false))
+report_optional(propagate_grouped(true))
+report_optional(propagate_grouped(false))
+report_optional(propagate_direct_sibling(true))
+report_optional(propagate_direct_sibling(false))
+report_optional(propagate_grouped_sibling(true))
+report_optional(propagate_grouped_sibling(false))
+
+lifted [I32]? = choose(empty("lift result"), known)
+report_optional(lifted)
+absent [I32]? = none
+received = choose(empty("lift argument"), absent)
+report_optional(received)
+Other = {}
+forward_pair {candidate Item, witness Item -> Item, [Other]: return candidate, []}
+split_lift {known [I32] -> [I32]?, [Bool]:
+    return forward_pair(empty("lift pair"), known)
+}
+unavailable { -> Item: assert(false, "unexpected evaluation")}
+unwrap_generic { -> [I32]?: return keep((unavailable())?) }
+first, second = split_lift(known)
+report_optional(first)
+io.line([:pair flags=[second.length()]])
+report_optional(empty("present receiver"))
+report_optional(optional_items(true))
+report_optional(optional_items(false))
+
+empty_branch = choose_items(true)
+io.line([:branch count=[empty_branch.length()]])
+fallback_branch = choose_items(false)
+io.line([:branch count=[fallback_branch.length()]])

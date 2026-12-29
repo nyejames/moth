@@ -1,0 +1,23 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0083", "MOTH-RULE-0057", "MOTH-TYPE-0003"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0083"
+reason = "invalid_cast.no_evidence"
+path = "input/item_cast_no_evidence/@mod.moth"
+line = 6
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0057"
+reason = "invalid_generic_instantiation.missing_trait_evidence"
+path = "input/missing_trait/@mod.moth"
+line = 18
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0003"
+path = "input/trait_no_arithmetic/@mod.moth"
+line = 10

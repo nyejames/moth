@@ -11,5 +11,5 @@ message_contains = [
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0074"
 path = "input/sub/@mod.moth"
-line = 4
+line = 6
 count = 1

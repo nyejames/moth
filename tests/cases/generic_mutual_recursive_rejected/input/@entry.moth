@@ -1,7 +1,9 @@
-A type T = (
+T = {}
+
+A of T = (
     b B of T
 )
 
-B type T = (
+B of T = (
     a A of T
 )

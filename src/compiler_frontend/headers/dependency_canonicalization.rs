@@ -20,7 +20,8 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     HeaderPreparationFailure, RetainedDependencyClause,
 };
 use crate::compiler_frontend::headers::types::{
-    DependencySelection, Header, LocalDeclarationOrderingHint, LocalDeclarationOrderingHintOrigin,
+    DependencySelection, Header, HeaderKind, LocalDeclarationOrderingHint,
+    LocalDeclarationOrderingHintOrigin, OrderingFact,
 };
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -253,6 +254,19 @@ pub(super) fn canonicalize_local_ordering_hints(
             HashSet::with_capacity(header.local_ordering_hints.len());
 
         for hint in header.local_ordering_hints.drain() {
+            if hint.fact() == OrderingFact::TypeValue
+                && hint.origin() == LocalDeclarationOrderingHintOrigin::SourceOwned
+                && (!visibility.reusable_generics.is_empty()
+                    || !visibility.visible_trait_names.is_empty())
+                && let Some(name) = path_fork.component(hint.path())
+                && (visibility.reusable_generics.contains_key(&name)
+                    || visibility.visible_trait_names.contains_key(&name))
+            {
+                // Generics have no graph node, and a bare trait does not denote a value type.
+                // Only the bound parameter contracts below demand their local trait declarations.
+                continue;
+            }
+
             let selection_table = dependency_selections_by_source
                 .get(
                     &source_paths_by_source_id
@@ -336,6 +350,25 @@ pub(super) fn canonicalize_local_ordering_hints(
             }
         }
 
+        // Only bound parameters create limit dependencies. This covers selected same-module
+        // traits even when their authored spelling did not name a local graph participant.
+        if let HeaderKind::Function {
+            generic_parameters, ..
+        }
+        | HeaderKind::Custom {
+            generic_parameters, ..
+        } = &header.kind
+        {
+            for parameter in &generic_parameters.parameters {
+                for name in parameter.limit.traits() {
+                    if let Some(SourceDeclarationTarget::Local(path)) =
+                        visibility.visible_trait_names.get(name)
+                    {
+                        canonical.insert(LocalDeclarationOrderingHint::source_owned(*path));
+                    }
+                }
+            }
+        }
         header.local_ordering_hints = canonical;
     }
 

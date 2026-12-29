@@ -1,0 +1,52 @@
+Item = {}
+Whole = INTEGER
+
+split {
+    value Item -> Item, Bool
+:
+    return value, true
+}
+
+split_reversed {
+    value Item -> Bool, Item
+:
+    return false, value
+}
+
+sample_pair {
+    value Item, available Bool -> Item, Item, Error!
+:
+    if not available {
+        return! Error("No reading")
+    }
+    return value, value
+}
+
+identity {value Item -> Item: return value}
+shared {first Item, second Item -> Item, Bool: return first, true}
+
+collect {
+    marker Whole, available Bool -> Whole, Whole, Whole, Error!
+:
+    linked Whole, ok = shared(identity(1), 2)
+    assert(ok and linked is 1)
+    nested Whole, both = shared(identity(3), identity(4))
+    assert(both and nested is 3)
+    first Whole, valid = split(11)
+    reversed, second Whole = split_reversed(22)
+    assert(valid and not reversed)
+
+    typed Whole, also_typed Whole = sample_pair(available = available, value = 33)!
+    inferred, annotated Whole = sample_pair(44, true)!
+    assert(typed is 33 and also_typed is typed and inferred is annotated and marker > 0)
+    return first, second, inferred
+}
+
+marker U8 = 200
+first, second, third = collect(marker, true)!
+fallback_first, fallback_second, fallback_third = collect(marker, false) catch {
+    then marker, marker, marker
+}
+
+$runtime
+[:readings=[first]/[second]/[third] fallback=[fallback_first]/[fallback_second]/[fallback_third]]

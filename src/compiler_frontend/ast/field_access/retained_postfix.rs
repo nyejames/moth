@@ -15,6 +15,9 @@
 //! diagnostic on the receiver it has by then. An unhandled fallible step is recovered before the
 //! next step consumes only its success shape.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::PostfixChainAccess;
 use super::builtin_call_args::{
     BuiltinCallSite, builtin_argument_expectations, builtin_result_type_ids,
@@ -39,7 +42,7 @@ use super::receiver_access::{
     ReceiverAccessDiagnostic, reject_temporary_receiver_access, validate_place_receiver_access,
 };
 use super::receiver_calls::{
-    DeferredCallReceiver, DeferredReceiverCall, ReservedGenericRequest, SelectedReceiverMethod,
+    DeferredCallReceiver, DeferredReceiverCall, SelectedReceiverMethod,
     complete_deferred_receiver_call, lookup_receiver_method, lookup_source_receiver_method_target,
     pending_selected_receiver, recover_pending_producer, replayed_bound_receiver_type,
     replays_bound_method, resume_deferred_receiver_call,
@@ -51,8 +54,9 @@ use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, expected_type_for_resolved_parameter,
-    parse_call_arguments_typed_with_numeric_retention, parse_call_arguments_without_expectations,
-    parse_generic_call_arguments_typed, parse_source_receiver_arguments_ready,
+    give_pending_member_argument_receiver, parse_call_arguments_typed_with_numeric_retention,
+    parse_call_arguments_without_expectations, parse_generic_call_arguments_typed,
+    parse_pending_member_arguments, route_pending_member_arguments,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
     ExpectedParameterType, ParameterExpectation, generic_template_expectations,
@@ -66,20 +70,23 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::expressions::parse_expression::validate_completed_typed_errors;
+use crate::compiler_frontend::ast::generic_functions::GenericRequestTicket;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
     GenericErrorReturn, GenericNumericSignatureInput, declared_field_shape,
     link_generic_numeric_signature,
 };
 use crate::compiler_frontend::ast::generic_functions::{
-    GenericCallExpectedContext, GenericReceiverMethodInstantiationInput,
-    GenericReceiverMethodReceiver, instantiate_generic_receiver_method,
+    GenericCallExpectedContext, generic_call_result_receiver, parse_waiting_generic_propagation,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
-    CompletedExpression, DeferredCall, DeferredCallArgument, DeferredCallHandling,
-    DeferredExpression, DeferredExpressionCompletion, DeferredExpressionSuffix, NumericRecipe,
-    StatementExpression, binding_reference_shape, retained_known_shape,
+    CapturePreflight, CompletedExpression, DeferredCall, DeferredCallArgument,
+    DeferredCallHandling, DeferredExpression, DeferredExpressionCompletion,
+    DeferredExpressionServices, DeferredExpressionSuffix, NumericRecipe, StatementExpression,
+    binding_reference_shape, retained_known_shape,
 };
-use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeId};
+use crate::compiler_frontend::ast::numeric_known_shape::{
+    KnownShape, KnownShapeId, exact_shape_type, fragment_shape, register_ordered_shape_witness,
+};
 use crate::compiler_frontend::ast::statements::body_symbol;
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     DeferredCatchHandler, FallibleSuccessContract, ParsedFallibleSuffix,
@@ -125,8 +132,10 @@ pub(crate) enum RetainedPostfixStep {
     Method(Box<DeferredReceiverCall>),
     /// One resolved builtin member whose receiver or arguments still need completion.
     Builtin(Box<RetainedBuiltinStep>),
-    /// One declared envelope field projection, resolved on the concrete owner at completion.
-    DeclaredField(RetainedDeclaredFieldStep),
+    /// A field projection resolved on the concrete owner at completion.
+    PendingField(RetainedPendingFieldStep),
+    /// The waiting capture (or its preceding projection) determines the member contract.
+    CaptureMember(Rc<RefCell<PendingCaptureMember>>),
 }
 
 /// One resolved collection or map builtin member step retained for completion.
@@ -189,7 +198,7 @@ impl RetainedBuiltinKind {
 ///       and, when it is, the root binding's declaration mutability.
 /// WHY: ordinary non-inlined field access preserves the root place; calls, inlined fields and
 ///      computed values do not. Retained access must follow that same projection boundary.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct RetainedReceiverAccess {
     is_place: bool,
     is_mutable: bool,
@@ -286,17 +295,372 @@ pub(crate) struct RetainedFieldStep {
     pub(crate) span: Option<SourceSpan>,
 }
 
-/// One declared-envelope field projection retained on a pending receiver.
-///
-/// WHAT: the authored field name, the projected field's known shape, and its authored span.
-/// WHY: a declared envelope's owner is generic, so the field's concrete type exists only once
-///      the receiver completes. The shape lets the retained chain continue, and completion
-///      resolves the field on the concrete owner through the ordinary field owner.
+/// A field on a declared envelope, with no concrete owner yet.
 #[derive(Debug, Clone)]
-pub(crate) struct RetainedDeclaredFieldStep {
-    pub(crate) field_name: StringId,
-    pub(crate) result_shape: KnownShapeId,
-    pub(crate) span: Option<SourceSpan>,
+pub(crate) struct RetainedPendingFieldStep {
+    field_name: StringId,
+    result_shape: KnownShapeId,
+    span: Option<SourceSpan>,
+}
+
+/// An exact receiver becomes available after the waiting call's success is linked.
+#[derive(Debug)]
+enum CaptureMemberReceiver {
+    Error(KnownShapeId),
+    Member(Rc<RefCell<PendingCaptureMember>>),
+}
+
+/// Work registered in authored order while parsing a method or field on an opaque capture.
+/// Preflight selects its contract before numeric bindings consume the parameter witnesses.
+#[derive(Debug)]
+pub(crate) struct PendingCaptureMember {
+    receiver: Option<CaptureMemberReceiver>,
+    member_name: StringId,
+    member_span: Option<SourceSpan>,
+    access: PostfixChainAccess,
+    receiver_access: RetainedReceiverAccess,
+    arguments: Option<Vec<DeferredCallArgument>>,
+    is_call: bool,
+    result_shape: KnownShapeId,
+    ticket: Option<GenericRequestTicket>,
+    prepared: Option<RetainedPostfixStep>,
+    success_type: Option<TypeId>,
+}
+
+impl PendingCaptureMember {
+    pub(crate) fn arguments(&self) -> Option<&[DeferredCallArgument]> {
+        self.arguments.as_deref()
+    }
+
+    pub(crate) fn is_call(&self) -> bool {
+        self.is_call
+    }
+
+    /// None means the member has not selected its contract. An infallible selected operation
+    /// instead returns `Some(None)`, letting the catch continue to the next authored producer.
+    pub(crate) fn prepared_error(&self) -> Option<Option<GenericErrorReturn>> {
+        self.prepared.as_ref().map(|step| match step {
+            RetainedPostfixStep::Builtin(step) => {
+                step.error_return_type_id.map(GenericErrorReturn::Concrete)
+            }
+            RetainedPostfixStep::Method(call) => call.error_return(),
+            _ => None,
+        })
+    }
+
+    fn set_success(&mut self, result: Option<TypeId>, context: &ScopeContext) {
+        if let Some(type_id) = result {
+            context.numeric_state_mut().resolve_waiting_error_shape(
+                self.result_shape,
+                KnownShape::Concrete {
+                    type_id,
+                    span: self.member_span,
+                },
+            );
+        }
+        self.success_type = result;
+    }
+}
+
+/// Preflight only the retained capture members. This is contract selection, not expression
+/// completion: arguments contribute their authored witnesses before any binding defaults.
+pub(crate) fn prepare_capture_member(
+    member: &mut PendingCaptureMember,
+    receiver_type: Option<TypeId>,
+    services: DeferredExpressionServices<'_, '_>,
+) -> Result<(), ExpressionParseError> {
+    let DeferredExpressionServices {
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    } = services;
+    let receiver_type = match (receiver_type, member.receiver.as_ref()) {
+        (Some(type_id), _) => Some(type_id),
+        (None, Some(CaptureMemberReceiver::Error(shape))) => exact_shape_type(
+            &mut context.numeric_state_mut(),
+            type_interner.environment_mut_for_derived_types(),
+            *shape,
+        )?,
+        (None, Some(CaptureMemberReceiver::Member(parent))) => parent.borrow().success_type,
+        (None, None) => return Err(DirectiveFrame::wrong_owner().into()),
+    };
+    let Some(receiver_type) = receiver_type else {
+        // An open numeric leaf or a prior step without a single success has no known
+        // receiver contract. Ordinary operand completion owns its diagnostic.
+        return Ok(());
+    };
+    let name = member.member_name;
+    let span = member.member_span;
+    let has_arguments = member.arguments.is_some();
+    let receiver_access = match member.receiver.as_ref() {
+        Some(CaptureMemberReceiver::Member(parent)) => match parent.borrow().prepared.as_ref() {
+            Some(RetainedPostfixStep::Field(field)) if field.const_inline_value.is_none() => {
+                parent.borrow().receiver_access
+            }
+            _ => RetainedReceiverAccess::temporary(),
+        },
+        _ => member.receiver_access,
+    };
+
+    if let Some(field) = resolve_field_member_for_known_receiver(
+        receiver_type,
+        name,
+        span,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        path_fork,
+    )? {
+        if has_arguments {
+            lookup_receiver_method(
+                context,
+                receiver_type,
+                name,
+                span,
+                type_interner.environment(),
+                path_fork,
+            )?;
+            return Err(calls_data::invalid_field_access(
+                InvalidFieldAccessReason::FieldNotMethod,
+                Some(name),
+                Some(receiver_type),
+                Vec::new(),
+                span,
+            )
+            .into());
+        }
+        member.set_success(Some(field.type_id), context);
+        member.prepared = Some(RetainedPostfixStep::Field(retained_field_step(field, span)));
+        member.receiver = None;
+        member.receiver_access = receiver_access;
+        return Ok(());
+    }
+
+    let builtin = if let Some(collection) = resolve_collection_builtin_member(
+        CollectionBuiltinReceiver::Concrete(receiver_type),
+        name,
+        span,
+        context,
+        type_interner,
+        string_table,
+    )? {
+        let rule = collection.rule;
+        Some((
+            RetainedBuiltinKind::Collection(collection.op),
+            ReceiverAccessDiagnostic::CollectionBuiltin { method_name: name },
+            collection.op.requires_mutable_receiver(),
+            rule.expected_argument_shapes,
+            rule.success_shape,
+            rule.error_return_type_id,
+        ))
+    } else {
+        resolve_map_builtin_member(
+            MapBuiltinReceiver::Concrete(receiver_type),
+            name,
+            span,
+            context,
+            type_interner,
+            string_table,
+        )?
+        .map(|map| {
+            (
+                RetainedBuiltinKind::Map(map.op),
+                ReceiverAccessDiagnostic::MapBuiltin { method_name: name },
+                map.op.requires_mutable_receiver(),
+                map.rule.expected_argument_shapes,
+                map.rule.success_shape,
+                map.rule.error_return_type_id,
+            )
+        })
+    };
+    let (step, success) = if let Some((kind, diagnostic, mutable, parameters, success, error)) =
+        builtin
+    {
+        if !has_arguments {
+            return Err(calls_data::invalid_builtin_call(
+                InvalidBuiltinCallReason::MissingParentheses,
+                Some(name),
+                span,
+            )
+            .into());
+        }
+        validate_retained_step_access(receiver_access, &member.access, mutable, &diagnostic, span)?;
+        let (expectations, syntax) = builtin_argument_expectations(
+            context,
+            type_interner.environment(),
+            path_fork,
+            name,
+            span,
+            parameters,
+        )?;
+        let arguments = prepare_capture_arguments(
+            member,
+            &expectations,
+            syntax,
+            context,
+            type_interner,
+            expression_builder,
+            string_table,
+            path_fork,
+        )?;
+        if let Some(ticket) = member.ticket.take() {
+            context.abandon_pending_generic_request(ticket)?;
+        }
+        let success_type = success.and_then(|shape| concrete_shape_type(context, shape));
+        (
+            RetainedPostfixStep::Builtin(Box::new(RetainedBuiltinStep {
+                kind,
+                member_name: name,
+                member_span: span,
+                arguments: ParsedCallArguments::Retained(arguments),
+                argument_expectations: expectations,
+                success_shape: success,
+                error_return_type_id: error,
+                authored_handling: DeferredCallHandling::Unhandled,
+            })),
+            success_type,
+        )
+    } else if let Some(method) = lookup_source_receiver_method_target(
+        context,
+        receiver_type,
+        name,
+        span,
+        type_interner,
+        string_table,
+        path_fork,
+    )? {
+        if !has_arguments {
+            return Err(calls_data::invalid_receiver_call(
+                InvalidReceiverCallReason::MustUseParentheses,
+                None,
+                Some(name),
+                None,
+                None,
+                span,
+            )
+            .into());
+        }
+        validate_retained_step_access(
+            receiver_access,
+            &member.access,
+            method.receiver_mutable(),
+            &ReceiverAccessDiagnostic::ReceiverMethod { method_name: name },
+            span,
+        )?;
+        let expectations =
+            method.argument_expectations(receiver_type, context, type_interner, path_fork);
+        let arguments = prepare_capture_arguments(
+            member,
+            &expectations,
+            CallArgumentSyntax::Supported {
+                callee_name: Some(name),
+            },
+            context,
+            type_interner,
+            expression_builder,
+            string_table,
+            path_fork,
+        )?;
+        let mut call = method.retain_known_receiver_call(
+            (DeferredCallReceiver::Chained, receiver_type),
+            name,
+            member.access.authored_marker_span,
+            arguments,
+            expectations,
+            span,
+            context,
+            type_interner,
+        );
+        call.install_exact_request(member.ticket.take(), context)?;
+        let returns = call.declared_signature().return_contract.ordinary();
+        let success = returns.and_then(CallableReturnShape::single_success_slot);
+        (RetainedPostfixStep::Method(Box::new(call)), success)
+    } else {
+        return Err(unknown_member_diagnostic(
+            receiver_type,
+            name,
+            span,
+            has_arguments.then_some(TokenTag::OPEN_PARENTHESIS),
+            context,
+            type_interner,
+            path_fork,
+        ));
+    };
+    member.prepared = Some(step);
+    member.set_success(success, context);
+    member.receiver = None;
+    Ok(())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "capture argument preparation uses the shared parser stores and the selected slots"
+)]
+fn prepare_capture_arguments(
+    member: &mut PendingCaptureMember,
+    expectations: &[ParameterExpectation],
+    syntax: CallArgumentSyntax,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &AstExpressionBuilder,
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<Vec<DeferredCallArgument>, ExpressionParseError> {
+    let mut arguments = member
+        .arguments
+        .take()
+        .ok_or_else(DirectiveFrame::wrong_owner)?;
+    route_pending_member_arguments(&mut arguments, expectations, syntax, string_table)?;
+    crate::compiler_frontend::ast::generic_functions::waiting::resume_arguments(
+        &mut arguments,
+        expectations,
+        context,
+        type_interner,
+        expression_builder,
+        path_fork,
+    )?;
+    for argument in &mut arguments {
+        let DeferredCallArgument::Retained { shape, expression } = argument else {
+            continue;
+        };
+        let expectation = shape
+            .parameter_slot
+            .and_then(|slot| expectations.get(slot.index()))
+            .ok_or_else(DirectiveFrame::wrong_owner)?;
+        give_pending_member_argument_receiver(
+            expression,
+            expectation,
+            type_interner.environment(),
+            string_table,
+            path_fork,
+        )?;
+        if let ExpectedParameterType::Known(type_id) = expectation.expected_type {
+            let origin = fragment_shape(
+                context,
+                type_interner.environment_mut_for_derived_types(),
+                &expression.items,
+                expression_builder,
+            )?;
+            let environment = type_interner.environment();
+            let mut state = context.numeric_state_mut();
+            register_ordered_shape_witness(
+                &mut state,
+                environment,
+                origin,
+                type_id,
+                shape.value_span,
+                shape.order,
+            );
+            crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations(
+                &mut state, environment, origin, type_id, &shape.producers,
+            );
+        }
+    }
+    Ok(arguments)
 }
 
 /// Partial walk of one retained member chain and the dot where its member suspended.
@@ -309,6 +673,7 @@ pub(crate) struct RetainedDeclaredFieldStep {
 struct RetainedPostfixProgress {
     steps: Vec<RetainedPostfixStep>,
     current_shape: Option<KnownShapeId>,
+    capture_receiver: Option<Rc<RefCell<PendingCaptureMember>>>,
     receiver_access: RetainedReceiverAccess,
     suspend_position: Option<usize>,
     invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
@@ -445,10 +810,12 @@ pub(crate) fn retained_member_target(item: &ExpressionRpnItem) -> Option<Retaine
     }
     let (field_name, declared_shape, concrete_type) = match last {
         RetainedPostfixStep::Field(field) => (field.field_name, None, Some(field.type_id)),
-        RetainedPostfixStep::DeclaredField(field) => {
+        RetainedPostfixStep::PendingField(field) => {
             (field.field_name, Some(field.result_shape), None)
         }
-        RetainedPostfixStep::Method(_) | RetainedPostfixStep::Builtin(_) => return None,
+        RetainedPostfixStep::Method(_)
+        | RetainedPostfixStep::Builtin(_)
+        | RetainedPostfixStep::CaptureMember(_) => return None,
     };
     Some(RetainedMemberTarget {
         field_name: Some(field_name),
@@ -465,8 +832,9 @@ pub(crate) fn retained_member_target(item: &ExpressionRpnItem) -> Option<Retaine
 fn step_keeps_root_place(step: &RetainedPostfixStep) -> bool {
     match step {
         RetainedPostfixStep::Field(field) => field.const_inline_value.is_none(),
-        RetainedPostfixStep::DeclaredField(_) => true,
+        RetainedPostfixStep::PendingField(_) => true,
         RetainedPostfixStep::Method(_) | RetainedPostfixStep::Builtin(_) => false,
+        RetainedPostfixStep::CaptureMember(member) => !member.borrow().is_call(),
     }
 }
 
@@ -499,7 +867,8 @@ fn receiver_shape(scope_context: &ScopeContext, shape: KnownShapeId) -> Option<K
         KnownShape::Concrete { .. }
         | KnownShape::Collection { .. }
         | KnownShape::Map { .. }
-        | KnownShape::DeclaredSubstitution { .. } => Some(shape),
+        | KnownShape::DeclaredSubstitution { .. }
+        | KnownShape::WaitingError => Some(shape),
     }
 }
 
@@ -726,8 +1095,11 @@ fn retained_continuation_result(
     }
     let completed = match payload.steps.last() {
         Some(RetainedPostfixStep::Field(field)) => Some(RetainedOperandResult::Type(field.type_id)),
-        Some(RetainedPostfixStep::DeclaredField(field)) => {
+        Some(RetainedPostfixStep::PendingField(field)) => {
             Some(RetainedOperandResult::Shape(field.result_shape))
+        }
+        Some(RetainedPostfixStep::CaptureMember(member)) => {
+            Some(RetainedOperandResult::Shape(member.borrow().result_shape))
         }
         Some(RetainedPostfixStep::Method(call)) => match call.single_success_result_shape() {
             Some(shape) => Some(RetainedOperandResult::Shape(shape)),
@@ -874,7 +1246,8 @@ pub(crate) fn retained_operand_numeric_origin_shape(
         | KnownShape::Collection { .. }
         | KnownShape::Map { .. }
         | KnownShape::Optional { .. }
-        | KnownShape::DeclaredSubstitution { .. } => None,
+        | KnownShape::DeclaredSubstitution { .. }
+        | KnownShape::WaitingError => None,
     }
 }
 
@@ -892,6 +1265,14 @@ fn retained_pending_numeric_call(item: &ExpressionRpnItem) -> bool {
 pub(crate) struct RetainedOperandInput<'a> {
     pub(crate) chain_access: PostfixChainAccess,
     pub(crate) value_mode: &'a ValueMode,
+    pub(crate) result_receiver: Option<RetainedPostfixResultReceiver<'a>>,
+}
+
+/// The enclosing expression's receiving site, not the type of a member base.
+#[derive(Clone, Copy)]
+pub(crate) struct RetainedPostfixResultReceiver<'a> {
+    pub(crate) expected_context: GenericCallExpectedContext<'a>,
+    pub(crate) enclosing_groups: usize,
 }
 
 /// Retain the member access authored after one pending numeric operand.
@@ -935,6 +1316,7 @@ pub(crate) fn retain_pending_operand_member_access(
             token_stream,
             expression,
             *frame,
+            input.result_receiver,
             scope_context,
             type_interner,
             expression_builder,
@@ -946,6 +1328,7 @@ pub(crate) fn retain_pending_operand_member_access(
     let RetainedOperandInput {
         chain_access,
         value_mode,
+        result_receiver,
     } = input;
     let Some(operand_start) = trailing_operand_start(expression)? else {
         crate::compiler_bug!(
@@ -953,8 +1336,31 @@ pub(crate) fn retain_pending_operand_member_access(
             "a retained operand member step was recorded without an authored operand",
         );
     };
+    // Only transparent group markers may precede a whole-expression receiver.
+    let result_receiver =
+        result_receiver.filter(|receiver| operand_start == receiver.enclosing_groups);
     let operand = expression.split_off(operand_start);
     let item = single_operand(&operand);
+    let capture_receiver = item.and_then(|item| {
+        let ExpressionRpnItem::PendingNumericExpression { expression, .. } = item else {
+            return None;
+        };
+        let DeferredExpression::OperandContinuation(operand) = expression.as_ref() else {
+            return None;
+        };
+        match (
+            operand.steps.last(),
+            operand.suffix,
+            &operand.invalid_member,
+        ) {
+            (
+                Some(RetainedPostfixStep::CaptureMember(member)),
+                DeferredExpressionSuffix::None,
+                None,
+            ) => Some(member.clone()),
+            _ => None,
+        }
+    });
 
     // A grouped operand with several items has no single receiver item, so it has no receiver. It
     // records an occurrence, like any other origin without a receiver, rather than failing here.
@@ -987,6 +1393,7 @@ pub(crate) fn retain_pending_operand_member_access(
         let mut progress = RetainedPostfixProgress {
             steps: Vec::new(),
             current_shape: None,
+            capture_receiver,
             receiver_access: item
                 .map(retained_chain_root)
                 .unwrap_or_else(RetainedReceiverAccess::temporary),
@@ -997,6 +1404,7 @@ pub(crate) fn retain_pending_operand_member_access(
         let parsed = parse_retained_postfix_steps(
             token_stream,
             &chain_access,
+            None,
             scope_context,
             type_interner,
             expression_builder,
@@ -1019,6 +1427,7 @@ pub(crate) fn retain_pending_operand_member_access(
     let mut progress = RetainedPostfixProgress {
         steps: Vec::new(),
         current_shape: Some(receiver),
+        capture_receiver,
         receiver_access: retained_chain_root(receiver_item),
         suspend_position: None,
         invalid_member: None,
@@ -1027,6 +1436,7 @@ pub(crate) fn retain_pending_operand_member_access(
     let parsed = parse_retained_postfix_steps(
         token_stream,
         &chain_access,
+        result_receiver,
         scope_context,
         type_interner,
         expression_builder,
@@ -1126,6 +1536,7 @@ pub(crate) fn resume_retained_operand_member_access(
     token_stream: &mut AstCursor<'_>,
     expression: &mut Vec<ExpressionRpnItem>,
     frame: RetainedPostfixFrame,
+    result_receiver: Option<RetainedPostfixResultReceiver<'_>>,
     scope_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -1196,9 +1607,13 @@ pub(crate) fn resume_retained_operand_member_access(
             );
         };
         token_stream.set_position(position)?;
+        // The suspended frame already owns its operand; only the prefix remains here.
+        let result_receiver =
+            result_receiver.filter(|receiver| expression.len() == receiver.enclosing_groups);
         parse_retained_postfix_steps(
             token_stream,
             &chain_access,
+            result_receiver,
             scope_context,
             type_interner,
             expression_builder,
@@ -1295,7 +1710,9 @@ pub(crate) fn retain_operand_call_propagation(
             path_fork,
             allow_boundary_catch,
         ),
-        RetainedPostfixStep::Field(_) | RetainedPostfixStep::DeclaredField(_) => Ok(false),
+        RetainedPostfixStep::Field(_)
+        | RetainedPostfixStep::PendingField(_)
+        | RetainedPostfixStep::CaptureMember(_) => Ok(false),
     }
 }
 
@@ -1320,6 +1737,18 @@ fn retain_deferred_call_propagation(
         DeferredCallHandling::Unhandled
     ) {
         return Ok(false);
+    }
+    if let DeferredCall::Generic(generic) = call
+        && let Some(handling) = parse_waiting_generic_propagation(
+            token_stream,
+            scope_context,
+            type_interner.environment(),
+            &generic.template,
+            generic.waiting.is_some(),
+        )?
+    {
+        generic.authored_handling = handling;
+        return Ok(true);
     }
 
     // Only a single success slot can make the operand optional, so the `!` decision reads that one
@@ -1873,7 +2302,14 @@ pub(crate) fn complete_retained_operand_continuation<
         }
         Err(error) => return Err(error),
     };
-    complete_postfix_chain(value, steps.into_iter(), suffix, invalid_member, session)
+    complete_postfix_chain(
+        value,
+        None,
+        steps.into_iter(),
+        suffix,
+        invalid_member,
+        session,
+    )
 }
 
 /// Owned progress at the exact interrupted postfix boundary.
@@ -1888,6 +2324,13 @@ pub(crate) enum NumericPostfixFrame {
         suffix: DeferredExpressionSuffix,
         invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
         receiver_call: bool,
+    },
+    CapturePreparation {
+        value: OwnedExpr,
+        member: Rc<RefCell<PendingCaptureMember>>,
+        steps: std::vec::IntoIter<RetainedPostfixStep>,
+        suffix: DeferredExpressionSuffix,
+        invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
     },
     Builtin(BuiltinProgress),
 }
@@ -1919,7 +2362,14 @@ pub(crate) fn resume_retained_operand_continuation<
                 }
                 Err(error) => return Err(error),
             };
-            complete_postfix_chain(value, steps.into_iter(), suffix, invalid_member, session)
+            complete_postfix_chain(
+                value,
+                None,
+                steps.into_iter(),
+                suffix,
+                invalid_member,
+                session,
+            )
         }
         NumericPostfixFrame::Step {
             steps,
@@ -1958,6 +2408,20 @@ pub(crate) fn resume_retained_operand_continuation<
             };
             continue_postfix_chain(completed, steps, suffix, invalid_member, session)
         }
+        NumericPostfixFrame::CapturePreparation {
+            value,
+            member,
+            steps,
+            suffix,
+            invalid_member,
+        } => complete_postfix_chain(
+            value,
+            Some(RetainedPostfixStep::CaptureMember(member)),
+            steps,
+            suffix,
+            invalid_member,
+            session,
+        ),
         NumericPostfixFrame::Builtin(progress) => {
             complete_builtin_progress(progress, session, true).map(CompletedExpression::Value)
         }
@@ -1966,12 +2430,13 @@ pub(crate) fn resume_retained_operand_continuation<
 
 fn complete_postfix_chain<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
     mut value: OwnedExpr,
+    mut interrupted_step: Option<RetainedPostfixStep>,
     mut steps: std::vec::IntoIter<RetainedPostfixStep>,
     suffix: DeferredExpressionSuffix,
     invalid_member: Option<body_symbol::PendingNumericMemberAccess>,
     session: &mut S,
 ) -> Result<CompletedExpression, ExpressionParseError> {
-    while let Some(step) = steps.next() {
+    while let Some(step) = interrupted_step.take().or_else(|| steps.next()) {
         // A value still carrying an unhandled typed producer cannot receive a further step. The
         // ready lane rejects it at this closed receiving site, on the producer's own span. A catch
         // that protects this subtree owns that producer, so the step receives it open instead.
@@ -1986,6 +2451,41 @@ fn complete_postfix_chain<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
                 .view_owned(value)?
                 .require_single(ValueReceiverContext::ReceiverBase)?;
         }
+        let step = match step {
+            RetainedPostfixStep::CaptureMember(member) => {
+                let result = if member.borrow().prepared.is_none() {
+                    let services = session.session_services();
+                    let type_id = services
+                        .expression_builder
+                        .view_owned(value)?
+                        .require_single(ValueReceiverContext::ReceiverBase)?;
+                    prepare_capture_member(&mut member.borrow_mut(), Some(type_id), services)
+                } else {
+                    Ok(())
+                };
+                match result {
+                    Ok(()) => member
+                        .borrow_mut()
+                        .prepared
+                        .take()
+                        .ok_or_else(DirectiveFrame::wrong_owner)?,
+                    Err(ExpressionParseError::DirectiveOperand(mut wait)) => {
+                        wait.frames.push(DirectiveFrame::NumericPostfix(Box::new(
+                            NumericPostfixFrame::CapturePreparation {
+                                value,
+                                member,
+                                steps,
+                                suffix,
+                                invalid_member,
+                            },
+                        )));
+                        return Err(ExpressionParseError::DirectiveOperand(wait));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            step => step,
+        };
         let receiver_call = matches!(&step, RetainedPostfixStep::Method(_));
         let completed = match step {
             RetainedPostfixStep::Field(field) => {
@@ -1993,13 +2493,16 @@ fn complete_postfix_chain<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
                 complete_retained_field_step(value, field, services.expression_builder)
                     .map(CompletedExpression::Value)
             }
-            RetainedPostfixStep::DeclaredField(field) => {
-                complete_retained_declared_field_step(value, field, session)
+            RetainedPostfixStep::PendingField(field) => {
+                complete_retained_pending_field_step(value, field, session)
                     .map(CompletedExpression::Value)
             }
             RetainedPostfixStep::Builtin(step) => {
                 complete_retained_builtin_step(value, *step, session)
                     .map(CompletedExpression::Value)
+            }
+            RetainedPostfixStep::CaptureMember(_) => {
+                return Err(DirectiveFrame::wrong_owner().into());
             }
             RetainedPostfixStep::Method(call) => {
                 let DeferredCallReceiver::Chained = call.receiver else {
@@ -2019,12 +2522,6 @@ fn complete_postfix_chain<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
         value = match completed {
             Ok(CompletedExpression::Value(value)) => value,
             Ok(CompletedExpression::NeverCall(call)) => {
-                if steps.len() != 0 {
-                    crate::compiler_bug!(
-                        CompilerStage::AstConstruction,
-                        "a retained Never method was followed by another postfix step"
-                    );
-                }
                 return continue_postfix_chain(
                     CompletedExpression::NeverCall(call),
                     steps,
@@ -2059,16 +2556,11 @@ fn continue_postfix_chain<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
 ) -> Result<CompletedExpression, ExpressionParseError> {
     match completed {
         CompletedExpression::Value(value) => {
-            complete_postfix_chain(value, steps, suffix, invalid_member, session)
+            complete_postfix_chain(value, None, steps, suffix, invalid_member, session)
         }
         CompletedExpression::NeverCall(call) => {
-            if steps.len() != 0 {
-                crate::compiler_bug!(
-                    CompilerStage::AstConstruction,
-                    "a retained Never method was followed by another postfix step"
-                );
-            }
-            if invalid_member.is_some() {
+            // A capture method can reveal Never only after its authored continuation exists.
+            if steps.len() != 0 || invalid_member.is_some() {
                 return CompletedExpression::NeverCall(call)
                     .into_value()
                     .map(CompletedExpression::Value);
@@ -2413,15 +2905,10 @@ fn complete_retained_field_step(
     )?)
 }
 
-/// Complete one declared-envelope field projection on the completed receiver's concrete owner.
-///
-/// WHAT: resolves the field on the receiver value's concrete type through the known-receiver field
-///       owner, then builds the same field node the completed chain builds.
-/// WHY: a declared envelope's owner is generic, so its concrete instance exists only here. The
-///      ordinary finisher owns visibility, member, and access diagnostics on that concrete owner.
-fn complete_retained_declared_field_step<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
+/// Resolve a pending field through the ordinary owner once its receiver is exact.
+fn complete_retained_pending_field_step<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
     value: OwnedExpr,
-    field: RetainedDeclaredFieldStep,
+    field: RetainedPendingFieldStep,
     session: &mut S,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let receiver_type_id = {
@@ -2482,6 +2969,7 @@ fn complete_retained_declared_field_step<'env, S: DeferredExpressionCompletion<'
 fn parse_retained_postfix_steps(
     token_stream: &mut AstCursor<'_>,
     chain_access: &PostfixChainAccess,
+    result_receiver: Option<RetainedPostfixResultReceiver<'_>>,
     scope_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -2516,6 +3004,63 @@ fn parse_retained_postfix_steps(
         let member_name = parse_member_name_typed(token_stream, string_table)?;
         let member_span = Some(token_stream.current_span());
         let next_token = token_stream.token_ref_at_offset(1).map(|token| token.tag());
+        let receiver_shape = progress
+            .current_shape
+            .map(|shape| scope_context.numeric_state().shape(shape));
+        let capture_receiver = match receiver_shape {
+            Some(KnownShape::WaitingError) => {
+                progress.current_shape.map(CaptureMemberReceiver::Error)
+            }
+            Some(_) => None,
+            None => progress
+                .capture_receiver
+                .clone()
+                .map(CaptureMemberReceiver::Member),
+        };
+        if let Some(receiver) = capture_receiver {
+            token_stream.advance();
+            let call = next_token == Some(TokenTag::OPEN_PARENTHESIS);
+            let arguments = if call {
+                Some(parse_pending_member_arguments(
+                    token_stream,
+                    scope_context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                )?)
+            } else {
+                None
+            };
+            let ticket = (call && !scope_context.generic_template_validation)
+                .then(|| scope_context.reserve_pending_generic_request());
+            let mut state = scope_context.numeric_state_mut();
+            let result_shape = state.intern_shape(KnownShape::WaitingError)?;
+            let member = Rc::new(RefCell::new(PendingCaptureMember {
+                receiver: Some(receiver),
+                member_name,
+                member_span,
+                access: chain_access.clone(),
+                receiver_access: progress.receiver_access,
+                arguments,
+                is_call: call,
+                result_shape,
+                ticket,
+                prepared: None,
+                success_type: None,
+            }));
+            state.defer_capture_preflight(CapturePreflight::Member(member.clone()));
+            progress.capture_receiver = Some(member.clone());
+            progress
+                .steps
+                .push(RetainedPostfixStep::CaptureMember(member));
+            progress.current_shape = None;
+            if call {
+                progress.receiver_access = RetainedReceiverAccess::temporary();
+            }
+            continue;
+        }
         let replayed_bound = replays_bound_method(scope_context, member_span);
         // A step with no single value leaves no receiver for this member. The member is recorded
         // here and reported by the completed chain once its receiver's type is known.
@@ -2539,16 +3084,12 @@ fn parse_retained_postfix_steps(
 
         // A declared generic envelope has no canonical receiver type. Its field projects through
         // the declared owner's struct definition, and the concrete owner resolves at completion.
-        let declared_substitution = if replayed_bound {
-            None
-        } else {
-            match scope_context.numeric_state().shape(resolved_shape) {
-                KnownShape::DeclaredSubstitution {
-                    declared_type_id,
-                    bindings,
-                } => Some((declared_type_id, bindings)),
-                _ => None,
-            }
+        let declared_substitution = match receiver_shape {
+            Some(KnownShape::DeclaredSubstitution {
+                declared_type_id,
+                bindings,
+            }) if !replayed_bound => Some((declared_type_id, bindings)),
+            _ => None,
         };
         // The declared owner stays addressable after the substitution moves into its field lookup,
         // so a generic method on the same envelope resolves from it as well.
@@ -2583,8 +3124,8 @@ fn parse_retained_postfix_steps(
             )?;
             // A declared field never inlines a const value, so it keeps the receiver's place.
             progress.current_shape = Some(field_shape);
-            progress.steps.push(RetainedPostfixStep::DeclaredField(
-                RetainedDeclaredFieldStep {
+            progress.steps.push(RetainedPostfixStep::PendingField(
+                RetainedPendingFieldStep {
                     field_name: member_name,
                     result_shape: field_shape,
                     span: member_span,
@@ -2637,13 +3178,13 @@ fn parse_retained_postfix_steps(
             )?;
 
             // The template's receiver is its first parameter; the authored arguments follow it.
-            let expectations = generic_template_expectations(
+            let mut expectations = generic_template_expectations(
                 &template.signature.parameters[1..],
                 path_fork,
                 type_interner.environment(),
             );
             let producer_start = scope_context.numeric_state().forward_producer_checkpoint();
-            let arguments: Vec<DeferredCallArgument> = match parse_generic_call_arguments_typed(
+            let mut arguments: Vec<DeferredCallArgument> = match parse_generic_call_arguments_typed(
                 token_stream,
                 scope_context,
                 type_interner,
@@ -2651,6 +3192,9 @@ fn parse_retained_postfix_steps(
                 const_values,
                 string_table,
                 Some(member_name),
+                CallArgumentSyntax::Supported {
+                    callee_name: Some(member_name),
+                },
                 &expectations,
                 path_fork,
             )? {
@@ -2662,10 +3206,35 @@ fn parse_retained_postfix_steps(
             };
             let owned_producers =
                 producer_start..scope_context.numeric_state().forward_producer_checkpoint();
+            let result_receiver = result_receiver.filter(|receiver| {
+                matches!(
+                    receiver.expected_context,
+                    GenericCallExpectedContext::ImmediateResult(_)
+                        | GenericCallExpectedContext::ArgumentResult(_)
+                ) && !template.signature.return_contract.is_never()
+            });
+            // The hidden receiver and the terminal result can solve the same signature slot
+            // before its dependent arguments wake. A further member or operator blocks that
+            // result context, even when authored outside a transparent group.
+            let result_receiver = result_receiver.map(|receiver| {
+                generic_call_result_receiver(
+                    receiver.expected_context,
+                    token_stream,
+                    receiver.enclosing_groups,
+                    scope_context,
+                    type_interner.environment_mut_for_derived_types(),
+                )
+            });
+            let expected_context = result_receiver
+                .as_ref()
+                .map_or(GenericCallExpectedContext::None, |receiver| {
+                    receiver.expected_context()
+                });
             let linked = link_generic_numeric_signature(GenericNumericSignatureInput {
                 template,
-                arguments: &arguments,
-                expected_context: GenericCallExpectedContext::None,
+                arguments: &mut arguments,
+                expectations: &mut expectations,
+                expected_context,
                 context: scope_context,
                 type_interner,
                 expression_builder,
@@ -2696,7 +3265,7 @@ fn parse_retained_postfix_steps(
                 .then(|| scope_context.reserve_pending_generic_request());
             progress.steps.push(RetainedPostfixStep::Method(Box::new(
                 DeferredReceiverCall::chained_generic_method(
-                    template.clone(),
+                    scope_context.retain_source_template(template),
                     linked,
                     ticket,
                     member_name,
@@ -3009,135 +3578,54 @@ fn parse_retained_postfix_steps(
                 member_span,
             )?;
 
-            let initial_expectations = method.argument_expectations(scope_context, path_fork);
-            let argument_syntax = CallArgumentSyntax::Supported {
-                callee_name: Some(member_name),
-            };
-            let generic_template =
-                scope_context.lookup_generic_function_template(&method.method_path());
-            // Trait replay already has the requirement's exact signature. It can retain arguments
-            // against it and instantiate the selected implementation once those values complete.
-            let (method_path, signature, generic_request, arguments) = if let Some(template) =
-                generic_template.filter(|_| !method.uses_trait_contract())
-            {
-                let raw_arguments = parse_source_receiver_arguments_ready(
-                    token_stream,
-                    scope_context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    &initial_expectations,
-                    member_name,
-                    path_fork,
-                )?;
-                let instantiation =
-                    instantiate_generic_receiver_method(GenericReceiverMethodInstantiationInput {
-                        template,
-                        receiver: GenericReceiverMethodReceiver::KnownType(type_id),
-                        authored_arguments: &raw_arguments,
-                        call_span: member_span,
-                        scope_context,
-                        type_interner,
-                        expression_builder,
-                        string_table,
-                        path_fork,
-                    })?;
-                (
-                    instantiation.instance_path,
-                    instantiation.signature,
-                    Some(instantiation.request),
-                    raw_arguments
-                        .into_iter()
-                        .map(|argument| {
-                            DeferredCallArgument::Ready(argument.map_value(OwnedExpr::id))
-                        })
-                        .collect(),
-                )
-            } else {
-                let arguments = match parse_call_arguments_typed_with_numeric_retention(
-                    token_stream,
-                    scope_context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    &initial_expectations,
-                    argument_syntax,
-                    path_fork,
-                )? {
-                    ParsedCallArguments::Ready(arguments) => arguments
-                        .into_iter()
-                        .map(|argument| {
-                            DeferredCallArgument::Ready(argument.map_value(OwnedExpr::id))
-                        })
-                        .collect(),
-                    ParsedCallArguments::Retained(arguments) => arguments,
-                };
-                (
-                    method.method_path(),
-                    method.signature().clone(),
-                    None,
-                    arguments,
-                )
+            let expectations =
+                method.argument_expectations(type_id, scope_context, type_interner, path_fork);
+            let arguments = match parse_call_arguments_typed_with_numeric_retention(
+                token_stream,
+                scope_context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                &expectations,
+                CallArgumentSyntax::Supported {
+                    callee_name: Some(member_name),
+                },
+                path_fork,
+            )? {
+                ParsedCallArguments::Ready(arguments) => arguments
+                    .into_iter()
+                    .map(|argument| DeferredCallArgument::Ready(argument.map_value(OwnedExpr::id)))
+                    .collect(),
+                ParsedCallArguments::Retained(arguments) => arguments,
             };
 
-            let private_failure_candidate = (method.has_private_failure_lane(scope_context)
-                && signature.return_contract.error_slot().is_none())
-            .then(|| {
-                if scope_context.generic_template_validation {
-                    method.method_path()
-                } else {
-                    method_path
-                }
-            });
-            let step_result_shape = signature
-                .return_contract
+            let mut call = method.retain_known_receiver_call(
+                (DeferredCallReceiver::Chained, type_id),
+                member_name,
+                chain_access.authored_marker_span,
+                arguments,
+                expectations,
+                member_span,
+                scope_context,
+                type_interner,
+            );
+            let return_contract = &call.declared_signature().return_contract;
+            let step_result_shape = return_contract
                 .ordinary()
                 .and_then(CallableReturnShape::single_success_slot)
                 .map(|type_id| intern_concrete_shape(scope_context, type_id))
                 .transpose()?;
-            let never = signature.return_contract.is_never();
+            let never = return_contract.is_never();
             if never {
                 crate::compiler_frontend::ast::expressions::function_calls::reject_never_call_continuation(
                     token_stream, member_name, member_span,
                 )?;
             }
-            // The concrete request takes its ledger slot here, after every fallible step above, so a
-            // failed parse never leaves a reserved slot behind. Template validation publishes
-            // nothing and keeps no slot.
-            let reserved_generic_request = match generic_request {
-                Some(request) if !scope_context.generic_template_validation => {
-                    Some(ReservedGenericRequest {
-                        ticket: scope_context.reserve_pending_generic_request(),
-                        request,
-                    })
-                }
-                _ => None,
-            };
-
-            progress.steps.push(RetainedPostfixStep::Method(Box::new(
-                DeferredReceiverCall {
-                    method_path,
-                    method_name: member_name,
-                    evaluation: method.evaluation(),
-                    callee: method.retained_exact_callee(
-                        signature,
-                        reserved_generic_request,
-                        scope_context,
-                    ),
-                    unchanged_expectations: (generic_template.is_none()
-                        || method.uses_trait_contract())
-                    .then_some(initial_expectations),
-                    receiver: DeferredCallReceiver::Chained,
-                    receiver_mutable: method.receiver_mutable(),
-                    authored_marker_span: chain_access.authored_marker_span,
-                    arguments,
-                    call_span: member_span,
-                    private_failure_candidate,
-                    authored_handling: DeferredCallHandling::Unhandled,
-                },
-            )));
+            call.reserve_exact_request(scope_context);
+            progress
+                .steps
+                .push(RetainedPostfixStep::Method(Box::new(call)));
             if never {
                 break;
             }

@@ -1487,6 +1487,7 @@ fn folded_slots_flow_through_a_then_row_into_a_multi_bind() {
     let scope_block = builder
         .value_block(
             ValueBlock::LexicalScope(ValueLexicalScope {
+                condition_provenance: Default::default(),
                 body: vec![bind_a_and_b, yield_a_and_b],
                 scope: entry,
                 result_type_ids: vec![i32_type, i32_type],

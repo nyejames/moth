@@ -211,6 +211,7 @@ pub(crate) enum ExpressionOperationView<'a> {
     Reference(PathId),
     Closure(PathId),
     PendingDefault(PathId),
+    GenericNumericLiteral,
     Copy(PlaceView<'a>),
     FieldAccess {
         base: ExpressionView<'a>,
@@ -396,6 +397,7 @@ impl ExpressionStore {
             ExpressionOp::Reference(id) => V::Reference(id),
             ExpressionOp::Closure(id) => V::Closure(id),
             ExpressionOp::PendingDefault(id) => V::PendingDefault(id),
+            ExpressionOp::GenericNumericLiteral { .. } => V::GenericNumericLiteral,
             ExpressionOp::Copy(id) => V::Copy(PlaceView {
                 owner: o,
                 id,

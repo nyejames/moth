@@ -30,7 +30,8 @@ For every compiler task, read the authority text and `Architectural invariants`.
 | Declaration, type, builtin or binding identity | `Stable semantic identities` | `Public semantic interfaces` |
 | Public surfaces, effects, evidence and provenance | `Public semantic interfaces` | Relevant canonical language and memory references |
 | Fingerprints and compiler reuse facts | `Fingerprints and reuse facts` | Build design > `Incremental and persistent artefacts` |
-| Generics and generated sidecars | `Generated concrete functions` and Stage 4 > `Generics` | Build design > `Generated-function boundary` |
+| Generics and generated sidecars | Stage 2 > `Interface binding`, Stage 4 > `Generics` and `Generated concrete functions` | Build design > `Generated-function boundary` |
+| Trusted scalar-parametric bindings | `Trusted scalar-parametric bindings`, Stage 5 > `Call targets` and `Target-contract validation` | Build design > `Mixed-target planning and validation`, memory overview > external boundary route and the packages-and-builders progress matrix |
 | Tokens, headers, source kinds and local ordering | Relevant Stage 1, 2 or 3 section | Build design > `Prepared-source orchestration` |
 | Typing, calls, directives, constants or casts | Relevant Stage 4 subsection | The feature's language contract |
 | Custom Types, hidden nominal origins, defaults or patterns | `Type identity`, `Public semantic interfaces` and Stage 4 > `Custom Types` | [Custom Type reference](docs/custom-types/custom-type-declarations.mtf), constant-value and memory references |
@@ -307,6 +308,8 @@ A declaration-owned anonymous origin consists of its enclosing nominal origin an
 
 No `TypeId` identifies Never. Divergence is a callable contract, not a type shape. Function types intern an explicit return-contract variant. The function type itself remains an ordinary `TypeId`. Interning, equality, hashing, substitution and display include that variant. There is no `DataType::Never`, parsed Never type or canonical Never identity.
 
+A reusable generic declaration is file-private metadata, not a canonical type or a public symbol. A callable or nominal declaration gives each of its own parameters a canonical owner and slot. A concrete source instance uses that declaration's stable origin and ordered canonical arguments, with evidence identities where required. Import and export spellings, donor-local parameter IDs and pending inference records are not part of that key.
+
 ### Compiler-owned and binding-backed symbols
 
 Compiler-owned builtins define language operations, builtin type policy, runtime error identity and closed cast contracts. They are neither source declarations nor builder bindings.
@@ -324,6 +327,16 @@ Foreign `s8` through `s64` and `u8` through `u64` map to explicit `I*` and `U*` 
 `Error.code` is a runtime Moth `U32` value with default `0`. It is distinct from compiler diagnostic codes, process-local IDs and Rust MON error codes. Its representation follows the ordinary numeric and runtime Error contracts.
 
 An optional WIT-compatible export projects a package facade for foreign consumers without replacing its Moth interface or hiding Moth-only declarations. The bare `io` namespace is Core IO prelude policy, not a package category.
+
+### Trusted scalar-parametric bindings
+
+Compiler-owned Core and Builder registrations may declare linked numeric scalar inputs and success results, including exact Dec scales after substitution. Each linked parameter has one closed numeric limit. A signature can also have concrete numeric or `Bool` slots. Inputs are shared, success provenance is explicit and a declared built-in `Error!` channel is uniform across instances. This is not a generic container, callback or foreign host ABI. Ordinary file annotations and SDK registrations stay in their own concrete profiles. Package spelling, file location and annotation text cannot grant official registration authority or certify constraint evidence.
+
+The canonical binding declaration includes the package and symbol identity, signature relationships, limits, access, provenance and callable evidence. The concrete instance adds ordered canonical scalar arguments. Re-exports and consumer-local rebinding preserve that identity. Available adapters and their versions are separate physical compatibility facts, not inputs to inference or public signature equality. The registry validates every mapping's exact tuple and its compatibility with the declared contract before publishing any of the registration. It rejects overlapping rows rather than choosing an order of precedence.
+
+An eligible call gets a concrete semantic instance even when no target adapter exists. AST uses the same declared-slot inference and limit checks as source generics, then resolves an ordinary external target with a fully substituted signature. It never requests a generated Moth body for the binding. Target validation decides availability for executable demand. A source wrapper still uses normal source materialisation, and its frozen binding references rebase against the issuing semantic contract, not donor-local registry IDs.
+
+The scalar registrations described here are installed for the integration-test builder, not the ordinary builder surface. They add no new compile-time evaluator and do not ship generic Core Math, WAT-provider or native host support. The [packages and builders progress matrix](docs/progress/packages-and-builders/@entry.moth) records exercised targets and limitations.
 
 ## Exact numeric identities and physical representation
 
@@ -427,6 +440,8 @@ Custom Type fingerprints preserve canonical hidden origins, ordered common and p
 
 Generated requests come from the active specialised AST. They are materialisation dependencies carried with link data, not runtime-dependency fingerprint contents. A changed request set follows implementation invalidation and updates the generated sidecars. Sidecars retain their own implementation, runtime and compatibility fingerprints.
 
+Changing a signature relationship or limit changes the binding's semantic contract. An adapter-only change leaves that contract intact. A consumer that reuses physical implementations or runtime artefacts must invalidate the affected target separately. An alias or re-export never creates another concrete binding instance.
+
 Resolved exact numeric types and values participate in the existing fingerprint domains they affect. Configuration may change folded values, executable behaviour and derived public, root or link facts while preserving declaration/export existence and declaration-origin identity. Provenance survives folding. Structural `$feature` selection requires separate selection-compatibility facts, not ordinary configuration folding.
 
 Private implicit-failure changes use the existing implementation, dormant entry activity and runtime-dependency facts they affect. They create no new fingerprint domain. Entry implementation edits do not invalidate a facade's public interface when its public facts stay equal.
@@ -437,7 +452,7 @@ Resource bytes and rendered URLs are not semantic-origin identity. `docs/build-s
 
 Concrete generic functions live in generated sidecars owned by the consuming project or package boundary. Base module artefacts remain immutable.
 
-A request key contains the stable generic declaration, ordered canonical concrete types and required evidence identities. Each evidence identity pairs the full applied type with the canonical trait identity. The key identifies the demand, not the selected members. The requester retains those selections in its materialisation preparation. The declaring module publishes its validated generic template and the context needed to instantiate it. A consumer emits durable requests only from its active specialised AST.
+A source request key contains the stable generic declaration, ordered canonical concrete types and required evidence identities. Each evidence identity pairs the full applied type with the canonical trait identity. The key identifies the demand, not the selected members. The requester retains those selections in its materialisation preparation. The declaring module publishes its validated generic template and the context needed to instantiate it. Only active executable demand survives as a durable request. A concrete binding target is not a source request and does not produce a sidecar.
 
 The compiler canonicalises and deduplicates requests against an immutable view of published instances and work completed within its transaction. It owns materialisation, HIR validation, borrow analysis, lifetime/escape analysis, call-summary installation and semantic convergence. The build system owns the published set, sidecar storage, placement, reuse and atomic publication with the requesting module.
 
@@ -513,6 +528,8 @@ Input-contract shells do not create provider edges. Config compilation precedes 
 Binding resolves retained clauses against immutable provider interfaces and produces `BoundModuleHeaders`: stable origins/export bindings, canonical types and folded values, final file-local visibility, source and binding-package namespaces, receiver surfaces, prelude/builtin reservations and completed collision results.
 
 For a retained top-level `name = reference`, check whether the right side names a visible trait or closed numeric family in the completed file scope. Include forward and imported traits. A limit declares file-private generic metadata and creates no entry work or constant evaluation. Otherwise keep the ordinary binding path. In particular, a reference absent from the file scope can read an earlier entry-local value. Stage 4 resolves those reads in statement order and diagnoses missing, forward and self references. Apply category naming after classification. Neither capitalisation nor a second parse chooses the role.
+
+Preparation assigns nominal slot IDs in the order of the explicit `of` list. Binding resolves their limits and checks field use. For a callable, binding collects ordered slots from the retained signature, distinguishing repeated uses of a reusable name from fresh direct trait inputs. Stage 4 resolves the semantic parameter types and validates the declared relationships.
 
 Provider-created binding interfaces may be available before source compilation. Source providers must compile first. Binding never copies provider declarations into a consumer, reparses source or bypasses a facade. It passes resolved file-reference facts to AST without interpreting their value meaning.
 
@@ -962,9 +979,13 @@ Structural references were already graph-active before selection. Frontend error
 
 #### Generics
 
-The declaring module validates immutable generic templates. Each function owns parameters in order of first use in its signature. A direct trait in a required shared or mutable input of an ordinary free function allocates a fresh anonymous parameter at each occurrence. Resolve it by trait identity before rejecting other trait-as-type uses. Only repeated named parameters link slots. Each nominal type owns its explicit `of` list in declaration order. Publish parameter slots and resolved limits, keeping the reusable declarations file-private. Reusing one declaration across owners never couples their specialisations. See [Generic declarations](docs/generics/generic-declarations.mtf).
+AST resolves the parameter slots collected during header binding and validates templates against their resolved limits. Each free function owns parameters in order of first use in its signature. A receiver method uses its nominal owner’s ordered parameters. A direct trait in a required shared or mutable input of an ordinary free function allocates a fresh anonymous parameter at each occurrence. Only repeated named parameters link slots. Each nominal type owns its explicit `of` list in declaration order. Publish parameter slots and resolved limits, not the reusable declaration. Reusing one name across owners never couples their specialisations. See [Generic declarations](docs/generics/generic-declarations.mtf).
 
-AST infers function arguments from declared relationships, independently typed operands and concrete receiving types. A known slot can supply context to a nested call, including when a sibling fixes that slot. Retain authored evaluation order. A result-only parameter needs an immediate concrete receiver. A Never call uses arguments only. Only existing numeric origins can remain linked through signature equalities until later body-local uses settle them. Inference never inspects a callee body or searches traits. Validate each limit against the resolved argument and diagnose failures at the use.
+Validate a generic body against its authored limits even if it is never called. For a numeric family, each operation, including an intermediate one, must be valid across the admitted types and have one uniform result relationship: an existing parameter or a concrete type. An eligible raw literal may use a generic receiver only when every admitted type can receive its spelling. Materialise it directly at the concrete type during specialisation. Neither operations nor literals narrow the declaration. A limit controls legal substitution and operations. A `must` constraint is a separate execution guarantee checked against settled call summaries.
+
+AST infers function arguments from declared relationships, independently typed operands and concrete receiving types. A known slot can provide the expected success type of a nested call, including when an independently typed sibling fixes the slot. A waiting call with no numeric origin is a separate call-local obligation, not an unknown `TypeId` and not eligible for defaulting. AST keeps parsed arguments, slot routing, access, spans and handling while affected calls wait. It resumes them when the required receiving facts are ready, without reparsing or evaluating in readiness order. Insufficient evidence requires an annotation. A Never call uses arguments only. Only existing numeric origins can stay linked through signature equalities until later body-local uses settle them. Inference never inspects the callee body or searches traits, conversions or available adapters. After selecting types, validate limits, evidence and ordered success/error compatibility.
+
+During one AST emission, calls to the same declaration with the same ordered type arguments share an immutable substituted signature. Retained calls share their declaration template. Neither table crosses the emitter's type and path domains. Argument evidence, closure checks, diagnostic locations and publication decisions belong to each call: sharing a signature never requests an instance or a target helper.
 
 A generic nominal constructor requires its full applied type independently of the supplied field arguments. Substitution reaches common fields, payload fields, hidden descendants, defaults, callbacks and method surfaces through one nominal owner. It preserves enclosing-specialisation identity even for concrete children and refreshes views created before member completion. Defaults provide no generic inference and introduce no generic-dependent const evaluation.
 
@@ -972,7 +993,7 @@ A generic nominal constructor requires its full applied type independently of th
 
 Retain local folded constants and aliases only for the union of the generic artefacts' installed local declarations. The existing nominal/default closure supplies their type dependencies. Inherited contexts keep their original authority, while shared donor source and identity domains retain their own lifetimes. A module without generic templates or an inherited context needs no local folded semantic closure.
 
-Active calls emit requests under `Generated concrete functions`. HIR and backends receive concrete targets, never unresolved generic inference or evidence work. Generic materialisation preserves result slots, Never, exact numeric types, source identity and callback contracts.
+Executable source calls request concrete bodies under `Generated concrete functions`. Registered scalar calls become exact external targets under `Trusted scalar-parametric bindings`. Template checking may resolve a target when the arguments are concrete, but publishes no executable demand. Both executable paths finish generic inference and evidence before HIR lowering and preserve argument evaluation order, result slots, Never where applicable, exact numeric types, source identity and callback contracts.
 
 The declaring module proves a generic `-> !` body on its specialised template, whether or not anything calls it. Each generated concrete body passes through the same finaliser check again. Body proof never depends on type arguments. The module proof-cycle graph keys a dependency on a generated instance by its template path. A trait-bound Never call names the trait requirement in the template and the evidence method only in the generated instance, so the requester also checks one graph with exact call targets: its own concrete Never bodies plus every Never instance it materialises, each instance keyed by its generated identity because instance path spellings are local to one materialisation domain. A cycle that closes through a trait-bound call, such as an evidence method calling a generic that dispatches back to it, is rejected there with the same diagnostic at the requester's declaration. A cycle made only of generated instances is rejected earlier as recursive generic instantiation, and provider-only cycles are reported once a module instantiates them.
 
@@ -1370,6 +1391,8 @@ Target-specific check elision remains a lowerer responsibility; each backend con
 
 Direct calls distinguish module-local functions, stable cross-module functions and stable binding-backed external functions. HIR stores no dependency alias, package spelling or backend runtime name as a call target.
 
+A concrete scalar binding uses the ordinary `Call` or `Invoke` path. The paired registry and type environment supply the exact parameter and result contract, even for a tuple with no adapter. HIR validation needs that contract, not a physical implementation. HIR may carry a concrete reference to a requested source body before its executable is materialised, but publication waits for the generated transaction and summary-dependent pruning. It carries no unresolved ticket, generic parameter or symbolic binding declaration as an executable target.
+
 Closure formation records a private executable identity and its resolved environment. Reachable formation brings the body and its private dependencies into the link graph. Invocation executes the ordinary body with that environment and the completed arguments. HIR preserves authored argument evaluation order and uses the existing call, success/error and Never continuations for the resolved contract. Full bodies need no expression-body wrapper or alternate result protocol.
 
 HIR registers each callback contract once and every invocation refers to it. A backend uses the contract to agree on one physical calling shape, so closures for the same contract share one failure channel even when a particular body can't fail. The invoking body sees only the contract. The forming body also emits separate effect calls for a closure's exclusive captures, joined when those captures may come to share a value. They carry the effects found in the lowered closure body, so borrow validation checks the captures where they were lent. Setting, pushing or clearing entries of a built-in container writes only those entries. Any other use of a capture with `~` counts as writing everything inside it. Once every body summary has settled, borrow validation compares it with those effects and rejects a closure whose body edits part of a capture in a way that the effects leave out.
@@ -1513,6 +1536,8 @@ It traverses reachable source and generated functions, checks target-gated opera
 NeverCall arguments and targets follow ordinary call checks. Never is not rejected for lacking a result type. Host Never imports on Wasm are rejected at this boundary. Accepted backends still emit a defensive unreachable fallback after the call.
 
 Unreachable private functions and statically removed executable branches impose no target requirements. Their authored source still received frontend validation. Target rejection never changes source meaning or hides an invalid inactive branch.
+
+A reachable scalar binding with no validated adapter for the selected target reports `MOTH-RULE-0058` at the call. Validation never chooses a new type or falls back to JavaScript. A declared `Error!` channel stays part of the source call even if a selected instance cannot fail.
 
 Reachable Custom Type construction, frozen-graph materialisation, projection, equality, copy and mutable pattern aliases require explicit target support. A Wasm target without the required aggregate or mutable-alias lowering rejects that reachable operation here. Unified source semantics add no implicit Wasm capability and never permit a weaker copy or alias representation as a fallback.
 

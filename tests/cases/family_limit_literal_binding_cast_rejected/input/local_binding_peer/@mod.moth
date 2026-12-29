@@ -1,0 +1,8 @@
+Whole = INTEGER
+
+add_bound {
+    value Whole -> Whole, Error!
+:
+    bound I32 = 40
+    return value + bound
+}

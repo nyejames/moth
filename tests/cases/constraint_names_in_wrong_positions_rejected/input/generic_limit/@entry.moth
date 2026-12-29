@@ -1,3 +1,1 @@
-keep type T is NOT_USE_FAST_MATH {value T -> T:
-    return value
-}
+@definitions keep

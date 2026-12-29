@@ -6,13 +6,18 @@
 //! WHY: backends and the borrow checker need to reference external symbols without
 //! repeating package-scoped name resolution.
 
+use std::sync::Arc;
+
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
     StablePackageIdentity,
 };
 
-use super::{ExternalNumericContract, ExternalSuspension, ExternalSymbolPath};
+use super::{
+    ExternalNumericContract, ExternalSuspension, ExternalSymbolPath, ScalarBindingContract,
+};
 
 pub const CORE_IO_PACKAGE_PATH: &str = "@core/io";
 pub const IO_NAMESPACE_NAME: &str = "io";
@@ -65,11 +70,25 @@ pub enum ExternalFunctionId {
     CollectionAppendProven,
     CollectionRemove,
     CollectionLength,
-    /// Synthetic functions registered by tests. Never emitted by production parsers.
+    /// Registry-local ID for dynamically registered declarations and private scalar tuples.
     Synthetic(u32),
+    /// Exact module-local semantic instance with no registered physical implementation.
+    UnmappedScalar(UnmappedScalarId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct UnmappedScalarId {
+    pub(super) declaration: u32,
+    pub(super) index: u32,
 }
 
 impl ExternalFunctionId {
+    pub(crate) fn registry_id(self) -> Self {
+        match self {
+            Self::UnmappedScalar(id) => Self::Synthetic(id.declaration),
+            id => id,
+        }
+    }
     /// Stable JS/helper-facing name for diagnostics and HIR display.
     pub fn name(&self) -> &'static str {
         match self {
@@ -101,7 +120,7 @@ impl ExternalFunctionId {
             Self::CollectionAppendProven => COLLECTION_APPEND_PROVEN_HOST_NAME,
             Self::CollectionRemove => COLLECTION_REMOVE_HOST_NAME,
             Self::CollectionLength => COLLECTION_LENGTH_HOST_NAME,
-            Self::Synthetic(_) => "<synthetic>",
+            Self::Synthetic(_) | Self::UnmappedScalar(_) => "<synthetic>",
         }
     }
 }
@@ -160,6 +179,14 @@ pub(crate) struct CanonicalBindingSymbolIdentity {
     pub(crate) package: StablePackageIdentity,
     pub(crate) symbol_path: ExternalSymbolPath,
     pub(crate) category: ExternalSymbolCategory,
+    pub(crate) scalar_contract: Option<Arc<ScalarBindingContract>>,
+}
+
+/// Semantic work identity for a selected tuple. A target adapter is a separate choice.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CanonicalScalarBindingInstanceIdentity {
+    pub(super) declaration: Arc<CanonicalBindingSymbolIdentity>,
+    pub(super) arguments: Arc<[NumericScalar]>,
 }
 
 /// Module-local identity of a callback parameter's contract or of a closure's effect on its

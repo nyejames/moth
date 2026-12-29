@@ -112,6 +112,11 @@ Reachability here records syntactic function and CFG reachability. It does not p
 
 Link facts also carry capabilities and assets the entry will need.
 
+A scalar binding contributes a concrete external call edge, not a generated
+function request. Only reachable calls require adapters and runtime helpers.
+The linker neither changes the selected type nor tries a second target when
+the planned one lacks a mapping.
+
 ## Complete lifetime topology
 
 The exact reachable union is also the point where local lifetime summaries can be instantiated against actual callers, entry/package roots and builder-supplied lifecycle roots.

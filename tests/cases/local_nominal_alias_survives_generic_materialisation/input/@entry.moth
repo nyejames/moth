@@ -9,21 +9,23 @@ TaskList as [Task]
 MaybeTask as Task?
 TaskView as Task
 
-Signal type T = (label String = "ready" : Ready, Data = (value T))
+T = {}
 
-pick type T {marker T, signal Signal of I32 -> String:
+Signal of T = (label String = "ready" : Ready, Data = (value T))
+
+pick {marker T, signal Signal of I32 -> String:
     return signal.label
 }
 
-outer type T {marker T -> String:
+outer {marker T -> String:
     return pick(marker, ::Ready())
 }
 
-make_task type T {value T, id TaskId -> TaskView:
+make_task {value T, id TaskId -> TaskView:
     return Task(id, settings = (limits = ()))
 }
 
-identity type T {value T  -> T:
+identity {value T  -> T:
     return value
 }
 

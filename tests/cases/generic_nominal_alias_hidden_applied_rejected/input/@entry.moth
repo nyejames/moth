@@ -1,0 +1,3 @@
+@models Box as Parcel
+
+item Box of I32 = Parcel(1)

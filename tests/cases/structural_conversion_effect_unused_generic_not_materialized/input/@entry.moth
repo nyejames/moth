@@ -1,6 +1,8 @@
-Count type T = (value U8, tag T)
+T = {}
 
-to_u8 type T {
+Count of T = (value U8, tag T)
+
+to_u8 {
     this Count of T -> U8
 :
     return this.value + this.value

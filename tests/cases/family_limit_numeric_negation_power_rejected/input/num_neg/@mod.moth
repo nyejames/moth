@@ -1,0 +1,7 @@
+Number = NUMERIC
+
+negate {
+    value Number -> Number, Error!
+:
+    return -value
+}

@@ -33,6 +33,7 @@ use crate::compiler_frontend::hir::terminators::{
 use crate::compiler_frontend::hir::utils::terminator_targets;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 fn lower_relational_pattern_op(op: RelationalPatternOp) -> HirRelationalPatternOp {
     match op {
@@ -62,6 +63,7 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         expressions: &ExpressionStore,
         body: &[AstNode],
+        condition_provenance: &SyntheticInterfaceProvenance,
         span: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
         let entry_block = self.current_block_id_or_error()?;
@@ -71,6 +73,7 @@ impl<'a> HirBuilder<'a> {
 
         self.emit_jump_to(entry_block, body_block, span, "lexical-scope.enter")?;
         self.set_current_block(body_block)?;
+        self.accumulate_block_provenance(condition_provenance);
         self.lower_statement_sequence(expressions, body)?;
 
         let body_tail_block = self.current_block_id_or_error()?;

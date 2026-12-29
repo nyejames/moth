@@ -2,7 +2,8 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-Box type T is DISPLAY_TEXT = (
+T = DISPLAY_TEXT
+Box of T = (
     value T,
 )
 

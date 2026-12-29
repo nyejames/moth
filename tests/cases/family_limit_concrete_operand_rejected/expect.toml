@@ -1,0 +1,18 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0099", "MOTH-TYPE-0003"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0003"
+path = "input/concrete_i64_u64/@mod.moth"
+line = 8
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+reason = "numeric_family.varying_result"
+path = "input/signed_plus_i16/@mod.moth"
+line = 6
+column = 18

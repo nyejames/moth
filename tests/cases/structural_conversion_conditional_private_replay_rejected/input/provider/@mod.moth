@@ -1,26 +1,24 @@
-SHOUTS = {
-    shout {This -> String},
-}
+Item = {}
+Caption = {}
+Box of Item, Caption = (value Item, caption Caption)
 
-Box type Item = (value Item)
-
-to_string type Item is SHOUTS {
-    this Box of Item -> String
+to_string {
+    this Box of Item, Caption -> Caption
 :
-    return this.value.shout()
+    return this.caption
 }
 
-try_to_string type Item {
-    this Box of Item -> String, Error!
+try_to_string {
+    this Box of Item, Caption -> String, Error!
 :
     return! Error("unavailable")
 }
 
 $export
-wrap type Item {
-    value Item -> String
+wrap {
+    value Item, caption Caption -> String
 :
-    hidden Box of Item = Box(value)
+    hidden Box of Item, Caption = Box(value, caption)
     display String = cast hidden catch then "fallible"
     return display
 }

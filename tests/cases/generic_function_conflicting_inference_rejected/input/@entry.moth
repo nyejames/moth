@@ -1,4 +1,5 @@
-first type T {value T, fallback T  -> T:
+T = {}
+first {value T, fallback T  -> T:
     return value
 }
 

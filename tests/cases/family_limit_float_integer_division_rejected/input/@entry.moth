@@ -1,0 +1,7 @@
+Real = FLOAT
+
+int_div {
+    left Real, right Real -> Real, Error!
+:
+    return left // right
+}

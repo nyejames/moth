@@ -1,0 +1,14 @@
+Item = {}
+Number = NUMERIC
+
+num_positive {
+    value Number -> Bool
+:
+    return value > 0
+}
+
+relay {
+    value Item -> Bool
+:
+    return num_positive(value)
+}

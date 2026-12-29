@@ -1,13 +1,13 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0048"]
-message_contains = ["label", "one limit"]
+diagnostic_codes = ["MOTH-RULE-0043"]
+message_contains = ["exactly one limit"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-RULE-0048"
-reason = "invalid_field_access.ambiguous_generic_bound_field"
+code = "MOTH-RULE-0043"
+reason = "invalid_declaration.generic_requires_single_limit"
 path = "input/@entry.moth"
-line = 10
+line = 9
 column = 17
 count = 1

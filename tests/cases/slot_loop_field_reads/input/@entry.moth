@@ -84,7 +84,9 @@ effect_probe {-> String:
 }
 
 opts #[Opt] = [Opt("z"), Opt(none)]
-line_late #String = [:[plain:[Late("l")]]|[called:[Late("c")]]|[generic:[G("g")]]|[generic_called:[G(Late("h"))]]]
+generic_text #G of String = G("g")
+generic_record #G of Late = G(Late("h"))
+line_late #String = [:[plain:[Late("l")]]|[called:[Late("c")]]|[generic:[generic_text]]|[generic_called:[generic_record]]]
 line_late_types #String = [:[aliased:[Late("a")]]|[nested:[Outer(Inner("i", Late("j")))]]|[defaulted:[Defaulted("d")]]]
 line_optional #String = [:[optional:[opts]]|[loop opts |p|:<[p.note]>]]
 optional_runtime {values [Opt] -> String:

@@ -137,7 +137,8 @@ pub(super) fn resolve_collection_builtin_member(
         KnownShape::Numeric(_)
         | KnownShape::Map { .. }
         | KnownShape::Optional { .. }
-        | KnownShape::DeclaredSubstitution { .. } => return Ok(None),
+        | KnownShape::DeclaredSubstitution { .. }
+        | KnownShape::WaitingError => return Ok(None),
     };
 
     let Some(op) =

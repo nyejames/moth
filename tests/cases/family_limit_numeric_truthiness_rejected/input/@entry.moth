@@ -1,0 +1,10 @@
+Number = NUMERIC
+
+truthy {
+    value Number -> Bool
+:
+    if value {
+        return true
+    }
+    return false
+}

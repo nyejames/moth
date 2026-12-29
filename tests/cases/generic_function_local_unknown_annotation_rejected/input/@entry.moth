@@ -1,4 +1,6 @@
-identity_copy type T {value T  -> T:
+T = {}
+
+identity_copy {value T  -> T:
     stored Missing = value
     return stored
 }

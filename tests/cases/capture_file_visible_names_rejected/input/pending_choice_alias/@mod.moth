@@ -1,16 +1,24 @@
 @types 遠 as 地
 
-Outcome type T = (:
+T = {}
+
+Outcome of T = (:
     Some = (value T),
     Empty,
 )
+
+make_outcome {
+    value T -> Outcome of T
+:
+    return Outcome::Some(value)
+}
 
 read_u64 {value U64  -> U64:
     return value
 }
 
 capture_binding {  -> U64:
-    origin = Outcome::Some(1)
+    origin = make_outcome(1)
     return if origin {
         case Some |value as 地|: then read_u64(地)
         case Empty: then 0

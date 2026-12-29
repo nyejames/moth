@@ -7,7 +7,7 @@
 use super::path_validation::{CurrentDirectoryRule, validate_relative_path};
 use super::types::{
     DiagnosticAssertion, DiagnosticMatchMode, ExactWarningExpectation, RenderedOutputExpectation,
-    SecondaryLabelAssertion, SuccessContract,
+    SecondaryLabelAssertion, SuccessContract, WasmRenderedPageExpectation,
 };
 use super::{
     ArtifactAssertion, ArtifactKind, BackendId, ExpectationMode, GoldenMode,
@@ -78,7 +78,18 @@ struct BackendExpectationToml {
     #[serde(default)]
     math_random_samples: Option<Vec<f64>>,
     #[serde(default)]
+    rendered_wasm_pages: Vec<WasmRenderedPageToml>,
+    #[serde(default)]
     artifacts_must_not_exist: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WasmRenderedPageToml {
+    directory: String,
+    wasm_fetch_path: Option<String>,
+    document_path: Option<String>,
+    rendered_output_exact: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -261,7 +272,7 @@ fn parse_matrix_expectation_file(
 
         let golden_mode =
             parse_golden_mode(path, &context, backend_expectation.golden_mode.as_deref())?;
-        let rendered_output = parse_rendered_output_expectation(
+        let mut rendered_output = parse_rendered_output_expectation(
             path,
             &context,
             AuthoredRenderedOutput {
@@ -282,6 +293,50 @@ fn parse_matrix_expectation_file(
                 path.display(),
                 context
             )));
+        }
+
+        if !backend_expectation.rendered_wasm_pages.is_empty() {
+            if backend_id != BackendId::HtmlWasm
+                || backend_expectation.mode != ExpectationMode::Success
+            {
+                return Err(FixtureLoadError::expectation_contract(format!(
+                    "Expectation file '{}' {} uses 'rendered_wasm_pages', which requires a successful 'html_wasm' backend.",
+                    path.display(),
+                    context
+                )));
+            }
+
+            let mut pages = Vec::with_capacity(backend_expectation.rendered_wasm_pages.len());
+            for (index, page) in backend_expectation
+                .rendered_wasm_pages
+                .into_iter()
+                .enumerate()
+            {
+                let label = format!("{context}.rendered_wasm_pages[{index}]");
+                let directory =
+                    parse_authored_output_path(path, &label, "'directory'", &page.directory)?;
+                let wasm_fetch_path = page
+                    .wasm_fetch_path
+                    .as_deref()
+                    .map(|fetch_path| {
+                        parse_authored_output_path(path, &label, "'wasm_fetch_path'", fetch_path)
+                    })
+                    .transpose()?;
+                let document_path = page
+                    .document_path
+                    .as_deref()
+                    .map(|address| {
+                        parse_authored_output_path(path, &label, "'document_path'", address)
+                    })
+                    .transpose()?;
+                pages.push(WasmRenderedPageExpectation {
+                    document_path,
+                    directory,
+                    wasm_fetch_path,
+                    exact: page.rendered_output_exact,
+                });
+            }
+            rendered_output.wasm_pages = pages.into_boxed_slice();
         }
 
         let has_authored_expected_warning = matches!(&warnings, WarningExpectation::Exact(_));
@@ -1074,6 +1129,7 @@ fn parse_rendered_output_expectation(
         runtime_trap_contains,
         entry_error_code,
         math_random_samples,
+        wasm_pages: Box::default(),
     })
 }
 

@@ -6,7 +6,7 @@
 //!      compiler-owned directive and declaration enums its diagnostics carry.
 
 use crate::compiler_frontend::compiler_messages::{
-    ExternalJsAnnotationDirective, ExternalJsDeclarationKind, NamingConvention,
+    ExternalJsAnnotationDirective, ExternalJsDeclarationKind, NamingConvention, ReservedNameOwner,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 
@@ -89,6 +89,7 @@ pub enum JsDiagnosticKind {
     },
     ReservedMothName {
         name: String,
+        reserved_by: ReservedNameOwner,
     },
     DuplicateMothName,
     DuplicateJsExportName,
@@ -106,7 +107,6 @@ pub enum JsDiagnosticKind {
     DynamicImport,
     UnsupportedParameterPattern,
     UnsupportedTypeSyntax,
-    GenericExternalFunction,
     GenericExternalType,
     VoidReturn,
     MultiSuccessReturn,
@@ -190,10 +190,6 @@ impl Default for ParsedReturnClause {
 pub struct ParsedSignature {
     pub parameters: Vec<ParsedParameter>,
     pub return_clause: ParsedReturnClause,
-    /// Parser-local recovery flag for rejected generic-looking `@moth.sig`
-    /// preambles. This is not external package metadata; provider registration
-    /// stops before converting a module with parser diagnostics.
-    pub has_unsupported_generic_parameters: bool,
 }
 
 impl ParsedSignature {

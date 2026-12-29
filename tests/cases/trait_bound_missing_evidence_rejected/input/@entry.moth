@@ -6,7 +6,9 @@ Label = (
     text String,
 )
 
-render type T is DISPLAY_TEXT {value T  -> String:
+T = DISPLAY_TEXT
+
+render {value T  -> String:
     return value.display()
 }
 

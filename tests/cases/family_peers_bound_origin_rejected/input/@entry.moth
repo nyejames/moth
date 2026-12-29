@@ -1,0 +1,14 @@
+Whole = INTEGER
+
+pick {
+    left Whole, right Whole -> Whole
+:
+    return left
+}
+
+unused {
+    value Whole -> Whole
+:
+    prior = 1
+    return pick(prior, value)
+}

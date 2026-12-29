@@ -10,7 +10,7 @@ message_contains = ["trait 'TEXT_VALUE'", "Delivery::{Queued(...), Arrived(...)}
 code = "MOTH-RULE-0057"
 reason = "invalid_generic_instantiation.missing_trait_evidence"
 path = "input/@entry.moth"
-line = 17
+line = 19
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]

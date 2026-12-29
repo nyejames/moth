@@ -16,6 +16,7 @@ use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::build_config_contract::BuildConfigContractSyntax;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -307,6 +308,9 @@ pub enum NodeKind {
     /// Executable source parsing never emits this node directly.
     LexicalScope {
         body: Vec<AstNode>,
+        /// Provenance of the erased static condition that selected `body`. HIR adds it to the
+        /// lowered block, so unlowered or pruned occurrences contribute nothing.
+        condition_provenance: SyntheticInterfaceProvenance,
     },
 
     RangeLoop {
@@ -503,7 +507,7 @@ fn visit_node_expressions<'a>(
                 stack.push(ExpressionVisit::Pattern(&arm.pattern));
             }
         }
-        NodeKind::LexicalScope { body }
+        NodeKind::LexicalScope { body, .. }
         | NodeKind::Function(_, _, body)
         | NodeKind::EntryStart(_, body) => {
             push_body(stack, body);
@@ -644,7 +648,7 @@ fn visit_node_expressions_mut<'a>(
                 stack.push(ExpressionVisitMut::Pattern(&mut arm.pattern));
             }
         }
-        NodeKind::LexicalScope { body }
+        NodeKind::LexicalScope { body, .. }
         | NodeKind::Function(_, _, body)
         | NodeKind::EntryStart(_, body) => {
             push_body_mut(stack, body);
@@ -737,7 +741,7 @@ impl AstNode {
                         push_place_bodies_mut(&mut stack, &mut arm.body);
                     }
                 }
-                NodeKind::LexicalScope { body }
+                NodeKind::LexicalScope { body, .. }
                 | NodeKind::Function(_, _, body)
                 | NodeKind::EntryStart(_, body)
                 | NodeKind::RangeLoop { body, .. }
@@ -797,7 +801,7 @@ impl AstNode {
                         push_place_bodies(&mut stack, &arm.body);
                     }
                 }
-                NodeKind::LexicalScope { body }
+                NodeKind::LexicalScope { body, .. }
                 | NodeKind::Function(_, _, body)
                 | NodeKind::EntryStart(_, body)
                 | NodeKind::RangeLoop { body, .. }

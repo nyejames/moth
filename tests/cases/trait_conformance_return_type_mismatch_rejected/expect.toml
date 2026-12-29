@@ -8,7 +8,7 @@ message_contains = ["'Label' cannot conform to 'MEASURABLE'", "return 1 of 'meas
 code = "MOTH-RULE-0073"
 reason = "invalid_trait_conformance.return_type_mismatch"
 path = "input/@entry.moth"
-line = 15
+line = 17
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1

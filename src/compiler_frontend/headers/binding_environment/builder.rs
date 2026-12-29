@@ -11,22 +11,29 @@ use crate::builder_surface::external_import_providers::resolution_table::Externa
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::ImportPublicSurfaceType;
+use crate::compiler_frontend::compiler_messages::InvalidConstraintUseReason;
+use crate::compiler_frontend::compiler_messages::InvalidDeclarationReason;
 use crate::compiler_frontend::compiler_messages::InvalidGenericInstantiationReason;
 use crate::compiler_frontend::compiler_messages::InvalidImportPathReason;
 use crate::compiler_frontend::compiler_messages::InvalidReceiverDeclarationReason;
 use crate::compiler_frontend::compiler_messages::NameNamespace;
+use crate::compiler_frontend::compiler_messages::ReservedNameOwner;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::ExternalSymbolCategory;
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::dependency_clause_syntax::{
     DependencyAlias, RetainedDependencyPath,
 };
+use crate::compiler_frontend::headers::file_parser::prefix_may_target_statement;
 use crate::compiler_frontend::headers::module_symbols::{ModuleSymbols, PublicExportEntry};
 use crate::compiler_frontend::headers::parse_file_headers::RetainedDependencyClause;
+use crate::compiler_frontend::headers::reusable_generics::CandidateLimit;
 use crate::compiler_frontend::headers::types::DependencySelection;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_interface::{
@@ -577,6 +584,8 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             source_file,
         )?;
 
+        self.bind_reusable_generics(source_file, &mut file_visibility, &mut registry)?;
+
         // Sort receiver method paths for deterministic lookup ordering.
         // WHY: same method name from different sources must resolve consistently
         //      across compilations; lexicographic order by function path is stable.
@@ -599,6 +608,192 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         self.environment
             .file_visibility_by_source
             .insert(*source_file, Arc::new(file_visibility));
+        Ok(())
+    }
+
+    fn bind_reusable_generics(
+        &self,
+        source_file: &PathId,
+        visibility: &mut FileVisibility,
+        registry: &mut VisibleNameRegistry,
+    ) -> BuilderResult<()> {
+        let Some(syntax) = self
+            .module_symbols
+            .reusable_generic_syntax_by_file
+            .get(source_file)
+        else {
+            return Ok(());
+        };
+        let file_role = self.module_symbols.file_roles_by_source[source_file];
+
+        // Classify against the completed ordinary visibility before registering any generic.
+        // In particular, a generic may not establish the limit of another candidate.
+        for (index, candidate) in syntax.candidates.iter().enumerate() {
+            let Some(declaration) = candidate.declaration(visibility, self.string_table) else {
+                continue;
+            };
+            if let Some(diagnostic) = candidate.diagnostic(file_role) {
+                return Err(diagnostic.into());
+            }
+            let name = declaration.name;
+            let site = declaration.span;
+            ensure_bindable_name(name, Some(site), self.string_table)?;
+            // Only a nonempty source trait can supply the core DISPLAYABLE contract.
+            if self.string_table.resolve(name)
+                == crate::compiler_frontend::traits::environment::DISPLAYABLE_TRAIT_NAME
+            {
+                return Err(names_declarations::reserved_name_collision(
+                    name,
+                    ReservedNameOwner::CoreTrait,
+                    Some(site),
+                )
+                .into());
+            }
+            validate_identifier_naming(
+                name,
+                Some(site),
+                IdentifierNamingKind::TypeLike,
+                self.string_table,
+            )?;
+
+            if let Some(first) = visibility.reusable_generics.get(&name) {
+                return Err(names_declarations::duplicate_declaration(name, Some(site))
+                    .with_label(
+                        Some(first.span),
+                        Some(LabelDraftMessage::PreviousDeclaration),
+                    )
+                    .into());
+            }
+            let previous = registry.get(name);
+            if matches!(previous, Some(VisibleNameBinding::Builtin)) {
+                return Err(names_declarations::invalid_declaration(
+                    InvalidDeclarationReason::ReservedGenericParameterName {
+                        parameter_name: name,
+                    },
+                    Some(name),
+                    Some(site),
+                )
+                .into());
+            }
+            if let Some(
+                VisibleNameBinding::SameFileDeclaration {
+                    declaration_path: path,
+                }
+                | VisibleNameBinding::TypeAlias {
+                    canonical_path: path,
+                }
+                | VisibleNameBinding::Trait {
+                    canonical_path: path,
+                },
+            ) = previous
+                && self.path_fork.parent(*path) == Some(*source_file)
+            {
+                let header = registry.authored_span(name);
+                // On collision only, choose the first two declarations in source order.
+                // An ordinary header may follow several candidates with the same name.
+                let (first, second) = if candidate.follows_header {
+                    (header, Some(site))
+                } else if let Some(next) = syntax.candidates[index + 1..].iter().find(|next| {
+                    next.name == name
+                        && !next.follows_header
+                        && next.declaration(visibility, self.string_table).is_some()
+                }) {
+                    (Some(site), Some(next.span))
+                } else if matches!(previous, Some(VisibleNameBinding::TypeAlias { .. })) {
+                    return Err(names_declarations::invalid_declaration(
+                        InvalidDeclarationReason::GenericCannotBeCopied,
+                        Some(name),
+                        header,
+                    )
+                    .with_label(Some(site), Some(LabelDraftMessage::PreviousDeclaration))
+                    .into());
+                } else {
+                    (Some(site), header)
+                };
+                return Err(names_declarations::duplicate_declaration(name, second)
+                    .with_label(first, Some(LabelDraftMessage::PreviousDeclaration))
+                    .into());
+            }
+            registry.register(
+                name,
+                VisibleNameBinding::ReusableGeneric,
+                Some(site),
+                self.string_table,
+            )?;
+            visibility.reusable_generics.insert(name, declaration);
+        }
+
+        if let Some((name, first, site)) = syntax.duplicate_header {
+            return Err(names_declarations::duplicate_declaration(name, Some(site))
+                .with_label(Some(first), Some(LabelDraftMessage::PreviousDeclaration))
+                .into());
+        }
+
+        let mut first_runtime = syntax.other_runtime;
+        for candidate in &syntax.candidates {
+            if candidate.is_bound(visibility) {
+                continue;
+            }
+            if let CandidateLimit::Name { name, span, .. } = candidate.limit
+                && let Some(generic) = visibility.reusable_generics.get(&name)
+            {
+                return Err(names_declarations::invalid_declaration(
+                    InvalidDeclarationReason::GenericCannotBeCopied,
+                    Some(name),
+                    Some(span),
+                )
+                .with_label(
+                    Some(generic.span),
+                    Some(LabelDraftMessage::PreviousDeclaration),
+                )
+                .into());
+            }
+            let Some(statement) = candidate.statement else {
+                // Only the constant lane retains a modified candidate with no runtime fallback.
+                validate_identifier_naming(
+                    candidate.name,
+                    Some(candidate.span),
+                    IdentifierNamingKind::ValueLike,
+                    self.string_table,
+                )?;
+                continue;
+            };
+            if let Some(prefix) = candidate
+                .annotations
+                .iter()
+                .find(|prefix| !prefix_may_target_statement(prefix.kind))
+            {
+                return Err(prefix.wrong_target().into());
+            }
+            if file_role.synthesizes_entry_start() {
+                visibility
+                    .start_body_binding_spans
+                    .entry(candidate.name)
+                    .or_insert(candidate.span);
+            } else if first_runtime.is_none_or(|(index, _)| statement.start() < index) {
+                // Only a declaration can appear here. A reserved constraint cannot
+                // supply its limit. In an entry, Stage 4 instead owns the value read.
+                if candidate.modifier.is_none()
+                    && let CandidateLimit::Name {
+                        name,
+                        span,
+                        separator: None,
+                    } = candidate.limit
+                    && let Some(diagnostic) = misplaced_constraint_name(
+                        InvalidConstraintUseReason::NameUsedAsTrait,
+                        name,
+                        Some(span),
+                        self.string_table,
+                    )
+                {
+                    return Err(diagnostic.into());
+                }
+                first_runtime = Some((statement.start(), candidate.span));
+            }
+        }
+        if let Some((_, span)) = first_runtime {
+            return Err(names_declarations::invalid_top_level_runtime_statement(Some(span)).into());
+        }
         Ok(())
     }
 

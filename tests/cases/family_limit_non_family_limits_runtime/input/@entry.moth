@@ -1,0 +1,49 @@
+READ_SIZE = {
+    size {This -> I32},
+}
+
+Sized = READ_SIZE
+Convertible = CASTABLE_TO_STRING
+Item = {}
+
+read_size {
+    value Sized -> I32
+:
+    return value.size()
+}
+
+to_text {
+    value Convertible -> String
+:
+    return cast value
+}
+
+store_item {
+    value Item -> Item
+:
+    local Item = value
+    return local
+}
+
+Crate = (weight I32)
+
+size {
+    this Crate -> I32
+:
+    return this.weight
+}
+
+crate Crate = Crate(7)
+s1 I32 = read_size(crate)
+assert(s1 is 7)
+
+-- Core cast trait evidence, not a numeric family or {} limit, supplies cast value.
+t1 String = to_text(42)
+t2 String = to_text(true)
+t3 String = to_text('Z')
+
+i_val I32 = store_item(5)
+str_val String = store_item("box")
+
+$runtime
+[:non_family size=[s1] cast=[t1]|[t2]|[t3] item=[i_val]/[str_val]]

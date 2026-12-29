@@ -1,6 +1,9 @@
-Pair type T = (
+T = {}
+Pair of T = (
     left T,
     right T,
 )
 
-bad = Pair(1, "two")
+first I32 = 1
+second I32 = 2
+bad = Pair(first, second)

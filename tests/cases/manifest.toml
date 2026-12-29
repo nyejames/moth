@@ -1329,6 +1329,601 @@ contract = "language.choices.recursive_declaration_rejected"
 role = "boundary"
 
 [[case]]
+id = "retired_generic_headers_rejected"
+path = "retired_generic_headers_rejected"
+tags = ["integration", "generics", "reusable-declarations", "diagnostics"]
+contract = "language.generics.no_signature_introducer"
+role = "primary"
+
+[[case]]
+id = "reusable_sibling_rejected"
+path = "reusable_sibling_rejected"
+tags = ["integration", "generics", "reusable-declarations", "diagnostics"]
+contract = "language.generics.no_sibling_selection"
+role = "primary"
+
+[[case]]
+id = "reusable_namespace_rejected"
+path = "reusable_namespace_rejected"
+tags = ["integration", "generics", "reusable-declarations", "diagnostics"]
+contract = "language.generics.no_namespace_selection"
+role = "primary"
+
+[[case]]
+id = "reusable_export_rejected"
+path = "reusable_export_rejected"
+tags = ["integration", "generics", "reusable-declarations", "diagnostics"]
+contract = "language.generics.no_explicit_export"
+role = "primary"
+
+[[case]]
+id = "reusable_config_rejected"
+path = "reusable_config_rejected"
+tags = ["integration", "generics", "reusable-declarations", "diagnostics"]
+contract = "language.generics.no_config_declarations"
+role = "primary"
+
+[[case]]
+id = "reusable_limits_rejected"
+path = "reusable_limits_rejected"
+tags = ["integration", "generics", "reusable-declarations", "diagnostics"]
+contract = "language.generics.single_limit_and_privacy"
+role = "primary"
+
+[[case]]
+id = "reusable_file_scope"
+path = "reusable_file_scope"
+tags = ["integration", "generics", "reusable-declarations"]
+contract = "language.generics.file_scope_and_entry_order"
+role = "primary"
+
+[[case]]
+id = "slot_owners_runtime"
+path = "slot_owners_runtime"
+tags = ["integration","generics","generic-slots","traits"]
+contract = "language.generics.owner_local_parameters"
+role = "primary"
+
+[[case]]
+id = "slot_facade_runtime"
+path = "slot_facade_runtime"
+tags = ["integration","generics","generic-slots","traits","facades","source-packages"]
+contract = "language.generics.facade_slot_projection"
+role = "primary"
+
+[[case]]
+id = "slot_body_only_rejected"
+path = "slot_body_only_rejected"
+tags = ["integration","generics","generic-slots","diagnostics"]
+contract = "language.generics.owner_local_parameters"
+role = "boundary"
+
+[[case]]
+id = "slot_return_only_rejected"
+path = "slot_return_only_rejected"
+tags = ["integration","generics","generic-slots","diagnostics"]
+contract = "language.generics.owner_local_parameters"
+role = "boundary"
+
+[[case]]
+id = "slot_repeated_trait_rejected"
+path = "slot_repeated_trait_rejected"
+tags = ["integration","generics","generic-slots","traits","diagnostics"]
+contract = "language.generics.owner_local_parameters"
+role = "boundary"
+
+[[case]]
+id = "slot_second_direct_evidence_rejected"
+path = "slot_second_direct_evidence_rejected"
+tags = ["integration","generics","generic-slots","traits","diagnostics"]
+contract = "language.generics.direct_slot_eligibility"
+role = "boundary"
+
+[[case]]
+id = "slot_private_trait_rejected"
+path = "slot_private_trait_rejected"
+tags = ["integration","generics","generic-slots","traits","facades","source-packages","diagnostics"]
+contract = "language.generics.facade_slot_projection"
+role = "boundary"
+
+[[case]]
+id = "slot_receiver_direct_rejected"
+path = "slot_receiver_direct_rejected"
+tags = ["integration","generics","generic-slots","traits","diagnostics"]
+contract = "language.generics.direct_slot_eligibility"
+role = "primary"
+
+[[case]]
+id = "slot_default_direct_rejected"
+path = "slot_default_direct_rejected"
+tags = ["integration","generics","generic-slots","traits","diagnostics"]
+contract = "language.generics.direct_slot_eligibility"
+role = "boundary"
+
+[[case]]
+id = "slot_reexport_generic_rejected"
+path = "slot_reexport_generic_rejected"
+tags = ["integration","generics","generic-slots","facades","diagnostics"]
+contract = "language.generics.facade_slot_projection"
+role = "boundary"
+
+[[case]]
+id = "slot_facade_value_rejected"
+path = "slot_facade_value_rejected"
+tags = ["integration","generics","generic-slots","facades","source-packages","diagnostics"]
+contract = "language.generics.facade_slot_projection"
+role = "boundary"
+
+[[case]]
+id = "numeric_slot_cross_package_parity"
+path = "numeric_slot_cross_package_parity"
+tags = ["integration", "numeric", "generics", "generic-families", "source-packages"]
+contract = "language.generics.numeric_slot_concrete_parity"
+role = "primary"
+
+[[case]]
+id = "family_arithmetic_constant_runtime"
+path = "family_arithmetic_constant_runtime"
+tags = ["integration", "generics", "numeric", "generic-families", "runtime"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "primary"
+
+[[case]]
+id = "family_arithmetic_divisor_rejected"
+path = "family_arithmetic_divisor_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_intermediate_rejected"
+path = "family_arithmetic_intermediate_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_mixed_rejected"
+path = "family_arithmetic_mixed_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_overflow_rejected"
+path = "family_arithmetic_overflow_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_evidence_literal_256_rejected"
+path = "family_evidence_literal_256_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.evidence"
+role = "boundary"
+
+[[case]]
+id = "family_evidence_nominal_concrete_rejected"
+path = "family_evidence_nominal_concrete_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.evidence"
+role = "primary"
+
+[[case]]
+id = "family_evidence_nominal_symbolic_rejected"
+path = "family_evidence_nominal_symbolic_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.evidence"
+role = "boundary"
+
+[[case]]
+id = "family_mutation_compound_runtime"
+path = "family_mutation_compound_runtime"
+tags = ["integration", "generics", "numeric", "generic-families", "runtime"]
+contract = "language.generics.numeric_family.mutation"
+role = "primary"
+
+[[case]]
+id = "family_mutation_explicit_cast_rejected"
+path = "family_mutation_explicit_cast_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.mutation"
+role = "boundary"
+
+[[case]]
+id = "family_mutation_unrestricted_rejected"
+path = "family_mutation_unrestricted_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.mutation"
+role = "boundary"
+
+[[case]]
+id = "family_patterns_match_rejected"
+path = "family_patterns_match_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.patterns"
+role = "boundary"
+
+[[case]]
+id = "family_patterns_match_runtime"
+path = "family_patterns_match_runtime"
+tags = ["integration", "generics", "numeric", "generic-families", "runtime"]
+contract = "language.generics.numeric_family.patterns"
+role = "primary"
+
+[[case]]
+id = "family_peers_bound_origin_rejected"
+path = "family_peers_bound_origin_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.peers"
+role = "boundary"
+
+[[case]]
+id = "family_peers_literal_range_rejected"
+path = "family_peers_literal_range_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.peers"
+role = "boundary"
+
+[[case]]
+id = "family_peers_receiving_runtime"
+path = "family_peers_receiving_runtime"
+tags = ["integration", "generics", "numeric", "generic-families", "runtime"]
+contract = "language.generics.numeric_family.peers"
+role = "primary"
+
+[[case]]
+id = "family_peers_unrestricted_rejected"
+path = "family_peers_unrestricted_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.peers"
+role = "boundary"
+
+[[case]]
+id = "family_peers_varying_result_rejected"
+path = "family_peers_varying_result_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.peers"
+role = "boundary"
+
+[[case]]
+id = "family_mutation_write_back_rejected"
+path = "family_mutation_write_back_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.mutation"
+role = "boundary"
+
+[[case]]
+id = "family_multi_slot_pinned_rejected"
+path = "family_multi_slot_pinned_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.multi"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_decimal_mixed_divide_rejected"
+path = "family_arithmetic_decimal_mixed_divide_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_decimal_mixed_quotient_rejected"
+path = "family_arithmetic_decimal_mixed_quotient_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_multi_slot_runtime"
+path = "family_multi_slot_runtime"
+tags = ["integration", "generics", "numeric", "generic-families", "runtime"]
+contract = "language.generics.numeric_family.multi"
+role = "primary"
+
+[[case]]
+id = "family_multi_slot_rejected"
+path = "family_multi_slot_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.multi"
+role = "boundary"
+
+[[case]]
+id = "family_patterns_deferred_warning"
+path = "family_patterns_deferred_warning"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.patterns"
+role = "boundary"
+
+[[case]]
+id = "family_peers_hidden_runtime"
+path = "family_peers_hidden_runtime"
+tags = ["integration", "generics", "numeric", "generic-families", "runtime"]
+contract = "language.generics.numeric_family.peers"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_fast_refusal"
+path = "family_arithmetic_fast_refusal"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_first_failure_rejected"
+path = "family_arithmetic_first_failure_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_patterns_precision_warning"
+path = "family_patterns_precision_warning"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.patterns"
+role = "boundary"
+
+[[case]]
+id = "family_patterns_replay_warning"
+path = "family_patterns_replay_warning"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.patterns"
+role = "boundary"
+
+[[case]]
+id = "family_peers_named_arithmetic_rejected"
+path = "family_peers_named_arithmetic_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.peers"
+role = "boundary"
+
+[[case]]
+id = "family_mutation_decimal_source_rejected"
+path = "family_mutation_decimal_source_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.mutation"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_decimal_fit"
+path = "family_arithmetic_decimal_fit"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_arithmetic_decimal_exponent_rejected"
+path = "family_arithmetic_decimal_exponent_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_patterns_duplicate_warning"
+path = "family_patterns_duplicate_warning"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.patterns"
+role = "boundary"
+
+[[case]]
+id = "family_limit_membership_runtime"
+path = "family_limit_membership_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "aliases"]
+contract = "language.generics.numeric_family.membership"
+role = "primary"
+
+[[case]]
+id = "family_limit_membership_rejected"
+path = "family_limit_membership_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.membership"
+role = "boundary"
+
+[[case]]
+id = "family_limit_closed_ownership_rejected"
+path = "family_limit_closed_ownership_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.closed_ownership"
+role = "primary"
+
+[[case]]
+id = "family_limit_redefinition_rejected"
+path = "family_limit_redefinition_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.closed_ownership"
+role = "boundary"
+
+[[case]]
+id = "family_limit_unrestricted_operator_rejected"
+path = "family_limit_unrestricted_operator_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.unrestricted_guarantee"
+role = "primary"
+
+[[case]]
+id = "family_limit_uniform_arithmetic_runtime"
+path = "family_limit_uniform_arithmetic_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.uniform_arithmetic"
+role = "primary"
+
+[[case]]
+id = "family_limit_integer_operators_runtime"
+path = "family_limit_integer_operators_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.integer_operators"
+role = "primary"
+
+[[case]]
+id = "family_limit_integer_operators_rejected"
+path = "family_limit_integer_operators_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.integer_operators"
+role = "boundary"
+
+[[case]]
+id = "family_limit_float_division_runtime"
+path = "family_limit_float_division_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.float_division"
+role = "primary"
+
+[[case]]
+id = "family_limit_float_integer_division_rejected"
+path = "family_limit_float_integer_division_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.float_division"
+role = "boundary"
+
+[[case]]
+id = "family_limit_decimal_operations_runtime"
+path = "family_limit_decimal_operations_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.decimal_operations"
+role = "primary"
+
+[[case]]
+id = "family_limit_decimal_division_rejected"
+path = "family_limit_decimal_division_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.decimal_operations"
+role = "boundary"
+
+[[case]]
+id = "family_limit_unary_negation_runtime"
+path = "family_limit_unary_negation_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.negation_and_power"
+role = "primary"
+
+[[case]]
+id = "family_limit_numeric_negation_power_rejected"
+path = "family_limit_numeric_negation_power_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.negation_and_power"
+role = "boundary"
+
+[[case]]
+id = "family_limit_comparison_bool_runtime"
+path = "family_limit_comparison_bool_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.comparison_bool"
+role = "primary"
+
+[[case]]
+id = "family_limit_numeric_truthiness_rejected"
+path = "family_limit_numeric_truthiness_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.comparison_bool"
+role = "boundary"
+
+[[case]]
+id = "family_limit_varying_result_rejected"
+path = "family_limit_varying_result_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.varying_result"
+role = "primary"
+
+[[case]]
+id = "family_limit_concrete_operand_runtime"
+path = "family_limit_concrete_operand_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.concrete_operand_arithmetic"
+role = "primary"
+
+[[case]]
+id = "family_limit_concrete_operand_rejected"
+path = "family_limit_concrete_operand_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.concrete_operand_arithmetic"
+role = "boundary"
+
+[[case]]
+id = "family_limit_forwarding_runtime"
+path = "family_limit_forwarding_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "traits", "runtime"]
+contract = "language.generics.numeric_family.limit_forwarding"
+role = "primary"
+
+[[case]]
+id = "family_limit_forwarding_rejected"
+path = "family_limit_forwarding_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "traits", "diagnostics"]
+contract = "language.generics.numeric_family.limit_forwarding"
+role = "boundary"
+
+[[case]]
+id = "family_limit_literal_materialisation_runtime"
+path = "family_limit_literal_materialisation_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.literal_materialisation"
+role = "primary"
+
+[[case]]
+id = "family_limit_literal_range_rejected"
+path = "family_limit_literal_range_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.literal_materialisation"
+role = "boundary"
+
+[[case]]
+id = "family_limit_float_literal_runtime"
+path = "family_limit_float_literal_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.float_literal_precision"
+role = "primary"
+
+[[case]]
+id = "family_limit_float_literal_range_rejected"
+path = "family_limit_float_literal_range_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.float_literal_precision"
+role = "boundary"
+
+[[case]]
+id = "family_limit_literal_family_spelling_rejected"
+path = "family_limit_literal_family_spelling_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.generics.numeric_family.literal_family_spelling"
+role = "primary"
+
+[[case]]
+id = "family_limit_literal_binding_runtime"
+path = "family_limit_literal_binding_runtime"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime"]
+contract = "language.generics.numeric_family.literal_binding_cast_target"
+role = "primary"
+
+[[case]]
+id = "family_limit_literal_binding_cast_rejected"
+path = "family_limit_literal_binding_cast_rejected"
+tags = ["integration", "generics", "generic-families", "numeric", "cast", "diagnostics"]
+contract = "language.generics.numeric_family.literal_binding_cast_target"
+role = "boundary"
+
+[[case]]
+id = "family_limit_non_family_limits_runtime"
+path = "family_limit_non_family_limits_runtime"
+tags = ["integration", "generics", "generic-families", "traits", "cast", "runtime"]
+contract = "language.generics.numeric_family.non_family_limits"
+role = "primary"
+
+[[case]]
+id = "family_limit_non_family_limits_rejected"
+path = "family_limit_non_family_limits_rejected"
+tags = ["integration", "generics", "generic-families", "traits", "cast", "diagnostics"]
+contract = "language.generics.numeric_family.non_family_limits"
+role = "boundary"
+
+[[case]]
+id = "family_limit_scalar_generated_calls"
+path = "family_limit_scalar_generated_calls"
+tags = ["integration", "generics", "generic-families", "numeric", "runtime", "html-wasm"]
+contract = "language.generics.numeric_family.scalar_generated_calls"
+role = "primary"
+
+[[case]]
 id = "generic_choice_declaration_parse_success"
 path = "generic_choice_declaration_parse_success"
 tags = ["integration","generics","choices"]
@@ -1399,11 +1994,319 @@ contract = "language.generics.ambiguous_inference_rejected"
 role = "primary"
 
 [[case]]
-id = "generic_fn_nested_expected_parameter_rejected"
-path = "generic_fn_nested_expected_parameter_rejected"
-tags = ["integration","generics","functions","diagnostics"]
-contract = "language.generics.nested_expected_parameter_uninferable_rejected"
+id = "generic_fn_nested_expected_parameter_success"
+path = "generic_fn_nested_expected_parameter_success"
+tags = ["integration","generics","functions"]
+contract = "language.generics.expected_type_context_inference"
+role = "boundary"
+
+[[case]]
+id = "context_bound_cast_barrier"
+path = "context_bound_cast_barrier"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_bound"
+role = "boundary"
+
+[[case]]
+id = "context_bound_conflicting_result"
+path = "context_bound_conflicting_result"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_bound"
+role = "boundary"
+
+[[case]]
+id = "context_bound_conflicting_siblings"
+path = "context_bound_conflicting_siblings"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_bound"
+role = "boundary"
+
+[[case]]
+id = "context_bound_independent_numeric_witnesses"
+path = "context_bound_independent_numeric_witnesses"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_bound"
+role = "boundary"
+
+[[case]]
+id = "context_bound_later_numeric_receiver"
+path = "context_bound_later_numeric_receiver"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_bound"
 role = "primary"
+
+[[case]]
+id = "context_bound_limit_after_selection"
+path = "context_bound_limit_after_selection"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_bound"
+role = "boundary"
+
+[[case]]
+id = "context_bound_limit_does_not_select"
+path = "context_bound_limit_does_not_select"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_bound"
+role = "boundary"
+
+[[case]]
+id = "context_bound_pruned_waiting_request"
+path = "context_bound_pruned_waiting_request"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_bound"
+role = "boundary"
+
+[[case]]
+id = "context_bound_recursive_distinct_shapes"
+path = "context_bound_recursive_distinct_shapes"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_bound"
+role = "boundary"
+
+[[case]]
+id = "context_effect_argument_order"
+path = "context_effect_argument_order"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_effect"
+role = "primary"
+
+[[case]]
+id = "context_effect_imported_forward"
+path = "context_effect_imported_forward"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_effect"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_alias_constructor_rejected"
+path = "nominal_context_alias_constructor_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_choice_runtime"
+path = "nominal_context_choice_runtime"
+tags = ["integration", "generics", "custom-types", "runtime"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_defaulted_choice_rejected"
+path = "nominal_context_defaulted_choice_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_hidden_payload_rejected"
+path = "nominal_context_hidden_payload_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_incompatible_rejected"
+path = "nominal_context_incompatible_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_legacy_declaration_rejected"
+path = "nominal_context_legacy_declaration_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_receiving_slots_runtime"
+path = "nominal_context_receiving_slots_runtime"
+tags = ["integration", "generics", "custom-types", "runtime"]
+contract = "language.generics.constructor_context"
+role = "primary"
+
+[[case]]
+id = "nominal_context_unknown_rejected"
+path = "nominal_context_unknown_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_waiting_runtime"
+path = "nominal_context_waiting_runtime"
+tags = ["integration", "generics", "custom-types", "runtime"]
+contract = "language.generics.constructor_waiting"
+role = "primary"
+
+[[case]]
+id = "nominal_empty_fields_runtime"
+path = "nominal_empty_fields_runtime"
+tags = ["integration", "generics", "custom-types", "runtime"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_empty_opposite_rejected"
+path = "nominal_empty_opposite_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_empty_generic_argument_rejected"
+path = "nominal_empty_generic_argument_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_empty_nested_operand_rejected"
+path = "nominal_empty_nested_operand_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_context"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_numeric_order_rejected"
+path = "nominal_context_numeric_order_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "structural_proof_imported_growth_rejected"
+path = "structural_proof_imported_growth_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics", "imports"]
+contract = "language.generics.structural_proof.rejects_expanding_executable_descendants"
+role = "boundary"
+
+[[case]]
+id = "nominal_waiting_incompatible_field_rejected"
+path = "nominal_waiting_incompatible_field_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_direct_numeric_receivers_runtime"
+path = "nominal_direct_numeric_receivers_runtime"
+tags = ["integration", "generics", "custom-types", "runtime"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_direct_forward_read_rejected"
+path = "nominal_direct_forward_read_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_direct_typed_literal_rejected"
+path = "nominal_direct_typed_literal_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_context_waiting_cast_target_rejected"
+path = "nominal_context_waiting_cast_target_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "context_wait_closure_runtime"
+path = "context_wait_closure_runtime"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_conflict_first_rejected"
+path = "context_wait_conflict_first_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_conflict_last_rejected"
+path = "context_wait_conflict_last_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_grouped_runtime"
+path = "context_wait_grouped_runtime"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_no_payload_rejected"
+path = "context_wait_no_payload_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_operand_bang_rejected"
+path = "context_wait_operand_bang_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_operand_block_branch_rejected"
+path = "context_wait_operand_block_branch_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_operand_inline_branch_rejected"
+path = "context_wait_operand_inline_branch_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_operand_member_rejected"
+path = "context_wait_operand_member_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_operand_newline_rejected"
+path = "context_wait_operand_newline_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_calls_runtime"
+path = "context_wait_calls_runtime"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_wait"
+role = "primary"
+
+[[case]]
+id = "context_wait_missing_receiver_rejected"
+path = "context_wait_missing_receiver_rejected"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "context_wait_receiving_shapes_runtime"
+path = "context_wait_receiving_shapes_runtime"
+tags = ["integration", "generics", "functions", "contextual-calls", "runtime"]
+contract = "language.generics.context_wait"
+role = "boundary"
 
 [[case]]
 id = "generic_function_conflicting_inference_rejected"
@@ -29363,3 +30266,360 @@ path = "bracket_head_else_rejected"
 tags = ["integration", "collections", "templates", "diagnostics"]
 contract = "language.collections.leading_delimiter_rejected"
 role = "primary"
+
+[[case]]
+id = "scalar_binding_i32_parity"
+path = "scalar_binding_i32_parity"
+tags = ["integration", "external-packages", "scalar-bindings", "numeric", "runtime", "html-wasm"]
+contract = "language.external_bindings.scalar_projection_parity"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_wrapped_runtime"
+path = "scalar_binding_wrapped_runtime"
+tags = ["integration", "external-packages", "scalar-bindings", "generics", "numeric", "runtime", "borrows"]
+contract = "language.external_bindings.scalar_wrappers_preserve_identity_and_values"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_unequal_siblings_rejected"
+path = "scalar_binding_unequal_siblings_rejected"
+tags = ["integration", "external-packages", "scalar-bindings", "generics", "diagnostics"]
+contract = "language.external_bindings.repeated_scalar_parameter_requires_exact_equality"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_wrapper_limit_rejected"
+path = "scalar_binding_wrapper_limit_rejected"
+tags = ["integration", "external-packages", "scalar-bindings", "generics", "diagnostics"]
+contract = "language.external_bindings.scalar_wrappers_preserve_identity_and_values"
+role = "boundary"
+
+[[case]]
+id = "scalar_binding_missing_inactive"
+path = "scalar_binding_missing_inactive"
+tags = ["integration", "external-packages", "scalar-bindings", "runtime", "html-wasm"]
+contract = "backend.external_bindings.scalar_adapters_required_only_for_active_work"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_missing_wasm_adapter"
+path = "scalar_binding_missing_wasm_adapter"
+tags = ["integration", "external-packages", "scalar-bindings", "runtime", "diagnostics", "html-wasm"]
+contract = "backend.external_bindings.scalar_adapters_required_only_for_active_work"
+role = "backend"
+
+[[case]]
+id = "scalar_binding_unmapped_active_rejected"
+path = "scalar_binding_unmapped_active_rejected"
+tags = ["integration", "external-packages", "scalar-bindings", "diagnostics", "html-wasm"]
+contract = "backend.external_bindings.scalar_adapters_required_only_for_active_work"
+role = "boundary"
+
+[[case]]
+id = "scalar_binding_const_refused"
+path = "scalar_binding_const_refused"
+tags = ["integration", "external-packages", "scalar-bindings", "constants", "diagnostics"]
+contract = "language.external_bindings.scalar_runtime_adapter_does_not_grant_const_evaluation"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_error_runtime"
+path = "scalar_binding_error_runtime"
+tags = ["integration", "external-packages", "scalar-bindings", "numeric", "results", "runtime"]
+contract = "language.external_bindings.scalar_uniform_error_contract"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_unhandled_rejected"
+path = "scalar_binding_unhandled_rejected"
+tags = ["integration", "external-packages", "scalar-bindings", "results", "diagnostics"]
+contract = "language.external_bindings.scalar_uniform_error_contract"
+role = "boundary"
+
+[[case]]
+id = "scalar_binding_forged_annotation_rejected"
+path = "scalar_binding_forged_annotation_rejected"
+tags = ["integration", "external-packages", "scalar-bindings", "generics", "diagnostics"]
+contract = "language.external_bindings.file_annotation_cannot_select_numeric_family"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_receiver_routes"
+path = "scalar_binding_receiver_routes"
+tags = ["integration", "external-packages", "scalar-bindings", "numeric", "runtime"]
+contract = "language.external_bindings.contextual_routes"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_named_arguments_rejected"
+path = "scalar_binding_named_arguments_rejected"
+tags = ["integration", "external-packages", "scalar-bindings", "numeric", "diagnostics"]
+contract = "language.external_bindings.positional_only"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_wasm_only"
+path = "scalar_binding_wasm_only"
+tags = ["integration", "external-packages", "scalar-bindings", "numeric", "runtime", "html-wasm"]
+contract = "language.external_bindings.wasm_projection_without_js_adapter"
+role = "primary"
+
+[[case]]
+id = "generic_handoff_folded_default_runtime"
+path = "generic_handoff_folded_default_runtime"
+tags = ["integration", "generics", "constants", "defaults"]
+contract = "language.generics.applied_nominal_in_required_folded_receivers"
+role = "primary"
+
+[[case]]
+id = "generic_handoff_unapplied_default_rejected"
+path = "generic_handoff_unapplied_default_rejected"
+tags = ["integration", "generics", "constants", "defaults", "diagnostics"]
+contract = "language.generics.applied_nominal_in_required_folded_receivers"
+role = "boundary"
+
+[[case]]
+id = "generic_handoff_unapplied_dead_code_rejected"
+path = "generic_handoff_unapplied_dead_code_rejected"
+tags = ["integration", "generics", "branches", "catch", "diagnostics"]
+contract = "language.generics.inactive_constructor_still_needs_applied_receiver"
+role = "primary"
+
+[[case]]
+id = "generic_handoff_late_handler_target_pruning"
+path = "generic_handoff_late_handler_target_pruning"
+tags = ["integration", "generics", "catch", "runtime", "html-wasm"]
+contract = "backend.generics.late_handler_pruning_preserves_live_instances"
+role = "primary"
+
+[[case]]
+id = "generic_handoff_late_handler_wasm_projection"
+path = "generic_handoff_late_handler_wasm_projection"
+tags = ["integration", "generics", "catch", "runtime", "html-wasm", "scalar-bindings"]
+contract = "backend.generics.wasm_projection_ignores_inactive_generic_handler"
+role = "primary"
+
+[[case]]
+id = "scalar_binding_same_path_source"
+path = "scalar_binding_same_path_source"
+tags = ["integration", "generics", "external-packages", "scalar-bindings", "runtime"]
+contract = "language.external_bindings.quoted_source_and_trusted_scalar_keep_distinct_signatures"
+role = "primary"
+
+[[case]]
+id = "generic_field_limit_imported_trait_rejected"
+path = "generic_field_limit_imported_trait_rejected"
+tags = ["integration", "generics", "traits", "packages", "diagnostics"]
+contract = "language.generics.reusable_declaration_field_placement"
+role = "primary"
+
+[[case]]
+id = "symbolic_family_aggregate_runtime"
+path = "symbolic_family_aggregate_runtime"
+tags = ["integration", "generics", "numeric", "generic-families", "runtime"]
+contract = "language.generics.numeric_family.aggregate_receivers"
+role = "primary"
+
+[[case]]
+id = "symbolic_family_aggregate_overflow_rejected"
+path = "symbolic_family_aggregate_overflow_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.aggregate_receivers"
+role = "boundary"
+
+[[case]]
+id = "symbolic_family_aggregate_bound_rejected"
+path = "symbolic_family_aggregate_bound_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.aggregate_receivers"
+role = "boundary"
+
+[[case]]
+id = "symbolic_family_aggregate_forward_rejected"
+path = "symbolic_family_aggregate_forward_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.aggregate_receivers"
+role = "boundary"
+
+[[case]]
+id = "nominal_waiting_map_values_runtime"
+path = "nominal_waiting_map_values_runtime"
+tags = ["integration", "generics", "custom-types", "runtime"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_waiting_map_receiver_required"
+path = "nominal_waiting_map_receiver_required"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_waiting_map_key_rejected"
+path = "nominal_waiting_map_key_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_waiting_map_postfix_rejected"
+path = "nominal_waiting_map_postfix_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "nominal_waiting_map_nonmap_receiver_rejected"
+path = "nominal_waiting_map_nonmap_receiver_rejected"
+tags = ["integration", "generics", "custom-types", "diagnostics"]
+contract = "language.generics.constructor_waiting"
+role = "boundary"
+
+[[case]]
+id = "generic_facade_distinct_declaration_owners"
+path = "generic_facade_distinct_declaration_owners"
+tags = ["integration", "generics", "receiver-methods", "dependencies", "facade"]
+contract = "language.generics.facade_declaration_owner_identity"
+role = "primary"
+
+[[case]]
+id = "generic_facade_distinct_trait_owners"
+path = "generic_facade_distinct_trait_owners"
+tags = ["integration", "generics", "traits", "dependencies", "facade"]
+contract = "language.generics.facade_trait_owner_identity"
+role = "primary"
+
+[[case]]
+id = "generic_nominal_alias_hidden_applied_rejected"
+path = "generic_nominal_alias_hidden_applied_rejected"
+tags = ["integration", "aliases", "generics", "diagnostics"]
+contract = "language.aliases.nominal_alias_hides_original_type_name"
+role = "primary"
+
+[[case]]
+id = "generic_nominal_alias_hidden_bare_rejected"
+path = "generic_nominal_alias_hidden_bare_rejected"
+tags = ["integration", "aliases", "generics", "diagnostics"]
+contract = "language.aliases.nominal_alias_hides_original_type_name"
+role = "boundary"
+
+[[case]]
+id = "generic_nominal_alias_reusable_spelling"
+path = "generic_nominal_alias_reusable_spelling"
+tags = ["integration", "aliases", "generics", "types"]
+contract = "language.aliases.reusable_generic_can_use_hidden_nominal_spelling"
+role = "primary"
+
+[[case]]
+id = "generic_retained_terminal_method_runtime"
+path = "generic_retained_terminal_method_runtime"
+tags = ["integration", "generics", "numeric", "inference", "runtime"]
+contract = "language.generics.retained_terminal_method_receiver"
+role = "primary"
+
+[[case]]
+id = "generic_retained_terminal_method_member_barrier"
+path = "generic_retained_terminal_method_member_barrier"
+tags = ["integration", "generics", "numeric", "inference", "diagnostics"]
+contract = "language.generics.retained_terminal_method_receiver"
+role = "boundary"
+
+[[case]]
+id = "generic_retained_terminal_method_operator_barrier"
+path = "generic_retained_terminal_method_operator_barrier"
+tags = ["integration", "generics", "numeric", "inference", "diagnostics"]
+contract = "language.generics.retained_terminal_method_receiver"
+role = "boundary"
+
+[[case]]
+id = "symbolic_family_sibling_runtime"
+path = "symbolic_family_sibling_runtime"
+tags = ["integration", "generics", "numeric", "generic-families", "runtime"]
+contract = "language.generics.numeric_family.sibling_receivers"
+role = "primary"
+
+[[case]]
+id = "symbolic_family_sibling_first_overflow"
+path = "symbolic_family_sibling_first_overflow"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.sibling_receivers"
+role = "boundary"
+
+[[case]]
+id = "symbolic_family_sibling_last_overflow"
+path = "symbolic_family_sibling_last_overflow"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.sibling_receivers"
+role = "boundary"
+
+[[case]]
+id = "symbolic_family_sibling_pinned_rejected"
+path = "symbolic_family_sibling_pinned_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.sibling_receivers"
+role = "boundary"
+
+[[case]]
+id = "symbolic_family_sibling_forward_rejected"
+path = "symbolic_family_sibling_forward_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.sibling_receivers"
+role = "boundary"
+
+[[case]]
+id = "generic_waiting_error_capture_runtime"
+path = "generic_waiting_error_capture_runtime"
+tags = ["integration", "generics", "runtime"]
+contract = "language.generics.fallible_error_slot_inference"
+role = "boundary"
+
+[[case]]
+id = "generic_waiting_error_member_rejected"
+path = "generic_waiting_error_member_rejected"
+tags = ["integration", "generics", "diagnostics"]
+contract = "language.generics.fallible_error_slot_inference"
+role = "boundary"
+
+[[case]]
+id = "generic_waiting_error_producer_order_rejected"
+path = "generic_waiting_error_producer_order_rejected"
+tags = ["integration", "generics", "diagnostics"]
+contract = "language.generics.fallible_error_slot_inference"
+role = "boundary"
+
+[[case]]
+id = "generic_waiting_error_unbound_rejected"
+path = "generic_waiting_error_unbound_rejected"
+tags = ["integration", "generics", "diagnostics"]
+contract = "language.generics.fallible_error_slot_inference"
+role = "boundary"
+
+[[case]]
+id = "generic_waiting_error_fallback_rejected"
+path = "generic_waiting_error_fallback_rejected"
+tags = ["integration", "generics", "diagnostics"]
+contract = "language.generics.fallible_error_slot_inference"
+role = "boundary"
+
+[[case]]
+id = "generic_waiting_missing_named_evidence"
+path = "generic_waiting_missing_named_evidence"
+tags = ["integration", "generics", "functions", "contextual-calls", "diagnostics"]
+contract = "language.generics.context_wait"
+role = "boundary"
+
+[[case]]
+id = "symbolic_family_nested_raw_first_pinned_rejected"
+path = "symbolic_family_nested_raw_first_pinned_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.sibling_receivers"
+role = "boundary"
+
+[[case]]
+id = "symbolic_family_nested_raw_last_pinned_rejected"
+path = "symbolic_family_nested_raw_last_pinned_rejected"
+tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
+contract = "language.generics.numeric_family.sibling_receivers"
+role = "boundary"

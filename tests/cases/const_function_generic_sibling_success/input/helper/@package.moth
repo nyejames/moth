@@ -1,5 +1,7 @@
+T = {}
+
 $export
-identity type T {value T  -> T:
+identity {value T  -> T:
     return value
 }
 

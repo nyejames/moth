@@ -1,12 +1,17 @@
-pair type A, B {a A, b B  -> A:
+A = {}
+B = {}
+X = {}
+Y = {}
+
+pair {a A, b B  -> A:
     return a
 }
 
-forward type X, Y {x X, y Y  -> X:
+forward {x X, y Y  -> X:
     return pair(x, y)
 }
 
-swap_forward type X, Y {x X, y Y  -> Y:
+swap_forward {x X, y Y  -> Y:
     return pair(y, x)
 }
 

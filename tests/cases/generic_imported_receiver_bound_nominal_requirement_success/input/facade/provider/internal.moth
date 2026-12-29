@@ -18,10 +18,15 @@ make_maker {  -> Maker:
     return Maker(label = "maker")
 }
 
-Box type T = (
-    value T,
+Item = HELPER_SOURCE
+Box of Item = (
+    value Item,
 )
 
-render type T is HELPER_SOURCE {this Box of T  -> String:
+render {this Box of Item -> String:
     return this.value.helper_for().text
+}
+
+make_box {-> Box of Maker:
+    return Box(make_maker())
 }

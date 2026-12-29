@@ -1,7 +1,8 @@
 @contract Inspection
-@provider make_gauge
+@provider Gauge, Snapshot, make_gauge
 
-inspection = Inspection(make_gauge("north", -5))
+SnapshotGauge as Gauge of Snapshot
+inspection Inspection of SnapshotGauge = Inspection(make_gauge("north", -5))
 
 $runtime
 [:station=[inspection.gauge.station]]

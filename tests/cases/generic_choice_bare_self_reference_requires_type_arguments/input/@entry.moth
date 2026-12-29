@@ -1,1 +1,3 @@
-Tree type T = (: Branch = ( value T, child Tree ), Leaf)
+T = {}
+
+Tree of T = (: Branch = ( value T, child Tree ), Leaf)

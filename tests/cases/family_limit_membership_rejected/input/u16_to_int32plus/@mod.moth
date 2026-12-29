@@ -1,0 +1,13 @@
+Wide = INT_32_PLUS
+
+accept {
+    value Wide -> Wide
+:
+    return value
+}
+
+probe { -> Bool:
+    item U16 = 7
+    kept = accept(item)
+    return true
+}

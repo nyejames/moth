@@ -330,15 +330,16 @@ impl ScopeContext {
     //  Generic function tracking
     // --------------------------
 
-    /// Attach a sink for generic function instantiation requests.
-    ///
-    /// WHAT: collects requests to instantiate concrete generic function
-    /// bodies. Consumed by `AstEmitter` after body parsing completes.
-    pub(crate) fn with_generic_function_instantiation_sink(
+    /// Share immutable signature projections across bodies, separately from the ordered request
+    /// ledger. Neither survives the emitter's type and path domains.
+    pub(crate) fn with_generic_calls(
         mut self,
-        sink: Rc<RefCell<Vec<GenericRequestSlot>>>,
+        signatures: Rc<GenericCallSignatures>,
+        requests: Rc<RefCell<Vec<GenericRequestSlot>>>,
     ) -> ScopeContext {
-        Rc::make_mut(&mut self.shared).generic_function_instantiation_requests = sink;
+        let shared = Rc::make_mut(&mut self.shared);
+        shared.generic_signatures = OnceCell::from(signatures);
+        shared.generic_function_instantiation_requests = requests;
         self
     }
 

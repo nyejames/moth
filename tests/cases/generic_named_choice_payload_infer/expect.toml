@@ -1,7 +1,7 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["named choice generic inference"]
+rendered_output_contains = ["named choice generic inference 42 bad"]
 
 [backends.html_wasm]
 mode = "failure"

@@ -125,7 +125,7 @@ fn run_directory_lane_with_surface(
 ///
 /// WHY: package work only enters the lane through the builder surface, and every package
 ///      scheduling regression needs the same real-root registration.
-fn run_shared_package_lane(
+pub(super) fn run_shared_package_lane(
     root: &Path,
     mode: FrontendCompilationMode,
 ) -> (
@@ -146,7 +146,7 @@ fn run_shared_package_lane(
 }
 
 /// Convert one retained diagnosed boundary into its frozen reports.
-fn finish_diagnosed(
+pub(super) fn finish_diagnosed(
     frontend: ProjectFrontendCompilation,
     warning_owner: &mut BoundaryAccumulator,
     project_source_files: Option<Arc<SourceDatabase>>,
@@ -309,7 +309,7 @@ fn finish_stopped_package_request(
     reports
 }
 
-fn write_project(root: &Path, config_text: &str, files: &[(&str, &str)]) {
+pub(super) fn write_project(root: &Path, config_text: &str, files: &[(&str, &str)]) {
     fs::write(root.join("@config.moth"), config_text).expect("config should be written");
     for (relative_path, contents) in files {
         let relative_path = relative_path.strip_prefix("src/").unwrap_or(relative_path);

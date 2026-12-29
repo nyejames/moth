@@ -328,10 +328,6 @@ fn parse_type_atom(
                 current_source_span(token_stream),
             ),
         )),
-        TokenTag::TYPE => Err(HeaderParseFailure::Diagnostic(type_keyword_deferred_error(
-            token_stream,
-            context,
-        ))),
         TokenTag::OF => {
             let found = current_diagnostic_token(token_stream, string_table)?;
             Err(HeaderParseFailure::Diagnostic(
@@ -993,6 +989,7 @@ fn parse_generic_arguments(
                     context,
                     line_breaks,
                     inline_fields,
+                    string_table,
                 ) =>
             {
                 break;
@@ -1039,6 +1036,7 @@ fn comma_separates_signature_member(
     context: TypeAnnotationContext,
     line_breaks: TypeLineBreaks,
     inline_fields: bool,
+    string_table: &StringTable,
 ) -> bool {
     if !matches!(
         context,
@@ -1109,7 +1107,11 @@ fn comma_separates_signature_member(
             return false;
         }
         following.advance();
-        return crate::compiler_frontend::headers::starts_custom_members(following, true);
+        return crate::compiler_frontend::headers::starts_custom_members(
+            following,
+            true,
+            string_table,
+        );
     }
     // Leave a braced head with the member parser, not the preceding generic application.
     next == TokenTag::OPEN_CURLY || token_can_start_type_specification(next)
@@ -1260,19 +1262,6 @@ fn trait_this_composition_error(
         context,
         InvalidTypeAnnotationReason::TraitThisMustBeDirect,
         span,
-    )
-}
-
-fn type_keyword_deferred_error(
-    token_stream: &DeclarationCursor<'_>,
-    context: TypeAnnotationContext,
-) -> DiagnosticDraft {
-    names_declarations::invalid_type_annotation(
-        context,
-        InvalidTypeAnnotationReason::ExpectedTypeAnnotation {
-            found: DiagnosticToken::from_static_tag(TokenTag::TYPE),
-        },
-        current_source_span(token_stream),
     )
 }
 

@@ -15,6 +15,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
 /// A unified constructor either finishes here or resumes its retained numeric operand at the body root.
@@ -104,10 +105,22 @@ impl<'a> ConstructorFieldViews<'a> {
     }
 
     pub(crate) fn get(&self, slot: usize) -> Option<ConstructorField> {
-        if slot < self.common.len() {
-            self.common.get(slot)
+        let (fields, slot) = self.field_slice(slot);
+        fields.get(slot)
+    }
+
+    /// Use the authored binding token, not a reconstructed span from a substituted field.
+    pub(crate) fn declaration_name_span(&self, slot: usize) -> Option<SourceSpan> {
+        let (fields, slot) = self.field_slice(slot);
+        fields.declarations?.get(slot)?.binding_span
+    }
+
+    fn field_slice(&self, slot: usize) -> (&ConstructorFieldSlice<'a>, usize) {
+        let common_len = self.common.len();
+        if slot < common_len {
+            (&self.common, slot)
         } else {
-            self.payload.get(slot - self.common.len())
+            (&self.payload, slot - common_len)
         }
     }
 

@@ -1,0 +1,75 @@
+Whole = INTEGER
+Item = {}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+wrap {
+    value Item -> Item?
+:
+    return value
+}
+
+split {
+    value Item -> Item, Bool
+:
+    return value, true
+}
+
+literal_first {
+    known [Whole] -> [Whole]
+:
+    return pick([1], known)
+}
+
+literal_last {
+    known [Whole] -> [Whole]
+:
+    return pick(known, [1])
+}
+
+from_return {
+    -> [Whole]
+:
+    return pick([3], [4])
+}
+
+from_multibind {
+    -> [Whole]
+:
+    selected [Whole], valid = split([6])
+    assert(valid)
+    return selected
+}
+
+nested_readings {
+    known [String -> [Whole]]? -> [String -> [Whole]]?
+:
+    return pick(wrap(["sample" -> [5]]), known)
+}
+
+read_sample {
+    source [String -> [I8]]? -> I8
+:
+    if source is |scores| {
+        row [I8] = scores.get("sample") catch then []
+        return row.get(0) catch then 0
+    }
+    return 0
+}
+
+readings [I8] = [7]
+first = literal_first(readings).get(0) catch then 0
+last = literal_last(readings).get(0) catch then 0
+from_result [I8] = from_return()
+result = from_result.get(0) catch then 0
+from_slot [I8] = from_multibind()
+slot = from_slot.get(0) catch then 0
+missing [String -> [I8]]? = none
+nested = read_sample(nested_readings(missing))
+
+$runtime
+[:first=[first] last=[last] result=[result] slot=[slot] nested=[nested]]

@@ -1,4 +1,6 @@
-empty_values type T {  -> [T]:
+T = {}
+
+empty_values {  -> [T]:
     return []
 }
 
@@ -9,4 +11,4 @@ keep_values {values [I32]  -> [I32]:
 inner_values [I32] = empty_values()
 values [I32] = keep_values(inner_values)
 
-io.line([: [values.length()]])
+io.line([:count=[values.length()]])

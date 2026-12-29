@@ -21,9 +21,8 @@ use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
 };
 use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
 use crate::compiler_frontend::compiler_messages::{
-    InvalidConstraintUseReason, InvalidDeclarationReason, InvalidDocumentationReason,
-    InvalidReceiverDeclarationReason, InvalidStatementPositionReason,
-    InvalidTemplateDirectiveReason,
+    InvalidConstraintUseReason, InvalidDocumentationReason, InvalidReceiverDeclarationReason,
+    InvalidStatementPositionReason, InvalidTemplateDirectiveReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
@@ -32,7 +31,7 @@ use crate::compiler_frontend::headers::dependency_paths::validate_export_route;
 use crate::compiler_frontend::headers::file_dependency_clauses::parse_and_record_dependency;
 use crate::compiler_frontend::headers::file_state::HeaderFileParseState;
 use crate::compiler_frontend::headers::header_dispatch::{
-    HeaderDeclarationMetadata, create_header,
+    HeaderDeclarationMetadata, HeaderDispatch, create_header,
 };
 use crate::compiler_frontend::headers::ordering_hints::collect_content_source_ordering_hints;
 use crate::compiler_frontend::headers::public_export_route_conflicts::{
@@ -42,15 +41,19 @@ use crate::compiler_frontend::headers::qualified_references::{
     HeaderExpressionRange, collect_export_operand_paths, collect_qualified_references,
     push_header_expression_ranges,
 };
+use crate::compiler_frontend::headers::reusable_generics::{
+    CandidateLimit, ReusableGenericCandidate,
+};
 use crate::compiler_frontend::headers::start_capture::capture_entry_bracket_range;
 use crate::compiler_frontend::headers::symbol_collection::is_receiver_method_candidate;
 use crate::compiler_frontend::headers::top_level_classifier::{
-    HeaderFileItem, classify_current_item_ref, classify_symbol_statement_start_at_source,
+    HeaderFileItem, SymbolStatementStart, classify_current_item_ref,
+    classify_symbol_statement_start_at_source,
 };
 use crate::compiler_frontend::headers::types::{
-    DependencySelection, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole, Header,
-    HeaderBuildContext, HeaderExportMode, HeaderKind, HeaderParseContext, HeaderParseFailure,
-    RetainedDependencyClause, RetainedDocument, SourceTokenOwner,
+    FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole, HeaderBuildContext,
+    HeaderExportMode, HeaderKind, HeaderParseContext, HeaderParseFailure, RetainedDocument,
+    SourceTokenOwner,
 };
 use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::paths::file_references::classify_prepared_file_references;
@@ -69,7 +72,6 @@ use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
 };
 use crate::compiler_frontend::utilities::token_scan::RetainedDelimiters;
-use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 type FileParserResult<T> = Result<T, HeaderParseFailure>;
@@ -433,7 +435,7 @@ fn header_accepts_prefix(kind: &HeaderKind, prefix: PrefixAnnotationKind) -> boo
 ///       statement attachment. Export and config never do.
 /// WHY: the header walk must keep rejecting declaration-only directives at the header boundary
 ///       while leaving runtime root statements to the one statement parser that owns them.
-fn prefix_may_target_statement(prefix: PrefixAnnotationKind) -> bool {
+pub(super) fn prefix_may_target_statement(prefix: PrefixAnnotationKind) -> bool {
     matches!(
         prefix,
         PrefixAnnotationKind::Constraint { .. }
@@ -545,6 +547,13 @@ fn parse_headers_in_file_inner(
         } else {
             classify_current_item_ref(*cursor, current)?
         };
+        let reusable_reference = if matches!(item, HeaderFileItem::Symbol(_)) {
+            let mut after_name = *cursor;
+            after_name.advance();
+            potential_reusable_reference(after_name)
+        } else {
+            None
+        };
 
         // A blank physical line ends the run. Comment-only lines keep it because comments produce
         // no token and do not add a line break to this token.
@@ -590,10 +599,13 @@ fn parse_headers_in_file_inner(
                     }
                 }
                 HeaderFileItem::Symbol(_) => {
-                    let starts_declaration =
-                        classify_symbol_statement_start_at_source(canonical, follower_index)
-                            .starts_header_declaration();
-                    if !starts_declaration {
+                    let starts_declaration = classify_symbol_statement_start_at_source(
+                        canonical,
+                        follower_index,
+                        context.string_table,
+                    )
+                    .starts_header_declaration();
+                    if !starts_declaration && reusable_reference.is_none() {
                         if let Some(annotation) = pending
                             .annotations
                             .iter()
@@ -641,6 +653,45 @@ fn parse_headers_in_file_inner(
         cursor.advance();
         match item {
             HeaderFileItem::Symbol(name_id) => {
+                if let Some((limit, modifier, end)) = reusable_reference {
+                    let pending = pending_source_directive.take();
+                    let statement_start = pending
+                        .as_ref()
+                        .map_or(current_index, |run| run.start_index);
+                    // Keep the separator before this statement. Its trailing newlines can
+                    // leave with it, so adjacent generics never create one segment per line.
+                    cursor
+                        .set_position(end)
+                        .map_err(|_| invalid_candidate_range())?;
+                    super::trait_headers::skip_cursor_newlines(cursor);
+                    let statement =
+                        retained_candidate_range(canonical, statement_start, cursor.position())?;
+                    let (prefix_range, annotations) = if let Some(pending) = pending {
+                        let range = retained_candidate_range(
+                            canonical,
+                            pending.start_index,
+                            current_index,
+                        )?;
+                        (Some(range), pending.annotations)
+                    } else {
+                        (None, Vec::new())
+                    };
+                    state.record_start_body_range(statement);
+                    state
+                        .reusable_generic_syntax
+                        .candidates
+                        .push(ReusableGenericCandidate {
+                            name: name_id,
+                            span: current_span,
+                            limit,
+                            follows_header: state.encountered_symbols.contains_key(&name_id),
+                            modifier,
+                            statement: Some(statement),
+                            prefix_range,
+                            annotations,
+                        });
+                    continue;
+                }
                 handle_symbol_item(
                     cursor,
                     file_id,
@@ -817,6 +868,44 @@ fn parse_headers_in_file_inner(
     Ok(())
 }
 
+fn potential_reusable_reference(
+    mut follower: TokenCursor<'_>,
+) -> Option<(CandidateLimit, Option<SourceSpan>, TokenIndex)> {
+    let mut marker = follower.advance()?;
+    let modifier = if marker.tag() == TokenTag::MUTABLE {
+        let span = marker.source_span();
+        marker = follower.advance()?;
+        Some(span)
+    } else {
+        None
+    };
+    if marker.tag() != TokenTag::ASSIGN {
+        return None;
+    }
+    if modifier.is_some()
+        && let Some((limit, end)) = CandidateLimit::empty_braces(follower)
+    {
+        return Some((limit, modifier, end));
+    }
+    let (limit, end) = CandidateLimit::named_at(follower)?;
+    Some((limit, modifier, end))
+}
+
+fn retained_candidate_range(
+    canonical: &SourceTokens,
+    start: TokenIndex,
+    end: TokenIndex,
+) -> FileParserResult<TokenRange> {
+    TokenRange::try_new_for(canonical, start, end).map_err(|_| invalid_candidate_range().into())
+}
+
+fn invalid_candidate_range() -> InfrastructureFailure {
+    InfrastructureFailure::internal(
+        CompilerStage::HeaderParsing,
+        "generic candidate exceeded its retained source tokens",
+    )
+}
+
 /// One already-read top-level symbol with the source facts its header dispatch needs.
 struct SymbolItemRequest {
     name_id: StringId,
@@ -852,33 +941,55 @@ fn handle_symbol_item(
             ),
         ));
     }
-    let follower_tag = canonical
-        .token(follower_index)
-        .map_err(|_| {
-            HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
-                CompilerStage::HeaderParsing,
-                "symbol lookahead index exceeded its source token owner",
-            ))
-        })?
-        .tag();
+    let follower = canonical.token(follower_index).map_err(|_| {
+        HeaderParseFailure::Infrastructure(InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            "symbol lookahead index exceeded its source token owner",
+        ))
+    })?;
+    let follower_tag = follower.tag();
 
-    if let Some(first_span) = state.encountered_symbols.get(&name_id) {
-        if classify_symbol_statement_start_at_source(canonical, follower_index.index())
-            .starts_header_declaration()
-        {
-            return Err(diagnostic_failure(
-                names_declarations::duplicate_declaration(name_id, Some(current_span)).with_label(Some(*first_span), Some(crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage::PreviousDeclaration)),
-            ));
+    let previous_header = state.encountered_symbols.get(&name_id).copied();
+    let duplicate = |previous| {
+        diagnostic_failure(
+            names_declarations::duplicate_declaration(name_id, Some(current_span))
+                .with_label(Some(previous), Some(LabelDraftMessage::PreviousDeclaration)),
+        )
+    };
+    let mut deferred_collision = false;
+    if previous_header.is_some() || state.start_body_symbols.contains(&name_id) {
+        let start = classify_symbol_statement_start_at_source(
+            canonical,
+            follower_index.index(),
+            context.string_table,
+        );
+        if !start.starts_header_declaration() {
+            record_start_body_token_from_source(
+                state,
+                cursor.source_tokens(),
+                file_id,
+                current_index,
+            )?;
+            return Ok(());
         }
-
-        record_start_body_token_from_source(state, canonical, file_id, current_index)?;
-        return Ok(());
-    } else if state.start_body_symbols.contains(&name_id)
-        && !classify_symbol_statement_start_at_source(canonical, follower_index.index())
-            .starts_header_declaration()
-    {
-        record_start_body_token_from_source(state, cursor.source_tokens(), file_id, current_index)?;
-        return Ok(());
+        if let Some(previous) = previous_header {
+            let syntax = &state.reusable_generic_syntax;
+            deferred_collision = syntax.duplicate_header.is_some()
+                || syntax
+                    .candidates
+                    .iter()
+                    .any(|candidate| candidate.name == name_id && !candidate.follows_header);
+            // A duplicate ordinary declaration takes precedence over its naming convention.
+            // An empty requirement head still belongs to ordered file binding.
+            if !deferred_collision
+                && !matches!(
+                    start,
+                    SymbolStatementStart::Requirements | SymbolStatementStart::CompileTimeBinding
+                )
+            {
+                return Err(duplicate(previous));
+            }
+        }
     }
 
     let mut pending_defaults = Vec::new();
@@ -900,7 +1011,7 @@ fn handle_symbol_item(
                 Some(current_span),
             ))
         })?;
-    let mut header = create_header(
+    let header = create_header(
         declaration_path,
         cursor,
         file_id,
@@ -914,6 +1025,47 @@ fn handle_symbol_item(
         },
         &mut build_context,
     )?;
+    let (mut header, modified_limit) = match header {
+        HeaderDispatch::Declaration {
+            header,
+            modified_limit,
+        } => (header, modified_limit),
+        HeaderDispatch::Unrestricted { opener } => {
+            state
+                .reusable_generic_syntax
+                .candidates
+                .push(ReusableGenericCandidate {
+                    name: name_id,
+                    span: current_span,
+                    limit: CandidateLimit::Unrestricted { span: opener },
+                    follows_header: previous_header.is_some(),
+                    modifier: None,
+                    statement: None,
+                    prefix_range: None,
+                    annotations: source_directives,
+                });
+            return Ok(());
+        }
+    };
+
+    if let Some(limit) = modified_limit {
+        // Binding must classify the RHS before diagnosing a forbidden generic modifier
+        // or reporting a duplicate ordinary constant.
+        deferred_collision = true;
+        state
+            .reusable_generic_syntax
+            .candidates
+            .push(ReusableGenericCandidate {
+                name: name_id,
+                span: current_span,
+                limit,
+                follows_header: false,
+                modifier: Some(follower.source_span()),
+                statement: None,
+                prefix_range: None,
+                annotations: Vec::new(),
+            });
+    }
 
     if let Some(annotation) = source_directives
         .iter()
@@ -968,6 +1120,16 @@ fn handle_symbol_item(
             }
         }
         _ => {
+            if let Some(previous) = previous_header {
+                if !deferred_collision {
+                    return Err(duplicate(previous));
+                }
+                state
+                    .reusable_generic_syntax
+                    .duplicate_header
+                    .get_or_insert((name_id, previous, current_span));
+                return Ok(());
+            }
             let name_span = header
                 .name_span
                 .expect("authored declaration headers carry a source span");
@@ -1198,18 +1360,6 @@ pub(super) fn finish_file_output(
     context: &mut HeaderParseContext<'_>,
     mut state: HeaderFileParseState,
 ) -> Result<FileFrontendPrepareOutput, FileFrontendPrepareFailure> {
-    if let Some(diagnostic) = dependency_generic_parameter_collision(
-        &state.headers,
-        &state.file_dependency_clauses,
-        &state.dependency_selections,
-        context.string_table,
-        &*context.path_fork,
-    ) {
-        return Err(FileFrontendPrepareFailure::Diagnosed(
-            state.into_error(diagnostic),
-        ));
-    }
-
     if context.file_role.is_export_capable() {
         // Every route of one facade is authored in its single facade root file, so declaration
         // and clause claims are merged here while their original PathIds and authored order are
@@ -1244,14 +1394,14 @@ pub(super) fn finish_file_output(
     if matches!(
         context.file_role,
         FileRole::Normal | FileRole::ActiveApiOnlyModuleRoot(_) | FileRole::ReachedApiFacadeRoot(_)
-    ) && state.has_non_trivial_start_body()
+    ) && let Some((_, span)) = state.first_runtime_token
     {
-        let span = state
-            .first_executable_start_body_span()
-            .expect("non-trivial entry body has an executable token span");
-        return Err(FileFrontendPrepareFailure::Diagnosed(state.into_error(
-            names_declarations::invalid_top_level_runtime_statement(Some(span)),
-        )));
+        if state.reusable_generic_syntax.candidates.is_empty() {
+            return Err(FileFrontendPrepareFailure::Diagnosed(state.into_error(
+                names_declarations::invalid_top_level_runtime_statement(Some(span)),
+            )));
+        }
+        state.reusable_generic_syntax.other_runtime = state.first_runtime_token;
     }
 
     // The parsing cursor's shared borrow has ended; register before publishing this source.
@@ -1388,6 +1538,19 @@ fn attach_structural_file_facts(
                     .filter_map(|header| header.export_mode.route().map(|route| route.path_syntax)),
             ),
     );
+    // An invalid export on a deferred binding still owns its directive operand. It doesn't
+    // declare a public route or create a structural source dependency.
+    for candidate in &output.reusable_generic_syntax.candidates {
+        for prefix in &candidate.annotations {
+            if let PrefixAnnotationKind::Directive {
+                operand: SourceDirectiveOperand::PublicRoute(route),
+                ..
+            } = prefix.kind
+            {
+                consumed_path_syntax_ids.push(route.path_syntax);
+            }
+        }
+    }
     let mut qualified_reference_ranges = Vec::new();
     let mut header_ranges = Vec::new();
     fn append_source_range_paths(
@@ -1427,6 +1590,15 @@ fn attach_structural_file_facts(
         }
         header_ranges.clear();
         push_header_expression_ranges(header, header_index, canonical, &mut header_ranges)?;
+        if matches!(header.kind, HeaderKind::StartFunction { .. })
+            && let Some(ranges) = &output.reusable_generic_syntax.entry_ranges
+        {
+            header_ranges.extend(
+                ranges
+                    .iter()
+                    .map(|range| HeaderExpressionRange::expression(header_index, *range)),
+            );
+        }
         // A `$export` in a retained range can never attach to an eligible target. Consume the
         // exact row its optional-public-route operand owns before either recognition lane sees
         // it; the AST statement, expression and template owners stay the diagnostic owners.
@@ -1467,21 +1639,38 @@ fn attach_structural_file_facts(
         }
     }
 
-    // Documentation orders no header but discovers paths like any other expression.
+    // Documentation orders no header but discovers paths like any other expression. Tentative
+    // entry runs already contribute their prefixes through the start-body ranges above.
+    let document_ranges = || {
+        output
+            .documents
+            .iter()
+            .map(|document| document.template)
+            .chain(
+                output
+                    .reusable_generic_syntax
+                    .candidates
+                    .iter()
+                    .filter(|candidate| {
+                        !output.file_role.synthesizes_entry_start() || candidate.statement.is_none()
+                    })
+                    .flat_map(|candidate| &candidate.annotations)
+                    .filter_map(|prefix| match prefix.kind {
+                        PrefixAnnotationKind::Documentation { template } => Some(template),
+                        _ => None,
+                    }),
+            )
+    };
     consumed_path_syntax_ids.extend(collect_export_operand_paths(
         canonical,
-        output.documents.iter().map(|document| document.template),
+        document_ranges(),
         output.path_syntax.table(),
         style_directives,
         string_table,
     )?);
     if !is_config_file {
-        qualified_reference_ranges.extend(
-            output
-                .documents
-                .iter()
-                .map(|document| HeaderExpressionRange::documentation(document.template)),
-        );
+        qualified_reference_ranges
+            .extend(document_ranges().map(HeaderExpressionRange::documentation));
     }
 
     let first_occurrence_shell_ordinal = u32::try_from(output.file_dependency_clauses.len())
@@ -1525,80 +1714,6 @@ fn attach_structural_file_facts(
         path_fork,
     )
     .map_err(HeaderParseFailure::Infrastructure)
-}
-
-/// Validate generic parameter names against every dependency binding retained by this file.
-///
-/// WHAT: applies the file-wide dependency collision policy after header parsing has retained all
-///       clauses and declaration shells, regardless of their source order.
-/// WHY: dependency visibility is independent of declaration position, while header dispatch must
-///       parse generic syntax before later dependency clauses have been encountered.
-fn dependency_generic_parameter_collision(
-    headers: &[Header],
-    dependency_clauses: &[RetainedDependencyClause],
-    dependency_selections: &[DependencySelection],
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
-) -> Option<DiagnosticDraft> {
-    let forbidden_names = dependency_generic_parameter_forbidden_names(
-        dependency_clauses,
-        dependency_selections,
-        string_table,
-        path_fork,
-    );
-
-    for header in headers {
-        let generic_parameters = match &header.kind {
-            HeaderKind::Function {
-                generic_parameters, ..
-            }
-            | HeaderKind::Custom {
-                generic_parameters, ..
-            } => generic_parameters,
-            _ => continue,
-        };
-
-        for parameter in &generic_parameters.parameters {
-            if forbidden_names.contains(&parameter.name) {
-                return Some(names_declarations::invalid_declaration(
-                    InvalidDeclarationReason::GenericParameterNameCollision {
-                        parameter_name: parameter.name,
-                    },
-                    None,
-                    parameter.span,
-                ));
-            }
-        }
-    }
-
-    None
-}
-
-fn dependency_generic_parameter_forbidden_names(
-    dependency_clauses: &[RetainedDependencyClause],
-    dependency_selections: &[DependencySelection],
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
-) -> FxHashSet<StringId> {
-    let mut forbidden_names = FxHashSet::default();
-
-    for clause in dependency_clauses {
-        let selections = clause
-            .selections(dependency_selections)
-            .expect("validated file dependency selection range");
-        if selections.is_empty() {
-            if let Some(local_name) = clause.effective_namespace_local_name(string_table, path_fork)
-            {
-                forbidden_names.insert(local_name);
-            }
-        } else {
-            for selection in selections {
-                forbidden_names.insert(selection.local_name());
-            }
-        }
-    }
-
-    forbidden_names
 }
 
 #[cfg(test)]

@@ -124,6 +124,23 @@ The receiver selects the exact nominal type. Matching names in another type
 do not make its variants compatible. A transparent type alias preserves the
 type but cannot serve as a variant qualifier.
 
+A generic variant needs a fully applied receiving type, even when it has
+no fields and even when the qualifier is written out:
+
+[codeblock, $code "moth":
+    Item = {}
+
+    Maybe of Item = (:
+        Some = (value Item),
+        Empty,
+    )
+
+    present Maybe of String = ::Some("Moth")
+    absent Maybe of String = Maybe::Empty
+]
+
+`absent = Maybe::Empty` has no receiving type and is invalid.
+
 Declaration-owned anonymous types with variants use contextual construction,
 such as `state = ::Ready` above. They have no synthetic source qualifier.
 An inline anonymous field never chooses a default variant on its own.

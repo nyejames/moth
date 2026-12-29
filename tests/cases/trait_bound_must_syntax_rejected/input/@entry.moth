@@ -2,6 +2,8 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
-identity type T must DISPLAY_TEXT {value T  -> T:
+T = must DISPLAY_TEXT
+
+identity {value T  -> T:
     return value
 }

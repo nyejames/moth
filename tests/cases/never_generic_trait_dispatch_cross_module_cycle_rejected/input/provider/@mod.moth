@@ -6,8 +6,10 @@ STOPPABLE = {
     stop {This -> !},
 }
 
+T = STOPPABLE
+
 $export
-abort type T is STOPPABLE {
+abort {
     value T -> !
 :
     settle_value(value)

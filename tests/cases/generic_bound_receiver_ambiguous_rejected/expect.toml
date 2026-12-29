@@ -1,8 +1,12 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0047"]
-message_contains = [
-    "display",
-    "more than one generic bound",
-]
+diagnostic_codes = ["MOTH-RULE-0043"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0043"
+reason = "invalid_declaration.generic_requires_single_limit"
+path = "input/@entry.moth"
+line = 9
+column = 21
+count = 1

@@ -1,4 +1,6 @@
-link type T {b ~T, value ~T:
+T = {}
+
+link {b ~T, value ~T:
     ~b = value
 }
 f {b ~[I32], s [I32]:

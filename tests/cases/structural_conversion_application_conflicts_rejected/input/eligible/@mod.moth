@@ -2,12 +2,13 @@ SIZED = {
     length {This -> I32},
 }
 
-Record type Item = (value Item)
+Item = SIZED
+Record of Item = (value Item)
 
-to_string type Item {this Record of Item -> Item:
+to_string {this Record of Item -> Item:
     return this.value
 }
-try_to_string type Item is SIZED {this Record of Item -> String, Error!:
+try_to_string {this Record of Item -> String, Error!:
     return "fallback"
 }
 

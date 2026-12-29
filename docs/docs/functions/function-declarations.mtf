@@ -281,22 +281,33 @@ distinction from a return with no values.
 
 ### Generic functions
 
-Declare a reusable generic at file level. Its first use in a function's
-signature introduces a parameter for that function.
+Declare a reusable generic at file scope. A function's signature introduces
+its parameters in order of first use, reading inputs, success results and
+the error slot. Another function using the same name gets its own parameter.
 
 [codeblock, $code "moth":
-    A = {}
+    Item = {}
 
     identity {
-        value A -> A
+        value Item -> Item
     :
-        return value
+        result Item = value
+        return result
     }
+
+    count I32 = identity(42)
+    caption String = identity("Moth")
 ]
 
-A required parameter of an ordinary free function can also use a trait
-directly. Each occurrence introduces an independent parameter. See
-@../generics/#generic-declarations (Generic declarations) for both forms.
+Repeated `Item` slots in `identity` share one type per call. The body can
+use this parameter in an annotation, but cannot introduce a parameter
+that is absent from the signature. Generic receiver methods instead align
+with the @../custom-types/#receiver-methods (receiver type's parameters).
+
+An ordinary free function can use a bare trait on a required shared or
+mutable input. Each occurrence introduces an independent parameter.
+Use a named generic to link inputs and results. See
+@../traits/#generic-trait-bounds (Generic trait limits).
 
 ### Function values
 

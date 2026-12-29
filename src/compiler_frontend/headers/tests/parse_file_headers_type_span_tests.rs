@@ -246,25 +246,22 @@ inferred #= 1\n"
 }
 
 #[test]
-fn generic_parameter_and_bound_spans_retain_exact_ranges_after_remapping_and_rebinding() {
+fn generic_parameter_and_limit_spans_retain_exact_ranges_after_remapping_and_rebinding() {
     let parameter_name = format!("Element{}", "E".repeat(1100));
     let display_trait_name = format!("DISPLAY_TEXT_{}", "D".repeat(1100));
-    let named_trait_name = format!("NAMED_{}", "N".repeat(1100));
     let source = format!(
         "-- é🦋\n\
 {display_trait_name} = {{\n\
     display {{This -> String}},\n\
 }}\n\
-{named_trait_name} = {{\n\
-    name {{This -> String}},\n\
-}}\n\
-render_value type {parameter_name} is {display_trait_name} and {named_trait_name} {{value {parameter_name}  -> String:\n\
+{parameter_name} = {display_trait_name}\n\
+render_value {{direct {display_trait_name}, value {parameter_name} -> String:\n\
     return \"ok\"\n\
 }}\n\
-Envelope type {parameter_name} is {display_trait_name} and {named_trait_name} = (\n\
+Envelope of {parameter_name} = (\n\
     value {parameter_name},\n\
 )\n\
-State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\n\
+State of {parameter_name} = (:\n\
     Ready = (value {parameter_name}),\n\
 )\n"
     );
@@ -294,8 +291,8 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\
     .expect("source should tokenize");
     let tokenizer_extended_span_count = spans.len();
     assert_eq!(
-        tokenizer_extended_span_count, 14,
-        "trait declarations, generic declarations, bounds and type uses should own the long rows"
+        tokenizer_extended_span_count, 9,
+        "trait declarations, generic declarations, limits and type uses should own the long rows"
     );
 
     let (owner, path_syntax) = super::canonical_handoff(tokens);
@@ -316,85 +313,6 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\
         tokenizer_extended_span_count,
         "generic anchors must reuse the tokenizer's original extended rows"
     );
-
-    let snapshot_anchors = |prepared: &FileFrontendPrepareOutput, table: &StringTable| {
-        let mut owner_counts = [0usize; 3];
-        let mut anchors = Vec::new();
-        for header in &prepared.headers {
-            let (owner_index, generic_parameters) = match &header.kind {
-                HeaderKind::Function {
-                    generic_parameters, ..
-                } => (0, generic_parameters),
-                HeaderKind::Custom {
-                    generic_parameters,
-                    members,
-                } => (
-                    if members.variants.is_empty() { 1 } else { 2 },
-                    generic_parameters,
-                ),
-                _ => continue,
-            };
-            if generic_parameters.parameters.is_empty() {
-                continue;
-            }
-            owner_counts[owner_index] += 1;
-            for parameter in &generic_parameters.parameters {
-                anchors.push((
-                    parameter
-                        .span
-                        .expect("authored generic parameter should retain its span"),
-                    table.resolve(parameter.name).to_owned(),
-                ));
-                for trait_bound in &parameter.trait_bounds {
-                    anchors.push((
-                        trait_bound
-                            .span
-                            .expect("authored generic trait bound should retain its span"),
-                        table.resolve(trait_bound.trait_name).to_owned(),
-                    ));
-                }
-            }
-        }
-        (owner_counts, anchors)
-    };
-
-    let (original_owner_counts, original_anchors) = snapshot_anchors(&prepared, &strings);
-    assert_eq!(
-        original_owner_counts,
-        [1, 1, 1],
-        "the regression must cover function, struct and choice generic owners"
-    );
-    assert_eq!(
-        original_anchors.len(),
-        9,
-        "each generic owner must retain one parameter and two bound anchors"
-    );
-    assert_eq!(
-        original_anchors
-            .iter()
-            .map(|anchor| anchor.1.clone())
-            .collect::<Vec<_>>(),
-        vec![
-            parameter_name.clone(),
-            display_trait_name.clone(),
-            named_trait_name.clone(),
-            parameter_name.clone(),
-            display_trait_name.clone(),
-            named_trait_name.clone(),
-            parameter_name.clone(),
-            display_trait_name.clone(),
-            named_trait_name.clone(),
-        ]
-    );
-    let original_resolver = spans.resolver();
-    for (span, expected_text) in &original_anchors {
-        let resolved_range = span.local().resolve_with(original_resolver);
-        assert_eq!(
-            source.get(resolved_range.start() as usize..resolved_range.end() as usize),
-            Some(expected_text.as_str()),
-            "the original span must cover the exact authored UTF-8 bytes"
-        );
-    }
 
     let mut merged = StringTable::new();
     let mut remapped_path_fork = PathInternerFork::empty();
@@ -429,6 +347,21 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\
     prepared
         .rebind_source_identity(final_id, final_path, &mut remapped_path_fork)
         .expect("retained source should rebind");
+    prepared
+        .freeze_path_syntax(&merged, &mut remapped_path_fork)
+        .expect("whole-file invariants should hold at freeze");
+
+    let bound = prepare_and_bind_headers_result(
+        vec![prepared],
+        std::slice::from_mut(&mut spans),
+        &ExternalPackageRegistry::new(),
+        ExternalImportSourceResolutions::default(),
+        None,
+        &mut merged,
+        &mut remapped_path_fork,
+    )
+    .expect("rebound declarations should resolve their original parameter and limit spellings");
+    assert_eq!(spans.len(), tokenizer_extended_span_count);
 
     let mut database = SourceDatabaseBuilder::new(final_sources);
     database
@@ -445,34 +378,62 @@ State type {parameter_name} is {display_trait_name} and {named_trait_name} = (:\
     let database = database
         .finish()
         .expect("the already-finalized source table should validate");
-    let resolve = |span: SourceSpan| {
-        let range = span.byte_range(&database);
-        source
-            .get(range.start() as usize..range.end() as usize)
-            .expect("retained source range")
-    };
+    let expected = [
+        [
+            (display_trait_name.as_str(), 2),
+            (display_trait_name.as_str(), 2),
+        ],
+        [
+            (parameter_name.as_str(), 1),
+            (display_trait_name.as_str(), 1),
+        ],
+        [
+            (parameter_name.as_str(), 2),
+            (display_trait_name.as_str(), 1),
+        ],
+        [
+            (parameter_name.as_str(), 4),
+            (display_trait_name.as_str(), 1),
+        ],
+    ];
+    let owner_slots: Vec<_> = bound
+        .headers
+        .iter()
+        .filter_map(|header| match &header.kind {
+            HeaderKind::Function {
+                generic_parameters, ..
+            }
+            | HeaderKind::Custom {
+                generic_parameters, ..
+            } => Some(&generic_parameters.parameters),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        owner_slots
+            .iter()
+            .map(|slots| slots.len())
+            .collect::<Vec<_>>(),
+        [2, 1, 1]
+    );
 
-    let (rebound_owner_counts, rebound_anchors) = snapshot_anchors(&prepared, &merged);
-    assert_eq!(rebound_owner_counts, original_owner_counts);
-    assert_eq!(rebound_anchors.len(), original_anchors.len());
-    for ((original_span, original_text), (rebound_span, rebound_text)) in
-        original_anchors.iter().zip(rebound_anchors.iter())
-    {
+    for (slot, sites) in owner_slots.into_iter().flatten().zip(expected) {
+        let [span, limit_span] = [slot.span.unwrap(), slot.limit_span.unwrap()];
         assert_eq!(
-            rebound_span.local(),
-            original_span.local(),
-            "span encoding changed"
+            merged.resolve(slot.name),
+            if slot.limit.is_direct() {
+                "direct"
+            } else {
+                sites[0].0
+            }
         );
-        assert_eq!(rebound_span.source(), final_id);
-        assert_eq!(
-            rebound_text, original_text,
-            "string remap changed anchor name"
-        );
-        let resolved_range = rebound_span.byte_range(&database);
-        assert_eq!(resolve(*rebound_span), original_text);
-        assert!(
-            resolved_range.end() >= resolved_range.start(),
-            "authored span must resolve to a valid source range"
-        );
+        assert_eq!(merged.resolve(slot.limit.traits()[0]), sites[1].0);
+        for (span, (spelling, occurrence)) in [(span, sites[0]), (limit_span, sites[1])] {
+            assert_eq!(span.source(), final_id);
+            let start = source.match_indices(spelling).nth(occurrence).unwrap().0;
+            let range = span.byte_range(&database);
+            assert_eq!(range.start() as usize, start);
+            assert_eq!(range.end() as usize, start + spelling.len());
+        }
     }
 }

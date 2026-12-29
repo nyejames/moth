@@ -1,0 +1,4 @@
+@provider.js select_value
+
+$runtime
+[:selected=[select_value(1, 2)]]

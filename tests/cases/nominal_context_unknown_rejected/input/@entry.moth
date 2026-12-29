@@ -1,0 +1,13 @@
+Item = {}
+Selected = {}
+
+Box of Item = (value Item)
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+count I32 = 42
+unknown = pick(Box(count), Box(count))

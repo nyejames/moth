@@ -21,6 +21,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext, TopLevelDeclarationTable};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::CompileTimeEvaluationErrorView;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
+    GenericNumericShape, NumericFamilyView,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
     InvalidNumberLiteralView, MissingOperatorOperandView, NumberLiteralCode,
 };
@@ -33,7 +36,9 @@ use crate::compiler_frontend::compiler_messages::{
     TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -41,7 +46,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::ast_fixture_support::function_body_by_name;
 use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_primary_span, ast_first_error_rendered_message,
+    LayoutSite, assert_ast_diagnostic, ast_error_primary_span, ast_first_error_rendered_message,
     ast_first_error_type_display, parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
@@ -460,7 +465,8 @@ fn scalar_type_called_as_function_is_rejected() {
 #[test]
 fn generic_choice_application_in_value_position_uses_variant_guidance() {
     let source = r#"
-Maybe type T = (:
+ T = {}
+ Maybe of T = (:
     Some = ( value T ),
     Empty,
 )
@@ -521,6 +527,73 @@ fn comparison_operator_accepts_option_to_scalar_comparison() {
 #[test]
 fn comparison_operator_rejects_none_without_option_context() {
     assert_unsupported_operator("value = none is none\n", DiagnosticOperator::Equality);
+}
+
+#[test]
+fn non_numeric_generic_limits_do_not_allow_operators_in_uncalled_bodies() {
+    for (limit, expression, operator, site) in [
+        (
+            "{}",
+            "left + right",
+            DiagnosticOperator::Add,
+            LayoutSite::first("+"),
+        ),
+        (
+            "COUNTED",
+            "left + right",
+            DiagnosticOperator::Add,
+            LayoutSite::first("+"),
+        ),
+        (
+            "{}",
+            "left > right",
+            DiagnosticOperator::GreaterThan,
+            LayoutSite::nth(">", 1),
+        ),
+    ] {
+        let source = format!(
+            "COUNTED = {{count I32}}\nItem = {limit}\n\
+             invalid {{left Item, right Item -> Bool: return {expression}}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0003", None);
+        let facts = diagnostic
+            .family_view::<UnsupportedOperatorTypesView>()
+            .expect("the unsupported operation must retain its typed facts");
+        assert_eq!(facts.operator, operator);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(site.span_in(&source))
+        );
+    }
+}
+
+#[test]
+fn generic_numeric_operator_rejects_unsigned_member_of_negation_limit() {
+    let source = "Number = NUMERIC\nnegate {value Number -> Number: return -value}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0099",
+        Some("numeric_family.unsupported_operator"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("-", 1).span_in(source)),
+    );
+    assert!(matches!(
+        diagnostic
+            .family_view::<NumericFamilyView>()
+            .expect("numeric failure facts")
+            .shape,
+        GenericNumericShape::UnsupportedOperator {
+            operator: DiagnosticOperator::Subtract,
+            family: NumericFamily::Numeric,
+            left_witness: NumericScalar::Fixed(FixedScalar::U8),
+            right_witness: None,
+            ..
+        }
+    ));
 }
 
 #[test]

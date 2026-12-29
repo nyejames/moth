@@ -7,7 +7,9 @@ read {
     return this.value
 }
 
-Box type T is READS = (value T)
+T = READS
+
+Box of T = (value T)
 
 make_text {build {-> String} -> String:
     return build()
@@ -15,7 +17,7 @@ make_text {build {-> String} -> String:
 
 if false {
     discarded = make_text({:
-        held = Box(Text("unformed"))
+        held Box of Text = Box(Text("unformed"))
         return held.value.value
     })
     io.line(discarded)

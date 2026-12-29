@@ -18,6 +18,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, InvalidConfigReason, InvalidDeclarationReason,
 };
+use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 pub(crate) use crate::compiler_frontend::declaration_syntax::build_config_contract::SourceBuildConfigContract;
 use crate::compiler_frontend::declaration_syntax::build_config_contract::{
     normalize_source_build_config_contract_from_token,
@@ -25,7 +26,7 @@ use crate::compiler_frontend::declaration_syntax::build_config_contract::{
 };
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::{
-    BindingEnvironmentInput, prepare_binding_environment,
+    BindingEnvironmentInput, HeaderBindingEnvironment, prepare_binding_environment,
 };
 use crate::compiler_frontend::headers::constant_dependencies::{
     ConstantDependencyInput, add_constant_initializer_dependencies,
@@ -33,8 +34,11 @@ use crate::compiler_frontend::headers::constant_dependencies::{
 use crate::compiler_frontend::headers::dependency_canonicalization::canonicalize_local_ordering_hints;
 use crate::compiler_frontend::headers::file_dependency_clauses::ConfigDependencyValidation;
 use crate::compiler_frontend::headers::file_parser::{finish_file_output, parse_headers_in_file};
+use crate::compiler_frontend::headers::generic_parameters::bind_header_generic_parameters;
+use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::ordering_hints::collect_qualified_reference_ordering_hints;
 use crate::compiler_frontend::headers::public_exports::build_public_exports;
+use crate::compiler_frontend::headers::reusable_generics::finish_reusable_generic_headers;
 use crate::compiler_frontend::headers::symbol_collection::build_module_symbols;
 #[cfg(test)]
 pub use crate::compiler_frontend::headers::types::HeaderExportMode;
@@ -556,14 +560,14 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
 ) -> Result<BoundModuleHeaders, HeaderPreparationFailure> {
     let PreparedHeaderSyntax {
         mut headers,
-        source_token_owners,
+        mut source_token_owners,
         source_build_config_contracts,
         top_level_const_fragments,
-        documents,
+        mut documents,
         entry_runtime_fragment_count,
         const_fragment_count,
         token_stats,
-        header_stats,
+        mut header_stats,
         mut module_symbols,
     } = prepared;
     validate_prelude_declaration_shells(
@@ -605,6 +609,32 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
         path_fork,
     })?;
 
+    if !module_symbols.reusable_generic_syntax_by_file.is_empty() {
+        validate_reusable_generic_aliases(&headers, &module_symbols, &binding_environment)?;
+        finish_reusable_generic_headers(
+            mem::take(&mut module_symbols.reusable_generic_syntax_by_file),
+            &mut headers,
+            &binding_environment,
+            &mut source_token_owners,
+            &mut documents,
+            path_fork,
+        )
+        .map_err(|failure| match failure {
+            HeaderParseFailure::Diagnostic(diagnostic) => DiagnosticBag::from(diagnostic).into(),
+            HeaderParseFailure::Infrastructure(error) => {
+                HeaderPreparationFailure::Infrastructure(error.into())
+            }
+        })?;
+    }
+
+    header_stats.generic_parameters += bind_header_generic_parameters(
+        &mut headers,
+        &mut module_symbols,
+        &binding_environment,
+        path_fork,
+        string_table,
+    )?;
+
     collect_qualified_reference_ordering_hints(&mut headers, &module_symbols, &binding_environment)
         .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
 
@@ -642,12 +672,42 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
     })
 }
 
+fn validate_reusable_generic_aliases(
+    headers: &[Header],
+    symbols: &ModuleSymbols,
+    bindings: &HeaderBindingEnvironment,
+) -> Result<(), HeaderPreparationFailure> {
+    for header in headers {
+        let HeaderKind::TypeAlias {
+            target: ParsedTypeRef::Named { name, span, .. },
+        } = &header.kind
+        else {
+            continue;
+        };
+        let file = symbols.source_paths_by_source_id[&header.tokens.source()];
+        let visibility = bindings
+            .visibility_for(&file)
+            .map_err(|error| HeaderPreparationFailure::Infrastructure(error.into()))?;
+        if let Some(declaration) = visibility.reusable_generics.get(name) {
+            let diagnostic = names_declarations::invalid_declaration(
+                InvalidDeclarationReason::GenericCannotBeCopied,
+                Some(*name),
+                *span,
+            )
+            .with_label(
+                Some(declaration.span),
+                Some(crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage::PreviousDeclaration),
+            );
+            return Err(DiagnosticBag::from(diagnostic).into());
+        }
+    }
+    Ok(())
+}
+
 /// Validate provider-dependent prelude collisions from retained declaration shells.
 ///
-/// WHAT: rejects declaration names that reuse prelude functions and generic parameters that reuse
-/// prelude types, preserving their authored names and locations.
-/// WHY: prelude membership is provider-dependent, so syntax preparation retains these shells
-/// uniformly and binding validates them once the provider interface exists. Dependency-alias generic
+/// These names are provider-dependent. Reusable declarations instead check the completed
+/// file visibility once their RHS has been classified.
 fn validate_prelude_declaration_shells(
     headers: &[Header],
     external_package_registry: &ExternalPackageRegistry,
@@ -663,33 +723,6 @@ fn validate_prelude_declaration_shells(
                 name,
                 header.name_span,
             ));
-        }
-
-        let generic_parameters = match &header.kind {
-            HeaderKind::Function {
-                generic_parameters, ..
-            }
-            | HeaderKind::Custom {
-                generic_parameters, ..
-            } => Some(generic_parameters),
-            _ => None,
-        };
-
-        if let Some(generic_parameters) = generic_parameters {
-            for parameter in &generic_parameters.parameters {
-                if !external_package_registry.is_prelude_type(string_table.resolve(parameter.name))
-                {
-                    continue;
-                }
-
-                collision_bag.push(names_declarations::invalid_declaration(
-                    InvalidDeclarationReason::GenericParameterNameCollision {
-                        parameter_name: parameter.name,
-                    },
-                    None,
-                    parameter.span,
-                ));
-            }
         }
     }
 

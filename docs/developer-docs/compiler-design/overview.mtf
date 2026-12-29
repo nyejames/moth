@@ -62,7 +62,7 @@ project tree
 -> prepared shells
 -> bound interfaces and ordered declarations
 -> typed AST and semantic identities
--> folded constants, generated requests and TIR handoff
+-> folded constants, concrete call targets and TIR handoff
 -> structured diagnostics
 -> validated HIR
 -> borrow and optional-transfer side-table facts

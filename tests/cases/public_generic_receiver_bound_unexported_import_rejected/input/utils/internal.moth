@@ -1,9 +1,10 @@
 @traits IMPORTED_DISPLAY
 
-Box type T = (
-    value T,
-)
+Item = {}
+Displayed = IMPORTED_DISPLAY
+Box of Item = (value Item)
+RenderBox of Displayed = (value Displayed)
 
-render type T is IMPORTED_DISPLAY {this Box of T  -> String:
+render {this RenderBox of Displayed -> String:
     return this.value.display()
 }

@@ -300,6 +300,9 @@ pub(crate) fn compact_label_message_text(
             "expected anonymous type originates here".to_owned()
         }
         DurableLabelMessage::FoundTypeOrigin => "found anonymous type originates here".to_owned(),
+        DurableLabelMessage::ConstructorFieldDeclaration => {
+            "constructor field declared here".to_owned()
+        }
         DurableLabelMessage::EarlierSelectedField => "field first selected here".to_owned(),
         DurableLabelMessage::EarlierCaptureBinding => "binding first used here".to_owned(),
         DurableLabelMessage::ConflictingAccess => "earlier conflicting access here".to_owned(),

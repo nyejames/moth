@@ -72,7 +72,8 @@ pub(super) fn check_rejection_at(
 fn call_wide_lookup_conflicts_require_the_carried_receiver() {
     for (source, lookup, access) in [
         (
-            r#"Wrap type T = (value T)
+            r#"T = {}
+Wrap of T = (value T)
 wrap {value I32  -> Wrap of I32:
     return Wrap(value)
 }

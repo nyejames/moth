@@ -108,27 +108,34 @@ StyleProp = (:
 )
 
 -- Generic structs
-Cell type T = (
+T = {}
+L = {}
+R = {}
+Inner = {}
+E = {}
+U = {}
+
+Cell of T = (
     value T,
 )
 
-Pair type L, R = (
+Pair of L, R = (
     left L,
     right R,
 )
 
-Wrap type Inner = (
+Wrap of Inner = (
     inner Inner,
     count I32,
 )
 
 -- Generic choices
-Result type T, E = (:
+Result of T, E = (:
     Ok = ( value T ),
     Err = ( error E ),
 )
 
-Opt type U = (:
+Opt of U = (:
     Empty,
     Some = ( item U ),
 )
@@ -247,27 +254,39 @@ set_layer_index {this ~Layer, index I32 :
 }
 
 -- Generic free functions
-cell_value type T {cell Cell of T  -> T:
+cell_value {
+    cell Cell of T -> T
+:
     return cell.value
 }
 
-extract_left type L, R {left L, right R  -> L:
+extract_left {
+    left L, right R -> L
+:
     return left
 }
 
-extract_right type L, R {left L, right R  -> R:
+extract_right {
+    left L, right R -> R
+:
     return right
 }
 
-wrap type T {value T  -> Cell of T:
+wrap {
+    value T -> Cell of T
+:
     return Cell(value)
 }
 
-pair_of type L, R {left L, right R  -> Pair of L, R:
+pair_of {
+    left L, right R -> Pair of L, R
+:
     return Pair(left, right)
 }
 
-identity type T {value T  -> T:
+identity {
+    value T -> T
+:
     return value
 }
 

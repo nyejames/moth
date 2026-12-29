@@ -1,5 +1,7 @@
+T = {}
+
 $export
-render_generated_body type T {token T, flag Bool  -> String:
+render_generated_body {token T, flag Bool  -> String:
     formatted_value Dec17 = if flag {
         then 1.23000
     else:

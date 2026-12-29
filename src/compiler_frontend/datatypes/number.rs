@@ -124,6 +124,62 @@ impl NumberValue {
             return Ok(Self::new(BigInt::zero(), scale));
         }
 
+        let (retained_digit_count, appended_zeroes) = Self::coefficient_layout(&facts, scale)?;
+        let integer_part = facts.integer_part();
+        let fractional_part = facts.fractional_part();
+
+        // Whole coefficients with no shift can be parsed from their borrowed source bytes.
+        let coefficient = if fractional_part.is_empty()
+            && appended_zeroes == 0
+            && retained_digit_count == integer_part.len()
+        {
+            parse_coefficient(integer_part)?
+        } else {
+            let mut expanded_digits = String::new();
+            expanded_digits
+                .try_reserve_exact(retained_digit_count + appended_zeroes)
+                .map_err(|_| NumberMaterializationError::Capacity)?;
+
+            let integer_digit_count = integer_part.len().min(retained_digit_count);
+            expanded_digits.push_str(&integer_part[..integer_digit_count]);
+
+            if retained_digit_count > integer_part.len() {
+                let retained_fraction_digits = retained_digit_count - integer_part.len();
+                expanded_digits.push_str(&fractional_part[..retained_fraction_digits]);
+            }
+
+            for _ in 0..appended_zeroes {
+                expanded_digits.push('0');
+            }
+
+            parse_coefficient(&expanded_digits)?
+        };
+
+        let coefficient = match sign {
+            NumericLiteralSign::Positive => coefficient,
+            NumericLiteralSign::Negative => -coefficient,
+        };
+        Ok(Self::new(coefficient, scale))
+    }
+
+    /// A decimal family admits every scale. Scale zero is strictest for exactness,
+    /// and the maximum scale requires the largest coefficient representation.
+    pub(crate) fn invalid_literal_scale(normalized: &str) -> Option<NumberScale> {
+        let facts = NormalizedDecimalFacts::analyze(normalized);
+        if facts.coefficient_is_zero() {
+            return None;
+        }
+        const MAX: NumberScale = NumberScale::new(NumberScale::MAX).expect("valid maximum scale");
+        [NumberScale::ZERO, MAX]
+            .into_iter()
+            .find(|&scale| Self::coefficient_layout(&facts, scale).is_err())
+    }
+
+    /// Counts borrowed digits to retain and trailing zeroes to append, without expansion.
+    fn coefficient_layout(
+        facts: &NormalizedDecimalFacts<'_>,
+        scale: NumberScale,
+    ) -> Result<(usize, usize), NumberMaterializationError> {
         // The shared borrowed facts decide exact fit before any coefficient expansion. The MON
         // codec validates the same trailing-zero and exponent interpretation for decimal text,
         // keeping its own representation.
@@ -177,37 +233,10 @@ impl NumberValue {
         let expanded_digit_count = retained_digit_count
             .checked_add(appended_zeroes)
             .ok_or(NumberMaterializationError::Capacity)?;
-
-        // Whole coefficients with no shift can be parsed from their borrowed source bytes.
-        let coefficient =
-            if fractional_part.is_empty() && appended_zeroes == 0 && removed_zeroes == 0 {
-                parse_coefficient(integer_part)?
-            } else {
-                let mut expanded_digits = String::new();
-                expanded_digits
-                    .try_reserve_exact(expanded_digit_count)
-                    .map_err(|_| NumberMaterializationError::Capacity)?;
-
-                let integer_digit_count = integer_part.len().min(retained_digit_count);
-                expanded_digits.push_str(&integer_part[..integer_digit_count]);
-
-                if retained_digit_count > integer_part.len() {
-                    let retained_fraction_digits = retained_digit_count - integer_part.len();
-                    expanded_digits.push_str(&fractional_part[..retained_fraction_digits]);
-                }
-
-                for _ in 0..appended_zeroes {
-                    expanded_digits.push('0');
-                }
-
-                parse_coefficient(&expanded_digits)?
-            };
-
-        let coefficient = match sign {
-            NumericLiteralSign::Positive => coefficient,
-            NumericLiteralSign::Negative => -coefficient,
-        };
-        Ok(Self::new(coefficient, scale))
+        if expanded_digit_count > isize::MAX as usize {
+            return Err(NumberMaterializationError::Capacity);
+        }
+        Ok((retained_digit_count, appended_zeroes))
     }
 
     fn new(coefficient: BigInt, scale: NumberScale) -> Self {
@@ -318,9 +347,7 @@ impl NumberValue {
                 if self.scale == NumberScale::ZERO {
                     return Err(NumberArithmeticError::InvalidOperation);
                 }
-                if right.coefficient.is_zero() {
-                    return Err(NumberArithmeticError::DivideByZero);
-                }
+                Self::check_divisor(right.coefficient.is_zero())?;
 
                 round_rational_half_even(
                     self.coefficient.as_ref() * decimal_scale_factor(self.scale),
@@ -331,16 +358,12 @@ impl NumberValue {
                 if self.scale != NumberScale::ZERO {
                     return Err(NumberArithmeticError::InvalidOperation);
                 }
-                if right.coefficient.is_zero() {
-                    return Err(NumberArithmeticError::DivideByZero);
-                }
+                Self::check_divisor(right.coefficient.is_zero())?;
 
                 self.coefficient.as_ref() / right.coefficient.as_ref()
             }
             NumericOperator::Remainder => {
-                if right.coefficient.is_zero() {
-                    return Err(NumberArithmeticError::DivideByZero);
-                }
+                Self::check_divisor(right.coefficient.is_zero())?;
 
                 self.coefficient.as_ref() % right.coefficient.as_ref()
             }
@@ -352,14 +375,28 @@ impl NumberValue {
         Ok(Self::new(coefficient, self.scale))
     }
 
+    pub(crate) fn check_divisor(zero: bool) -> Result<(), NumberArithmeticError> {
+        if zero {
+            Err(NumberArithmeticError::DivideByZero)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn check_exponent(exponent: i64) -> Result<(), NumberArithmeticError> {
+        if exponent < 0 {
+            Err(NumberArithmeticError::InvalidExponent)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Raise this Dec to a non-negative exponent, rounding only the final result.
     ///
     /// The language boundary requires `I32`; this arithmetic helper receives the exponent
     /// through an `i64` host carrier.
     pub fn checked_power(&self, exponent: i64) -> Result<Self, NumberArithmeticError> {
-        if exponent < 0 {
-            return Err(NumberArithmeticError::InvalidExponent);
-        }
+        Self::check_exponent(exponent)?;
 
         if exponent == 0 {
             return Ok(Self::new(decimal_scale_factor(self.scale), self.scale));

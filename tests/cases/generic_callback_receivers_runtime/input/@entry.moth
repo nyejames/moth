@@ -2,7 +2,12 @@ Kid = (
     title String,
 )
 
-Box type T = (
+T = {}
+A = {}
+B = {}
+TShow = SHOW
+
+Box of T = (
     item T,
 )
 
@@ -14,31 +19,34 @@ show {this Kid -> String:
     return this.title
 }
 
-choose type T {make {-> T} -> T:
+choose {make {-> T} -> T:
     return make()
 }
 
-relay type T {make {-> T} -> T:
+relay {make {-> T} -> T:
     return choose(make)
 }
 
-nest type T {make {-> T} -> T:
+nest {make {-> T} -> T:
     return choose({: return make()})
 }
 
-wrap type T {item T -> Box of T:
-    return choose({: return Box(item)})
+wrap {item T -> Box of T:
+    return choose({:
+        boxed Box of T = Box(item)
+        return boxed
+    })
 }
 
-apply type T {value T, change {input T -> T} -> T:
+apply {value T, change {input T -> T} -> T:
     return change(value)
 }
 
-map type T {this Box of T, change {item T -> T} -> T:
+map {this Box of T, change {item T -> T} -> T:
     return change(this.item)
 }
 
-convert_all type A, B {items [A], change {input A -> B} -> [B]:
+convert_all {items [A], change {input A -> B} -> [B]:
     out ~[B] = []
     loop items |item| {
         ~out.push(change(item))
@@ -46,11 +54,11 @@ convert_all type A, B {items [A], change {input A -> B} -> [B]:
     return out
 }
 
-outer type T {value T, run {inner {input T -> T} -> T} -> T:
+outer {value T, run {inner {input T -> T} -> T} -> T:
     return run({input: return input})
 }
 
-shown type T is SHOW {seed T, make {input T -> T} -> String:
+shown {seed TShow, make {input TShow -> TShow} -> String:
     return make(seed).show()
 }
 
@@ -68,6 +76,8 @@ nested String = nest({: return "nest"})
 bumped U8 = apply(4, {input: return input + 1})
 seed = 3
 converted [String] = convert_all([seed, 1], {input: return [:<[input]>]})
+text_box Box of String = Box("a")
+number_box Box of I32 = Box(seed)
 
 io.line([: generic
     picked=[picked.title]
@@ -75,7 +85,7 @@ io.line([: generic
     relayed=[relayed] [nested]
     wrapped=[wrap("in").item]
     bumped=[bumped]
-    mapped=[Box("a").map({item: return [:[item]!]})] [Box(seed).map({item: return item + 1})]
+    mapped=[text_box.map({item: return [:[item]!]})] [number_box.map({item: return item + 1})]
     converted=[converted.length()]
     outer=[outer("deep", {inner: return inner("back")})]
     shown=[shown(kid, {input: return input})]

@@ -52,15 +52,35 @@ its receiver:
 Variants have no separate methods. Anonymous types have no directly attached
 methods either.
 
-For a generic Custom Type, the method's parameters must match the type's
-parameters in order and limit. Methods on one concrete generic instance
-remain invalid.
-See @../generics/#generic-instances (Generic instances).
-
 Use a free function for a builtin scalar, an imported or dependency-provided
 type, an external opaque type or a type declared in another source file.
 The language adds no imported extension methods. Collections and builders
 retain their own builtin operations.
+
+### Generic receivers
+
+Apply the Custom Type in the receiver slot so the method's generic
+parameters align with the type's `of` list in order and limit.
+
+[codeblock, $code "moth":
+    Item = {}
+    Box of Item = (value Item)
+
+    get {
+        this Box of Item -> Item
+    :
+        return this.value
+    }
+
+    box Box of String = Box("Moth")
+    caption = box.get()
+]
+
+`get` returns the type stored in its receiver. You cannot define it just
+for `Box of String` or add an independent generic parameter anywhere in
+the method signature. A bare trait name cannot introduce a method parameter
+either. Use a free function for an independent generic relationship.
+See @../generics/#generic-instances (Generic instances).
 
 ### Visibility and names
 

@@ -25,7 +25,9 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use obver_parser::{Version, VersionDiagnostic};
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -61,36 +63,99 @@ impl GeneratedDeclarationIdentity {
 /// One module's generated transaction deduplicates this exact declaration/type/evidence tuple
 /// across requesters, against the published set the build system supplies. Call locations and
 /// requester modules remain diagnostic context and never affect identity.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct GeneratedFunctionIdentity {
+#[derive(Clone, Debug)]
+pub(crate) struct GeneratedFunctionIdentity(Arc<GeneratedFunctionKey>);
+
+#[derive(Debug)]
+struct GeneratedFunctionKey {
     declaration: GeneratedDeclarationIdentity,
     type_arguments: Box<[CanonicalTypeIdentity]>,
     evidence: Box<[CanonicalEvidenceIdentity]>,
+    /// Projection already measured these trees. Ancestry uses the scalar sizes, not the trees.
+    type_argument_sizes: Box<[usize]>,
 }
 
 impl GeneratedFunctionIdentity {
+    #[cfg(test)]
     pub(crate) fn new(
         declaration: GeneratedDeclarationIdentity,
         type_arguments: Box<[CanonicalTypeIdentity]>,
         evidence: Box<[CanonicalEvidenceIdentity]>,
     ) -> Self {
-        Self {
+        let sizes = type_arguments
+            .iter()
+            .map(CanonicalTypeIdentity::node_count)
+            .collect();
+        Self::from_projection(declaration, type_arguments, evidence, sizes)
+    }
+
+    pub(crate) fn from_projection(
+        declaration: GeneratedDeclarationIdentity,
+        type_arguments: Box<[CanonicalTypeIdentity]>,
+        evidence: Box<[CanonicalEvidenceIdentity]>,
+        type_argument_sizes: Box<[usize]>,
+    ) -> Self {
+        Self(Arc::new(GeneratedFunctionKey {
             declaration,
             type_arguments,
             evidence,
-        }
+            type_argument_sizes,
+        }))
     }
 
     pub(crate) fn declaration(&self) -> &GeneratedDeclarationIdentity {
-        &self.declaration
+        &self.0.declaration
     }
 
     pub(crate) fn type_arguments(&self) -> &[CanonicalTypeIdentity] {
-        &self.type_arguments
+        &self.0.type_arguments
     }
 
     pub(crate) fn evidence(&self) -> &[CanonicalEvidenceIdentity] {
-        &self.evidence
+        &self.0.evidence
+    }
+
+    pub(crate) fn type_argument_sizes(&self) -> &[usize] {
+        &self.0.type_argument_sizes
+    }
+
+    fn key(
+        &self,
+    ) -> (
+        &GeneratedDeclarationIdentity,
+        &[CanonicalTypeIdentity],
+        &[CanonicalEvidenceIdentity],
+    ) {
+        (self.declaration(), self.type_arguments(), self.evidence())
+    }
+}
+
+impl PartialEq for GeneratedFunctionIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.key() == other.key()
+    }
+}
+
+impl Eq for GeneratedFunctionIdentity {}
+
+impl Hash for GeneratedFunctionIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
+}
+
+impl PartialOrd for GeneratedFunctionIdentity {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for GeneratedFunctionIdentity {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return Ordering::Equal;
+        }
+        self.key().cmp(&other.key())
     }
 }
 

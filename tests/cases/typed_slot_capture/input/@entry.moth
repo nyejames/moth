@@ -3,11 +3,13 @@
 
 wrap #[I32] = [:[from]]
 
+T = {}
+
 -- A generic body, a const function and a captured content file each retain a typed wrapper.
-make_generic type T {unused T -> [I32]: return [wrap, 1:]}
+make_generic {unused T -> [I32]: return [wrap, 1:]}
 make_const #{-> [I32]: return [wrap, 2:]}
-make_file type T {unused T -> String: return [(@part.mtf::Content):ok]}
-put_local type T {value T -> [T]: return [value]}
+make_file {unused T -> String: return [(@part.mtf::Content):ok]}
+put_local {value T -> [T]: return [value]}
 
 generic = make_generic(true)
 folded #[I32] = make_const()

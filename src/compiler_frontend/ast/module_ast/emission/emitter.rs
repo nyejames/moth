@@ -35,7 +35,8 @@ use crate::compiler_frontend::ast::module_ast::environment::{
     AstModuleEnvironment, PreparedConstFunctionBodies,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ContextKind, EnclosingCallableContract, EnclosingCallableOwner, ScopeContext,
+    ContextKind, EnclosingCallableContract, EnclosingCallableOwner, GenericCallSignatures,
+    ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::ParsedBody;
 use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
@@ -348,6 +349,7 @@ pub(in crate::compiler_frontend::ast) struct AstEmitter<'context, 'services, 'en
     /// Resolved on the first const template of a module whose builder registers destinations.
     root_destinations: Option<RootDestinations>,
     compatibility_cache: TypeCompatibilityCache,
+    generic_signatures: Rc<GenericCallSignatures>,
     generic_function_instantiation_requests: Rc<RefCell<Vec<GenericRequestSlot>>>,
     known_infallible_functions: Rc<RefCell<FxHashSet<PathId>>>,
     generic_function_instances_by_key:
@@ -384,6 +386,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             const_templates_by_path: FxHashMap::default(),
             root_destinations: None,
             compatibility_cache: TypeCompatibilityCache::new(),
+            generic_signatures: Rc::default(),
             generic_function_instantiation_requests: Rc::new(RefCell::new(Vec::new())),
             known_infallible_functions: Rc::new(RefCell::new(FxHashSet::default())),
             generic_function_instances_by_key: FxHashMap::default(),
@@ -482,9 +485,10 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         .with_resolved_struct_fields_by_path(Rc::clone(
             &self.environment.lookups.resolved_struct_fields_by_path,
         ))
-        .with_generic_function_instantiation_sink(Rc::clone(
-            &self.generic_function_instantiation_requests,
-        ))
+        .with_generic_calls(
+            Rc::clone(&self.generic_signatures),
+            Rc::clone(&self.generic_function_instantiation_requests),
+        )
         .with_known_infallible_functions(Rc::clone(&self.known_infallible_functions))
         .with_receiver_methods(Rc::clone(&self.environment.lookups.receiver_methods))
         .with_const_function_executables(Rc::clone(
@@ -1158,10 +1162,10 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             .with_active_generic_type_context(generic_type_context)
             .with_generic_function_instantiation_stack(active_instance_stack.clone());
         if let Some(facts) = body.construction_facts() {
-            context.generic_construction = Some(GenericConstructionContext::Replay {
-                facts: Arc::clone(facts),
-                arguments: Rc::from(request.key.type_arguments.as_ref()),
-            });
+            context.generic_construction = Some(GenericConstructionContext::replay(
+                facts,
+                &request.key.type_arguments,
+            ));
         }
         if let Some(facts) = body.resolution_facts() {
             let Some(services) = self.context.file_value_resolution.as_ref() else {

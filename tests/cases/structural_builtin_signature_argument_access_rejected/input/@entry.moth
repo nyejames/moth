@@ -2,7 +2,9 @@ PUSH_ENTRY = {
     push {~This, value ~I32},
 }
 
-keep type Items is PUSH_ENTRY {items Items -> Items:
+Items = PUSH_ENTRY
+
+keep {items Items -> Items:
     return items
 }
 

@@ -1,0 +1,3 @@
+Card = (title String)
+Item = NOT_FAIL
+Cards of Item = (item Item)

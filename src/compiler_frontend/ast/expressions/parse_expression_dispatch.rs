@@ -42,6 +42,9 @@ use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::file_value_resolution::{
     authored_generated_link, generated_link_has_computed_key,
 };
+use crate::compiler_frontend::ast::generic_functions::{
+    GenericCallExpectedContext, WaitingElementContext,
+};
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastPolicyId,
 };
@@ -52,7 +55,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::type_mismatch;
 use crate::compiler_frontend::datatypes::environment::CopyRestriction;
-use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
@@ -60,18 +63,19 @@ use crate::ast_log;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::field_access::{
     ParsedPostfixExpression, PostfixChainAccess, ReceiverAccessMode, RetainedOperandInput,
-    StoredTemplateUse, grouped_evaluation_expected, parse_postfix_chain_expression,
-    project_explicit_const_record_field, resume_retained_operand_member_access,
-    retain_operand_call_propagation, retain_operand_handling_suffix,
-    retain_pending_operand_member_access,
+    RetainedPostfixResultReceiver, StoredTemplateUse, grouped_evaluation_expected,
+    parse_postfix_chain_expression, project_explicit_const_record_field,
+    resume_retained_operand_member_access, retain_operand_call_propagation,
+    retain_operand_handling_suffix, retain_pending_operand_member_access,
 };
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredExpressionSuffix, NumericBindingId, items_contain_unresolvable_numeric,
+    DeferredExpression, DeferredExpressionSuffix, NumericBindingId,
+    items_contain_unresolvable_numeric,
 };
 use crate::compiler_frontend::ast::statements::collections::{
-    BracketLiteral, bracket_supplies_ordered_contribution, classify_value_bracket,
-    parse_bracket_literal,
+    BracketLiteral, WaitingFieldLiteral, bracket_supplies_ordered_contribution,
+    classify_value_bracket, parse_bracket_literal,
 };
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     CastCatchSite, compatible_expression_error_type, fallible_catch_allowed_in_context,
@@ -149,7 +153,7 @@ impl GroupFrame {
 pub(super) struct ExpressionDispatchState<'a> {
     pub(super) expected_type: &'a mut ExpectedType,
     pub(super) cast_target_context: &'a mut CastTargetContext,
-    pub(super) construction_receiver: Option<crate::compiler_frontend::datatypes::ids::TypeId>,
+    pub(super) construction_receiver: Option<TypeId>,
     pub(super) head_construction:
         Option<&'a crate::compiler_frontend::ast::templates::tir::TemplateConstructionContext>,
     pub(super) ordered_literal_receiver: Option<OrderedLiteralContext>,
@@ -160,7 +164,7 @@ pub(super) struct ExpressionDispatchState<'a> {
     pub(super) value_mode: &'a ValueMode,
     pub(super) consume_closing_parenthesis: bool,
     pub(super) allow_boundary_catch: bool,
-    pub(super) allow_expected_result_evidence: bool,
+    pub(super) generic_call_expected_context: GenericCallExpectedContext<'a>,
     pub(super) expression: &'a mut Vec<ExpressionRpnItem>,
     pub(super) next_number_negative: &'a mut bool,
     pub(super) numeric_retention: NumericFragmentRetention,
@@ -194,19 +198,6 @@ fn frame_items<'a>(
 /// Whether the innermost group, or the fragment at the root, has no items yet.
 fn frame_is_empty(expression: &[ExpressionRpnItem], group_frames: &[GroupFrame]) -> bool {
     frame_items(expression, group_frames).is_empty()
-}
-
-/// Whether no operand or operator follows the innermost open group, or the root stream is empty.
-///
-/// WHAT: a group's `GroupOpen` is the last item exactly while the group's frame has no items,
-///       because the group's items are appended after its `GroupOpen`.
-/// WHY: identifier and namespace leaf resolution receive the flat stream without the frame stack.
-///      For the same stream this gives the same answer as `frame_is_empty`.
-pub(super) fn stream_is_boundary_leading(expression: &[ExpressionRpnItem]) -> bool {
-    matches!(
-        expression.last(),
-        None | Some(ExpressionRpnItem::GroupOpen { .. })
-    )
 }
 
 pub(super) struct ExpressionOperandInput {
@@ -287,17 +278,77 @@ fn unexpected_token_at_current(
 /// independent operand. The result receiver cannot type that operand.
 fn bracket_ends_expression(token_stream: &AstCursor<'_>, close: usize, groups: usize) -> bool {
     let (after, complete) = token_stream.after_transparent_groups(close + 1, groups);
-    if !complete {
-        return false;
-    }
+    complete && direct_operand_boundary(token_stream, after).is_some()
+}
+
+fn waiting_field_ends_argument(token_stream: &AstCursor<'_>, end: usize, groups: usize) -> bool {
+    let (after, complete) = token_stream.after_transparent_groups(end, groups);
+    complete
+        && token_stream
+            .token_ref_at(token_stream.after_newlines(after))
+            .is_some_and(|token| {
+                matches!(token.tag(), TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS)
+            })
+}
+
+/// Classifies the token after an operand that may receive the expression's result expectation.
+fn direct_operand_boundary(token_stream: &AstCursor<'_>, after: usize) -> Option<TokenTag> {
     let next = token_stream.after_newlines(after);
-    if next != after && !next_line_continues_expression(token_stream, next) {
-        return true;
+    let tag = token_stream
+        .token_ref_at(next)
+        .map_or(TokenTag::EOF, |token| token.tag());
+    // Preserve a closing delimiter through layout, including a final map value's `]`.
+    if next != after
+        && !matches!(tag, TokenTag::CLOSE_PARENTHESIS | TokenTag::TEMPLATE_CLOSE)
+        && !next_line_continues_expression(token_stream, next)
+    {
+        return Some(TokenTag::NEWLINE);
     }
-    !typed_suffix_follows(token_stream, next - token_stream.position())
-        && !token_stream
-            .token_ref_at(next)
-            .is_some_and(|token| token.tag().is_binary_expression_operator())
+
+    (!typed_suffix_follows(token_stream, next - token_stream.position())
+        && !tag.is_binary_expression_operator())
+    .then_some(tag)
+}
+
+/// A leading generic call supplies the receiving site only through transparent groups and
+/// handling suffixes. Lookahead does not consume them: the operand parser owns their validation.
+pub(crate) fn generic_call_receiver_boundary(
+    token_stream: &AstCursor<'_>,
+    mut enclosing_groups: usize,
+    mut can_propagate: bool,
+) -> Option<(TokenTag, bool)> {
+    let mut position = token_stream.position();
+    let mut propagates_option = false;
+    loop {
+        if enclosing_groups != 0 {
+            position = token_stream.after_newlines(position);
+        }
+        if can_propagate
+            && token_stream.token_ref_at(position).map(|token| token.tag()) == Some(TokenTag::BANG)
+        {
+            can_propagate = false;
+            position += 1;
+        }
+        if !propagates_option
+            && token_stream.token_ref_at(position).map(|token| token.tag())
+                == Some(TokenTag::QUESTION_MARK)
+        {
+            propagates_option = true;
+            can_propagate = false;
+            position += 1;
+        }
+
+        if enclosing_groups == 0 {
+            return direct_operand_boundary(token_stream, position)
+                .map(|tag| (tag, propagates_option));
+        }
+        let (after, complete) = token_stream.after_transparent_groups(position, 1);
+        if !complete {
+            return None;
+        }
+        position = after;
+        enclosing_groups -= 1;
+    }
 }
 
 // A group passes its receiving hint inward only if the result isn't used as a postfix base.
@@ -682,6 +733,10 @@ pub(super) fn dispatch_expression_token(
             token_stream,
             state.expression,
             *frame,
+            Some(RetainedPostfixResultReceiver {
+                expected_context: state.generic_call_expected_context,
+                enclosing_groups: state.group_frames.len(),
+            }),
             context,
             type_interner,
             state.expression_builder,
@@ -899,20 +954,16 @@ fn dispatch_non_group_expression_token(
         TokenTag::NEWLINE => Ok(dispatch_newline(token_stream, state)),
 
         TokenTag::SYMBOL | TokenTag::THIS => {
-            let receiver = state.construction_receiver.or_else(|| {
-                (state.expression.len() == state.group_frames.len())
-                    .then(|| state.expected_type.known_type_id())
-                    .flatten()
-            });
+            let receiver = constructor_receiver(state);
             parse_identifier_or_call(
                 token_stream,
                 context,
                 type_interner,
-                expression_builder,
-                const_values,
+                state.expression_builder,
+                state.const_values,
                 state.expression,
                 state.allow_boundary_catch,
-                state.allow_expected_result_evidence,
+                state.generic_call_expected_context,
                 receiver,
                 state.stored_template_use,
                 string_table,
@@ -930,6 +981,10 @@ fn dispatch_non_group_expression_token(
                 const_values,
                 state.expression,
                 state.allow_boundary_catch,
+                RetainedPostfixResultReceiver {
+                    expected_context: state.generic_call_expected_context,
+                    enclosing_groups: state.group_frames.len(),
+                },
                 string_table,
                 path_fork,
             )?;
@@ -952,6 +1007,38 @@ fn dispatch_non_group_expression_token(
             } else {
                 &mut *state.expected_type
             };
+            if matches!(
+                token,
+                TokenTag::NONE_LITERAL | TokenTag::STRING_SLICE_LITERAL
+            ) && matches!(
+                state.generic_call_expected_context,
+                GenericCallExpectedContext::WaitingField(_)
+            ) && state.expression.len() == state.group_frames.len()
+                && waiting_field_ends_argument(
+                    token_stream,
+                    token_stream.position() + 1,
+                    state.group_frames.len(),
+                )
+            {
+                state
+                    .expression
+                    .push(ExpressionRpnItem::PendingNumericExpression {
+                        expression: Box::new(DeferredExpression::WaitingFieldLiteral(
+                            if token == TokenTag::NONE_LITERAL {
+                                WaitingFieldLiteral::Absent
+                            } else {
+                                WaitingFieldLiteral::Quoted(
+                                    super::parse_expression_literals::quoted_text(
+                                        token_stream,
+                                        string_table,
+                                    )?,
+                                )
+                            },
+                        )),
+                        span: Some(token_stream.current_span()),
+                    });
+                return Ok(ExpressionTokenStep::Advance);
+            }
             let mut literal_state = LiteralParseState {
                 expected_type,
                 construction_receiver: state.construction_receiver,
@@ -992,11 +1079,9 @@ fn dispatch_non_group_expression_token(
             })?;
             // A prepared expression-qualified occurrence consumes its path and selected symbol
             // here. Every other value-position path keeps the ordinary file-value lane.
-            let receiver = state.construction_receiver.or_else(|| {
-                (state.expression.len() == state.group_frames.len())
-                    .then(|| state.expected_type.known_type_id())
-                    .flatten()
-            });
+            let receiver = constructor_receiver(state);
+            let expression_builder = &mut *state.expression_builder;
+            let const_values = &mut *state.const_values;
             if try_parse_qualified_reference_primary(
                 path_syntax,
                 token_stream,
@@ -1006,7 +1091,7 @@ fn dispatch_non_group_expression_token(
                 const_values,
                 state.expression,
                 state.allow_boundary_catch,
-                state.allow_expected_result_evidence,
+                state.generic_call_expected_context,
                 receiver,
                 state.stored_template_use,
                 string_table,
@@ -1134,6 +1219,20 @@ fn dispatch_non_group_expression_token(
                 {
                     expected = ExpectedType::Known(receiver);
                 }
+                // Only the whole field literal can receive the application when its call wakes.
+                let waiting_field = if let GenericCallExpectedContext::WaitingField(field) =
+                    state.generic_call_expected_context
+                    && expected == ExpectedType::Infer
+                    && ordered.is_none()
+                    && state.expression.len() == groups
+                    && head.closing_position.is_some_and(|close| {
+                        waiting_field_ends_argument(token_stream, close + 1, groups)
+                    }) {
+                    expected = ExpectedType::Known(field);
+                    true
+                } else {
+                    false
+                };
                 let literal = parse_bracket_literal(
                     ExpressionParseResources {
                         token_stream,
@@ -1151,6 +1250,7 @@ fn dispatch_non_group_expression_token(
                     state.mismatch_context,
                     state.numeric_retention,
                     ordered,
+                    waiting_field,
                 )?;
                 token_stream.advance();
                 let expression = match literal {
@@ -1174,6 +1274,11 @@ fn dispatch_non_group_expression_token(
                         return Ok(ExpressionTokenStep::Continue);
                     }
                     BracketLiteral::Retained(expression) => expression,
+                    BracketLiteral::Incomplete(literal) if waiting_field => {
+                        DeferredExpression::WaitingFieldLiteral(WaitingFieldLiteral::Bracket(
+                            Box::new(literal),
+                        ))
+                    }
                     BracketLiteral::Incomplete(literal) => {
                         literal.into_ordered_splice(state.mismatch_context, *state.value_mode)?
                     }
@@ -1646,7 +1751,7 @@ fn dispatch_non_group_expression_token(
                         retain_operand_handling_suffix(
                             state.expression,
                             DeferredExpressionSuffix::OptionalPropagate { span },
-                            *state.expected_type,
+                            ExpectedType::Infer,
                             state.value_mode,
                             expression_builder,
                         )?;
@@ -1668,6 +1773,10 @@ fn dispatch_non_group_expression_token(
                             RetainedOperandInput {
                                 chain_access: PostfixChainAccess::shared(),
                                 value_mode: state.value_mode,
+                                result_receiver: Some(RetainedPostfixResultReceiver {
+                                    expected_context: state.generic_call_expected_context,
+                                    enclosing_groups: state.group_frames.len(),
+                                }),
                             },
                             context,
                             type_interner,
@@ -1842,18 +1951,44 @@ fn parse_computed_generated_link(
     )?)
 }
 
+/// A constructor can use the destination of the complete operand only. A
+/// multi-return contract cannot select a nominal application by name.
+fn constructor_receiver(state: &ExpressionDispatchState<'_>) -> Option<TypeId> {
+    if state.expression.len() != state.group_frames.len() {
+        return None;
+    }
+    state
+        .construction_receiver
+        .or(state.expected_type.known_type_id())
+        // A nominal constructor is one stored element, never a sequence splice.
+        .or(match state.ordered_literal_receiver {
+            Some(OrderedLiteralContext::Ready(receiver)) => Some(receiver.store),
+            _ => None,
+        })
+        .or(match state.generic_call_expected_context {
+            GenericCallExpectedContext::ImmediateResult([receiver]) => Some(*receiver),
+            GenericCallExpectedContext::ArgumentResult(receiver) => Some(receiver),
+            _ => None,
+        })
+}
+
 /// Only the expression's receiving boundary contributes a target. Earlier operands,
 /// sibling branches and later uses cannot introduce an anonymous type.
 fn custom_receiver(
     state: &ExpressionDispatchState<'_>,
     types: &AstTypeInterner<'_>,
 ) -> Option<CustomConstructorInput> {
-    if state.expression.len() != state.group_frames.len() {
-        return None;
-    }
-    let target = state
-        .construction_receiver
-        .or(state.expected_type.known_type_id())?;
+    // The field declaration can identify a choice or an anonymous child
+    // even when the enclosing application is still unknown. It cannot
+    // supply a concrete application to a named constructor or generic call.
+    let (target, waiting_field) = match state.generic_call_expected_context {
+        GenericCallExpectedContext::WaitingField(field)
+        | GenericCallExpectedContext::WaitingElement(
+            WaitingElementContext::Stored(Some(field))
+            | WaitingElementContext::MapValue(Some(field)),
+        ) if state.expression.len() == state.group_frames.len() => (field, true),
+        _ => (constructor_receiver(state)?, false),
+    };
     let env = types.environment();
     let type_id = env.option_inner_type(target).unwrap_or(target);
     let nominal_path = env.custom_type_for(type_id)?.path;
@@ -1863,6 +1998,8 @@ fn custom_receiver(
         diagnostic_name: CallDiagnosticName::Borrowed("anonymous field"),
         value_mode: ValueMode::ImmutableOwned,
         syntax: CustomConstructorSyntax::ContextualVariant,
+        enclosing_groups: state.group_frames.len(),
+        waiting_field,
     })
 }
 
@@ -2078,9 +2215,10 @@ pub(super) fn close_innermost_group(
 
     if token_stream
         .token_ref_at(token_stream.after_newlines(token_stream.position()))
-        .is_some_and(|token| token.tag() == TokenTag::DOT)
+        .is_some_and(|token| matches!(token.tag(), TokenTag::DOT | TokenTag::QUESTION_MARK))
     {
-        // Both fields and methods receive a completed base, not the type of the selection.
+        // Postfix selection and option propagation receive the completed group,
+        // not a group coerced to the destination of the postfix result.
         group_expected_type = ExpectedType::Infer;
     }
 
@@ -2603,6 +2741,7 @@ fn parse_cast_operand_expression(
             },
             false,
         )
+        .with_generic_call_receiver(GenericCallExpectedContext::None)
         // The bounded operand owns its whole fragment; a `catch` beyond the operand belongs to
         // the enclosing receiving boundary and is never part of this source.
         .with_numeric_deferral_owner();
@@ -2623,7 +2762,8 @@ fn parse_cast_operand_expression(
             path_fork,
         },
         consume_closing_parenthesis,
-    );
+    )
+    .with_generic_call_receiver(GenericCallExpectedContext::None);
     // The operand is parsed while its enclosing expression loop is still running, so the
     // operand must hand the loop back at the operand's own end. Skipping the terminating
     // newline here would move the loop onto the next statement's first token and report it as

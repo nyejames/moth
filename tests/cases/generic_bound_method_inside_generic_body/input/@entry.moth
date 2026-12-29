@@ -7,15 +7,17 @@
 @lib Envelope
 @lib post
 
-direct type T {value T -> String:
+Item = {}
+
+direct {value Item -> String:
     return labelled(pack(value))
 }
 
-twice type T {value T -> String:
+twice {value Item -> String:
     return direct(pack(value))
 }
 
-qualified type T {value T -> String:
+qualified {value Item -> String:
     return @crates labelled(pack(value))
 }
 
@@ -24,29 +26,46 @@ STACKED = {
     stacked {This -> String},
 }
 
-Pallet type T = (load T)
+Load = LABELLED
+Stacked = STACKED
+Pallet of Load = (load Load)
 
-stacked type T is LABELLED {this Pallet of T -> String:
+stacked {this Pallet of Load -> String:
     return [:pallet with [this.load.label()]]
 }
 
-stack type T is STACKED {item T -> String:
+stack {item Stacked -> String:
     return item.stacked()
 }
 
-nested type T {value T -> String:
-    return stack(Pallet(pack(value)))
+load_pallet {
+    load Load -> Pallet of Load
+:
+    return Pallet(load)
+}
+
+nested {value Item -> String:
+    return stack(load_pallet(pack(value)))
 }
 
 -- Here the imported method's bound is the only route to `marked`.
-Letter type T = (text T)
+Letter of Item = (text Item)
 
-marked type T {this Letter of T -> String:
+marked {this Letter of Item -> String:
     return "letter"
 }
 
-send type T {value T -> String:
-    return post(Envelope(Letter(value)))
+Marked = MARKED
+
+seal {
+    letter Marked -> Envelope of Marked
+:
+    return Envelope(letter)
+}
+
+send {value Item -> String:
+    letter Letter of Item = Letter(value)
+    return post(seal(letter))
 }
 
 $runtime

@@ -142,6 +142,17 @@ impl SourceTokenOwner {
         })
     }
 
+    pub(crate) fn freeze_token_sequences(&mut self) -> Result<(), InfrastructureFailure> {
+        let canonical = Arc::get_mut(&mut self.tokens).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::HeaderParsing,
+                "source token owner was shared before the entry sequence was final",
+            )
+        })?;
+        canonical.freeze_token_sequences();
+        Ok(())
+    }
+
     pub(crate) fn into_tokens(self) -> Arc<SourceTokens> {
         self.tokens
     }
@@ -1259,6 +1270,10 @@ fn rebind_custom_type_source_identity(
     logical_path: PathId,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), InfrastructureFailure> {
+    if let Some(field) = &mut members.untyped_field_reference {
+        rebind_source_span(&mut field.name_span, file_id);
+        rebind_source_span(&mut field.reference_span, file_id);
+    }
     for field in &mut members.fields {
         rebind_signature_member_source_identity(
             field,
@@ -1879,6 +1894,7 @@ pub struct FileFrontendPrepareOutput {
     /// reports one of these names as a non-constant reference instead of an unknown name, and
     /// labels its declaration through the retained span.
     pub start_body_binding_spans: FxHashMap<StringId, SourceSpan>,
+    pub(super) reusable_generic_syntax: super::reusable_generics::PreparedReusableGenerics,
 }
 
 /// Lifecycle owner for one prepared source file's path syntax.
@@ -2057,6 +2073,7 @@ impl FileFrontendPrepareOutput {
             token_count: 0,
             token_stats: Default::default(),
             file_role: FileRole::Normal,
+            reusable_generic_syntax: Default::default(),
             file_dependency_clauses: Vec::new(),
             external_package_declarations: Vec::new(),
             structural_file_references: Default::default(),
@@ -2120,6 +2137,13 @@ impl FileFrontendPrepareOutput {
             header.remap_string_ids(remap);
         }
 
+        for candidate in &mut self.reusable_generic_syntax.candidates {
+            candidate.remap_string_ids(remap);
+        }
+        if let Some((name, ..)) = &mut self.reusable_generic_syntax.duplicate_header {
+            *name = remap.get(*name);
+        }
+
         for fragment in &mut self.top_level_const_fragments {
             fragment.remap_string_ids(remap);
         }
@@ -2159,6 +2183,9 @@ impl FileFrontendPrepareOutput {
         }
         for header in &mut self.headers {
             header.remap_path_ids(remap);
+        }
+        for candidate in &mut self.reusable_generic_syntax.candidates {
+            candidate.remap_path_ids(remap);
         }
         for fragment in &mut self.top_level_const_fragments {
             fragment.remap_path_ids(remap);
@@ -2275,6 +2302,22 @@ impl FileFrontendPrepareOutput {
                 path_fork,
             )?;
         }
+        for candidate in &mut self.reusable_generic_syntax.candidates {
+            candidate.rebind_source_identity(final_file_id);
+        }
+        if let Some((_, span)) = &mut self.reusable_generic_syntax.other_runtime {
+            *span = SourceSpan::new(final_file_id, span.local());
+        }
+        if let Some((_, first, second)) = &mut self.reusable_generic_syntax.duplicate_header {
+            *first = SourceSpan::new(final_file_id, first.local());
+            *second = SourceSpan::new(final_file_id, second.local());
+        }
+        if let Some(ranges) = &mut self.reusable_generic_syntax.entry_ranges {
+            for range in ranges {
+                *range = range.rebind_source(final_file_id);
+            }
+        }
+
         // Runtime-root binding spans were authored in this file and follow its source identity.
         for span in self.start_body_binding_spans.values_mut() {
             if span.source() == provisional_file_id {
@@ -2307,9 +2350,9 @@ impl FileFrontendPrepareOutput {
 
         // The invariant pass above proves the file owner is uniquely held. From this point
         // onward the transition has no fallible steps: freeze the sole owner, then attach
-        // that immutable allocation to the canonical owner. Ordinary numeric stores freeze
-        // at the same owner boundary after all construction-time remaps; the frozen generic
-        // materialisation path finishes its own remapped clone frozen instead.
+        // that immutable allocation to the canonical owner. Numeric stores always freeze here
+        // after the construction-time remaps. Only a deferred entry sequence still needs to
+        // register ranges after provider binding classifies its bare-name assignments.
         let path_syntax = self.path_syntax.freeze_preflighted();
         if let Some(source) = self.source_token_stream.as_mut() {
             let canonical = Arc::get_mut(source)
@@ -2318,6 +2361,9 @@ impl FileFrontendPrepareOutput {
             #[cfg(feature = "data_layout_memory_probe")]
             crate::compiler_frontend::instrumentation::record_source_tokens(canonical);
             canonical.freeze_numeric_literals();
+            if self.reusable_generic_syntax.entry_ranges.is_none() {
+                canonical.freeze_token_sequences();
+            }
         }
         Ok(())
     }
@@ -2386,6 +2432,38 @@ impl FileFrontendPrepareOutput {
                 self.source_file,
                 path_fork,
                 source_tokens,
+            )?;
+        }
+
+        if let Some((_, first, site)) = self.reusable_generic_syntax.duplicate_header {
+            validate_source_span(Some(first), self.file_id, "first header declaration")?;
+            validate_source_span(Some(site), self.file_id, "deferred duplicate header")?;
+        }
+        for range in self.reusable_generic_syntax.entry_ranges.iter().flatten() {
+            validate_source_range(
+                Some(*range),
+                source_tokens,
+                self.file_id,
+                "deferred entry body",
+            )?;
+        }
+        for candidate in &self.reusable_generic_syntax.candidates {
+            validate_source_range(
+                candidate.statement,
+                source_tokens,
+                self.file_id,
+                "reusable generic candidate",
+            )?;
+            validate_source_range(
+                candidate.prefix_range,
+                source_tokens,
+                self.file_id,
+                "reusable generic prefix",
+            )?;
+            validate_source_span(
+                Some(candidate.span),
+                self.file_id,
+                "reusable generic declaration",
             )?;
         }
 
@@ -2813,9 +2891,7 @@ fn validate_generic_parameters(
 ) -> Result<(), InfrastructureFailure> {
     for parameter in &parameters.parameters {
         validate_source_span(parameter.span, file_id, "generic parameter")?;
-        for bound in &parameter.trait_bounds {
-            validate_source_span(bound.span, file_id, "generic parameter bound")?;
-        }
+        validate_source_span(parameter.limit_span, file_id, "generic parameter limit")?;
     }
     Ok(())
 }
@@ -2933,6 +3009,10 @@ fn validate_custom_type(
     path_fork: &PathInternerFork,
     source_tokens: Option<&SourceTokens>,
 ) -> Result<(), InfrastructureFailure> {
+    if let Some(field) = &members.untyped_field_reference {
+        validate_source_span(field.name_span, file_id, "untyped field")?;
+        validate_source_span(field.reference_span, file_id, "untyped field reference")?;
+    }
     for field in &members.fields {
         validate_signature_member(field, file_id, source_file, path_fork, source_tokens)?;
     }

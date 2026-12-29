@@ -1,0 +1,15 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "verified=true; next=77"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_not_contain = ["discarded fallback code="]
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0064"]
+message_contains = ["'Wasm'", "does not support Moth Error values"]

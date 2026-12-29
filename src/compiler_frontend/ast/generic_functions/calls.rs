@@ -1,10 +1,9 @@
 //! Generic free-function call inference.
 //!
-//! WHAT: infers concrete type arguments for visible generic function calls, substitutes the
-//! template signature, and records a request for AST emission to materialize the concrete body in
-//! the consuming module.
-//! WHY: generic solving belongs in AST before HIR; backends must only see ordinary concrete
-//! function calls.
+//! Infers type arguments and substitutes the declared signature for source functions and trusted
+//! scalar bindings. Executable source calls request body materialisation; bindings finish as
+//! ordinary external calls with registry-owned targets. Symbolic template validation publishes
+//! neither kind of executable work.
 
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -12,7 +11,8 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
     CallArgument, order_call_argument_refs_by_retained_slot,
 };
 use crate::compiler_frontend::ast::expressions::call_arguments::{
-    ParsedCallArguments, parse_generic_call_arguments_typed,
+    CallArgumentSyntax, ParsedCallArguments, expected_type_for_resolved_parameter,
+    parse_generic_call_arguments_typed,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
     CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName,
@@ -22,15 +22,20 @@ use crate::compiler_frontend::ast::expressions::call_validation::{
 use crate::compiler_frontend::ast::expressions::closures::instantiate_closure_slot;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView, OwnedExpr,
+    AstExpressionBuilder, ExpressionOperationView, OwnedExpr, ResolvedCallableTarget,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleExpressionHandling;
 use crate::compiler_frontend::ast::expressions::function_calls::{
-    ParsedFunctionCallExpression, RetainedCallHandlingInput, parse_retained_call_authored_handling,
-    retained_pending_call_operand,
+    CallFinishContext, ParsedExternalFunctionCall, ParsedFunctionCallExpression,
+    RetainedCallHandlingInput, emit_external_function_call,
+    external_call_requires_float_validation, finish_external_function_call_expression,
+    parse_retained_call_authored_handling, retained_pending_call_operand,
 };
+use crate::compiler_frontend::ast::expressions::option_propagation::option_propagation_operand_receiver;
+use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::generic_call_receiver_boundary;
 use crate::compiler_frontend::ast::generic_bounds::{
     BoundDemand, BoundEvidenceSelection, BoundLookup, GenericBoundEvidenceContext, select_bound,
+    validate_numeric_limit,
 };
 use crate::compiler_frontend::ast::generic_functions::diagnostics::{
     cannot_infer_generic_function_arguments, conflicting_generic_function_argument,
@@ -46,7 +51,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::numeric_construction::{
     CompletedExpression, DeferredCall, DeferredCallArgument, DeferredCallHandling,
     DeferredExpressionCompletion, DeferredExpressionServices, DeferredGenericCall,
-    merged_receiver_type, numeric_witness_type,
+    item_is_literal_recipe_shape, merged_receiver_type,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, materialise_known_shape};
 use crate::compiler_frontend::ast::statements::fallible_handling::{
@@ -61,14 +66,23 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CapacityResource;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::invalid_fallible_handling;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
-use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ValueReceiverContext};
-use crate::compiler_frontend::datatypes::FunctionReturnContract;
+use crate::compiler_frontend::compiler_messages::{
+    DiagnosticBag, InvalidCallShapeReason, ValueReceiverContext,
+};
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::{BindingConflict, GenericTypeBindings};
-use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
+use crate::compiler_frontend::datatypes::ids::{
+    GenericParameterId, GenericParameterListId, TypeId,
+};
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+use crate::compiler_frontend::datatypes::{CallableEvaluation, FunctionReturnContract};
+use crate::compiler_frontend::external_packages::ExternalFunctionId;
+use crate::compiler_frontend::instrumentation::ast_counters::{AstCounter, increment_ast_counter};
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::source::SourceSpan;
@@ -78,14 +92,40 @@ use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use rustc_hash::FxHashMap;
 use std::fmt::Write as _;
+use std::rc::Rc;
 use std::sync::Arc;
+
+/// A ready call can borrow either template. A retained binding reuses the environment's shared
+/// projection rather than cloning its signature per call.
+#[derive(Clone, Copy)]
+pub(crate) enum GenericCallTemplate<'a> {
+    Source(&'a GenericFunctionTemplate),
+    External(&'a Arc<GenericFunctionTemplate>),
+}
+
+impl<'a> GenericCallTemplate<'a> {
+    fn as_template(self) -> &'a GenericFunctionTemplate {
+        match self {
+            Self::Source(template) => template,
+            Self::External(template) => template,
+        }
+    }
+
+    fn into_retained(self, context: &ScopeContext) -> Arc<GenericFunctionTemplate> {
+        match self {
+            Self::Source(template) => context.retain_source_template(template),
+            Self::External(template) => Arc::clone(template),
+        }
+    }
+}
 
 /// Input bundle for generic call inference.
 pub(crate) struct GenericFunctionCallParseInput<'a, 'b, 'tokens> {
     pub(crate) token_stream: &'a mut AstCursor<'tokens>,
-    pub(crate) template: &'a GenericFunctionTemplate,
+    pub(crate) template: GenericCallTemplate<'a>,
     pub(crate) context: &'a ScopeContext,
     pub(crate) expected_context: GenericCallExpectedContext<'a>,
+    pub(crate) enclosing_groups: usize,
     pub(crate) value_required: bool,
     pub(crate) allow_boundary_catch: bool,
     pub(crate) call_span: Option<SourceSpan>,
@@ -97,17 +137,113 @@ pub(crate) struct GenericFunctionCallParseInput<'a, 'b, 'tokens> {
     pub(crate) path_fork: &'a mut PathInternerFork,
 }
 
-/// Expected-result evidence available to generic free-function inference.
-///
-/// WHAT: distinguishes a direct receiving-site type from the absence of
-/// expected-result evidence.
-/// WHY: generic calls may infer from immediate declaration/return/then
-/// boundaries, but not from later use or from an outer function parameter when
-/// the generic call is nested inside another ordinary argument expression.
+/// Only an immediate receiving slot can park an unresolved call. A free
+/// expression must select its types now, except for existing numeric origins.
 #[derive(Clone, Copy)]
 pub(crate) enum GenericCallExpectedContext<'a> {
     ImmediateResult(&'a [TypeId]),
+    ArgumentResult(TypeId),
+    WaitingArgument,
+    /// A generic field of an as-yet unapplied constructor. It can also own
+    /// incomplete literals that will receive the enclosing application.
+    WaitingField(TypeId),
+    /// The declared entry type, if known, can identify contextual constructors.
+    WaitingElement(WaitingElementContext),
     None,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum WaitingElementContext {
+    /// A collection element or map key can wait only for a constructor receiver.
+    Stored(Option<TypeId>),
+    /// A whole map value also receives generic success-result evidence.
+    MapValue(Option<TypeId>),
+}
+
+impl GenericCallExpectedContext<'_> {
+    fn accepts_waiting_result(self, boundary: TokenTag) -> bool {
+        match self {
+            Self::WaitingArgument | Self::WaitingField(_) => {
+                matches!(boundary, TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS)
+            }
+            Self::WaitingElement(WaitingElementContext::MapValue(_)) => {
+                matches!(
+                    boundary,
+                    TokenTag::COMMA | TokenTag::TEMPLATE_CLOSE | TokenTag::CATCH
+                )
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Result evidence after checking the whole authored expression boundary.
+pub(crate) enum GenericCallResultReceiver<'a> {
+    Results(&'a [TypeId]),
+    Single(TypeId),
+    WaitingArgument,
+    None,
+}
+
+impl GenericCallResultReceiver<'_> {
+    pub(crate) fn expected_context(&self) -> GenericCallExpectedContext<'_> {
+        match self {
+            Self::Results(results) => GenericCallExpectedContext::ImmediateResult(results),
+            Self::Single(result) => {
+                GenericCallExpectedContext::ImmediateResult(std::slice::from_ref(result))
+            }
+            Self::WaitingArgument => GenericCallExpectedContext::WaitingArgument,
+            Self::None => GenericCallExpectedContext::None,
+        }
+    }
+}
+
+/// Keep the receiving site's evidence only when the call consumes the whole expression.
+/// Lookahead respects grouping and handling without consuming either.
+pub(crate) fn generic_call_result_receiver<'a>(
+    expected_context: GenericCallExpectedContext<'a>,
+    token_stream: &AstCursor<'_>,
+    enclosing_groups: usize,
+    scope_context: &ScopeContext,
+    type_environment: &mut TypeEnvironment,
+) -> GenericCallResultReceiver<'a> {
+    if matches!(expected_context, GenericCallExpectedContext::None) {
+        return GenericCallResultReceiver::None;
+    }
+    let Some((boundary, propagates_option)) =
+        generic_call_receiver_boundary(token_stream, enclosing_groups, true)
+    else {
+        return GenericCallResultReceiver::None;
+    };
+    let results = match expected_context {
+        GenericCallExpectedContext::ArgumentResult(receiver)
+            if matches!(boundary, TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS) =>
+        {
+            return GenericCallResultReceiver::Single(if propagates_option {
+                option_propagation_operand_receiver(receiver, scope_context, type_environment)
+            } else {
+                receiver
+            });
+        }
+        context if context.accepts_waiting_result(boundary) => {
+            return GenericCallResultReceiver::WaitingArgument;
+        }
+        GenericCallExpectedContext::ImmediateResult(results) if boundary == TokenTag::COMMA => {
+            // A comma after the whole producer selects one slot, not a multi-success return.
+            &results[..results.len().min(1)]
+        }
+        GenericCallExpectedContext::ImmediateResult(results) => results,
+        _ => return GenericCallResultReceiver::None,
+    };
+    if let ([result], true) = (results, propagates_option) {
+        GenericCallResultReceiver::Single(option_propagation_operand_receiver(
+            *result,
+            scope_context,
+            type_environment,
+        ))
+    } else {
+        GenericCallResultReceiver::Results(results)
+    }
 }
 
 struct GenericFunctionCallFinishInput<'a, 'b, 'tokens> {
@@ -141,8 +277,16 @@ fn parse_generic_call_in_lane(
     input: GenericFunctionCallParseInput<'_, '_, '_>,
     lane: GenericCallLane,
 ) -> Result<ParsedFunctionCallExpression, ExpressionParseError> {
+    increment_ast_counter(AstCounter::GenericCallIntakes);
+    let template = input.template.as_template();
+    let callee_name = input.path_fork.component(template.function_path);
+    let argument_syntax = if template.external_binding.is_some() {
+        CallArgumentSyntax::UnsupportedCall { callee_name }
+    } else {
+        CallArgumentSyntax::Supported { callee_name }
+    };
     let parameter_expectations = generic_template_expectations(
-        &input.template.signature.parameters,
+        &template.signature.parameters,
         input.path_fork,
         input.type_interner.environment(),
     );
@@ -154,18 +298,48 @@ fn parse_generic_call_in_lane(
         input.expression_builder,
         input.const_values,
         input.string_table,
-        input.path_fork.component(input.template.function_path),
+        callee_name,
+        argument_syntax,
         &parameter_expectations,
         input.path_fork,
     )?;
     let owned_producers =
         producer_start..input.context.numeric_state().forward_producer_checkpoint();
 
+    // Bindings have required positional slots. Diagnose an omitted slot before the absence
+    // of its type evidence can turn an arity error into an inference error.
+    if template.external_binding.is_some() {
+        let provided_count = match &parsed_arguments {
+            ParsedCallArguments::Ready(arguments) => arguments.len(),
+            ParsedCallArguments::Retained(arguments) => arguments.len(),
+        };
+        if provided_count < parameter_expectations.len() {
+            return Err(calls_data::invalid_call_shape(
+                InvalidCallShapeReason::MissingArgument {
+                    parameter_name: None,
+                    parameter_index: provided_count,
+                },
+                callee_name,
+                input.call_span,
+            )
+            .into());
+        }
+    }
+
+    let result_receiver = generic_call_result_receiver(
+        input.expected_context,
+        input.token_stream,
+        input.enclosing_groups,
+        input.context,
+        input.type_interner.environment_mut_for_derived_types(),
+    );
+    let expected_context = result_receiver.expected_context();
     let raw_arguments = match parsed_arguments {
-        ParsedCallArguments::Ready(raw_arguments) => raw_arguments,
+        ParsedCallArguments::Ready(arguments) => arguments,
         ParsedCallArguments::Retained(arguments) => {
             return retain_generic_call(
                 input,
+                expected_context,
                 parameter_expectations,
                 arguments,
                 owned_producers,
@@ -173,28 +347,71 @@ fn parse_generic_call_in_lane(
             );
         }
     };
+    // An open argument destination is permission to wait, not a reason to
+    // retain a call whose own arguments already determine its signature.
+    let Some(inference) = infer_generic_function_call_with_expectations(
+        GenericFunctionInferenceInput {
+            template,
+            context: input.context,
+            raw_arguments: &raw_arguments,
+            expression_builder: input.expression_builder,
+            expected_context,
+            call_span: input.call_span,
+            receiver: None,
+            type_environment: input.type_interner.environment_mut_for_derived_types(),
+            string_table: input.string_table,
+            path_fork: input.path_fork,
+        },
+        &parameter_expectations,
+    )?
+    else {
+        let arguments = raw_arguments
+            .into_iter()
+            .map(|argument| DeferredCallArgument::Ready(argument.map_value(OwnedExpr::id)))
+            .collect();
+        return retain_generic_call(
+            input,
+            expected_context,
+            parameter_expectations,
+            arguments,
+            owned_producers,
+            lane,
+        );
+    };
+    finish_ready_generic_call(input, raw_arguments, inference, lane)
+}
 
-    match lane {
-        GenericCallLane::Instance => {
-            parse_ready_instance_call(input, raw_arguments, &parameter_expectations)
-        }
-        GenericCallLane::TemplateValidation => {
-            validate_ready_template_call(input, raw_arguments, &parameter_expectations)
-        }
+/// Records propagation on a waiting free call before its error type is known.
+/// The declaration must provide an error channel, and wakeup checks its resolved type.
+pub(crate) fn parse_waiting_generic_propagation(
+    token_stream: &mut AstCursor<'_>,
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    template: &GenericFunctionTemplate,
+    waiting: bool,
+) -> Result<Option<DeferredCallHandling>, ExpressionParseError> {
+    if !waiting
+        || template.signature.return_contract.error_slot().is_none()
+        || token_stream.current_tag() != TokenTag::BANG
+    {
+        return Ok(None);
     }
+    let span = Some(token_stream.current_span());
+    token_stream.advance();
+    validate_postfix_propagation_contract(context, None, environment, span)?;
+    Ok(Some(DeferredCallHandling::Propagate { span }))
 }
 
 /// Retains one generic call whose argument values still depend on pending numeric resolution.
 ///
 /// WHAT: links the callee's numeric origins into result shapes and an error slot, settles the
-///       authored `!` against that error slot, reserves the instance ticket and stores the
-///       template expectations and arguments for body completion.
-/// WHY: the call's source position and ticket must be fixed here, while its unchanged template
-///      expectations can be reused for inference after numeric completion.
+///       authored `!` against that error slot and stores the template expectations and arguments
+///       for body completion. Only a call that needs an executable source body reserves a ticket.
 fn retain_generic_call(
     input: GenericFunctionCallParseInput<'_, '_, '_>,
-    parameter_expectations: Vec<ParameterExpectation>,
-    arguments: Vec<DeferredCallArgument>,
+    expected_context: GenericCallExpectedContext<'_>,
+    mut parameter_expectations: Vec<ParameterExpectation>,
+    mut arguments: Vec<DeferredCallArgument>,
     owned_producers: std::ops::Range<usize>,
     lane: GenericCallLane,
 ) -> Result<ParsedFunctionCallExpression, ExpressionParseError> {
@@ -202,7 +419,8 @@ fn retain_generic_call(
         token_stream,
         template,
         context,
-        expected_context,
+        expected_context: source_context,
+        enclosing_groups,
         value_required,
         allow_boundary_catch,
         call_span,
@@ -213,6 +431,10 @@ fn retain_generic_call(
         string_table,
         path_fork,
     } = input;
+    let template_handle = template;
+    let template = template_handle.as_template();
+    let needs_source_instance =
+        matches!(lane, GenericCallLane::Instance) && template.external_binding.is_none();
     // A Never call has no result, so no receiving site may supply expected-result evidence.
     let expected_context = if template.signature.return_contract.is_never() {
         GenericCallExpectedContext::None
@@ -222,7 +444,8 @@ fn retain_generic_call(
 
     let numeric_signature = link_generic_numeric_signature(GenericNumericSignatureInput {
         template,
-        arguments: &arguments,
+        arguments: &mut arguments,
+        expectations: &mut parameter_expectations,
         expected_context,
         context,
         expression_builder,
@@ -236,7 +459,11 @@ fn retain_generic_call(
         GenericCallExpectedContext::ImmediateResult(type_ids) => {
             Some(type_ids.to_vec().into_boxed_slice())
         }
-        GenericCallExpectedContext::None => None,
+        GenericCallExpectedContext::WaitingArgument
+        | GenericCallExpectedContext::WaitingField(_)
+        | GenericCallExpectedContext::WaitingElement(_)
+        | GenericCallExpectedContext::ArgumentResult(_)
+        | GenericCallExpectedContext::None => None,
     };
     if template.signature.return_contract.is_never() {
         // The call has no success or error channel, so no authored `!` or `catch` can apply.
@@ -253,17 +480,15 @@ fn retain_generic_call(
             callee_name,
             call_span,
         )?;
-        let ticket = match lane {
-            GenericCallLane::Instance => Some(context.reserve_pending_generic_request()),
-            GenericCallLane::TemplateValidation => None,
-        };
+        let ticket = needs_source_instance.then(|| context.reserve_pending_generic_request());
         let call = DeferredCall::Generic(Box::new(DeferredGenericCall {
-            template: template.clone(),
+            template: template_handle.into_retained(context),
             parameter_expectations,
             arguments,
             call_span,
             authored_handling: DeferredCallHandling::Unhandled,
             result_shapes: numeric_signature.result_shapes,
+            waiting: None,
             expected_result_type_ids: None,
             error_return: None,
             ticket,
@@ -287,7 +512,8 @@ fn retain_generic_call(
         const_values,
         success_result_type_ids,
         error_return: numeric_signature.error_return,
-        authored_failure_lane: context.source_call_has_private_failure_lane(template.function_path),
+        authored_failure_lane: template.external_binding.is_none()
+            && context.source_call_has_private_failure_lane(template.function_path),
         value_required,
         call_span,
         allow_boundary_catch,
@@ -295,19 +521,34 @@ fn retain_generic_call(
         string_table,
         path_fork,
     })?;
+    if let Some(waiting) = numeric_signature.waiting.as_ref()
+        && !generic_call_receiver_boundary(
+            token_stream,
+            enclosing_groups,
+            matches!(authored_handling, DeferredCallHandling::Unhandled),
+        )
+        .is_some_and(|(tag, _)| source_context.accepts_waiting_result(tag))
+    {
+        // An intermediate member, cast or arithmetic expression does not
+        // receive the enclosing slot's success requirement.
+        return Err(cannot_infer_generic_function_arguments(
+            path_fork.component(template.function_path),
+            waiting.missing.clone(),
+            call_span,
+        )
+        .into());
+    }
 
     // Reserved last so a parse failure above never strands a pending ticket.
-    let ticket = match lane {
-        GenericCallLane::Instance => Some(context.reserve_pending_generic_request()),
-        GenericCallLane::TemplateValidation => None,
-    };
+    let ticket = needs_source_instance.then(|| context.reserve_pending_generic_request());
     let call = DeferredCall::Generic(Box::new(DeferredGenericCall {
-        template: template.clone(),
+        template: template_handle.into_retained(context),
         parameter_expectations,
         arguments,
         call_span,
         authored_handling,
         result_shapes: numeric_signature.result_shapes,
+        waiting: numeric_signature.waiting,
         expected_result_type_ids,
         error_return: numeric_signature.error_return,
         ticket,
@@ -346,16 +587,16 @@ fn never_generic_call(
     }
 }
 
-fn parse_ready_instance_call(
+fn finish_ready_generic_call(
     input: GenericFunctionCallParseInput<'_, '_, '_>,
     raw_arguments: Vec<CallArgument<OwnedExpr>>,
-    parameter_expectations: &[ParameterExpectation],
+    inference: GenericFunctionInference,
+    lane: GenericCallLane,
 ) -> Result<ParsedFunctionCallExpression, ExpressionParseError> {
     let GenericFunctionCallParseInput {
         token_stream,
         template,
         context,
-        expected_context,
         value_required,
         allow_boundary_catch,
         call_span,
@@ -365,52 +606,176 @@ fn parse_ready_instance_call(
         const_values,
         string_table,
         path_fork,
+        ..
     } = input;
-
-    // Expected-result evidence is already ignored for a Never template inside inference, whose
-    // evidence collection is gated on an ordinary `Returns` contract.
-    let inference = infer_generic_function_call_with_expectations(
-        GenericFunctionInferenceInput {
-            template,
-            context,
-            raw_arguments: &raw_arguments,
-            expression_builder,
-            expected_context,
-            call_span,
-            receiver: None,
-            type_environment: type_interner.environment_mut_for_derived_types(),
-            string_table,
-            path_fork,
-        },
-        parameter_expectations,
-    )?;
+    let template = template.as_template();
     let selected_evidence = validate_generic_function_bound_evidence(
         template,
-        inference.key.type_arguments.as_ref(),
+        &inference,
         context,
         type_interner.environment(),
         path_fork,
         string_table,
         call_span,
     )?;
-
-    if context.is_generic_function_instantiation_active(&inference.key) {
-        return Err(recursive_generic_function_instantiation(
-            path_fork.component(template.function_path),
-            call_span,
-        )
-        .into());
-    }
-    let callee_name = CallDiagnosticName::PathComponent {
-        component: path_fork.component(template.function_path),
-        fallback: "<generic function>",
-    };
-    let expectations =
-        expectations_from_user_parameters(&inference.signature.parameters, path_fork);
-    let type_check_context = type_interner.type_check_context();
-    let arguments = resolve_call_arguments(
-        CallDiagnosticContext::function(callee_name),
+    let symbolic_validation = matches!(lane, GenericCallLane::TemplateValidation);
+    let arguments = resolve_inferred_call_arguments(
+        template,
+        &inference.signature,
         raw_arguments,
+        symbolic_validation,
+        call_span,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    )?;
+
+    if let Some(declaration) = template.external_binding {
+        let call = inferred_external_call(
+            declaration,
+            inference,
+            arguments,
+            context,
+            type_interner.environment_mut_for_derived_types(),
+            call_span,
+        );
+        return finish_external_function_call_expression(
+            call,
+            CallFinishContext {
+                token_stream,
+                context,
+                evaluation: CallableEvaluation::Runtime,
+                value_required,
+                allow_boundary_catch,
+                warnings,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            },
+        )
+        .map(ParsedFunctionCallExpression::Value);
+    }
+
+    let request = if symbolic_validation {
+        None
+    } else {
+        Some(source_generic_instance_request(
+            template,
+            inference.key,
+            selected_evidence,
+            context,
+            path_fork,
+            string_table,
+            call_span,
+        )?)
+    };
+    let call_name = request
+        .as_ref()
+        .map_or(template.function_path, |request| request.instance_path);
+    let completed = match &inference.signature.return_contract {
+        FunctionReturnContract::Never => {
+            let never_call = never_generic_call(
+                path_fork,
+                template.function_path,
+                call_name,
+                arguments,
+                call_span,
+            );
+            crate::compiler_frontend::ast::expressions::function_calls::reject_never_call_continuation(
+                token_stream,
+                never_call.name,
+                call_span,
+            )?;
+            ParsedFunctionCallExpression::Terminating(Box::new(never_call))
+        }
+        FunctionReturnContract::Returns(shape) => {
+            let expression = finish_generic_function_call(GenericFunctionCallFinishInput {
+                token_stream,
+                context,
+                call: HandledFallibleCall {
+                    name: call_name,
+                    args: arguments,
+                    result_type_ids: shape.success().to_vec(),
+                    call_span,
+                },
+                declaration_path: template.function_path,
+                error_return_type_id: shape.error(),
+                value_required,
+                allow_boundary_catch,
+                warnings,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            })?;
+            ParsedFunctionCallExpression::Value(expression)
+        }
+    };
+    if let Some(request) = request {
+        context.record_generic_function_instantiation_request(request);
+    }
+    Ok(completed)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "resolved call validation borrows stage-owned stores separately"
+)]
+fn resolve_inferred_call_arguments(
+    template: &GenericFunctionTemplate,
+    signature: &FunctionSignature,
+    arguments: Vec<CallArgument<OwnedExpr>>,
+    symbolic_validation: bool,
+    call_span: Option<SourceSpan>,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
+    let component = path_fork.component(template.function_path);
+    let mut expectations = expectations_from_user_parameters(&signature.parameters, path_fork);
+    let diagnostics = if template.external_binding.is_some() {
+        for expectation in &mut expectations {
+            expectation.name = None;
+        }
+        CallDiagnosticContext::host_function(CallDiagnosticName::PathComponent {
+            component,
+            fallback: "<external function>",
+        })
+    } else {
+        CallDiagnosticContext::function(CallDiagnosticName::PathComponent {
+            component,
+            fallback: "<generic function>",
+        })
+    };
+
+    // Source shapes may include unresolved symbolic structure. The binding profile contains
+    // only bare numeric parameters and exact scalar slots, so its substituted types can be
+    // compared directly even in a symbolic body. In particular, check the fixed slots there.
+    if symbolic_validation && template.external_binding.is_none() {
+        return Ok(resolve_call_arguments_shape_and_access(
+            diagnostics,
+            arguments,
+            &expectations,
+            call_span,
+            expression_builder,
+            const_values,
+            string_table,
+            type_interner.environment(),
+            path_fork,
+        )?);
+    }
+
+    let type_check_context = type_interner.type_check_context();
+    Ok(resolve_call_arguments(
+        diagnostics,
+        arguments,
         &expectations,
         call_span,
         CallArgumentResolutionContext {
@@ -421,195 +786,90 @@ fn parse_ready_instance_call(
             compatibility_cache: type_check_context.compatibility_cache,
             path_fork,
         },
-    )
-    .map_err(ExpressionParseError::from)?;
-
-    // A Never template has no success or error channel. The standalone statement owner lifts the
-    // terminating outcome, and the instantiation request still publishes because the active call
-    // is real executable work.
-    if inference.signature.return_contract.is_never() {
-        let never_call = never_generic_call(
-            path_fork,
-            template.function_path,
-            inference.instance_path,
-            arguments,
-            call_span,
-        );
-        crate::compiler_frontend::ast::expressions::function_calls::reject_never_call_continuation(
-            token_stream,
-            never_call.name,
-            call_span,
-        )?;
-        context.record_generic_function_instantiation_request(
-            GenericFunctionInstantiationRequest {
-                declaration_identity: template.declaration_identity.clone(),
-                evidence: selected_evidence,
-                key: inference.key,
-                instance_path: inference.instance_path,
-                call_span,
-            },
-        );
-        return Ok(ParsedFunctionCallExpression::Terminating(Box::new(
-            never_call,
-        )));
-    }
-
-    let call = HandledFallibleCall {
-        name: inference.instance_path,
-        args: arguments,
-        result_type_ids: match &inference.signature.return_contract {
-            FunctionReturnContract::Returns(shape) => shape.success().to_vec(),
-            // The explicit Never arm above returns before this ordinary call is built.
-            FunctionReturnContract::Never => crate::compiler_bug!(
-                CompilerStage::AstConstruction,
-                "a Never generic instance reached ordinary call completion"
-            ),
-        },
-        call_span,
-    };
-
-    let expression = finish_generic_function_call(GenericFunctionCallFinishInput {
-        token_stream,
-        context,
-        call,
-        declaration_path: template.function_path,
-        error_return_type_id: inference.signature.return_contract.error_slot(),
-        value_required,
-        allow_boundary_catch,
-        warnings,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    })?;
-
-    context.record_generic_function_instantiation_request(GenericFunctionInstantiationRequest {
-        declaration_identity: template.declaration_identity.clone(),
-        evidence: selected_evidence,
-        key: inference.key,
-        instance_path: inference.instance_path,
-        call_span,
-    });
-
-    Ok(ParsedFunctionCallExpression::Value(expression))
+    )?)
 }
 
-fn validate_ready_template_call(
-    input: GenericFunctionCallParseInput<'_, '_, '_>,
-    raw_arguments: Vec<CallArgument<OwnedExpr>>,
-    parameter_expectations: &[ParameterExpectation],
-) -> Result<ParsedFunctionCallExpression, ExpressionParseError> {
-    let GenericFunctionCallParseInput {
-        token_stream,
-        template,
-        context,
-        expected_context,
-        value_required,
-        allow_boundary_catch,
-        call_span,
-        warnings,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        path_fork,
-    } = input;
-
-    // Expected-result evidence is already ignored for a Never template inside inference, whose
-    // evidence collection is gated on an ordinary `Returns` contract.
-    let inference = infer_generic_function_call_with_expectations(
-        GenericFunctionInferenceInput {
-            template,
-            context,
-            raw_arguments: &raw_arguments,
-            expression_builder,
-            expected_context,
-            call_span,
-            receiver: None,
-            type_environment: type_interner.environment_mut_for_derived_types(),
-            string_table,
-            path_fork,
-        },
-        parameter_expectations,
-    )?;
-    validate_generic_function_bound_evidence(
-        template,
-        inference.key.type_arguments.as_ref(),
-        context,
-        type_interner.environment(),
-        path_fork,
-        string_table,
-        call_span,
-    )?;
-
-    let callee_name = CallDiagnosticName::PathComponent {
-        component: path_fork.component(template.function_path),
-        fallback: "<generic function>",
-    };
-    let expectations =
-        expectations_from_user_parameters(&inference.signature.parameters, path_fork);
-    let arguments = resolve_call_arguments_shape_and_access(
-        CallDiagnosticContext::function(callee_name),
-        raw_arguments,
-        &expectations,
-        call_span,
-        expression_builder,
-        const_values,
-        string_table,
-        type_interner.environment(),
-        path_fork,
-    )
-    .map_err(ExpressionParseError::from)?;
-
-    if inference.signature.return_contract.is_never() {
-        let never_call = never_generic_call(
-            path_fork,
-            template.function_path,
-            template.function_path,
-            arguments,
-            call_span,
-        );
-        crate::compiler_frontend::ast::expressions::function_calls::reject_never_call_continuation(
-            token_stream,
-            never_call.name,
-            call_span,
-        )?;
-        return Ok(ParsedFunctionCallExpression::Terminating(Box::new(
-            never_call,
-        )));
-    }
-
-    let call = HandledFallibleCall {
-        name: template.function_path,
-        args: arguments,
-        result_type_ids: match &inference.signature.return_contract {
-            FunctionReturnContract::Returns(shape) => shape.success().to_vec(),
-            // The explicit Never arm above returns before this ordinary call is built.
-            FunctionReturnContract::Never => crate::compiler_bug!(
+fn inferred_external_call(
+    declaration: ExternalFunctionId,
+    inference: GenericFunctionInference,
+    args: Vec<CallArgument<OwnedExpr>>,
+    context: &ScopeContext,
+    environment: &mut TypeEnvironment,
+    span: Option<SourceSpan>,
+) -> ParsedExternalFunctionCall {
+    let returns = inference
+        .signature
+        .return_contract
+        .ordinary()
+        .unwrap_or_else(|| {
+            crate::compiler_bug!(
                 CompilerStage::AstConstruction,
-                "a Never generic template reached ordinary call validation"
-            ),
-        },
-        call_span,
+                "a trusted scalar binding must have an ordinary return contract"
+            )
+        });
+    let registry = &context.external_package_registry;
+    let resolved = match inference.key.type_arguments.as_ref() {
+        [argument] => NumericScalar::from_type_id(*argument, environment)
+            .map(|scalar| registry.resolve_scalar_call(declaration, &[scalar], environment)),
+        arguments => arguments
+            .iter()
+            .map(|&ty| NumericScalar::from_type_id(ty, environment))
+            .collect::<Option<Vec<_>>>()
+            .map(|scalars| registry.resolve_scalar_call(declaration, &scalars, environment)),
     };
+    let id = match resolved {
+        Some(id) => id,
+        // Validated numeric limits prove any remaining symbolic arguments are numeric. This
+        // call is only a template witness; its executable body will select a concrete target.
+        None if context.generic_template_validation => declaration,
+        None => crate::compiler_bug!(
+            CompilerStage::AstConstruction,
+            "an executable scalar binding argument must be a concrete numeric type"
+        ),
+    };
+    ParsedExternalFunctionCall {
+        id,
+        args,
+        result_type_ids: returns.success().to_vec(),
+        requires_external_float_validation: external_call_requires_float_validation(
+            returns.success(),
+            environment,
+        ),
+        error_return_type_id: returns.error(),
+        span,
+    }
+}
 
-    finish_generic_function_call(GenericFunctionCallFinishInput {
-        token_stream,
-        context,
-        call,
-        declaration_path: template.function_path,
-        error_return_type_id: inference.signature.return_contract.error_slot(),
-        value_required,
-        allow_boundary_catch,
-        warnings,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
+pub(super) fn source_generic_instance_request(
+    template: &GenericFunctionTemplate,
+    key: GenericFunctionInstanceKey,
+    evidence: Box<[BoundEvidenceSelection]>,
+    context: &ScopeContext,
+    path_fork: &mut PathInternerFork,
+    string_table: &mut StringTable,
+    call_span: Option<SourceSpan>,
+) -> Result<GenericFunctionInstantiationRequest, ExpressionParseError> {
+    if context.is_generic_function_instantiation_active(&key) {
+        return Err(recursive_generic_function_instantiation(
+            path_fork.component(template.function_path),
+            call_span,
+        )
+        .into());
+    }
+    let instance_path = generic_function_instance_path(
+        template.function_path,
+        &key.type_arguments,
         path_fork,
+        string_table,
+        call_span,
+    )?;
+    Ok(GenericFunctionInstantiationRequest {
+        declaration_identity: template.declaration_identity.clone(),
+        evidence,
+        key,
+        instance_path,
+        call_span,
     })
-    .map(ParsedFunctionCallExpression::Value)
 }
 
 pub(crate) fn parse_generic_function_call_expression(
@@ -624,15 +884,9 @@ pub(crate) fn validate_generic_function_template_call_expression(
     parse_generic_call_in_lane(input, GenericCallLane::TemplateValidation)
 }
 
-/// Completes a generic call retained while its numeric arguments were pending.
-///
-/// WHAT: completes the argument list through the body session, then infers, validates, and resolves
-///       the call the same way the ready path does for its parse lane. The completed signature's
-///       return contract decides whether the result is a value or a terminating `NeverCall`, and
-///       the reserved instantiation request publishes last.
-/// WHY: the call's routing was fixed at its source position, so completion supplies only concrete
-///      argument values; the inferred signature is the authoritative contract owner, so no caller
-///      preference is needed. The reserved ticket keeps the request in parse order.
+/// Resumes a generic call with the argument routing fixed at its source site. An executable
+/// source call publishes its reserved request last; a binding emits its selected external call
+/// directly. If source completion fails, abandon its request ticket.
 pub(crate) fn complete_deferred_generic_call<
     'env,
     S: DeferredExpressionCompletion<'env> + ?Sized,
@@ -641,7 +895,7 @@ pub(crate) fn complete_deferred_generic_call<
     session: &mut S,
 ) -> Result<CompletedExpression, ExpressionParseError> {
     let ticket = deferred.ticket;
-    let completion = complete_reserved_generic_call(deferred, &mut *session);
+    let completion = finish_deferred_generic_call(deferred, &mut *session);
     match (completion, ticket) {
         (Err(error), Some(ticket)) => {
             // A failed completion must not leave its reserved slot Pending: commit would then
@@ -656,10 +910,9 @@ pub(crate) fn complete_deferred_generic_call<
 
 /// Chooses one retained generic-call argument's destination from its linked numeric class.
 ///
-/// WHAT: an argument still inferred takes its class's receiver witness when one exists, the same
-///       destination a forward producer of that class takes. With no witness it stays inferred.
-/// WHY: an exact witness already on the argument's class, such as an immediate result, must type
-///      the literal. Completing the argument while it is inferred defaults the literal first.
+/// A retained argument keeps its own destination if already established. Otherwise an exact
+/// class witness can type its literals before defaulting. A symbolic witness only reaches a
+/// raw recipe, never the named or forward operands sharing its class.
 pub(crate) fn choose_retained_argument_destination<
     'env,
     S: DeferredExpressionCompletion<'env> + ?Sized,
@@ -672,9 +925,7 @@ pub(crate) fn choose_retained_argument_destination<
             shape,
             mut expression,
         } => {
-            if let Some(origin) = shape.origin_shape
-                && matches!(expression.expected, ExpectedType::Infer)
-            {
+            if let Some(origin) = shape.origin_shape {
                 let DeferredExpressionServices {
                     context,
                     type_interner,
@@ -689,10 +940,14 @@ pub(crate) fn choose_retained_argument_destination<
                     Some(class) => merged_receiver_type(&mut state, class)?,
                     None => None,
                 };
+                let environment = type_interner.environment();
                 if let Some(type_id) = receiver
-                    .and_then(|type_id| numeric_witness_type(type_id, type_interner.environment()))
+                    && matches!(expression.expected, ExpectedType::Infer)
+                    && (environment.numeric_parameter_family(type_id).is_none()
+                        || expression.items.iter().all(item_is_literal_recipe_shape))
                 {
-                    expression.expected = ExpectedType::NumericLiteral(type_id);
+                    expression.expected =
+                        expected_type_for_resolved_parameter(type_id, environment);
                 }
             }
             Ok(DeferredCallArgument::Retained { shape, expression })
@@ -701,12 +956,7 @@ pub(crate) fn choose_retained_argument_destination<
     }
 }
 
-/// Runs the completion steps that may fail after a request ticket is reserved.
-///
-/// WHAT: everything up to and including request publication; the caller abandons the ticket on error.
-/// WHY: publication is the only step that consumes the reserved slot, so a failure before it must
-///      release the slot instead of leaving it Pending.
-fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
+fn finish_deferred_generic_call<'env, S: DeferredExpressionCompletion<'env> + ?Sized>(
     deferred: DeferredGenericCall,
     session: &mut S,
 ) -> Result<CompletedExpression, ExpressionParseError> {
@@ -754,7 +1004,8 @@ fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + 
             path_fork,
         },
         &parameter_expectations,
-    )?;
+    )?
+    .expect("a completion cannot introduce a waiting argument");
     verify_completed_error_return(
         error_return,
         inference.signature.return_contract.error_slot(),
@@ -771,7 +1022,7 @@ fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + 
     }
     let selected_evidence = validate_generic_function_bound_evidence(
         &template,
-        inference.key.type_arguments.as_ref(),
+        &inference,
         context,
         type_interner.environment(),
         path_fork,
@@ -779,57 +1030,48 @@ fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + 
         call_span,
     )?;
 
-    let callee_name = CallDiagnosticName::PathComponent {
-        component: path_fork.component(template.function_path),
-        fallback: "<generic function>",
-    };
-    let expectations =
-        expectations_from_user_parameters(&inference.signature.parameters, path_fork);
-    // A reserved ticket marks the instance lane; template-validation calls reserve none.
-    let (call_name, arguments) = match ticket {
-        Some(_) => {
-            if context.is_generic_function_instantiation_active(&inference.key) {
-                return Err(recursive_generic_function_instantiation(
-                    path_fork.component(template.function_path),
-                    call_span,
-                )
-                .into());
-            }
-            let type_check_context = type_interner.type_check_context();
-            let resolved = resolve_call_arguments(
-                CallDiagnosticContext::function(callee_name),
-                raw_arguments,
-                &expectations,
-                call_span,
-                CallArgumentResolutionContext {
-                    expression_builder,
-                    const_values,
-                    string_table,
-                    type_environment: type_check_context.type_environment,
-                    compatibility_cache: type_check_context.compatibility_cache,
-                    path_fork,
-                },
-            )
-            .map_err(ExpressionParseError::from)?;
-            (inference.instance_path, resolved)
-        }
-        None => {
-            let resolved = resolve_call_arguments_shape_and_access(
-                CallDiagnosticContext::function(callee_name),
-                raw_arguments,
-                &expectations,
-                call_span,
-                expression_builder,
-                const_values,
-                string_table,
-                type_interner.environment(),
-                path_fork,
-            )
-            .map_err(ExpressionParseError::from)?;
+    let arguments = resolve_inferred_call_arguments(
+        &template,
+        &inference.signature,
+        raw_arguments,
+        ticket.is_none(),
+        call_span,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    )?;
+    if let Some(declaration) = template.external_binding {
+        let call = inferred_external_call(
+            declaration,
+            inference,
+            arguments,
+            context,
+            type_interner.environment_mut_for_derived_types(),
+            call_span,
+        );
+        return emit_external_function_call(call, authored_handling, expression_builder)
+            .map(CompletedExpression::Value);
+    }
 
-            (template.function_path, resolved)
-        }
+    let pending_request = if let Some(ticket) = ticket {
+        let request = source_generic_instance_request(
+            &template,
+            inference.key,
+            selected_evidence,
+            context,
+            path_fork,
+            string_table,
+            call_span,
+        )?;
+        Some((ticket, request))
+    } else {
+        None
     };
+    let call_name = pending_request
+        .as_ref()
+        .map_or(template.function_path, |(_, request)| request.instance_path);
 
     let completed = match &inference.signature.return_contract {
         // The completed signature owns the contract: a Never template has no success or error
@@ -862,17 +1104,8 @@ fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + 
         }
     };
 
-    if let Some(ticket) = ticket {
-        context.publish_pending_generic_request(
-            ticket,
-            GenericFunctionInstantiationRequest {
-                declaration_identity: template.declaration_identity.clone(),
-                evidence: selected_evidence,
-                key: inference.key,
-                instance_path: inference.instance_path,
-                call_span,
-            },
-        )?;
+    if let Some((ticket, request)) = pending_request {
+        context.publish_pending_generic_request(ticket, request)?;
     }
     Ok(completed)
 }
@@ -1099,8 +1332,8 @@ pub(crate) struct GenericFunctionInferenceInput<'a> {
     pub(crate) expected_context: GenericCallExpectedContext<'a>,
     pub(crate) call_span: Option<SourceSpan>,
     pub(crate) type_environment: &'a mut TypeEnvironment,
-    pub(crate) string_table: &'a mut StringTable,
-    pub(crate) path_fork: &'a mut PathInternerFork,
+    pub(crate) string_table: &'a StringTable,
+    pub(crate) path_fork: &'a PathInternerFork,
 }
 
 /// The hidden receiver's exact type, available even before a retained chain produces its value.
@@ -1110,12 +1343,35 @@ pub(super) struct GenericReceiverInferenceFacts {
 }
 
 pub(crate) struct GenericFunctionInference {
+    evidence_locations: GenericBindingEvidenceLocations,
     pub(crate) key: GenericFunctionInstanceKey,
-    pub(crate) instance_path: PathId,
-    pub(crate) signature: FunctionSignature,
+    pub(crate) signature: Rc<FunctionSignature>,
 }
 
-struct GenericBindingEvidenceLocations {
+/// A present non-optional result can fill one optional receiver layer. An
+/// unrestricted bare parameter may itself be optional, so keep its exact type.
+pub(super) fn receiving_payload(
+    declared: TypeId,
+    receiver: TypeId,
+    environment: &TypeEnvironment,
+    bindings: &GenericTypeBindings,
+) -> TypeId {
+    let Some(payload) = environment.option_inner_type(receiver) else {
+        return receiver;
+    };
+    if environment.is_option(declared) {
+        return receiver;
+    }
+    if let Some(parameter) = environment.bare_generic_parameter(declared)
+        && environment.numeric_parameter_family(declared).is_none()
+        && bindings.get(parameter) != Some(payload)
+    {
+        return receiver;
+    }
+    payload
+}
+
+pub(super) struct GenericBindingEvidenceLocations {
     spans_by_parameter: FxHashMap<GenericParameterId, GenericEvidenceLocation>,
 }
 
@@ -1129,12 +1385,36 @@ struct GenericBindingEvidenceContext<'a> {
     bindings: &'a mut GenericTypeBindings,
     evidence_locations: &'a mut GenericBindingEvidenceLocations,
     type_environment: &'a TypeEnvironment,
-    string_table: &'a mut StringTable,
     path_fork: &'a PathInternerFork,
 }
 
 impl GenericBindingEvidenceLocations {
-    fn new() -> Self {
+    /// Reconcile independently available arguments before any dependent call
+    /// chooses a specialisation. Use the same spans and conflicts as final inference.
+    pub(super) fn collect(
+        &mut self,
+        template: &GenericFunctionTemplate,
+        bindings: &mut GenericTypeBindings,
+        type_environment: &TypeEnvironment,
+        path_fork: &PathInternerFork,
+        pair: (TypeId, TypeId),
+        span: Option<SourceSpan>,
+    ) -> Result<(), ExpressionParseError> {
+        collect_binding_evidence(
+            &mut GenericBindingEvidenceContext {
+                template,
+                bindings,
+                evidence_locations: self,
+                type_environment,
+                path_fork,
+            },
+            pair.0,
+            pair.1,
+            span,
+        )
+    }
+
+    pub(super) fn new() -> Self {
         Self {
             spans_by_parameter: FxHashMap::default(),
         }
@@ -1144,25 +1424,16 @@ impl GenericBindingEvidenceLocations {
         self.spans_by_parameter.get(&parameter_id).cloned()
     }
 
-    fn record_first_bindings(
+    pub(super) fn record_first_bindings(
         &mut self,
-        template: &GenericFunctionTemplate,
-        bindings: &GenericTypeBindings,
-        type_environment: &TypeEnvironment,
+        parameters: &[GenericParameterId],
         span: Option<SourceSpan>,
     ) {
-        let Some(parameter_list) =
-            type_environment.generic_parameters(template.generic_parameter_list_id)
-        else {
-            return;
-        };
-
-        for parameter in &parameter_list.parameters {
-            if bindings.get(parameter.id).is_some() {
-                self.spans_by_parameter
-                    .entry(parameter.id)
-                    .or_insert(GenericEvidenceLocation { span });
-            }
+        for &parameter in parameters {
+            increment_ast_counter(AstCounter::GenericBindingEvidenceParameterVisits);
+            self.spans_by_parameter
+                .entry(parameter)
+                .or_insert(GenericEvidenceLocation { span });
         }
     }
 }
@@ -1175,13 +1446,17 @@ pub(crate) fn infer_generic_function_call(
         input.path_fork,
         input.type_environment,
     );
-    infer_generic_function_call_with_expectations(input, &expectations)
+    Ok(
+        infer_generic_function_call_with_expectations(input, &expectations)?
+            .expect("a receiver method is not an open argument slot"),
+    )
 }
 
+/// `None` only for an incomplete single success in an open argument position.
 fn infer_generic_function_call_with_expectations(
     input: GenericFunctionInferenceInput<'_>,
     expectations: &[ParameterExpectation],
-) -> Result<GenericFunctionInference, ExpressionParseError> {
+) -> Result<Option<GenericFunctionInference>, ExpressionParseError> {
     let GenericFunctionInferenceInput {
         template,
         context,
@@ -1211,7 +1486,6 @@ fn infer_generic_function_call_with_expectations(
         &mut evidence_locations,
         expression_builder,
         type_environment,
-        string_table,
         path_fork,
     )?;
 
@@ -1229,7 +1503,6 @@ fn infer_generic_function_call_with_expectations(
             &mut bindings,
             &mut evidence_locations,
             type_environment,
-            string_table,
             path_fork,
             call_span,
         )?;
@@ -1238,6 +1511,18 @@ fn infer_generic_function_call_with_expectations(
     }
 
     let Some(type_arguments) = type_arguments else {
+        if matches!(
+            expected_context,
+            GenericCallExpectedContext::WaitingArgument
+        ) && template
+            .signature
+            .return_contract
+            .ordinary()
+            .and_then(|returns| returns.single_success_slot())
+            .is_some_and(|result| type_environment.contains_generic_parameter(result))
+        {
+            return Ok(None);
+        }
         let missing_parameters =
             missing_generic_parameter_names(template, &bindings, type_environment);
         return Err(cannot_infer_generic_function_arguments(
@@ -1248,23 +1533,36 @@ fn infer_generic_function_call_with_expectations(
         .into());
     };
 
-    let mapping = type_environment
-        .build_parameter_mapping(template.generic_parameter_list_id, &type_arguments)
-        .ok_or_else(|| {
-            cannot_infer_generic_function_arguments(
-                path_fork.component(template.function_path),
-                missing_generic_parameter_names(template, &bindings, type_environment),
-                call_span,
-            )
-        })?;
-    let signature = substitute_function_signature(&template.signature, &mapping, type_environment);
+    // A quoted source directory can have the same path components as a trusted package.
+    let target = match template.external_binding {
+        Some(id) => ResolvedCallableTarget::Host(id),
+        None => ResolvedCallableTarget::Function(template.function_path),
+    };
+    let signature = shared_call_signature(
+        context,
+        target,
+        &template.signature,
+        CallSignatureArguments::Inferred(template.generic_parameter_list_id, &type_arguments),
+        type_environment,
+    )
+    .ok_or_else(|| {
+        cannot_infer_generic_function_arguments(
+            path_fork.component(template.function_path),
+            missing_generic_parameter_names(template, &bindings, type_environment),
+            call_span,
+        )
+    })?;
+    let key = GenericFunctionInstanceKey {
+        function_path: template.function_path,
+        type_arguments,
+    };
     let concrete = GenericBoundEvidenceContext {
         type_environment,
         trait_environment: Some(context.trait_environment()),
         lookup: Some(BoundLookup::in_scope(context, path_fork)),
         strings: string_table,
     };
-    concrete.retain_argument_selections(&type_arguments, call_span)?;
+    concrete.retain_argument_selections(&key.type_arguments, call_span)?;
     concrete.validate_substituted_applications(
         signature
             .parameters
@@ -1287,17 +1585,10 @@ fn infer_generic_function_call_with_expectations(
             instantiate_closure_slot(context, closure, slot);
         }
     }
-    let instance_path = generic_function_instance_path(
-        template.function_path,
-        type_arguments.as_ref(),
-        path_fork,
-        string_table,
-        call_span,
-    )?;
-
-    // Record only parameters the callee receives symbolically. A concrete argument
-    // does not acquire a symbolic dependency through a different argument slot.
-    if context.generic_template_validation
+    // Only source templates can forward deferred proof dependencies. An external binding's
+    // fixed effect contract is already carried by its own call identity.
+    if template.external_binding.is_none()
+        && context.generic_template_validation
         && let Some(span) = call_span
         && let Some(active) = context.active_generic_type_context()
         && let Some(parameters) = type_environment.generic_parameters(active.parameter_list_id)
@@ -1305,7 +1596,7 @@ fn infer_generic_function_call_with_expectations(
         use crate::compiler_frontend::ast::receiver_methods::TemplateCall;
         let mut slots = Vec::new();
         let mut nested = Vec::new();
-        for (index, &argument) in type_arguments.iter().enumerate() {
+        for (index, &argument) in key.type_arguments.iter().enumerate() {
             let mut forward = |id| {
                 if let Some(source) = parameters
                     .parameters
@@ -1333,19 +1624,16 @@ fn infer_generic_function_call_with_expectations(
         }
     }
 
-    Ok(GenericFunctionInference {
-        key: GenericFunctionInstanceKey {
-            function_path: template.function_path,
-            type_arguments,
-        },
-        instance_path,
+    Ok(Some(GenericFunctionInference {
+        evidence_locations,
+        key,
         signature,
-    })
+    }))
 }
 
 pub(crate) fn validate_generic_function_bound_evidence(
     template: &GenericFunctionTemplate,
-    type_arguments: &[TypeId],
+    inference: &GenericFunctionInference,
     context: &ScopeContext,
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
@@ -1361,11 +1649,21 @@ pub(crate) fn validate_generic_function_bound_evidence(
     let trait_environment = context.trait_environment();
 
     let mut selected_evidence = Vec::new();
-    for (parameter, concrete_type_id) in parameter_list.parameters.iter().zip(type_arguments) {
+    for (parameter, concrete_type_id) in parameter_list
+        .parameters
+        .iter()
+        .zip(&inference.key.type_arguments)
+    {
+        let site = inference
+            .evidence_locations
+            .previous(parameter.id)
+            .and_then(|evidence| evidence.span)
+            .or(call_span);
         if type_environment.exposes_anonymous_type(*concrete_type_id) {
-            return Err(names_declarations::anonymous_type_boundary(call_span).into());
+            return Err(names_declarations::anonymous_type_boundary(site).into());
         }
-        for trait_id in &parameter.trait_bounds {
+        validate_numeric_limit(parameter, *concrete_type_id, type_environment, site)?;
+        for trait_id in parameter.limit.traits() {
             if let Some(selection) = select_bound(
                 *concrete_type_id,
                 *trait_id,
@@ -1376,7 +1674,7 @@ pub(crate) fn validate_generic_function_bound_evidence(
                 BoundDemand::Function {
                     name: path_fork.component(template.function_path),
                     parameter: parameter.name,
-                    span: call_span,
+                    span: site,
                 },
             )? {
                 selected_evidence.push(selection);
@@ -1396,16 +1694,19 @@ impl<'a> GenericCallExpectedContext<'a> {
                 Some(expected_result_type_ids)
             }
 
-            GenericCallExpectedContext::ImmediateResult(_) | GenericCallExpectedContext::None => {
-                None
-            }
+            GenericCallExpectedContext::ImmediateResult(_)
+            | GenericCallExpectedContext::WaitingArgument
+            | GenericCallExpectedContext::WaitingField(_)
+            | GenericCallExpectedContext::WaitingElement(_)
+            | GenericCallExpectedContext::ArgumentResult(_)
+            | GenericCallExpectedContext::None => None,
         }
     }
 }
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "binding collection keeps the template, routed arguments, expectations and receiver facts, mutable binding/evidence/string state and shared expression/type/path state as separate inputs"
+    reason = "binding collection keeps routed arguments, evidence and semantic stores separate"
 )]
 fn collect_call_argument_bindings(
     template: &GenericFunctionTemplate,
@@ -1416,7 +1717,6 @@ fn collect_call_argument_bindings(
     evidence_locations: &mut GenericBindingEvidenceLocations,
     expression_builder: &AstExpressionBuilder,
     type_environment: &TypeEnvironment,
-    string_table: &mut StringTable,
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
     let mut evidence_context = GenericBindingEvidenceContext {
@@ -1424,11 +1724,15 @@ fn collect_call_argument_bindings(
         bindings,
         evidence_locations,
         type_environment,
-        string_table,
         path_fork,
     };
 
     for (slot, argument) in routed_arguments.iter().enumerate() {
+        let ExpectedParameterType::GenericParameter(template_type_id) =
+            expectations[slot].expected_type
+        else {
+            continue;
+        };
         let (argument_type_id, argument_span) = match (slot, receiver, *argument) {
             (0, Some(receiver), _) => (receiver.type_id, receiver.span),
             (_, _, Some(argument)) => {
@@ -1445,14 +1749,6 @@ fn collect_call_argument_bindings(
                 (argument_type_id, argument.span)
             }
             _ => continue,
-        };
-        let template_type_id = match expectations[slot].expected_type {
-            ExpectedParameterType::Known(type_id)
-            | ExpectedParameterType::GenericParameter(type_id) => type_id,
-            ExpectedParameterType::ConstructionShape(_)
-            | ExpectedParameterType::UnknownExternal => {
-                continue;
-            }
         };
 
         collect_binding_evidence(
@@ -1477,7 +1773,6 @@ fn collect_expected_result_bindings(
     bindings: &mut GenericTypeBindings,
     evidence_locations: &mut GenericBindingEvidenceLocations,
     type_environment: &TypeEnvironment,
-    string_table: &mut StringTable,
     path_fork: &PathInternerFork,
     span: Option<SourceSpan>,
 ) -> Result<(), ExpressionParseError> {
@@ -1486,7 +1781,6 @@ fn collect_expected_result_bindings(
         bindings,
         evidence_locations,
         type_environment,
-        string_table,
         path_fork,
     };
 
@@ -1495,12 +1789,13 @@ fn collect_expected_result_bindings(
         .copied()
         .zip(expected_result_type_ids.iter())
     {
-        collect_binding_evidence(
-            &mut evidence_context,
+        let actual = receiving_payload(
             template_return_type,
             *expected_type,
-            span,
-        )?;
+            type_environment,
+            evidence_context.bindings,
+        );
+        collect_binding_evidence(&mut evidence_context, template_return_type, actual, span)?;
     }
 
     Ok(())
@@ -1512,6 +1807,7 @@ fn collect_binding_evidence(
     concrete_type_id: TypeId,
     span: Option<SourceSpan>,
 ) -> Result<(), ExpressionParseError> {
+    let before = context.bindings.binding_count();
     match context
         .type_environment
         .try_collect_type_parameter_bindings_typeid(
@@ -1520,12 +1816,9 @@ fn collect_binding_evidence(
             &mut *context.bindings,
         ) {
         Ok(true) => {
-            context.evidence_locations.record_first_bindings(
-                context.template,
-                &*context.bindings,
-                context.type_environment,
-                span,
-            );
+            context
+                .evidence_locations
+                .record_first_bindings(context.bindings.parameters_bound_since(before), span);
             Ok(())
         }
         Ok(false) => {
@@ -1539,7 +1832,6 @@ fn collect_binding_evidence(
             conflict,
             &*context.evidence_locations,
             context.type_environment,
-            &mut *context.string_table,
             context.path_fork,
             span,
         )
@@ -1551,7 +1843,6 @@ fn binding_conflict_diagnostic(
     conflict: BindingConflict,
     evidence_locations: &GenericBindingEvidenceLocations,
     type_environment: &TypeEnvironment,
-    string_table: &mut StringTable,
     path_fork: &PathInternerFork,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
@@ -1563,7 +1854,7 @@ fn binding_conflict_diagnostic(
                 .find(|parameter| parameter.id == conflict.parameter_id)
                 .map(|parameter| parameter.name)
         })
-        .unwrap_or_else(|| string_table.intern("<generic parameter>"));
+        .expect("a conflicting parameter belongs to the linked signature");
 
     let previous = evidence_locations.previous(conflict.parameter_id);
     conflicting_generic_function_argument(
@@ -1575,16 +1866,69 @@ fn binding_conflict_diagnostic(
     )
 }
 
+pub(crate) enum CallSignatureArguments<'a> {
+    Inferred(GenericParameterListId, &'a [TypeId]),
+    AlignedReceiver(TypeId),
+}
+
+/// Substitutes only the immutable declared contract, not any of the call's evidence or demand.
+pub(crate) fn shared_call_signature(
+    context: &ScopeContext,
+    target: ResolvedCallableTarget,
+    declared: &FunctionSignature,
+    arguments: CallSignatureArguments<'_>,
+    type_environment: &mut TypeEnvironment,
+) -> Option<Rc<FunctionSignature>> {
+    let (parameter_list, type_arguments) = match arguments {
+        CallSignatureArguments::Inferred(parameter_list, arguments) => (parameter_list, arguments),
+        CallSignatureArguments::AlignedReceiver(receiver) => {
+            let (
+                Some(TypeDefinition::GenericInstance(declared)),
+                Some(TypeDefinition::GenericInstance(receiver)),
+            ) = (
+                type_environment.get(declared.parameters[0].type_id),
+                type_environment.get(receiver),
+            )
+            else {
+                return None;
+            };
+            if declared.base != receiver.base {
+                return None;
+            }
+            // A declared generic method has exactly its nominal owner's slots in the same order.
+            let owner = type_environment.custom_type_definition(declared.base)?;
+            (owner.generic_parameters?, receiver.arguments.as_ref())
+        }
+    };
+
+    let instances = &context.generic_signatures().instances;
+    if let Some(signature) = instances
+        .borrow()
+        .get(&target)
+        .and_then(|specialisations| specialisations.get(type_arguments))
+    {
+        return Some(Rc::clone(signature));
+    }
+    let mapping = type_environment.build_parameter_mapping(parameter_list, type_arguments)?;
+    let type_arguments = type_arguments.into();
+    let signature = Rc::new(substitute_function_signature(
+        declared,
+        &mapping,
+        type_environment,
+    ));
+    instances
+        .borrow_mut()
+        .entry(target)
+        .or_default()
+        .insert(type_arguments, Rc::clone(&signature));
+    Some(signature)
+}
+
 pub(crate) fn substitute_function_signature(
     signature: &FunctionSignature,
     mapping: &FxHashMap<GenericParameterId, TypeId>,
     type_environment: &mut TypeEnvironment,
 ) -> FunctionSignature {
-    // Shared by generic call inference, concrete emission and generated requests.
-    #[cfg(feature = "benchmark_counters")]
-    increment_frontend_counter(
-        FrontendCounter::CensusGenericCallAndMaterialisationSignatureSubstitutions,
-    );
     let mut concrete = signature.clone();
     substitute_signature_types(&mut concrete, mapping, type_environment);
     concrete
@@ -1596,6 +1940,11 @@ pub(crate) fn substitute_signature_types(
     mapping: &FxHashMap<GenericParameterId, TypeId>,
     type_environment: &mut TypeEnvironment,
 ) {
+    // Count every substituted signature, including nested callback signatures and intake work.
+    #[cfg(feature = "benchmark_counters")]
+    increment_frontend_counter(
+        FrontendCounter::CensusGenericCallAndMaterialisationSignatureSubstitutions,
+    );
     for parameter in &mut signature.parameters {
         let type_id = type_environment.substitute_type_id(parameter.type_id, mapping);
         // A callback's type names every type in its contract, so if it didn't change, nothing
@@ -1633,7 +1982,7 @@ fn missing_generic_parameter_names(
         .unwrap_or_default()
 }
 
-pub(crate) fn generic_function_instance_path(
+fn generic_function_instance_path(
     function_path: PathId,
     type_arguments: &[TypeId],
     path_fork: &mut PathInternerFork,

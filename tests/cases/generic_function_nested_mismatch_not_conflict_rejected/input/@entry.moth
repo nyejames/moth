@@ -1,10 +1,17 @@
-Pair type A, B = (
+A = {}
+B = {}
+T = {}
+U = {}
+
+Pair of A, B = (
     first A,
     second B
 )
 
-f type T, U {first [Pair of T, [U]], second T, third U  -> [U]:
+f {first [Pair of T, [U]], second T, third U  -> [U]:
     return [third]
 }
 
-bad [I32] = f([Pair(1, 2)], "x", 3)
+wrong Pair of I32, I32 = Pair(1, 2)
+rows = [wrong]
+bad [I32] = f(rows, "x", 3)

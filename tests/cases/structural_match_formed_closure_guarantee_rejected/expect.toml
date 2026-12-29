@@ -7,5 +7,5 @@ diagnostic_codes = ["MOTH-RULE-0091"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.trap_assertion"
 path = "input/@entry.moth"
-line = 27
+line = 29
 count = 1

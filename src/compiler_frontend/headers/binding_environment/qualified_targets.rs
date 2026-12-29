@@ -20,9 +20,10 @@ use rustc_hash::FxHashMap;
 ///       an external package symbol.
 /// WHY: AST lowers a module-local target through the ordinary declaration table, an imported
 ///      provider target through its stable origin plus the consumer-local path already used by
-///      direct-selection binding, and an external target by its stable symbol identity.
+///      direct-selection binding, and an external target through the active registry. Frozen
+///      bodies use the same shape with a canonical external symbol identity instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ResolvedQualifiedTarget {
+pub(crate) enum ResolvedQualifiedTarget<ExternalSymbol = ExternalSymbolId> {
     /// A declaration authored in this module; the AST declaration table owns this exact path.
     Source { declaration_path: PathId },
     /// A declaration supplied by a completed provider interface.
@@ -32,10 +33,10 @@ pub(crate) enum ResolvedQualifiedTarget {
         local_path: PathId,
     },
     /// A symbol supplied by a registered external package provider.
-    External { symbol_id: ExternalSymbolId },
+    External { symbol_id: ExternalSymbol },
 }
 
-impl ResolvedQualifiedTarget {
+impl<ExternalSymbol> ResolvedQualifiedTarget<ExternalSymbol> {
     /// The declaration path this module's tables use for the target. An external symbol has none.
     pub(crate) fn declaration_path(&self) -> Option<PathId> {
         match self {
@@ -49,7 +50,7 @@ impl ResolvedQualifiedTarget {
     ///
     /// A source target names its declaration and an imported target names the consumer-local
     /// path direct-selection binding uses; both live in the merged path domain. External targets
-    /// carry only a stable symbol identity.
+    /// live in a separate identity domain.
     pub(crate) fn remap_path_ids(
         &mut self,
         remap: &crate::compiler_frontend::symbols::path_interner::PathIdRemap,
@@ -68,9 +69,38 @@ impl ResolvedQualifiedTarget {
 
 /// One occurrence's resolved target and the authored span it must report diagnostics at.
 #[derive(Clone, Debug)]
-pub(crate) struct ResolvedQualifiedReference {
-    pub(crate) target: ResolvedQualifiedTarget,
+pub(crate) struct ResolvedQualifiedReference<ExternalSymbol = ExternalSymbolId> {
+    pub(crate) target: ResolvedQualifiedTarget<ExternalSymbol>,
     pub(crate) selected_span: SourceSpan,
+}
+
+impl<ExternalSymbol> ResolvedQualifiedReference<ExternalSymbol> {
+    /// Translate external identities across a registry boundary without rebinding source targets.
+    pub(crate) fn try_map_external_symbol<TargetSymbol, Error>(
+        &self,
+        map: impl FnOnce(&ExternalSymbol) -> Result<TargetSymbol, Error>,
+    ) -> Result<ResolvedQualifiedReference<TargetSymbol>, Error> {
+        let target = match &self.target {
+            ResolvedQualifiedTarget::Source { declaration_path } => {
+                ResolvedQualifiedTarget::Source {
+                    declaration_path: *declaration_path,
+                }
+            }
+            ResolvedQualifiedTarget::Imported { origin, local_path } => {
+                ResolvedQualifiedTarget::Imported {
+                    origin: origin.clone(),
+                    local_path: *local_path,
+                }
+            }
+            ResolvedQualifiedTarget::External { symbol_id } => ResolvedQualifiedTarget::External {
+                symbol_id: map(symbol_id)?,
+            },
+        };
+        Ok(ResolvedQualifiedReference {
+            target,
+            selected_span: self.selected_span,
+        })
+    }
 }
 
 /// Per-module qualified-reference lookup keyed by owning source and authored path row.

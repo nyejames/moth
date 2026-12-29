@@ -1,5 +1,5 @@
 use crate::compiler_frontend::compiler_messages::{
-    ExternalJsAnnotationDirective, ExternalJsDeclarationKind,
+    ExternalJsAnnotationDirective, ExternalJsDeclarationKind, ReservedNameOwner,
 };
 use crate::projects::html_project::external_js::parser::{
     parse_js_module, parsed_js_module::JsDiagnosticKind, parsed_js_module::JsSourceSpan,
@@ -145,6 +145,7 @@ fn annotation_parameter_names_use_moth_policy_and_exact_spans() {
         let expected = if reserved {
             JsDiagnosticKind::ReservedMothName {
                 name: name.to_owned(),
+                reserved_by: ReservedNameOwner::Keyword,
             }
         } else {
             JsDiagnosticKind::InvalidMothName {
@@ -193,6 +194,7 @@ fn annotation_value_names_use_moth_policy_and_exact_name_spans() {
             let expected = if reserved {
                 JsDiagnosticKind::ReservedMothName {
                     name: name.to_string(),
+                    reserved_by: ReservedNameOwner::Keyword,
                 }
             } else {
                 JsDiagnosticKind::InvalidMothName {
@@ -231,6 +233,24 @@ fn opaque_type_declarations_are_parsed() {
     let parsed = parse(source);
     assert_no_diagnostics(&parsed);
     assert_opaque_types(&parsed, &["Canvas", "Canvas2d"]);
+}
+
+#[test]
+fn opaque_types_cannot_claim_a_numeric_family() {
+    let source = "/** @moth.opaque FLOAT */";
+    let parsed = parse(source);
+    assert_diagnostic_kinds(
+        &parsed,
+        &[JsDiagnosticKind::ReservedMothName {
+            name: "FLOAT".into(),
+            reserved_by: ReservedNameOwner::NumericFamily,
+        }],
+    );
+    let span = &parsed.diagnostics[0].span;
+    assert_eq!(&source[span.byte_start..span.byte_end], "FLOAT");
+    let controls = parse("/** @moth.opaque Float */\n/** @moth.opaque Decimal */");
+    assert_no_diagnostics(&controls);
+    assert_opaque_types(&controls, &["Float", "Decimal"]);
 }
 
 #[test]
@@ -420,12 +440,12 @@ fn delivered_fixed_scalar_signatures_parse_parameters_and_both_result_lanes() {
 }
 
 #[test]
-fn other_and_retired_numeric_annotations_remain_outside_the_signature_subset() {
-    for scalar in [
-        "I8", "I16", "U8", "U16", "F16", "Byte", "Int", "Uint", "Float",
+fn unsupported_numeric_and_generic_annotations_remain_outside_the_signature_subset() {
+    for type_name in [
+        "I8", "I16", "U8", "U16", "F16", "Byte", "Int", "Uint", "Float", "NUMERIC", "Item",
     ] {
         let source = format!(
-            "/** @moth.sig identity {{value {scalar} -> {scalar}}} */\nexport function identity(value) {{ return value; }}"
+            "/** @moth.sig identity {{value {type_name} -> {type_name}}} */\nexport function identity(value) {{ return value; }}"
         );
         let parsed = parse(&source);
         assert_diagnostic_kinds(
@@ -2098,16 +2118,14 @@ export function maybe(name) {
 
 #[test]
 fn generic_external_function_signature_rejected() {
-    let source = r#"
-/**
- * @moth.sig identity type A {value A -> A}
- */
-export function identity(value) {
-    return value;
-}
-"#;
-    let parsed = parse(source);
-    assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::GenericExternalFunction]);
+    for head in ["type A {value A -> A}", "A = NUMERIC {value A -> A}"] {
+        let source = format!(
+            "/** @moth.sig identity {head} */\nexport function identity(value) {{ return value; }}"
+        );
+        let parsed = parse(&source);
+        assert_diagnostic_kinds(&parsed, &[JsDiagnosticKind::UnsupportedTypeSyntax]);
+        assert!(parsed.free_functions.is_empty());
+    }
 }
 
 #[test]

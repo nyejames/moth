@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "integer ratio=3.5/2.5/-2.25/2.25 intdiv=3/-3 rem=-1/0/3 pow=128/1 fail=-1/7/-5/-6 zero-divisor=0/300 rem-zero=0/300"

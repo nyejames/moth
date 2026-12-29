@@ -1,0 +1,15 @@
+Number = INTEGER
+
+zero {
+    -> Number
+:
+    return 0
+}
+
+choose {
+    flag Bool -> I32
+:
+    return if flag then 2 else zero() + 1
+}
+
+io.line([:[choose(false)]])

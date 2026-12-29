@@ -4,7 +4,6 @@
 //! WHY: this keeps orchestration concerns local to the builder and avoids leaking HTML policy
 //! into backend lowering/emission modules.
 
-use crate::backends::js::{JsLoweringConfig, lower_hir_to_js};
 use crate::backends::wasm::backend::lower_hir_to_wasm_module;
 use crate::backends::wasm::request::WasmBackendRequest;
 use crate::build_system::build::{FileKind, OutputFile};
@@ -57,7 +56,7 @@ pub(crate) struct HtmlWasmArtifacts {
 
 /// Inputs required to emit final route artifacts for HTML+Wasm mode.
 ///
-/// WHAT: groups backend outputs plus route/document metadata used during final emission.
+/// WHAT: groups emitted Wasm bytes and the route/document metadata used during final emission.
 /// WHY: emission is called from one orchestration site and should avoid a long argument list.
 pub(crate) struct HtmlWasmArtifactEmitInput<'a> {
     pub entry_fragment_html: &'a str,
@@ -65,7 +64,6 @@ pub(crate) struct HtmlWasmArtifactEmitInput<'a> {
     pub project_name: &'a str,
     pub document_config: &'a HtmlDocumentConfig,
     pub slot_plan: &'a HtmlSlotPlan,
-    pub js_bundle: &'a str,
     /// URLs of both companions as the page's browser resolves them.
     pub js_url: &'a str,
     pub wasm_url: &'a str,
@@ -83,8 +81,9 @@ pub(crate) struct HtmlWasmDebugOutputs {
 
 /// Compiles a single module through the HTML+Wasm builder path.
 ///
-/// WHAT: lowers JS and Wasm artifacts, generates bootstrap JS, and emits route-indexed outputs.
-/// WHY: keeps the HTML builder in charge of artifact layout while delegating Wasm lowering.
+/// WHAT: lowers Moth code to Wasm, generates bootstrap JS, and emits route-indexed outputs.
+/// WHY: the bootstrap calls the Wasm entry and supplies browser imports without lowering any
+/// Moth code a second time.
 pub(crate) fn compile_html_module_wasm(
     input: &HtmlModuleCompileInput<'_>,
     string_table: &StringTable,
@@ -107,21 +106,6 @@ pub(crate) fn compile_html_module_wasm(
         &executable.resource_table,
         input.reachability,
         string_table,
-    )?;
-    let js_lowering_config = JsLoweringConfig::html_wasm_companion(
-        input.build_profile.is_release(),
-        Arc::clone(registry),
-        input.reachability.backend_selection().clone(),
-    )
-    .with_structural_string_urls(Arc::clone(&structural_string_urls))
-    .with_borrow_facts(borrow_facts);
-    let js_module = lower_hir_to_js(
-        &executable.hir,
-        &executable.numeric_proofs,
-        string_table,
-        js_lowering_config,
-        &executable.type_environment,
-        &executable.path_table,
     )?;
 
     let (entry_fragment_html, slot_ids) = render_entry_fragments(
@@ -173,7 +157,6 @@ pub(crate) fn compile_html_module_wasm(
                 project_name: input.project_name,
                 document_config: input.document_config,
                 slot_plan: input.slot_plan,
-                js_bundle: &js_module.source,
                 js_url: &base.url_to(&js_path)?,
                 wasm_url: &base.url_to(&wasm_path)?,
                 wasm_bytes,
@@ -229,18 +212,13 @@ pub(crate) fn emit_html_wasm_artifacts(
         project_name,
         document_config,
         slot_plan,
-        js_bundle,
         js_url,
         wasm_url,
         wasm_bytes,
     } = input;
 
-    let bootstrap_js = generate_wasm_bootstrap_js(
-        js_bundle,
-        &plan.js_entry_slot_ids,
-        &plan.js_start_invocation,
-        wasm_url,
-    );
+    let bootstrap_js =
+        generate_wasm_bootstrap_js(&plan.js_entry_slot_ids, &plan.js_start_invocation, wasm_url);
     let html = render_wasm_html_document(
         document_config,
         slot_plan,

@@ -3,29 +3,37 @@
 -- type the pending protected arithmetic. The generic signatures `T -> T` and
 -- `T -> T, Error!` supply the link only; their bodies are not searched.
 
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 
-fallible_identity type T {value T  -> T, Error!:
+fallible_identity {value T  -> T, Error!:
     return value
 }
 
-fallible_pair type T {value T  -> T, T, Error!:
+fallible_pair {value T  -> T, T, Error!:
     return value, value
 }
 
-fixed_result type T {value T  -> U64:
+fixed_result {value T  -> U64:
     return 0
 }
 
-Packet type T = (value T)
+Packet of T = (value T)
 
-pair type T {this Packet of T  -> T, T, Error!:
+make_packet {
+    value T -> Packet of T
+:
+    return Packet(value)
+}
+
+pair {this Packet of T  -> T, T, Error!:
     return this.value, this.value
 }
 
-mirror type T {this Packet of T, other T  -> T, T:
+mirror {this Packet of T, other T  -> T, T:
     return this.value, other
 }
 
@@ -33,19 +41,19 @@ fixed_u64 {value I32  -> U64:
     return 0
 }
 
-plain_pair type T {value T  -> T, T:
+plain_pair {value T  -> T, T:
     return value, value
 }
 
-fallible_fixed_result type T {value T  -> U64, Error!:
+fallible_fixed_result {value T  -> U64, Error!:
     return 0
 }
 
-fixed_pair type T {value T  -> U64, U64, Error!:
+fixed_pair {value T  -> U64, U64, Error!:
     return 0, 0
 }
 
-partial_pair type T {value T  -> U64, T, Error!:
+partial_pair {value T  -> U64, T, Error!:
     return 0, value
 }
 
@@ -117,7 +125,7 @@ probe_named_origin {  -> String:
 }
 
 probe_method_multi {  -> String:
-    packet = Packet(1)
+    packet = make_packet(1)
     fallback U64 = 0
     first, second = packet.pair() catch {
         then fallback, fallback
@@ -198,7 +206,7 @@ probe_error_free_pair {  -> String:
 -- An error-free method on the same `Packet` takes its arity from the success slots
 -- through a separate receiver-call terminal path. Its fallback is validated but not selected.
 probe_error_free_method {  -> String:
-    packet = Packet(1)
+    packet = make_packet(1)
     first, second = packet.mirror(1 + 2) catch then 0, 0
     return [:[first],[second]]
 }

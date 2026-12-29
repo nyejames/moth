@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "i32=42 caught=0 i64=-9007199254740993 fallback=-1 error=unavailable/73"

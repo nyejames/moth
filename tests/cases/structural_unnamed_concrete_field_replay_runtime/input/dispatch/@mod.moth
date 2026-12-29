@@ -5,7 +5,9 @@ COUNTED_BIN = {
     bin_count {This -> I32},
 }
 
-count_box type Item is COUNTED_BIN {
+Item = COUNTED_BIN
+
+count_box {
     item Item -> I32
 :
     return item.bin_count()
@@ -17,14 +19,18 @@ PACKED = {
 
 Dispatch = (packet Envelope)
 
-scan_envelope type Parcel is PACKED {
+Parcel = PACKED
+
+scan_envelope {
     parcel Parcel -> I32
 :
     return parcel.packet.contents.bin_count()
 }
 
+Ticket = {}
+
 $export
-inspect_envelope type Ticket {
+inspect_envelope {
     envelope Envelope, ticket Ticket -> String, Ticket
 :
     count = count_box(envelope.contents)

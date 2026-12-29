@@ -1,0 +1,13 @@
+@core/scalars second
+@builder/test/scalars second as builder_second
+
+maximum I32 = 2147483647
+minimum I32 = -2147483648
+selected I32 = second(minimum, maximum)
+reversed I32 = builder_second(selected, minimum)
+nested = second(reversed, second(7, 42))
+next I32 = if nested is 42 then 43 else 96
+retained I32 = second(nested, builder_second(7, next))
+
+$runtime
+[:projection=[selected]/[reversed]/[nested]/[retained]]

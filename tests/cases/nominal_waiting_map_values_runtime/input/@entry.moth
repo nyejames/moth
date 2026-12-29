@@ -1,0 +1,88 @@
+@core/io as io
+
+Item = {}
+Box of Item = (value Item)
+Lookup as Box of [Char -> [I32]]
+
+empty {
+    -> [Item]
+:
+    io.line("empty")
+    return []
+}
+
+E = {}
+Failure = (replacement I32)
+
+fail_empty {failure E -> [Item], E!:
+    return! failure
+}
+
+as_count {value I32 -> I32:
+    return value
+}
+
+checked_empty {
+    -> [Item], Error!
+:
+    io.line("checked")
+    return []
+}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+mark_known {
+    lookup Lookup -> Lookup
+:
+    io.line("known")
+    return lookup
+}
+
+count_at_key {
+    lookup Lookup -> I32
+:
+    values [I32] = lookup.value.get('k') catch then [99]
+    return values.length()
+}
+
+known_lookup Lookup = Box(['k' -> [1, 2, 3]])
+direct Lookup = Box(['k' -> empty()])
+forward = pick(Box(['k' -> empty(), 'p' -> [8]]), mark_known(known_lookup))
+reverse = pick(
+    mark_known(known_lookup),
+    Box([
+        'k' -> ((empty())),
+        'p' -> (
+            empty()
+        )
+    ]),
+)
+
+typed Lookup = Box(['k' -> checked_empty() catch then [0]])
+protected = pick(Box(['k' -> checked_empty() catch then [0]]), known_lookup)
+reordered = pick(known_lookup, Box(['k' -> checked_empty() catch then [0]]))
+assert(count_at_key(typed) is 0)
+assert(count_at_key(protected) is 0)
+assert(count_at_key(reordered) is 3)
+
+failure = Failure(35)
+recovered = pick(Box(['k' -> fail_empty(failure) catch |err| then [err.replacement]]), known_lookup)
+replacements [I32] = recovered.value.get('k') catch then [0]
+replacement = replacements.get(0) catch then 0
+assert(replacement is 35)
+
+numeric = pick(Box(['k' -> fail_empty(41) catch |err| then [as_count(err)]]), known_lookup)
+numbers [I32] = numeric.value.get('k') catch then [0]
+number = numbers.get(0) catch then 0
+assert(number is 41)
+
+direct_count = count_at_key(direct)
+forward_count = count_at_key(forward)
+reverse_count = count_at_key(reverse)
+
+$runtime
+[:direct=[direct_count] forward=[forward_count] reverse=[reverse_count]]

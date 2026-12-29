@@ -1,0 +1,14 @@
+Item = {}
+Selected = {}
+
+Box of Item = (value Item)
+ListBox as Box of [I32]
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+known ListBox = Box([1])
+wrong = pick(Box(([].length())), known)

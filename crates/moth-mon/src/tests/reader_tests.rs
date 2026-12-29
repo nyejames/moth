@@ -1628,6 +1628,9 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
         "through",
         "__THROUGH",
         "_U64",
+        "DEC",
+        "Dec",
+        "__DEC",
         "dec01",
         "dec257",
         "true",
@@ -1746,6 +1749,42 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
             ("checked".into(), Value::I32(7)),
         ]))
     );
+}
+
+#[test]
+fn type_and_any_spellings_are_ordinary_labels_qualifiers_and_variants() {
+    for name in [
+        "type", "Type", "TYPE", "_type", "any", "Any", "_ANY", "ANY", "NUMERIC", "FLOAT",
+        "Decimal", "DECIMAL",
+    ] {
+        let schema = Schema::record(vec![Field::required(
+            name,
+            SchemaType::Custom {
+                name: Some(name.into()),
+                fields: vec![],
+                variants: vec![Variant::payload(
+                    name,
+                    vec![Field::required(name, SchemaType::I32)],
+                )],
+            },
+        )])
+        .prepare()
+        .unwrap_or_else(|error| panic!("{name:?} should be a valid schema name: {error}"));
+
+        let source = format!("{name} = {name}::{name}({name} = 7)");
+        assert_eq!(
+            decode_document(&source, &schema),
+            Ok(Value::Record(vec![(
+                name.into(),
+                Value::Choice {
+                    qualifier: Some(name.into()),
+                    variant: name.into(),
+                    fields: vec![(name.into(), Value::I32(7))],
+                },
+            )])),
+            "{source}"
+        );
+    }
 }
 
 #[test]

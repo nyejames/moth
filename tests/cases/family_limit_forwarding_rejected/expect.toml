@@ -1,0 +1,33 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0057", "MOTH-RULE-0099", "MOTH-RULE-0099", "MOTH-RULE-0099"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 1
+reason = "numeric_family.mismatch"
+path = "input/item_to_numeric/@mod.moth"
+line = 13
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0057"
+reason = "invalid_generic_instantiation.missing_trait_evidence"
+path = "input/item_to_trait/@mod.moth"
+line = 16
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 2
+reason = "numeric_family.mismatch"
+path = "input/numeric_to_float/@mod.moth"
+line = 13
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 3
+reason = "numeric_family.mismatch"
+path = "input/numeric_to_integer/@mod.moth"
+line = 13

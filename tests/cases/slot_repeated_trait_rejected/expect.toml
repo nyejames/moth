@@ -1,0 +1,17 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0057"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0057"
+reason = "invalid_generic_instantiation.conflicting_inference"
+path = "input/@entry.moth"
+line = 15
+column = 26
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 15
+column = 17

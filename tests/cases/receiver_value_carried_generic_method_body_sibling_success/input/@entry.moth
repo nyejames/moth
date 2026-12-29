@@ -1,6 +1,8 @@
 @shapes make_box
 
-wrap type T {value T  -> String:
+T = {}
+
+wrap {value T  -> String:
     return make_box().label()
 }
 

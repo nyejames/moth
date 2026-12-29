@@ -1,5 +1,7 @@
+T = {}
+
 -- Retain an uncalled generic declaration so dormant validation also sees these summaries.
-identity type T {value T  -> T:
+identity {value T  -> T:
     return value
 }
 

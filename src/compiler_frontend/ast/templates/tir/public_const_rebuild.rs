@@ -1325,6 +1325,7 @@ impl Rebuild<'_> {
                             .map(|path| (path, type_id))
                     },
                     |constant| Ok(constant.clone()),
+                    |&tag| Ok(tag),
                 )?;
                 self.push_capture_binding(&test);
                 let body_result = self.pieces_root(body, output);

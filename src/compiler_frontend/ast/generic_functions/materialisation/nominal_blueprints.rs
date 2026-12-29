@@ -6,7 +6,7 @@ use super::preparation_freeze::ModuleMaterialisationPreparation;
 use super::semantic_closure::collect_reachable_nominal_identities;
 use super::stable_types::{
     GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
-    MaterialisationNominalSource,
+    MaterialisationNominalSource, StableGenericParameter,
 };
 use crate::compiler_frontend::ast::ast_nodes::{
     ChoiceVariant, ChoiceVariantPayload, Declaration, DeclarationShell, DeclarationValue,
@@ -16,9 +16,9 @@ use crate::compiler_frontend::ast::module_ast::environment::builder::import_proj
     ImportedRootMetadata, import_folded_value,
 };
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTraitIdentity, CanonicalTypeIdentity, CanonicalTypeProjectionContext,
-    ExportedGenericParameterIdentity, ExternalOpaqueTypeIdentity, GenericDeclarationOrigin,
-    canonical_builtin_for_key, intern_canonical_builtin, project_type_id_to_canonical_identity,
+    CanonicalTypeIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
+    ExternalOpaqueTypeIdentity, GenericDeclarationOrigin, canonical_builtin_for_key,
+    intern_canonical_builtin, project_type_id_to_canonical_identity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CapacityResource;
@@ -28,7 +28,7 @@ use crate::compiler_frontend::datatypes::definitions::{
     CustomTypeDefinition, CustomVariantDefinition, FieldDefinition, TypeDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
+use crate::compiler_frontend::datatypes::generic_parameters::{GenericLimit, TypeParameterId};
 use crate::compiler_frontend::datatypes::ids::{
     BuiltinTypeConstructor, GenericParameterId, NominalTypeId, TypeConstructor, TypeId,
 };
@@ -56,15 +56,8 @@ use std::rc::Rc;
 /// referential definitions safe without reopening the requester environment during materialisation.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct NominalMaterialisationBlueprint {
-    pub(super) generic_parameters: Box<[NominalGenericParameterBlueprint]>,
+    pub(super) generic_parameters: Box<[StableGenericParameter]>,
     pub(super) definition: NominalMaterialisationDefinition,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct NominalGenericParameterBlueprint {
-    pub(super) name: String,
-    pub(super) exported_identity: Option<ExportedGenericParameterIdentity>,
-    pub(super) bounds: Box<[CanonicalTraitIdentity]>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -138,14 +131,14 @@ pub(super) enum MaterialisationTypeBlueprint {
 }
 
 impl NominalMaterialisationBlueprint {
-    pub(super) fn has_parameter_bounds(&self) -> bool {
+    pub(super) fn has_trait_limits(&self) -> bool {
         self.generic_parameters
             .iter()
-            .any(|parameter| !parameter.bounds.is_empty())
+            .any(|parameter| !parameter.limit.traits().is_empty())
     }
 
-    /// Rebind declaration limits after the local trait definitions have been installed.
-    pub(super) fn restore_parameter_bounds(
+    /// Rebind trait limits after the local trait definitions have been installed.
+    pub(super) fn restore_parameter_limits(
         &self,
         type_id: TypeId,
         types: &mut TypeEnvironment,
@@ -172,7 +165,7 @@ impl NominalMaterialisationBlueprint {
             ));
         }
 
-        let mut bounds_by_local = FxHashMap::default();
+        let mut limits_by_local = FxHashMap::default();
         let mut canonical_by_local = FxHashMap::default();
         for (slot, (retained, local)) in self
             .generic_parameters
@@ -180,26 +173,32 @@ impl NominalMaterialisationBlueprint {
             .zip(&parameters.parameters)
             .enumerate()
         {
-            let mut bounds = Vec::with_capacity(retained.bounds.len());
-            for identity in &retained.bounds {
-                let id = traits.id_for_canonical_identity(identity).ok_or_else(|| {
+            let limit = retained.limit.try_map_trait(|identity| {
+                traits.id_for_canonical_identity(identity).ok_or_else(|| {
                     InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
                         format!(
-                            "Materialised nominal bound {identity:?} has no local trait definition"
+                            "Materialised nominal limit {identity:?} has no local trait definition"
                         ),
                     )
-                })?;
-                bounds.push(id);
+                })
+            })?;
+            if limit == local.limit {
+                continue;
             }
-            if bounds != local.trait_bounds {
-                let slot = TypeParameterId(slot as u32);
-                bounds_by_local.insert(slot, bounds);
-                canonical_by_local.insert(slot, local.id);
+            // Only unresolved trait slots are left empty at shell registration.
+            if local.limit != GenericLimit::Unrestricted || limit.traits().is_empty() {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    "Materialised nominal limit disagrees with its retained blueprint",
+                ));
             }
+            let slot = TypeParameterId(slot as u32);
+            limits_by_local.insert(slot, limit);
+            canonical_by_local.insert(slot, local.id);
         }
-        if !bounds_by_local.is_empty() {
-            types.update_generic_parameter_bounds(list_id, &bounds_by_local, &canonical_by_local);
+        if !limits_by_local.is_empty() {
+            types.update_generic_parameter_bounds(list_id, &limits_by_local, &canonical_by_local);
         }
         Ok(())
     }
@@ -500,7 +499,29 @@ impl ModuleMaterialisationCapture {
                 .enumerate()
                 .map(|(index, parameter)| (parameter.id, index))
                 .collect::<FxHashMap<_, _>>();
-            let public_parameters = self.public_nominal_generic_parameters(identity)?;
+            let exported_owner = match identity {
+                // Descendant shells substitute their own slots. Only the named owner exports them.
+                CanonicalTypeIdentity::SourceNominal(origin)
+                    if !origin.member_route().is_empty() || origin.const_site().is_some() =>
+                {
+                    None
+                }
+                CanonicalTypeIdentity::SourceNominal(origin) => {
+                    Some(GenericDeclarationOrigin::nominal_type(origin.clone())?)
+                }
+                CanonicalTypeIdentity::ModulePrivateNominal(_) => None,
+                _ => {
+                    return Err(InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        "Materialisation generic parameter owner is not nominal",
+                    ));
+                }
+            };
+            let public_parameters = if exported_owner.is_some() {
+                self.public_nominal_generic_parameters(identity)?
+            } else {
+                None
+            };
             if let Some(public_parameters) = public_parameters
                 && public_parameters.len() != generic_parameter_list.parameters.len()
             {
@@ -511,74 +532,54 @@ impl ModuleMaterialisationCapture {
             }
 
             let generic_parameters = generic_parameter_list
-                    .parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(index, parameter)| {
-                let name = self.string_table.resolve(parameter.name).to_owned();
-                if let Some(public_parameters) = public_parameters {
-                    let public_parameter = &public_parameters[index];
-                    if public_parameter.identity.authored_name() != name {
-                        return Err(InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
-                            "Materialisation nominal public generic parameter name disagrees with its local definition",
-                        ));
-                    }
-                    let inherited = matches!(
-                        identity,
-                        CanonicalTypeIdentity::SourceNominal(origin)
-                            if !origin.member_route().is_empty() || origin.const_site().is_some()
-                    );
-                    return Ok(NominalGenericParameterBlueprint {
-                        name,
-                        // Descendant shells substitute their own slots. The exported identity
-                        // belongs only to the enclosing named declaration.
-                        exported_identity: (!inherited).then(|| public_parameter.identity.clone()),
-                        bounds: public_parameter.bounds.clone().into_boxed_slice(),
-                    });
-                }
-
-                let exported_identity = match identity {
-                    CanonicalTypeIdentity::SourceNominal(origin) if !origin.member_route().is_empty() || origin.const_site().is_some() => None,
-                    CanonicalTypeIdentity::SourceNominal(origin) => Some(
-                        ExportedGenericParameterIdentity::new(
-                            GenericDeclarationOrigin::nominal_type(origin.clone())?,
-                            index as u32,
-                            name.clone(),
-                        ),
-                    ),
-                    CanonicalTypeIdentity::ModulePrivateNominal(_) => None,
-                    _ => {
-                        return Err(InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
-                            "Materialisation generic parameter owner is not nominal",
-                        ));
-                    }
-                };
-                let bounds = parameter
-                    .trait_bounds
-                    .iter()
-                    .map(|trait_id| {
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(position, parameter)| {
+                    let name = self.string_table.resolve(parameter.name).to_owned();
+                    let limit = parameter.limit.try_map_trait(|trait_id| {
                         self.trait_environment
                             .canonical_identity_for_id(*trait_id)
                             .cloned()
                             .ok_or_else(|| {
-                                InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
-                                    "Materialisation nominal generic bound has no canonical trait identity",
+                                InfrastructureFailure::internal(
+                                    CompilerStage::GenericMaterialisation,
+                                    "Materialisation nominal limit has no canonical trait identity",
                                 )
                             })
+                    })?;
+                    let exported_identity = if let Some(public_parameters) = public_parameters {
+                        let public_parameter = &public_parameters[position];
+                        if Some(public_parameter.identity.declaration_origin()) != exported_owner.as_ref()
+                            || public_parameter.identity.position() != position as u32
+                            || public_parameter.limit != limit
+                        {
+                            return Err(InfrastructureFailure::internal(
+                                CompilerStage::GenericMaterialisation,
+                                "Materialisation nominal public generic slot disagrees with its local definition",
+                            ));
+                        }
+                        Some(public_parameter.identity.clone())
+                    } else {
+                        exported_owner.as_ref().map(|owner| {
+                            ExportedGenericParameterIdentity::new(
+                                owner.clone(),
+                                position as u32,
+                                name.clone(),
+                            )
+                        })
+                    };
+                    Ok(StableGenericParameter {
+                        name,
+                        exported_identity,
+                        limit,
                     })
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_boxed_slice();
-                Ok(NominalGenericParameterBlueprint {
-                    name,
-                    exported_identity,
-                    bounds,
                 })
-                    })
-                    .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
+                .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
             (generic_parameters, parameter_slots)
         } else {
             (
-                Vec::<NominalGenericParameterBlueprint>::new().into_boxed_slice(),
+                Box::<[StableGenericParameter]>::default(),
                 FxHashMap::default(),
             )
         };
@@ -1302,9 +1303,21 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
         )
     })?;
 
-    // Trait signatures can refer back to this shell before their local IDs exist. Rebind the
-    // retained limits after installing the traits, without re-running declaration-site solving.
+    // Only trait limits need a second step: their signatures can refer back to this shell
+    // before their generated-local IDs exist. A numeric family already has stable identity.
     let generic_parameter_registration = (!blueprint.generic_parameters.is_empty()).then(|| {
+        let numeric_limits_by_local = blueprint
+            .generic_parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(position, parameter)| match parameter.limit {
+                GenericLimit::Numeric(family) => Some((
+                    TypeParameterId(position as u32),
+                    GenericLimit::Numeric(family),
+                )),
+                GenericLimit::Unrestricted | GenericLimit::Trait { .. } => None,
+            })
+            .collect();
         type_environment.register_generic_parameter_list(
             blueprint
                 .generic_parameters
@@ -1316,7 +1329,7 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
                         string_table.intern(&parameter.name),
                     )
                 }),
-            &FxHashMap::default(),
+            &numeric_limits_by_local,
         )
     });
     let generic_parameter_list_id = generic_parameter_registration

@@ -8,12 +8,12 @@ message_contains = ["READ_ONLY", "NOT_USE_FAST_MATH", "read"]
 code = "MOTH-RULE-0096"
 count = 1
 path = "input/@entry.moth"
-line = 14
+line = 16
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 22
+line = 24
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2

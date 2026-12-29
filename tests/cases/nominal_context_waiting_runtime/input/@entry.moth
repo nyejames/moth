@@ -1,0 +1,47 @@
+Item = {}
+Selected = {}
+
+Box of Item = (items Item, stamp I32)
+Readings as Box of [I32]
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+mark {
+    trace ~I32, digit I32 -> I32
+:
+    ~trace = trace * 10 + digit
+    return digit
+}
+
+read {
+    trace ~I32, digit I32 -> Readings
+:
+    stamp = mark(~trace, digit)
+    return Box([stamp], stamp)
+}
+
+probe {trace ~I32 -> [I32], Error!:
+    digit = mark(~trace, 7)
+    if digit is 7 { return! Error("stop", 31) }
+    return [digit]
+}
+
+attempt {trace ~I32 -> String, Error!:
+    chosen = pick(Box(probe(~trace)!, mark(~trace, 8)), read(~trace, 9))
+    return [:[chosen.stamp]]
+}
+
+trace ~I32 = 0
+first = pick(Box([], mark(~trace, 1)), read(~trace, 2))
+second = pick(read(~trace, 3), Box([], mark(~trace, 4)))
+result Readings = pick(Box([], mark(~trace, 5)), Box([], mark(~trace, 6)))
+
+stopped ~I32 = 0
+outcome = attempt(~stopped) catch |problem| then [:[problem.code]]
+
+$runtime
+[:first=[first.items.length()]/[first.stamp] second=[second.items.length()]/[second.stamp] result=[result.items.length()]/[result.stamp] order=[trace] stopped=[stopped]/[outcome]]

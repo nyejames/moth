@@ -22,7 +22,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
 use crate::compiler_frontend::ast::generic_functions::{
-    GenericRequestRange, IfGenericRequestRanges,
+    GenericCallExpectedContext, GenericRequestRange, IfGenericRequestRanges,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     BodyDraft, DeferredBody, NumericContinuation, StatementExpression, deferred_numeric_expression,
@@ -499,7 +499,11 @@ fn parse_inline_values(
         false,
     )
     .with_numeric_deferral_owner();
-    if expected_type_id.is_none() {
+    if let Some(slot_type_id) = expected_type_id.as_ref() {
+        input = input.with_generic_call_receiver(GenericCallExpectedContext::ImmediateResult(
+            std::slice::from_ref(slot_type_id),
+        ));
+    } else {
         input = input.with_retained_pending_numeric_fragment();
     }
     let expression = match then_else_follows {

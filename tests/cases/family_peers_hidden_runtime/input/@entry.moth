@@ -1,0 +1,41 @@
+Whole = INTEGER
+Samples of Whole = (payload = (values [Whole]))
+reset_values {this Samples of Whole -> Samples of Whole: return Samples(payload = (values = [1]))}
+Packet of Whole = (payload = (: Ready = (values [Whole]), Missing))
+reset_payload {this Packet of Whole -> Packet of Whole: return Packet(payload = ::Ready(values = [1]))}
+
+Other = {}
+Envelope of Whole, Other = (
+    state = (:
+        Ready = (reading Whole),
+        Idle,
+    ),
+    right Other,
+)
+
+rebuild {
+    this Envelope of Whole, Other, reading Whole, state_first Bool -> Envelope of Whole, Other
+:
+    if state_first {
+        built Envelope of Whole, Other = Envelope(state = ::Ready(reading = reading), right = this.right)
+        return built
+    }
+    built Envelope of Whole, Other = Envelope(right = this.right, state = ::Ready(reading = reading))
+    return built
+}
+
+seed I8 = 42
+samples Samples of I8 = Samples(payload = (values = [seed]))
+cleared = samples.reset_values()
+value I8 = cleared.payload.values.get(0) catch then 0
+
+envelope Envelope of I8, I16 = Envelope(state = ::Idle, right = 900)
+state_first = envelope.rebuild(seed, true)
+state_last = envelope.rebuild(seed, false)
+assert(state_first.state is state_last.state)
+assert(state_first.right is state_last.right)
+reading I8 = if state_first.state is Ready |reading as captured| then captured else 0
+right I16 = state_last.right
+
+$runtime
+[:value=[value] reading=[reading] right=[right]]

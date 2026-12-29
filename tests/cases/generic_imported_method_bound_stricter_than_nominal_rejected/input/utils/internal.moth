@@ -3,7 +3,8 @@ NOMINAL_DISPLAY = {
 }
 
 STRICT_DISPLAY = {
-    shout {This -> String}
+    shout {This -> String},
+    display {This -> String},
 }
 
 Label = (
@@ -14,10 +15,13 @@ display {this Label  -> String:
     return this.text
 }
 
-Box type T is NOMINAL_DISPLAY = (
-    value T,
+Displayed = NOMINAL_DISPLAY
+Strict = STRICT_DISPLAY
+
+Box of Displayed = (
+    value Displayed,
 )
 
-render type T is NOMINAL_DISPLAY and STRICT_DISPLAY {this Box of T  -> String:
+render {this Box of Strict -> String:
     return this.value.shout()
 }

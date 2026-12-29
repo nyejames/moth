@@ -11,7 +11,9 @@ size {this Frame, height I32, width I32 -> String:
     return [:[this.name] first [height] second [width]]
 }
 
+T = SIZED
+
 $export
-fixed_size type T is SIZED {item T -> String:
+fixed_size {item T -> String:
     return item.size(width = 1, height = 2)
 }

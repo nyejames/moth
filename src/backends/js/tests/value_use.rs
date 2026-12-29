@@ -5,7 +5,9 @@
 //! WHY: the value-use helper is the single point of truth for Load/Copy ABI policy.
 
 use super::support::*;
+use crate::backends::js::JsEmitter;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::ids::FunctionTypeKey;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::functions::HirFunctionOrigin;
@@ -426,6 +428,141 @@ fn load_and_copy_in_moth_call_arguments_use_reference_abi() {
             "{callee_name}(__moth_binding(__moth_clone_value(__moth_read({copy_source_name}))), {load_source_name}, __moth_binding(__moth_read({load_source_name})))"
         )),
         "Moth calls must pass a Place load as a ref and wrap an RValue load after reading it"
+    );
+}
+
+#[test]
+fn closure_capture_storage_keeps_shared_text_and_leaves_copies_compact() {
+    let mut expressions = HirExpressionStore::default();
+    let (mut type_environment, types) = build_type_environment();
+    let region = RegionId(0);
+    let source = LocalId(0);
+    let shared = LocalId(1);
+    let independent = LocalId(2);
+    let callback = FunctionId(1);
+    let return_shape = CallableReturnShape::from_slots([], None);
+    let callback_type = type_environment.intern_function(FunctionTypeKey {
+        parameters: Box::new([]),
+        return_contract: return_shape.clone().into(),
+    });
+    let source_place = HirPlace::local(source);
+    let shared_value = expression(
+        HirExpressionKind::Load(source_place),
+        types.string,
+        region,
+        ValueKind::Place,
+        &mut expressions,
+    );
+    let independent_value = expression(
+        HirExpressionKind::Copy(source_place),
+        types.string,
+        region,
+        ValueKind::RValue,
+        &mut expressions,
+    );
+    let capture_loads = [source, shared, independent].map(|local| {
+        expression(
+            HirExpressionKind::Load(HirPlace::local(local)),
+            types.string,
+            region,
+            ValueKind::RValue,
+            &mut expressions,
+        )
+    });
+    let captures = append_values(&capture_loads, &mut expressions);
+    let closure = expression(
+        HirExpressionKind::Closure {
+            body: callback,
+            captures,
+            exclusive: 0,
+            edits_text: 0,
+        },
+        callback_type,
+        region,
+        ValueKind::RValue,
+        &mut expressions,
+    );
+
+    let mut module = HirModule::new();
+    expressions.freeze();
+    module.expressions = expressions;
+    module.blocks = vec![
+        HirBlock {
+            id: BlockId(0),
+            region,
+            locals: (0..3)
+                .map(|id| {
+                    let mut binding = local(id, types.string, region);
+                    binding.mutable = false;
+                    binding
+                })
+                .collect(),
+            statements: vec![
+                statement(
+                    0,
+                    HirStatementKind::Write {
+                        target: HirWriteTarget::DefineLocal(shared),
+                        value: shared_value,
+                    },
+                ),
+                statement(
+                    1,
+                    HirStatementKind::Write {
+                        target: HirWriteTarget::DefineLocal(independent),
+                        value: independent_value,
+                    },
+                ),
+                statement(2, HirStatementKind::Expr(closure)),
+            ],
+            terminator: HirTerminator::Return(HirValueRange::empty()),
+        },
+        HirBlock {
+            id: BlockId(1),
+            region,
+            locals: (3..6).map(|id| local(id, types.string, region)).collect(),
+            statements: vec![],
+            terminator: HirTerminator::Return(HirValueRange::empty()),
+        },
+    ];
+    let return_contract = HirFunctionReturnContract::Returns(return_shape);
+    module.functions = vec![
+        HirFunction {
+            id: FunctionId(0),
+            entry: BlockId(0),
+            params: vec![source],
+            return_contract: return_contract.clone(),
+        },
+        HirFunction {
+            id: callback,
+            entry: BlockId(1),
+            params: vec![LocalId(3), LocalId(4), LocalId(5)],
+            return_contract,
+        },
+    ];
+    let numeric_proofs = NumericProofs::default();
+    let string_table = StringTable::new();
+    let path_table = PathInternerFork::empty().snapshot_table();
+    let mut emitter = JsEmitter::new(
+        &module,
+        &numeric_proofs,
+        &string_table,
+        &path_table,
+        default_config(),
+        &type_environment,
+    );
+    emitter.text_storage = emitter
+        .collect_text_storage(&module.functions[0], &[BlockId(0)], &[BlockId(0)])
+        .expect("closure capture storage should plan successfully");
+
+    assert_eq!(
+        emitter.text_parameter_binding(source),
+        "__moth_retain_text_parameter",
+        "capturing two aliases must retain their common text before making separate arguments"
+    );
+    assert_eq!(
+        emitter.storage_binding(independent),
+        "__moth_binding",
+        "an independent copy captured alongside its source must stay compact"
     );
 }
 

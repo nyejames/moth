@@ -8,7 +8,9 @@ render {
     return this.title
 }
 
-Holder type Item is IMPORTED_RENDER = (value Item)
+Item = IMPORTED_RENDER
+
+Holder of Item = (value Item)
 
 holder Holder of Card = Holder(Card("imported"))
 $runtime

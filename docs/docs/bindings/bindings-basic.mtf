@@ -22,3 +22,7 @@ context:
 
 Bindings stay immutable unless you mark them as mutable. An immutable binding
 can't take a different value later.
+
+Not every declaration with `=` binds a value. At file scope, `Item = {}`
+declares a @../generics/#generic-declarations (reusable generic) for use
+in a function signature or Custom Type declaration.

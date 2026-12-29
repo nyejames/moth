@@ -30,6 +30,7 @@ use crate::compiler_frontend::ast::expressions::closures::{
     parse_closure_argument, parse_forwarded_callback,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, OwnedExpr,
 };
@@ -41,9 +42,11 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredCallArgument, DeferredCallArgumentShape, deferred_numeric_expression,
+    DeferredCallArgument, DeferredCallArgumentShape, DeferredNumericExpression,
+    deferred_numeric_expression,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     fragment_shape, register_shape_witness, union_shape_classes,
@@ -75,8 +78,8 @@ use crate::compiler_frontend::syntax_errors::expression_position::{
 };
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::{
-    CastTargetContext, ExpectedType, cast_target_context_for_type_id,
-    is_numeric_literal_destination_type_id,
+    CastDestination, CastTargetContext, ExpectedType, cast_destination_for_context,
+    cast_target_context_for_type_id, is_numeric_literal_destination_type_id,
 };
 use crate::compiler_frontend::utilities::token_scan::count_remaining_top_level_positional_items;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -239,37 +242,6 @@ pub(in crate::compiler_frontend::ast::expressions) fn parse_call_arguments_ready
     }
 }
 
-/// Parse ready source receiver arguments with the declared slots needed for instantiation.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "receiver argument parsing keeps the token stream, scope, type interner, expression builder, const store, string table, expectations, member name, and path fork as separate borrows"
-)]
-pub(in crate::compiler_frontend::ast) fn parse_source_receiver_arguments_ready(
-    token_stream: &mut AstCursor,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    string_table: &mut StringTable,
-    expectations: &[ParameterExpectation],
-    member_name: StringId,
-    path_fork: &mut PathInternerFork,
-) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
-    parse_call_arguments_ready(
-        token_stream,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        string_table,
-        Some(expectations),
-        CallArgumentSyntax::Supported {
-            callee_name: Some(member_name),
-        },
-        path_fork,
-    )
-}
-
 /// Parses a call's argument list while retaining numeric-dependent arguments.
 ///
 /// WHAT: shared entry for receiving owners that keep a complete numeric-dependent argument until
@@ -337,9 +309,45 @@ pub(crate) fn parse_call_arguments_without_expectations(
     )
 }
 
+/// Retain a call's authored arguments before its receiver selects their parameter slots.
 #[allow(
     clippy::too_many_arguments,
-    reason = "generic argument parsing keeps the token stream, scope, type interner, expression builder, const store, string table, generic callee name, expectations, and path fork as separate borrows"
+    reason = "uses the shared argument parser with the caller's parser resources"
+)]
+pub(crate) fn parse_pending_member_arguments(
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<Vec<DeferredCallArgument>, ExpressionParseError> {
+    let arguments = parse_call_arguments_inner(
+        token_stream,
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        CallArgumentSyntaxContext::PendingMember,
+        CallArgumentSyntax::Supported { callee_name: None },
+        CallArgumentNumericRetention::Retain,
+        None,
+        path_fork,
+    )?;
+    Ok(match arguments {
+        ParsedCallArguments::Ready(arguments) => arguments
+            .into_iter()
+            .map(|argument| DeferredCallArgument::Ready(argument.map_value(OwnedExpr::id)))
+            .collect(),
+        ParsedCallArguments::Retained(arguments) => arguments,
+    })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "generic argument parsing keeps syntax, callee expectations and stage-owned stores separate"
 )]
 pub(crate) fn parse_generic_call_arguments_typed(
     token_stream: &mut AstCursor,
@@ -349,6 +357,7 @@ pub(crate) fn parse_generic_call_arguments_typed(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     generic_function_name: Option<StringId>,
+    argument_syntax: CallArgumentSyntax,
     expectations: &[ParameterExpectation],
     path_fork: &mut PathInternerFork,
 ) -> Result<ParsedCallArguments<OwnedExpr>, ExpressionParseError> {
@@ -362,9 +371,7 @@ pub(crate) fn parse_generic_call_arguments_typed(
         CallArgumentSyntaxContext::GenericFunction {
             function_name: generic_function_name,
         },
-        CallArgumentSyntax::Supported {
-            callee_name: generic_function_name,
-        },
+        argument_syntax,
         CallArgumentNumericRetention::Retain,
         Some(expectations),
         path_fork,
@@ -374,6 +381,7 @@ pub(crate) fn parse_generic_call_arguments_typed(
 #[derive(Clone, Copy)]
 enum CallArgumentSyntaxContext {
     Ordinary,
+    PendingMember,
     GenericFunction { function_name: Option<StringId> },
 }
 
@@ -390,16 +398,22 @@ enum CallArgumentSyntaxContext {
 ///      Call validation keeps owning every argument type diagnostic.
 fn expected_type_for_parameter_expectation(
     expectation: &ParameterExpectation,
-    type_environment: &TypeEnvironment,
+    type_environment: &mut TypeEnvironment,
     token_stream: &AstCursor,
+    constructor_field: bool,
 ) -> ExpectedType {
     let type_id = match expectation.expected_type {
         ExpectedParameterType::Known(type_id) => type_id,
         ExpectedParameterType::GenericParameter(type_id) => {
-            // WHY: a generic slot never supplies a numeric literal destination. Only a bare `none`
-            // keeps its optional destination, so it resolves before generic inference runs.
-            return if type_environment.is_option(type_id) && argument_is_bare_none(token_stream) {
-                ExpectedType::Known(type_id)
+            // A waiting constructor retypes the retained absence at its exact field slot.
+            // Ordinary generic calls still need the optional layer without payload evidence.
+            return if !constructor_field
+                && type_environment.is_option(type_id)
+                && argument_is_bare_none(token_stream)
+            {
+                ExpectedType::Known(
+                    type_environment.intern_option(type_environment.builtins().none),
+                )
             } else {
                 ExpectedType::Infer
             };
@@ -409,7 +423,13 @@ fn expected_type_for_parameter_expectation(
         }
     };
 
-    if type_environment.is_option(type_id) && argument_is_bare_none(token_stream) {
+    if (type_environment.is_option(type_id) && argument_is_bare_none(token_stream))
+        || type_environment.is_anonymous_custom_type(
+            type_environment
+                .option_inner_type(type_id)
+                .unwrap_or(type_id),
+        )
+    {
         return ExpectedType::Known(type_id);
     }
 
@@ -677,7 +697,7 @@ fn parse_call_arguments_inner(
                 routed_expectations,
                 named_target.as_ref(),
                 argument_span,
-                token_stream,
+                || count_remaining_top_level_positional_items(token_stream),
                 string_table,
             )?;
 
@@ -776,12 +796,17 @@ fn parse_call_arguments_inner(
                 | ExpectedParameterType::GenericParameter(_)
                 | ExpectedParameterType::UnknownExternal => None,
             });
+        let constructor_field = matches!(
+            argument_syntax,
+            CallArgumentSyntax::Constructor { .. } | CallArgumentSyntax::AnonymousCustom
+        );
         let mut inferred = parameter_expectation
             .map(|expectation| {
                 expected_type_for_parameter_expectation(
                     expectation,
-                    type_interner.environment(),
+                    type_interner.environment_mut_for_derived_types(),
                     token_stream,
+                    constructor_field,
                 )
             })
             .unwrap_or(ExpectedType::Infer);
@@ -794,9 +819,15 @@ fn parse_call_arguments_inner(
                     &*path_fork,
                 )
             })
-            .unwrap_or(CastTargetContext::None);
+            .unwrap_or(
+                if matches!(syntax_context, CallArgumentSyntaxContext::PendingMember) {
+                    CastTargetContext::Target(CastDestination::PendingArgument)
+                } else {
+                    CastTargetContext::None
+                },
+            );
         let mut cast_target_context = cast_target_context;
-        // A Retain argument into a concrete collection or map slot, or into one optional layer over
+        // A Retain argument into an exact collection or map slot, or into one optional layer over
         // either, keeps its pending fragment, so the slot's exact receiver types the fragment's
         // literal leaves before body-root defaults run. The optional layer peels exactly as the
         // receiver witness peels it. A generic-parameter slot is handled by `generic_slot` below.
@@ -846,32 +877,52 @@ fn parse_call_arguments_inner(
             // The record's type is built from its finished field types and no later receiver can
             // supply them, so each value completes here.
             parse_independent_operand(resources, |resources| {
-                let mut input = ExpressionParseInput::call_argument(resources, true);
+                let mut input = ExpressionParseInput::call_argument(
+                    resources,
+                    true,
+                    GenericCallExpectedContext::None,
+                );
                 input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
                 input.stop_at_named_entry = true;
                 create_expression_with_trailing_newline_policy(input)
             })
         } else {
+            let generic_call_receiver = match parameter_expectation.map(|slot| &slot.expected_type)
+            {
+                Some(ExpectedParameterType::Known(type_id)) => {
+                    GenericCallExpectedContext::ArgumentResult(*type_id)
+                }
+                Some(ExpectedParameterType::GenericParameter(_))
+                    if matches!(
+                        syntax_context,
+                        CallArgumentSyntaxContext::GenericFunction { .. }
+                    ) =>
+                {
+                    GenericCallExpectedContext::WaitingArgument
+                }
+                Some(ExpectedParameterType::GenericParameter(field)) if constructor_field => {
+                    GenericCallExpectedContext::WaitingField(*field)
+                }
+                _ if matches!(syntax_context, CallArgumentSyntaxContext::PendingMember) => {
+                    GenericCallExpectedContext::WaitingArgument
+                }
+                _ => GenericCallExpectedContext::None,
+            };
             let mut input = ExpressionParseInput::call_argument(
                 resources,
                 numeric_retention == CallArgumentNumericRetention::Retain,
+                generic_call_receiver,
             );
             input.construction_receiver =
                 parameter_expectation.and_then(|expectation| match expectation.expected_type {
                     ExpectedParameterType::Known(type_id) => Some(type_id),
-                    // A hidden child already has its declaration identity even while the
-                    // enclosing constructor is still inferring its type arguments.
-                    ExpectedParameterType::GenericParameter(type_id)
-                        if input
-                            .type_interner
-                            .environment()
-                            .is_anonymous_custom_type(type_id) =>
-                    {
-                        Some(type_id)
-                    }
                     _ => None,
                 });
-            if construction_shape.is_some() || retains_known_aggregate || generic_slot {
+            if construction_shape.is_some()
+                || retains_known_aggregate
+                || generic_slot
+                || matches!(syntax_context, CallArgumentSyntaxContext::PendingMember)
+            {
                 input = input.with_retained_pending_numeric_fragment();
             }
             input.stop_at_named_entry = named_record;
@@ -1009,6 +1060,19 @@ fn parse_call_arguments_inner(
                         );
                         (class.map(|class| (class, fragment)), None)
                     }
+                    None if generic_slot
+                        && (crate::compiler_frontend::ast::generic_functions::waiting::waiting_call(
+                            &deferral.items,
+                        )
+                        .is_some()
+                            || crate::compiler_frontend::ast::statements::collections::waiting_field_literal(
+                                &deferral.items,
+                            )
+                            .is_some()) =>
+                    {
+                        // This is a signature dependency, not a numeric origin or forward producer.
+                        (None, None)
+                    }
                     None if generic_slot => {
                         let fragment = fragment_shape(
                             context,
@@ -1026,15 +1090,20 @@ fn parse_call_arguments_inner(
                     Some((name, span)) => (Some(name), span),
                     None => (None, None),
                 };
-                let argument_shape = DeferredCallArgumentShape {
-                    target_param,
-                    access_mode,
-                    marker_span,
-                    value_span: deferral.span,
-                    target_span,
-                    parameter_slot,
-                    following_separator_span: None,
-                    origin_shape,
+                let argument_shape = || {
+                    let mut state = context.numeric_state_mut();
+                    DeferredCallArgumentShape {
+                        target_param,
+                        access_mode,
+                        marker_span,
+                        value_span: deferral.span,
+                        target_span,
+                        parameter_slot,
+                        following_separator_span: None,
+                        origin_shape,
+                        order: state.take_authored_order(),
+                        producers: producer_start..state.forward_producer_checkpoint(),
+                    }
                 };
                 match forward {
                     Some((class, fragment)) => {
@@ -1052,13 +1121,13 @@ fn parse_call_arguments_inner(
                             .numeric_state_mut()
                             .register_forward_producer(class, fragment, expression)?;
                         DeferredCallArgument::Forward {
-                            shape: argument_shape,
+                            shape: argument_shape(),
                             producer,
                             typed_errors,
                         }
                     }
                     None => DeferredCallArgument::Retained {
-                        shape: argument_shape,
+                        shape: argument_shape(),
                         expression: deferred_numeric_expression(
                             deferral.items,
                             deferral.expected,
@@ -1319,6 +1388,7 @@ impl ParameterSlotRouter {
         argument_syntax: CallArgumentSyntax,
     ) -> Self {
         let parameter_name_to_slot = expectations
+            .filter(|_| !matches!(argument_syntax, CallArgumentSyntax::UnsupportedCall { .. }))
             .map(|items| {
                 items
                     .iter()
@@ -1346,7 +1416,7 @@ impl ParameterSlotRouter {
         expectations: Option<&[ParameterExpectation]>,
         named_target: Option<&(StringId, Option<SourceSpan>)>,
         argument_span: Option<SourceSpan>,
-        token_stream: &AstCursor,
+        remaining_positional: impl FnOnce() -> usize,
         string_table: &mut StringTable,
     ) -> Result<Option<ParameterSlot>, ExpressionParseError> {
         if let Some(named_target_spans) = self.named_target_spans.as_mut()
@@ -1442,7 +1512,7 @@ impl ParameterSlotRouter {
         // Positional arguments precede all named arguments, so this is a dense prefix.
         let slot_count = expectations.len();
         if self.positional_cursor >= slot_count {
-            let remaining = count_remaining_top_level_positional_items(token_stream).max(1);
+            let remaining = remaining_positional().max(1);
             return Err(calls_data::invalid_call_shape(
                 InvalidCallShapeReason::ExtraPositionalArgument {
                     expected_count: slot_count,
@@ -1473,6 +1543,87 @@ impl ParameterSlotRouter {
             | CallArgumentSyntax::AnonymousConstRecord => None,
         }
     }
+}
+
+/// Route an authored argument list exactly once, when the late receiver selects its contract.
+pub(crate) fn route_pending_member_arguments(
+    arguments: &mut [DeferredCallArgument],
+    expectations: &[ParameterExpectation],
+    syntax: CallArgumentSyntax,
+    string_table: &mut StringTable,
+) -> Result<(), ExpressionParseError> {
+    let mut router = ParameterSlotRouter::new(Some(expectations), syntax);
+    let total = arguments.len();
+    for (index, argument) in arguments.iter_mut().enumerate() {
+        let (name, name_span, span, slot) = match argument {
+            DeferredCallArgument::Ready(argument) => (
+                argument.target_param,
+                argument.target_span,
+                argument.span,
+                &mut argument.parameter_slot,
+            ),
+            DeferredCallArgument::Retained { shape, .. }
+            | DeferredCallArgument::Forward { shape, .. } => (
+                shape.target_param,
+                shape.target_span,
+                shape.value_span,
+                &mut shape.parameter_slot,
+            ),
+        };
+        if let CallArgumentSyntax::UnsupportedBuiltinMember {
+            member_name,
+            takes_no_arguments: true,
+        } = syntax
+        {
+            return Err(calls_data::invalid_builtin_call(
+                InvalidBuiltinCallReason::TakesNoArguments,
+                member_name,
+                name_span.or(span),
+            )
+            .into());
+        }
+        *slot = router.route(
+            Some(expectations),
+            name.map(|name| (name, name_span)).as_ref(),
+            name_span.or(span),
+            || total - index,
+            string_table,
+        )?;
+    }
+    Ok(())
+}
+
+/// Apply the selected slot to retained argument syntax; casts do not inherit literal witnesses.
+pub(crate) fn give_pending_member_argument_receiver(
+    expression: &mut DeferredNumericExpression,
+    expectation: &ParameterExpectation,
+    environment: &TypeEnvironment,
+    string_table: &StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<(), ExpressionParseError> {
+    if let ExpectedParameterType::Known(type_id) = expectation.expected_type {
+        expression.expected = expected_type_for_resolved_parameter(type_id, environment);
+    }
+    for item in &mut expression.items {
+        if let ExpressionRpnItem::PendingNumericCast {
+            destination: destination @ CastDestination::PendingArgument,
+            span,
+            ..
+        } = item
+        {
+            let target = match expectation.expected_type {
+                ExpectedParameterType::Known(type_id) => {
+                    cast_target_context_for_type_id(type_id, environment, string_table, path_fork)
+                }
+                ExpectedParameterType::GenericParameter(target_type_id) => {
+                    CastTargetContext::TargetIsGenericParameter { target_type_id }
+                }
+                _ => CastTargetContext::None,
+            };
+            *destination = cast_destination_for_context(target, *span)?;
+        }
+    }
+    Ok(())
 }
 
 fn known_parameter_names(expectations: &[ParameterExpectation]) -> Vec<StringId> {

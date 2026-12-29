@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "L04 i8=120 u8=255 f16_rt=0 dec=13.59 u64max=18446744073709551615 fail=-1/42/0"

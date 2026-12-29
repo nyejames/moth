@@ -2,6 +2,8 @@ private_label {  -> String:
     return "private-helper"
 }
 
-label_impl type T {value T  -> String:
+T = {}
+
+label_impl {value T  -> String:
     return private_label()
 }

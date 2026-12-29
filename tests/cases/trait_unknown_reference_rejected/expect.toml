@@ -1,4 +1,12 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0069"]
+diagnostic_codes = ["MOTH-RULE-0035"]
+message_contains = ["Unknown type name 'MISSING_TRAIT'"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0035"
+path = "input/@entry.moth"
+line = 7
+column = 26
+count = 1

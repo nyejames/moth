@@ -16,8 +16,9 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::generic_functions::{
-    GenericCallExpectedContext, GenericFunctionCallParseInput, GenericFunctionTemplate,
-    parse_generic_function_call_expression, validate_generic_function_template_call_expression,
+    GenericCallExpectedContext, GenericCallTemplate, GenericFunctionCallParseInput,
+    GenericFunctionTemplate, parse_generic_function_call_expression,
+    validate_generic_function_template_call_expression,
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -48,10 +49,8 @@ pub(super) struct SourceCallableMemberInput<'a, 'env, 'tokens> {
     pub(super) call_span: Option<SourceSpan>,
     pub(super) context: &'a ScopeContext,
     pub(super) expression: &'a mut Vec<ExpressionRpnItem>,
-    /// Whether the innermost fragment frame had no items before this call.
-    pub(super) expression_is_boundary_leading: bool,
     pub(super) allow_boundary_catch: bool,
-    pub(super) expected_result_evidence_allowed: bool,
+    pub(super) generic_call_expected_context: GenericCallExpectedContext<'a>,
     pub(super) type_interner: &'a mut AstTypeInterner<'env>,
     pub(super) expression_builder: &'a mut AstExpressionBuilder,
     pub(super) const_values: &'a mut ConstValueStore,
@@ -80,9 +79,8 @@ pub(super) fn parse_source_callable_member(
         call_span,
         context,
         expression,
-        expression_is_boundary_leading,
         allow_boundary_catch,
-        expected_result_evidence_allowed,
+        generic_call_expected_context,
         type_interner,
         expression_builder,
         const_values,
@@ -138,20 +136,13 @@ pub(super) fn parse_source_callable_member(
         // Move from the visible generic function name to the `(` consumed by the shared call parser.
         token_stream.advance();
 
-        let expected_context = if expected_result_evidence_allowed
-            && expression_is_boundary_leading
-            && !context.expected_result_type_ids.is_empty()
-        {
-            GenericCallExpectedContext::ImmediateResult(context.expected_result_type_ids.as_slice())
-        } else {
-            GenericCallExpectedContext::None
-        };
-
         let generic_call_input = GenericFunctionCallParseInput {
             token_stream,
-            template,
+            template: GenericCallTemplate::Source(template),
             context,
-            expected_context,
+            expected_context: generic_call_expected_context,
+            // Receiving evidence is offered only while the fragment contains solely open groups.
+            enclosing_groups: expression.len(),
             value_required: true,
             allow_boundary_catch,
             call_span,

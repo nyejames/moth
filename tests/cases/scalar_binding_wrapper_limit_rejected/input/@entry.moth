@@ -1,0 +1,9 @@
+@core/scalars try_value
+
+Reading = NUMERIC
+
+forward {
+    reading Reading -> Reading, Error!
+:
+    return try_value(true, 7, reading)!
+}

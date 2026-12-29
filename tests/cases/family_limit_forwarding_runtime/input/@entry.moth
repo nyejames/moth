@@ -1,0 +1,154 @@
+LABEL = {
+    label {This -> String},
+}
+
+Textual = LABEL
+Item = {}
+Other = {}
+Number = NUMERIC
+Whole = INTEGER
+Signed = SIGNED_INTEGER
+Real = FLOAT
+Scale = DEC
+Wide32 = INT_32_PLUS
+WideReal = FLOAT_32_PLUS
+
+keep {
+    value Item -> Item
+:
+    return value
+}
+
+keep_other {
+    value Other -> Other
+:
+    return value
+}
+
+num_add {
+    left Number, right Number -> Number, Error!
+:
+    return left + right
+}
+
+int_add {
+    left Whole, right Whole -> Whole, Error!
+:
+    return num_add(left, right)!
+}
+
+i32_add {
+    left Wide32, right Wide32 -> Wide32, Error!
+:
+    return int_add(left, right)!
+}
+
+signed_add {
+    left Signed, right Signed -> Signed, Error!
+:
+    return int_add(left, right)!
+}
+
+float_div {
+    left Real, right Real -> Real, Error!
+:
+    return left / right
+}
+
+f32_div {
+    left WideReal, right WideReal -> WideReal, Error!
+:
+    return float_div(left, right)!
+}
+
+dec_plus {
+    left Scale, right Scale -> Scale, Error!
+:
+    return num_add(left, right)!
+}
+
+int_ratio {
+    left Whole, right Whole -> F64, Error!
+:
+    return left / right
+}
+
+w32_ratio {
+    left Wide32, right Wide32 -> F64, Error!
+:
+    return int_ratio(left, right)!
+}
+
+-- Ordinary trait parameter forwarded to unrestricted {} keeps exact type and methods.
+round_trip_label {
+    value Textual -> String
+:
+    kept Textual = keep(value)
+    return kept.label()
+}
+
+-- Numeric family parameter forwarded to unrestricted {} still adds at its own limit.
+round_trip_num {
+    value Number -> Number, Error!
+:
+    kept Number = keep(value)
+    return kept + value
+}
+
+forward_any {
+    value Item -> Item
+:
+    return keep_other(value)
+}
+
+Tag = (text String)
+
+label {
+    this Tag -> String
+:
+    return this.text
+}
+
+badge Tag = Tag("north")
+lbl String = round_trip_label(badge)
+assert(lbl is "north")
+
+num_in I32 = 21
+rn_i32 I32 = round_trip_num(num_in) catch then -1
+dec_in Dec2 = 1.25
+rn_dec Dec2 = round_trip_num(dec_in) catch then 0
+assert(rn_i32 is 42)
+
+any_s String = forward_any("relay")
+assert(any_s is "relay")
+
+a64 I64 = 4000000000
+b64 I64 = 500000000
+w_i64 I64 = i32_add(a64, b64) catch then 0
+
+u1 U32 = 3000000000
+u2 U32 = 1000000000
+w_u32 U32 = i32_add(u1, u2) catch then 0
+
+s16a I16 = -30
+s16b I16 = 10
+s_i16 I16 = signed_add(s16a, s16b) catch then 0
+
+f32a F32 = 9.0
+f32b F32 = 2.0
+fd_f32 F32 = f32_div(f32a, f32b) catch then 0.0
+
+f64a F64 = 7.5
+f64b F64 = 3.0
+fd_f64 F64 = f32_div(f64a, f64b) catch then 0.0
+
+d1 Dec2 = 1.20
+d2 Dec2 = 2.35
+dp_dec Dec2 = dec_plus(d1, d2) catch then 0
+
+wr_u1 U32 = 7
+wr_u2 U32 = 2
+wr_ratio F64 = w32_ratio(wr_u1, wr_u2) catch then 0.0
+
+$runtime
+[:D26 label=[lbl] num=[rn_i32]/[rn_dec] any=[any_s] L18 i64=[w_i64] u32=[w_u32] i16=[s_i16] f32=[fd_f32] f64=[fd_f64] dec=[dp_dec] ratio=[wr_ratio]]

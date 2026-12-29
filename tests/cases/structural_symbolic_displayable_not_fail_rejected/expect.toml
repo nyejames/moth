@@ -9,9 +9,9 @@ message_contains = ["`DISPLAYABLE`", "`must NOT_FAIL`", "`display`"]
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0096"
 path = "input/@entry.moth"
-line = 5
+line = 7
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 2
+line = 4

@@ -1,29 +1,5 @@
-Use a trait when you can choose the operation at compile time. Use variants when you need to choose at runtime.
-
-### Static reuse
-
-[codeblock, $code "moth":
-    Item = DISPLAY_TEXT
-
-    render {
-        item Item -> String
-    :
-        return item.display()
-    }
-]
-
-The compiler knows at compile time which concrete `display` method to call.
-
-### Runtime heterogeneity with variants
-
-When a value needs several possible runtime shapes, declare variants in one
-Custom Type.
-
-[codeblock, $code "moth":
-    Renderable = (:
-        LabelItem = (value Label),
-        ButtonItem = (value Button),
-    )
-]
-
-The value has one selected variant. Its tag decides which code to run.
+Use a @#generic-trait-bounds (trait limit) when Moth can choose the operation
+at compile time. A trait is not a type for storing a mixture of values.
+When a value needs several possible runtime forms, declare
+@../custom-types/#variants (variants) in one Custom Type and match the
+selected variant at runtime.

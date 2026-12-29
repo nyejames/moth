@@ -1,6 +1,6 @@
 @provider Box
 
-value = Box(42)
+value Box of I32 = Box(42)
 
 $runtime
 [: [value.label()]]

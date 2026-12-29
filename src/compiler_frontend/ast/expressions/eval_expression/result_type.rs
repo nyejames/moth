@@ -10,7 +10,9 @@ use super::evaluator::{
     PendingLiteralDestination, materialize_pending_literal, pending_expression_item_bug,
     pending_literal_destination_for_type_id,
 };
-use super::operator_policy::{resolve_binary_operator_type, resolve_unary_operator_type};
+use super::operator_policy::{
+    resolve_binary_operator_type, resolve_unary_operator_type, symbolic_operation,
+};
 use super::typing_error::ExpressionTypingError;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
@@ -326,10 +328,8 @@ fn resolve_indexed_expression(
                                 // base first, then route a lone or literal-only exponent through
                                 // the peer path; a Dec base keeps the I32 exponent edge.
                                 let on_dec_exponent_edge = exponent
-                                    && matches!(
-                                        destination,
-                                        Some(PendingLiteralDestination::Number { .. })
-                                    );
+                                    && destination
+                                        .is_some_and(PendingLiteralDestination::is_decimal);
                                 if on_dec_exponent_edge
                                     && literal_peer_shape(nodes, items, left, right).is_some()
                                 {
@@ -415,10 +415,7 @@ fn resolve_indexed_expression(
                 let peer_type = resolved_type(nodes, peer)?;
                 let peer_destination =
                     pending_literal_destination_for_type_id(peer_type, type_environment);
-                let peer_is_dec = matches!(
-                    peer_destination,
-                    Some(PendingLiteralDestination::Number { .. })
-                );
+                let peer_is_dec = type_environment.is_decimal_domain(peer_type);
                 // Baseline immediate-peer rule: any numeric peer selects a lone literal, except
                 // a Dec peer on the power exponent edge which keeps the I32 exponent contract.
                 // Every other numeric peer types its exponent the same as any other operand.
@@ -441,11 +438,8 @@ fn resolve_indexed_expression(
                 // except on the Dec power exponent edge, which keeps the I32 exponent contract.
                 // Other peers resolve naturally.
                 let peer_supplies_arithmetic_context = peer_destination.is_some();
-                let on_dec_exponent_edge = exponent_edge
-                    && matches!(
-                        peer_destination,
-                        Some(PendingLiteralDestination::Number { .. })
-                    );
+                let on_dec_exponent_edge =
+                    exponent_edge && type_environment.is_decimal_domain(peer_type);
                 let destination = if peer_supplies_arithmetic_context && !on_dec_exponent_edge {
                     peer_destination
                 } else {
@@ -512,21 +506,12 @@ fn resolve_indexed_expression(
                     )
                     .into());
                 };
-                let type_id = match nodes[index].children {
-                    ExpressionChildren::Unary(child) => resolve_unary_operator_type(
-                        operator,
-                        resolved_type(nodes, child)?,
-                        *span,
-                        type_environment,
-                    )?,
-                    ExpressionChildren::Binary { left, right } => resolve_binary_operator_type(
+                let (left_type, right_type) = match nodes[index].children {
+                    ExpressionChildren::Unary(child) => (resolved_type(nodes, child)?, None),
+                    ExpressionChildren::Binary { left, right } => (
                         resolved_type(nodes, left)?,
-                        resolved_type(nodes, right)?,
-                        operator,
-                        *span,
-                        type_environment,
-                        path_fork,
-                    )?,
+                        Some(resolved_type(nodes, right)?),
+                    ),
                     ExpressionChildren::Leaf => {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
@@ -535,27 +520,43 @@ fn resolve_indexed_expression(
                         .into());
                     }
                 };
-                nodes[index].type_id = Some(type_id);
-                let (left_type, right_type) = match nodes[index].children {
-                    ExpressionChildren::Unary(child) => (resolved_type(nodes, child)?, None),
-                    ExpressionChildren::Binary { left, right } => (
-                        resolved_type(nodes, left)?,
-                        Some(resolved_type(nodes, right)?),
-                    ),
-                    ExpressionChildren::Leaf => crate::compiler_bug!(
-                        CompilerStage::AstConstruction,
-                        "type_id match returns Err for Leaf; children are unchanged since"
-                    ),
-                };
-                let operation = resolved_operation(
+                let operation = if let Some(symbolic) = symbolic_operation(
                     *operator,
                     *span,
-                    type_id,
                     left_type,
                     right_type,
                     type_environment,
                     fast_math_active,
-                )?;
+                )? {
+                    symbolic
+                } else {
+                    let type_id = match right_type {
+                        Some(right) => resolve_binary_operator_type(
+                            left_type,
+                            right,
+                            operator,
+                            *span,
+                            type_environment,
+                            path_fork,
+                        )?,
+                        None => resolve_unary_operator_type(
+                            operator,
+                            left_type,
+                            *span,
+                            type_environment,
+                        )?,
+                    };
+                    resolved_operation(
+                        *operator,
+                        *span,
+                        type_id,
+                        left_type,
+                        right_type,
+                        type_environment,
+                        fast_math_active,
+                    )?
+                };
+                nodes[index].type_id = Some(operation.result_type);
                 // Fast-use evidence is captured before the operation can fold; the fold replaces
                 // this node with a constant and the ledger must outlive it.
                 if matches!(
@@ -588,14 +589,43 @@ fn collect_operation_summaries(items: &[ExpressionRpnItem]) -> ExpressionFailure
     let mut facts = ExpressionFailureFacts::default();
     for item in items {
         if let ExpressionRpnItem::ResolvedOperator(operation) = item {
-            facts.checked_numeric_operation |=
-                matches!(operation.kind, ResolvedOperationKind::Numeric(_));
+            facts.checked_numeric_operation |= matches!(
+                operation.kind,
+                ResolvedOperationKind::Numeric(_) | ResolvedOperationKind::GenericNumeric { .. }
+            );
             if let Some(contributor) = operation.failure {
                 facts.summary.record_implicit(contributor);
             }
         }
     }
     facts
+}
+
+/// Scalar facts need no TypeId: template validation checks a domain without
+/// interning a representative decimal identity in the source environment.
+pub(super) fn arithmetic_facts(
+    numeric_operator: NumericOperator,
+    left_domain: NumericScalar,
+    right: Option<NumericScalar>,
+    domain: NumericScalar,
+    fast_math_active: bool,
+) -> ResolvedNumericOperation {
+    let discharged = numeric_operation_cannot_fail(numeric_operator, left_domain, right, domain);
+    let semantics = numeric_semantics(domain, fast_math_active);
+    let exponent_edge =
+        numeric_operator == NumericOperator::Power && matches!(domain, NumericScalar::Number(_));
+    ResolvedNumericOperation {
+        operator: numeric_operator,
+        left_domain,
+        right_domain: right,
+        domain,
+        left_conversion: (left_domain != domain).then_some(domain),
+        right_conversion: right
+            .filter(|right| *right != domain && !exponent_edge)
+            .map(|_| domain),
+        discharged,
+        semantics,
+    }
 }
 
 /// Captures selected numeric semantics while canonical operand and result types are available.
@@ -630,31 +660,22 @@ pub(crate) fn resolved_operation(
                 "Resolved arithmetic lost its canonical result domain.",
             )
         })?;
-        let discharged =
-            numeric_operation_cannot_fail(numeric_operator, left_domain, right, domain);
-        let semantics = numeric_semantics(domain, fast_math_active);
+        let facts = arithmetic_facts(
+            numeric_operator,
+            left_domain,
+            right,
+            domain,
+            fast_math_active,
+        );
         let codes = numeric_failure_codes(numeric_operator, domain);
-        if !semantics.is_fast() && !discharged && !codes.is_empty() {
+        if !facts.semantics.is_fast() && !facts.discharged && !codes.is_empty() {
             failure = Some(ImplicitFailureContributor {
                 span,
                 codes,
                 source: ImplicitFailureSource::NumericOperation,
             });
         }
-        let exponent_edge = numeric_operator == NumericOperator::Power
-            && matches!(domain, NumericScalar::Number(_));
-        ResolvedOperationKind::Numeric(ResolvedNumericOperation {
-            operator: numeric_operator,
-            left_domain,
-            right_domain: right,
-            domain,
-            left_conversion: (left_domain != domain).then_some(domain),
-            right_conversion: right
-                .filter(|right| *right != domain && !exponent_edge)
-                .map(|_| domain),
-            discharged,
-            semantics,
-        })
+        ResolvedOperationKind::Numeric(facts)
     } else if matches!(operator, Operator::Range) {
         let domain = left
             .zip(right)

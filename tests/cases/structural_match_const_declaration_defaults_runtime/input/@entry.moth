@@ -1,6 +1,9 @@
 TAGGED = { label {This -> String} }
 Tag = (text String)
-Box type Item is TAGGED = (item Item)
+ItemTagged = TAGGED
+Item = CASTABLE_TO_STRING
+
+Box of ItemTagged = (item ItemTagged)
 
 label {this Tag -> String:
     return this.text
@@ -13,14 +16,14 @@ read_tag #{tag Box of Tag = Box(Tag("parameter")) -> String:
 }
 
 Card = (text String)
-Display type Item is CASTABLE_TO_STRING = (item Item)
+Display of Item = (item Item)
 
 to_string {this Card -> String:
     return this.text
 }
 
 read_card #{ -> String:
-    card = Display(Card("claim"))
+    card Display of Card = Display(Card("claim"))
     return card.item.text
 }
 

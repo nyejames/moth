@@ -188,11 +188,19 @@ storage contract.
 
 Moth-linked Wasm variants on the same page share **one runtime and one memory**. Imported WIT components own private memory and exchange values through conversion.
 
-JavaScript companion facades and wrappers call Wasm exports through explicit handles and layout rules. The bridge is data, not guesswork.
+Mixed-target wrappers follow explicit handles and layout rules. In the
+HTML-Wasm lane, `page.js` is the bootstrap for `page.wasm`, not a separate
+lowering of Moth functions. The bootstrap supplies browser imports and
+handles startup and fragment placement.
 
 ## External bindings and ownership facts
 
-Binding-backed calls lower through demand-driven glue. The binder's semantic interface already existed upstream. The lowerer maps stable external ids to imports, helpers or native operations.
+Binding-backed calls use stable external IDs. The lowerer uses the selected
+target mapping to emit an import, a helper or a native operation. For the
+registered test `I32` projection, Wasm evaluates both operands once in source
+order and returns the second. It needs no host import or JavaScript helper.
+This tests the explicit adapter mechanism, not file-backed WAT or a public
+generic Math API. See @../../../docs/progress/packages-and-builders (Packages and builders progress) for support.
 
 At a binding-backed boundary, the closed external-boundary classification and the `ValidatedMemoryPlan` supply the ownership and obligation behaviour for this physical variant. The lowerer encodes that settled result rather than rereading borrow facts to work out whether a call transfers or discharges responsibility.
 

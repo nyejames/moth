@@ -5,9 +5,9 @@
 //!     (`+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `^=`) after a typed place
 //!     has been resolved.
 //!   - Validates mutability and type compatibility for the target.
-//!   - Parses compound RHSs with numeric-literal peer hints for fixed scalars and non-power
-//!     `Dec` targets, evaluates `target op rhs` in its promoted domain and converts incompatible
-//!     numeric results back through builtin cast evidence.
+//!   - Parses compound RHSs with numeric-literal peer hints, except for Dec exponents.
+//!     Evaluates `target op rhs` in its promoted domain and converts incompatible numeric
+//!     results back through builtin cast evidence.
 //!
 //! WHY: assignment statements retain a PlaceId and an OwnedExpr, while numeric-dependent
 //! values stay in the body's one-shot continuation owner. Keeping their construction
@@ -59,7 +59,10 @@ use crate::compiler_frontend::ast::statements::value_production::types::{
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::builtins::casts::evidence::lookup_builtin_evidence;
-use crate::compiler_frontend::builtins::casts::targets::builtin_cast_target_for_type;
+use crate::compiler_frontend::builtins::casts::policies::builtin_cast_failure_codes;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastTarget, builtin_cast_target_for_type,
+};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
@@ -72,9 +75,9 @@ use crate::compiler_frontend::compiler_messages::{
     ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::numeric_semantics;
-use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -183,29 +186,82 @@ pub(crate) struct CompoundAssignmentReadyInput<'a, 'env> {
     pub(crate) path_fork: &'a mut PathInternerFork,
 }
 
-/// Whether a compound-assignment write-back must follow `$fast_math` conversion rules.
-///
-/// WHAT: selects fast write-back only when the promoted arithmetic domain resolved to
-///       `NumericSemantics::Fast` and the receiving type is also a fixed scalar.
-/// WHY: the arithmetic's canonical domain is exactly what selected its semantics, so reading the
-///      same selector keeps resolution and store conversion in agreement, including folded-away
-///      arithmetic. `Dec` domains never select fast semantics, and a `Dec` destination keeps the
-///      conversion ordinary even when the source result is fixed.
-fn selects_fast_store_conversion(
-    source_type_id: TypeId,
-    target_type_id: TypeId,
-    type_environment: &TypeEnvironment,
+/// Fast write-back requires fixed numeric scalars at both ends; the cast projection excludes Dec.
+fn store_conversion_handling(
+    source: BuiltinCastTarget,
+    target: BuiltinCastTarget,
     fast_math_active: bool,
-) -> bool {
-    let Some(source_domain) = NumericScalar::from_type_id(source_type_id, type_environment) else {
-        return false;
-    };
-    let Some(target_domain) = NumericScalar::from_type_id(target_type_id, type_environment) else {
-        return false;
-    };
+) -> CastHandling {
+    if source
+        .numeric_scalar()
+        .is_some_and(|domain| numeric_semantics(domain, fast_math_active).is_fast())
+        && target.numeric_scalar().is_some()
+    {
+        CastHandling::FastStoreConversion
+    } else {
+        CastHandling::StoreConversion
+    }
+}
 
-    numeric_semantics(source_domain, fast_math_active).is_fast()
-        && !matches!(target_domain, NumericScalar::Number(_))
+#[derive(Clone, Copy)]
+enum StoreConversionDomain {
+    Builtin(BuiltinCastTarget),
+    Family(NumericFamily),
+}
+
+impl StoreConversionDomain {
+    fn witnesses(self) -> impl Iterator<Item = BuiltinCastTarget> {
+        let (builtin, family) = match self {
+            Self::Builtin(builtin) => (Some(builtin), None),
+            Self::Family(family) => (None, Some(family)),
+        };
+        builtin.into_iter().chain(
+            family
+                .into_iter()
+                .flat_map(NumericFamily::witnesses)
+                .map(BuiltinCastTarget::from),
+        )
+    }
+}
+
+/// Prove write-back for every admitted result and target. Same-parameter results already
+/// bypass conversion; distinct parameters are independent, as for the arithmetic proof.
+/// All Dec scales share cast eligibility and Dec0 witnesses narrowing into a family.
+/// A varying Dec result cannot come from arithmetic with a concrete Dec target: mixed scales
+/// are rejected before write-back. The template retains one recoverable failure witness;
+/// replay selects the exact cast.
+fn generic_store_conversion(
+    source: StoreConversionDomain,
+    target: StoreConversionDomain,
+    fast_math_active: bool,
+) -> Option<(ResolvedCastEvidence, BuiltinCastFallibility, CastHandling)> {
+    let mut fallibility = BuiltinCastFallibility::Infallible;
+    let mut handling = CastHandling::FastStoreConversion;
+    let mut failure_codes = &[][..];
+    for source in source.witnesses() {
+        for target in target.witnesses() {
+            if source == target {
+                continue; // No write-back conversion is needed for this substitution.
+            }
+            let row = lookup_builtin_evidence(source, target)?;
+            if row.fallibility == BuiltinCastFallibility::Fallible {
+                fallibility = row.fallibility;
+            }
+            if store_conversion_handling(source, target, fast_math_active)
+                == CastHandling::StoreConversion
+            {
+                handling = CastHandling::StoreConversion;
+                if failure_codes.is_empty() {
+                    failure_codes = builtin_cast_failure_codes(row.policy, row.fallibility);
+                }
+            }
+        }
+    }
+    Some((
+        ResolvedCastEvidence::GenericStoreConversion { failure_codes },
+        fallibility,
+        handling,
+    ))
 }
 
 /// Complete a compound assignment whose right-hand operand is already evaluated.
@@ -256,51 +312,44 @@ pub(crate) fn evaluate_compound_assignment_with_ready_rhs(
         string_table,
         path_fork,
     )?;
-    let source_type_id = expression_builder.view_owned(value)?.value_type_id()?;
-
-    if is_type_compatible(target_type_id, source_type_id, type_interner.environment()) {
+    let value_view = expression_builder.view_owned(value)?;
+    let source_type_id = value_view.value_type_id()?;
+    let type_environment = type_interner.environment();
+    if is_type_compatible(target_type_id, source_type_id, type_environment) {
         return Ok(value);
     }
 
-    let type_environment = type_interner.environment();
-    // The promoted arithmetic result is always numeric: every compound tag is an arithmetic
-    // operator and `+` never concatenates strings, so the arithmetic evaluation already proved
-    // the source supports a cast classification. Let the builtin pair evidence owner decide the
-    // destination conversion, including exact `Dec` scales.
-    let source_target =
-        builtin_cast_target_for_type(source_type_id, type_environment, string_table, path_fork);
-    let destination_target =
-        builtin_cast_target_for_type(target_type_id, type_environment, string_table, path_fork);
-    let cast_targets = source_target.zip(destination_target);
-    let evidence =
-        cast_targets.and_then(|(source, target)| lookup_builtin_evidence(source, target));
-    let Some(evidence) = evidence else {
-        return Err(assignment_type_mismatch(
-            target_type_id,
-            source_type_id,
-            expression_builder.view_owned(value)?.span(),
-        ));
+    let cast_span = value_view.span();
+    let fast_math_active = context.fast_math_active();
+    let mismatch = || assignment_type_mismatch(target_type_id, source_type_id, cast_span);
+    let domain = |type_id| {
+        if let Some(family) = type_environment.numeric_parameter_family(type_id) {
+            return Ok(StoreConversionDomain::Family(family));
+        }
+        builtin_cast_target_for_type(type_id, type_environment, string_table, path_fork)
+            .map(StoreConversionDomain::Builtin)
+            .ok_or_else(mismatch)
+    };
+    let source = domain(source_type_id)?;
+    let target = domain(target_type_id)?;
+    let (evidence, fallibility, handling) = match (source, target) {
+        (StoreConversionDomain::Builtin(source), StoreConversionDomain::Builtin(target)) => {
+            let row = lookup_builtin_evidence(source, target).ok_or_else(mismatch)?;
+            (
+                ResolvedCastEvidence::Builtin { policy: row.policy },
+                row.fallibility,
+                store_conversion_handling(source, target, fast_math_active),
+            )
+        }
+        _ => generic_store_conversion(source, target, fast_math_active).ok_or_else(mismatch)?,
     };
 
-    let handling = if selects_fast_store_conversion(
-        source_type_id,
-        target_type_id,
-        type_environment,
-        context.fast_math_active(),
-    ) {
-        CastHandling::FastStoreConversion
-    } else {
-        CastHandling::StoreConversion
-    };
-    let cast_span = expression_builder.view_owned(value)?.span();
     let cast = CastFacts {
         source_type_id,
         target_type_id,
         requires_optional_wrap_after_cast: false,
-        evidence: ResolvedCastEvidence::Builtin {
-            policy: evidence.policy,
-        },
-        fallibility: evidence.fallibility,
+        evidence,
+        fallibility,
         handling,
         span: cast_span,
     };
@@ -322,11 +371,21 @@ pub(crate) fn evaluate_compound_assignment_with_ready_rhs(
     Ok(converted_value)
 }
 
-/// WHAT: gives fixed-scalar and non-power `Dec` targets a numeric literal hint, then evaluates
-///       `target op rhs` in the promoted domain.
-/// WHY: `Dec ^ I32` keeps the exponent in the `I32` domain even when the compound assignment's
-///      receiving type is a Dec scale, while unsigned fixed-scalar powers keep the exponent in
-///      their unsigned peer domain.
+/// Dec power keeps a raw exponent in its natural I32 domain instead of the receiving domain.
+pub(crate) fn compound_rhs_expectation(
+    operator: Operator,
+    target: TypeId,
+    types: &TypeEnvironment,
+) -> ExpectedType {
+    if (operator == Operator::Exponent && types.is_decimal_domain(target))
+        || !is_numeric_literal_destination_type_id(target, types)
+    {
+        ExpectedType::Infer
+    } else {
+        ExpectedType::NumericLiteral(target)
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "compound assignment evaluation keeps the token stream, scope, input, type interner, expression builder, const store, string table, and path fork as separate borrows"
@@ -347,18 +406,8 @@ fn evaluate_compound_assignment_value(
         target_type_id,
         operator,
     } = input;
-    let type_environment = type_interner.environment();
-    let target_is_number = type_environment.number_scale(target_type_id).is_some();
-    // Dec power keeps a pending compound RHS in I32 instead of its Dec peer.
-    let number_power_exponent = target_is_number && matches!(operator, Operator::Exponent);
-    let peer_numeric_literal =
-        is_numeric_literal_destination_type_id(target_type_id, type_environment)
-            && !number_power_exponent;
-    let mut expr_type = if peer_numeric_literal {
-        ExpectedType::NumericLiteral(target_type_id)
-    } else {
-        ExpectedType::Infer
-    };
+    let mut expr_type =
+        compound_rhs_expectation(operator, target_type_id, type_interner.environment());
 
     // -----------------------
     //  Parse the RHS operand
@@ -500,9 +549,7 @@ fn build_mutation_from_target(
             ) {
                 return Err(diagnostic.into());
             }
-            // Simple assignment keeps the receiver hint for context-sensitive values. Compound
-            // RHSs peer numeric literals for fixed scalars and non-power Dec targets before
-            // promoted evaluation.
+            // Simple assignment keeps the receiver hint for context-sensitive values.
             token_stream.advance();
 
             let mut expr_type =

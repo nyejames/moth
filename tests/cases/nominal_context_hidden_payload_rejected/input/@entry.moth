@@ -1,0 +1,5 @@
+Item = {}
+
+Envelope of Item = (payload = (value Item))
+
+rejected = Envelope(payload = (value = "inferred"))

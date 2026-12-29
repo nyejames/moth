@@ -8,7 +8,9 @@ read {
     return this.value
 }
 
-Box type T is READS = (value T)
+T = READS
+
+Box of T = (value T)
 
 make_text {build {-> String} -> String:
     return build()
@@ -16,7 +18,7 @@ make_text {build {-> String} -> String:
 
 if false {
     ignored = make_text({:
-        hidden = Box(Number(0))
+        hidden Box of Number = Box(Number(0))
         return [:[hidden.value.value]]
     })
     io.line(ignored)
@@ -24,7 +26,7 @@ if false {
 
 label = make_text({:
     return make_text({:
-        visible = Box(Number(0))
+        visible Box of Number = Box(Number(0))
         return [:[visible.value.value]]
     })
 })

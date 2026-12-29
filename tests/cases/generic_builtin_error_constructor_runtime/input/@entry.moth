@@ -6,7 +6,9 @@ ordinary {value I32, fail Bool  -> I32, Error!:
     return value
 }
 
-choose type T {value T, fail Bool  -> T, T, Error!:
+T = {}
+
+choose {value T, fail Bool  -> T, T, Error!:
     if fail {
         return! Error("selected failure", code = 3000000000)
     }

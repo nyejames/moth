@@ -724,7 +724,8 @@ catching {  -> I32:
 #[test]
 fn diagnostic_recovery_shared_state_isolation() {
     let source = "\
-identity type T {value T  -> T:
+T = {}
+identity {value T  -> T:
     return value
 }
 
@@ -918,7 +919,8 @@ fn diagnostic_recovery_scope_boundary_generic_template() {
 first {  -> I32:
     return missing
 }
-identity type T {value T  -> T:
+T = {}
+identity {value T  -> T:
     return also_missing
 }
 ";
@@ -1056,7 +1058,7 @@ second {  -> I32:
 
 #[test]
 fn callback_slot_diagnostic_batches_obey_module_allowance_in_headers_and_bodies() {
-    let function_head = "f type T {this ~T, first {nested {}} into this, second {} into this, third {} into this -> T: return value}\n";
+    let function_head = "T = {}\nReceiver of T = (value T)\nf {this ~Receiver of T, first {nested {}} into this, second {} into this, third {} into this -> T: return this.value}\n";
     let local_record = "\
 Local = (first {nested {x I32 = (cast \"4\") catch |failure| { then 4 }}}, second {}, third {})
 f {:

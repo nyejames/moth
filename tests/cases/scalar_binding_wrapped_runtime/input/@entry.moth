@@ -1,0 +1,40 @@
+@core/scalars second as direct_second
+@facade public_second as choose, forward, half_reading, linked_failure
+
+Reading = INT_32_PLUS
+
+read_latest {
+    earlier Reading, later Reading -> Reading
+:
+    return forward(earlier, later)
+}
+
+stamp {
+    order ~I32, digit I32, reading I32 -> I32
+:
+    ~order = order * 10 + digit
+    return reading
+}
+
+retain_decimal {
+    adjustment Dec2 -> Dec2
+:
+    earlier Dec2 = -19.25
+    later Dec2 = 9007199254740993.00 + adjustment
+    return direct_second(earlier, later)
+}
+
+order ~I32 = 0
+selected I32 = choose(stamp(~order, 1, -7), stamp(~order, 2, 42))
+relayed I32 = read_latest(900, selected)
+half I32 = half_reading(relayed)
+failure = linked_failure(false)
+
+retained Dec2 = retain_decimal(0.01)
+small Dec4 = 0.1257
+precise Dec4 = choose(0, small)
+limit U64 = 18446744073709551615
+unsigned U64 = read_latest(0, limit)
+
+$runtime
+[:selected=[selected] relayed=[relayed] half=[half] error=[failure] order=[order] retained=[retained] precise=[precise] unsigned=[unsigned]]

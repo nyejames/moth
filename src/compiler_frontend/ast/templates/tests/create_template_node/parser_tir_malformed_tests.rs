@@ -1049,7 +1049,9 @@ fn whole_inserts_reject_the_exact_extra_or_unfinished_token() {
         "open #[I32] = [:[from]]\n",
         "stored #= [in r, 1]\n",
         "held #= (wrapper = open)\n",
-        "Box type T = (v T)\n",
+        "T = {}\nBox of T = (v T)\nWrapper = (boxed Box of I32)\n",
+        "read {this Box of T -> T: return this.v}\n",
+        "retain_box {boxed Box of I32 -> Box of I32: return boxed}\n",
     );
     let directive = "MOTH-SYNTAX-0021";
     let structure = "MOTH-SYNTAX-0022";
@@ -1093,10 +1095,10 @@ fn whole_inserts_reject_the_exact_extra_or_unfinished_token() {
             "held",
         ),
         (
-            "[in r, Box(1).v]",
+            "[in r, Wrapper(Box(1)).boxed.read()]",
             structure,
             "invalid_template_structure.runtime_value_in_const_template_head",
-            "Box(1).v",
+            "Wrapper(Box(1)).boxed.read()",
         ),
     ] {
         let source = format!("{declarations}run {{:\nvalue #= {value}\n}}\n");
@@ -1130,10 +1132,16 @@ fn whole_inserts_reject_the_exact_extra_or_unfinished_token() {
     }
 
     // A runtime binding can't hold an insert, whatever its operand's type.
-    for operand in ["n", "1", "1 + 1", "Box(1)", "[1, 2]"] {
+    for operand in ["n", "1", "1 + 1", "retain_box(Box(1))", "[1, 2]"] {
         let source = format!("{declarations}run {{ n I32:\nvalue = [in r, {operand}]\n}}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
-        assert_ast_diagnostic(&failure, structure, Some(escape));
+        let diagnostic = assert_ast_diagnostic(&failure, structure, Some(escape));
+        let insert = source.rfind("[in r, ").expect("authored runtime insert");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("in", source[..insert].matches("in").count()).span_in(&source)),
+            "{operand}",
+        );
     }
 }
 
@@ -1191,7 +1199,8 @@ fn an_annotation_types_a_stored_whole_insert() {
             )),
         ),
     ] {
-        let source = format!("Box type T = (v T)\nstored #{annotation} = [in r, {operand}]\n");
+        let source =
+            format!("T = {{}}\nBox of T = (v T)\nstored #{annotation} = [in r, {operand}]\n");
         let Some((code, reason)) = rejection else {
             parse_single_file_ast(&source);
             continue;
@@ -1242,7 +1251,7 @@ fn standalone_insert_is_rejected_in_dormant_and_instantiated_generics() {
     for payload in ["fixed", "[text]"] {
         for call in ["", "result = render(1, \"text\")\n"] {
             let source = format!(
-                "render type T {{value T, text String -> String:\n    return [in style:{payload}]\n}}\n{call}"
+                "T = {{}}\nrender {{value T, text String -> String:\n    return [in style:{payload}]\n}}\n{call}"
             );
             let failure = parse_single_file_ast_diagnostic(&source);
             let diagnostic = assert_ast_diagnostic(

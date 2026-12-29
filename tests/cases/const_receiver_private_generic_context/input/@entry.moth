@@ -6,7 +6,9 @@ read_value #{this Local  -> I32:
     return this.value
 }
 
-local_compute type T {ignored T  -> I32:
+T = {}
+
+local_compute {ignored T  -> I32:
     return Local(23).read_value()
 }
 

@@ -1,0 +1,14 @@
+Item = {}
+Selected = {}
+
+Box of Item = (value Item)
+Crate of Item = (value Item)
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+known Box of I32 = Box(42)
+rejected = pick(Crate(17), known)

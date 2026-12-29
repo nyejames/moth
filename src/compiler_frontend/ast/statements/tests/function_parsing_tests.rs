@@ -30,7 +30,7 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, function_signature_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
     ast_first_error_rendered_message, first_ast_error_view, parse_single_file_ast,
     parse_single_file_ast_build_result, parse_single_file_ast_diagnostic,
 };
@@ -190,22 +190,59 @@ fn none_return_annotation_keeps_its_invalid_type_rule() {
 
 #[test]
 fn generic_declarations_in_executable_bodies_require_module_top_level() {
-    for declaration in [
-        "nested type A {value A :\n        return\n    }",
-        "Nested type A = (value A)",
-        // The nested declaration's closer stands alone, so the outer function's Stage 2 layout
-        // check does not preempt the AST placement error this fixture protects.
-        "Nested type A = (:Item = (value A)\n    )",
-        "Nested type A as A",
+    let misplaced = "invalid_declaration.generic_requires_file_scope";
+    let top_level = "invalid_declaration.declaration_requires_module_top_level";
+    for (declaration, reason, site) in [
+        ("Item = {}", misplaced, LayoutSite::nth("{", 4)),
+        (
+            "Copied = Available",
+            "invalid_declaration.generic_cannot_be_copied",
+            LayoutSite::nth("Available", 1),
+        ),
+        ("Number = NUMERIC", misplaced, LayoutSite::first("NUMERIC")),
+        ("Item = READABLE", misplaced, LayoutSite::nth("READABLE", 1)),
+        (
+            "nested {value I32 :\n        return\n    }",
+            top_level,
+            LayoutSite::first("nested"),
+        ),
+        (
+            "Nested = (value I32)",
+            top_level,
+            LayoutSite::first("Nested"),
+        ),
+        // Standalone closer keeps the Stage 2 layout check from preempting the placement error.
+        (
+            "Nested = (:Item = (value I32)\n    )",
+            top_level,
+            LayoutSite::first("Nested"),
+        ),
     ] {
-        let source = format!("outer {{ :\n    {declaration}\n}}\n");
+        let source = format!(
+            "READABLE = {{read {{This -> String}}}}\nAvailable = {{}}\nouter {{ :\n    {declaration}\n}}\n"
+        );
         let failure = parse_single_file_ast_diagnostic(&source);
-        assert_ast_diagnostic(
-            &failure,
-            "MOTH-RULE-0043",
-            Some("invalid_declaration.declaration_requires_module_top_level"),
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0043", Some(reason));
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(site.span_in(&source))
         );
     }
+}
+
+#[test]
+fn retired_generic_header_is_not_a_local_declaration_sentinel() {
+    let source = "outer {:\n    nested type A {value A:\n        return\n    }\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0001", None);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("A").span_in(source)),
+    );
+
+    parse_single_file_ast(
+        "Type as I32\nouter {value Type -> Bool:\n    type = value\n    return type is 1 and value is 1\n}\n",
+    );
 }
 
 /// A missing initializer at the end of a deferred function view keeps an authored span.
@@ -248,7 +285,7 @@ fn parameters_cannot_shadow_bound_external_symbols_or_namespaces() {
     for (source, name, previous_label) in [
         ("read {io I32 :\n}\n", "io", false),
         ("read {io ~I32 :\n}\n", "io", false),
-        ("read type T {io T :\n}\n", "io", false),
+        ("T = {}\nread {io T :\n}\n", "io", false),
         (
             "Point = (value I32)\nread {this Point, io I32 :\n}\n",
             "io",
@@ -475,19 +512,396 @@ fn multi_bind_pending_mutability_and_malformed_declaration_precedence() {
 }
 
 #[test]
+fn generic_arguments_can_receive_nominal_application_from_either_sibling_order() {
+    #[cfg(feature = "benchmark_counters")]
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    #[cfg(feature = "benchmark_counters")]
+    let _guard = lock_counter_test();
+    let declarations = "T = {}\nBox of T = (value T)\n\
+        pick {left T, right T -> T: return left}\n\
+        known Box of U8 = Box(2)\n";
+    for arguments in ["Box(7), known", "known, Box(7)"] {
+        let source = format!("{declarations}result = pick({arguments})\n");
+        let (result, _, _) = parse_single_file_ast_build_result(&source)
+            .expect("the independently applied argument should fix the nominal receiver");
+        let [request] = result.deferred_generic_requests.as_slice() else {
+            panic!("only the ready pick call may issue a concrete request");
+        };
+        let [argument] = request.key.type_arguments.as_ref() else {
+            panic!("one repeated parameter relates the two arguments and result");
+        };
+        let Some(TypeDefinition::GenericInstance(instance)) =
+            result.ast.type_environment.get(*argument)
+        else {
+            panic!("pick should specialise on the whole Box instance");
+        };
+        assert_eq!(
+            instance.arguments.as_ref(),
+            &[builtin_type_ids::fixed_scalar(FixedScalar::U8)],
+            "{arguments}",
+        );
+    }
+
+    let source = format!("{declarations}result = pick(Box(7), Box(2))\n");
+    #[cfg(feature = "benchmark_counters")]
+    reset_ast_counters();
+    let failure = parse_single_file_ast_diagnostic(&source);
+    #[cfg(feature = "benchmark_counters")]
+    assert_eq!(
+        test_read_ast_counter(AstCounter::GenericConcreteRequests),
+        0,
+        "two pending constructors must never cause a concrete pick request"
+    );
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0057",
+        Some("invalid_generic_instantiation.cannot_infer_arguments"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("Box", 3).span_in(&source)),
+    );
+}
+
+#[test]
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+fn repeated_calls_share_substitution_but_keep_independent_requests() {
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_ast_counters, reset_frontend_counters, test_read_ast_counter,
+    };
+    use std::fmt::Write as _;
+    let _guard = lock_counter_test();
+    let _capture = capture_counters_for_test();
+    let counter = [FrontendCounter::CensusGenericCallAndMaterialisationSignatureSubstitutions];
+    for count in [1, 16] {
+        let mut source = String::from("Item = {}\nkeep {x Item -> Item: return x}\n");
+        for index in 0..count {
+            writeln!(
+                source,
+                "use{index} {{a I32, b String -> I32, String: return keep(a), keep(b)}}"
+            )
+            .unwrap();
+        }
+        reset_frontend_counters();
+        reset_ast_counters();
+        let (result, _, _) = parse_single_file_ast_build_result(&source).unwrap();
+        assert_eq!(
+            test_read_ast_counter(AstCounter::GenericConcreteRequests),
+            count * 2
+        );
+        // Only finalisation can deduplicate requests after pruning inactive callers.
+        let requests = result.deferred_generic_requests;
+        assert_eq!(requests.len(), 2);
+        assert_ne!(requests[0].key, requests[1].key);
+        assert_eq!(frontend_counter_test_values(&counter), [2]);
+    }
+}
+
+#[test]
+#[cfg(all(feature = "benchmark_counters", feature = "timers"))]
+fn generic_receiver_reuse_shares_nested_callback_intake_signature() {
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, FrontendCounter, capture_counters_for_test, frontend_counter_test_values,
+        lock_counter_test, reset_ast_counters, reset_frontend_counters, test_read_ast_counter,
+    };
+    use std::fmt::Write as _;
+
+    let _guard = lock_counter_test();
+    let _capture = capture_counters_for_test();
+    let counter = [FrontendCounter::CensusGenericCallAndMaterialisationSignatureSubstitutions];
+    for count in [1, 16] {
+        let mut source = String::from(
+            "Item = {}\nBox of Item = (item Item)\n\
+             map {this Box of Item, candidates [Item], change {apply {input Item -> Item}, original Item -> Item} -> Item:\n\
+                 return change({value: return value}, this.item)\n\
+             }\n",
+        );
+        for index in 0..count {
+            writeln!(
+                source,
+                "use_ready{index} {{box Box of I32, ready [I32] -> I32:\n\
+                     return box.map(ready, {{apply, original: return apply(original) + 1}})\n\
+                 }}\n\
+                 use_retained{index} {{box Box of I32 -> I32:\n\
+                     origin = 3\n\
+                     return box.map([origin], {{apply, original: return apply(original) + 2}})\n\
+                 }}"
+            )
+            .unwrap();
+        }
+
+        reset_frontend_counters();
+        reset_ast_counters();
+        let (result, _, _) = parse_single_file_ast_build_result(&source).unwrap();
+        assert_eq!(
+            test_read_ast_counter(AstCounter::GenericConcreteRequests),
+            2 * count,
+            "the ready and retained calls each publish their own request"
+        );
+        let [request] = result.deferred_generic_requests.as_slice() else {
+            panic!("the calls must request one monomorphisation after deduplication");
+        };
+        assert_eq!(
+            request.key.type_arguments.as_ref(),
+            &[builtin_type_ids::fixed_scalar(FixedScalar::I32)]
+        );
+        // The second call keeps the numeric origin in its collection argument until completion.
+        // Count work inside callback contracts too: intake, retention and final inference should
+        // together visit the method's signature, outer callback and inner callback just once.
+        assert_eq!(frontend_counter_test_values(&counter), [3]);
+    }
+}
+
+#[test]
+fn waiting_diagnostic_skips_siblings_whose_receivers_are_bound() {
+    let declarations = "A = {}\nB = {}\nempty { -> [A]: return [] }\n\
+        take {left [A], right [B], count A -> [B]: return right }\n\
+        pass {value A -> A: return value }\nn I32 = 7\n";
+    for (call, missing_empty) in [
+        ("take(empty(), empty(), n)", 2),
+        ("take(right = empty(), count = n, left = empty())", 1),
+        ("pass(take(count = n, left = empty(), right = empty()))", 2),
+    ] {
+        let source = format!("{declarations}result = {call}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0057",
+            Some("invalid_generic_instantiation.cannot_infer_function_arguments"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("empty", missing_empty).span_in(&source)),
+            "{call}",
+        );
+    }
+}
+
+#[test]
+fn missing_result_parameter_without_a_dependent_argument_blames_the_outer_call() {
+    let source = "A = {}\nB = {}\nempty { -> [A]: return [] }\n\
+        make {left [A], count A -> [B]: return [] }\nn I32 = 7\n\
+        result = make(empty(), n)\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0057",
+        Some("invalid_generic_instantiation.cannot_infer_function_arguments"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("make", 1).span_in(source)),
+    );
+    assert!(ast_first_error_rendered_message(&failure).contains("generic function 'make': B."));
+}
+
+#[test]
+fn waiting_argument_conflict_labels_the_first_even_after_equal_evidence() {
+    let source = "Item = {}\nempty { -> [Item]: return [] }\n\
+        take {waiting [Item], first Item, same Item, wrong Item -> [Item]: return waiting }\n\
+        first_num I32 = 1\nsecond_num I32 = 2\ntext String = \"wrong\"\n\
+        result = take(empty(), first_num, second_num, text)\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0057",
+        Some("invalid_generic_instantiation.conflicting_inference"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("text", 1).span_in(source)),
+    );
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        vec![Some(LayoutSite::nth("first_num", 1).span_in(source))],
+    );
+}
+
+#[test]
+#[cfg(feature = "benchmark_counters")]
+fn wide_waiting_slot_stops_at_the_first_missing_parameter() {
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    use std::fmt::Write as _;
+
+    let _guard = lock_counter_test();
+    for width in [8, 16, 32] {
+        let mut source = String::new();
+        let mut names = Vec::new();
+        let mut fields = Vec::new();
+        for index in 0..width {
+            writeln!(source, "Item{index} = {{}}").unwrap();
+            names.push(format!("Item{index}"));
+            fields.push(format!("v{index} Item{index}"));
+        }
+        let wide = format!("Wide of {}", names.join(", "));
+        writeln!(source, "{wide} = ({})", fields.join(", ")).unwrap();
+        writeln!(source, "empty {{ -> [Item0]: return [] }}").unwrap();
+        writeln!(source, "take {{value [{wide}] -> [{wide}]: return value }}").unwrap();
+        source.push_str("result = take(empty())\n");
+        reset_ast_counters();
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0057",
+            Some("invalid_generic_instantiation.cannot_infer_function_arguments"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("empty", 1).span_in(&source))
+        );
+        assert_eq!(
+            test_read_ast_counter(AstCounter::GenericWaitingBlockerParameterVisits),
+            1
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "benchmark_counters")]
+fn mixed_waiting_fanout_records_evidence_without_rescanning_parameters() {
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    use std::fmt::Write as _;
+
+    let _guard = lock_counter_test();
+    for width in [8, 16, 32] {
+        let mut source = String::new();
+        for index in 0..width {
+            writeln!(source, "Item{index} = {{}}").unwrap();
+        }
+        source.push_str("empty { -> [Item0]: return [] }\ntake { waiting [Item0]");
+        for index in 0..width {
+            write!(source, ", v{index} Item{index}").unwrap();
+        }
+        source.push_str(" -> [Item0]: return waiting }\nn I32 = 7\nresult = take(empty()");
+        for _ in 0..width {
+            source.push_str(", n");
+        }
+        source.push_str(")\n");
+
+        reset_ast_counters();
+        let _ = parse_single_file_ast(&source);
+        let visits = test_read_ast_counter(AstCounter::GenericBindingEvidenceParameterVisits);
+        assert_eq!(test_read_ast_counter(AstCounter::GenericArgumentWakeups), 1);
+        // Count both waiting-link and final-call evidence, not just the child's one wakeup.
+        assert!(
+            (width..=3 * width + 4).contains(&visits),
+            "{visits} evidence parameter visits for {width} independent witnesses",
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "benchmark_counters")]
+fn waiting_siblings_need_one_independent_witness_and_no_speculation() {
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    let _guard = lock_counter_test();
+    for width in [8, 16, 32] {
+        let parameters = (0..=width)
+            .map(|index| format!("v{index} Item"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let declarations = format!(
+            "Item = {{}}\nempty {{ -> [Item]: return [] }}\n\
+             pick {{{parameters} -> Item: return v0}}\nknown [I32] = []\n"
+        );
+        let mut arguments = vec!["empty()"; width + 1];
+        for witness in [0, width] {
+            arguments[witness] = "known";
+            let source = format!("{declarations}items = pick({})\n", arguments.join(", "));
+            reset_ast_counters();
+            let _ = parse_single_file_ast(&source);
+            let calls = width + 1;
+            assert_eq!(test_read_ast_counter(AstCounter::GenericCallIntakes), calls);
+            assert_eq!(
+                test_read_ast_counter(AstCounter::GenericConcreteRequests),
+                calls
+            );
+            assert_eq!(
+                test_read_ast_counter(AstCounter::GenericArgumentWakeups),
+                width
+            );
+            assert!(test_read_ast_counter(AstCounter::GenericSignatureLinks) <= calls + width);
+            arguments[witness] = "empty()";
+        }
+
+        let source = format!("{declarations}items = pick({})\n", arguments.join(", "));
+        reset_ast_counters();
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0057",
+            Some("invalid_generic_instantiation.cannot_infer_function_arguments"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("empty", 1).span_in(&source)),
+        );
+        assert_eq!(
+            test_read_ast_counter(AstCounter::GenericConcreteRequests),
+            0
+        );
+        assert_eq!(test_read_ast_counter(AstCounter::GenericArgumentWakeups), 0);
+    }
+}
+
+#[test]
+#[cfg(feature = "benchmark_counters")]
+fn nested_call_readiness_follows_each_declared_edge_once() {
+    use crate::compiler_frontend::instrumentation::{
+        AstCounter, lock_counter_test, reset_ast_counters, test_read_ast_counter,
+    };
+    let _guard = lock_counter_test();
+    for depth in [4, 8, 16] {
+        let source = format!(
+            "Item = {{}}\nidentity {{value Item -> Item: return value}}\nempty {{ -> [Item]: return [] }}\nitems [I32] = {}empty(){}\n",
+            "identity(".repeat(depth),
+            ")".repeat(depth)
+        );
+        reset_ast_counters();
+        let _ = parse_single_file_ast(&source);
+        let calls = test_read_ast_counter(AstCounter::GenericCallIntakes);
+        let links = test_read_ast_counter(AstCounter::GenericSignatureLinks);
+        let wakeups = test_read_ast_counter(AstCounter::GenericArgumentWakeups);
+        assert_eq!(calls, depth + 1, "each authored call parses once");
+        assert_eq!(
+            test_read_ast_counter(AstCounter::GenericConcreteRequests),
+            calls,
+            "each resolved call submits exactly one concrete request"
+        );
+        assert_eq!(
+            wakeups, depth,
+            "each nested call receives one concrete result"
+        );
+        assert!(
+            links <= calls + wakeups,
+            "{links} signature walks for {calls} calls"
+        );
+    }
+}
+
+#[test]
 fn pending_capture_multi_bind_checks_the_capture_type_against_ready_slots() {
-    let source = "Event type T = (: Open = (amount T))\n\
+    let source = "T = {}\nEvent of T = (: Open = (amount T))\nopen_event {value T -> Event of T: return Event::Open(value)}\n\
         pair { -> String, I32: return \"wrong\", 2 }\n\
         run {:\n\
-            event ~= Event::Open(1)\n\
+            event ~= open_event(1)\n\
             if event is Open |~amount| { ~amount, other = pair() }\n\
         }\n";
     assert_type_mismatch_context(source, TypeMismatchContext::General);
 
-    let valid = "Event type T = (: Open = (amount T))\n\
+    let valid = "T = {}\nEvent of T = (: Open = (amount T))\nopen_event {value T -> Event of T: return Event::Open(value)}\n\
         pair { -> I32, I32: return 3, 2 }\n\
         run {:\n\
-            event ~= Event::Open(1)\n\
+            event ~= open_event(1)\n\
             if event is Open |~amount| { ~amount, other = pair() }\n\
         }\n";
     let (ast, paths, strings) = parse_single_file_ast(valid);
@@ -507,9 +921,10 @@ fn pending_capture_multi_bind_checks_the_capture_type_against_ready_slots() {
 
 #[test]
 fn pending_capture_assignment_supplies_its_exact_non_numeric_receiver() {
-    let source = "Event type T = (label String : Open = (amount T))\n\
+    let source = "T = {}\nEvent of T = (label String : Open = (amount T))\n\
+        open_event {label String, amount T -> Event of T: return Event::Open(label, amount)}\n\
         run { -> String:\n\
-            event ~= Event::Open(\"old\", 1)\n\
+            event ~= open_event(\"old\", 1)\n\
             if event is Open |~label| { ~label = cast 42 }\n\
             return event.label\n\
         }\n";
@@ -617,26 +1032,55 @@ fn parses_optional_final_error_return_slot() {
 
 #[test]
 fn rejects_non_final_error_return_slot() {
-    assert_function_diagnostic(
-        "compute {x I32  -> Error!, I32:\n    return 42\n}\n",
-        "MOTH-RULE-0062",
-        Some("invalid_function_signature.error_slot_not_last"),
-    );
+    for source in [
+        "compute {x I32 -> Error!, I32:\n    return 42\n}\n",
+        "T = {}\nf {x T ->\n    T!,\n    T,\n:\n    return x\n}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0062",
+            Some("invalid_function_signature.error_slot_not_last"),
+        );
+        let misplaced = if source.starts_with("T =") {
+            LayoutSite::nth("T", 2)
+        } else {
+            LayoutSite::first("Error")
+        };
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(misplaced.span_in(source))
+        );
+    }
 }
 
 #[test]
 fn rejects_multiple_error_return_slots() {
-    assert_function_diagnostic(
-        "compute {x I32  -> I32, String!, Error!:\n    return 42\n}\n",
-        "MOTH-RULE-0062",
-        Some("invalid_function_signature.multiple_error_return_slots"),
-    );
+    for source in [
+        "compute {x I32 -> I32, String!, Error!:\n    return 42\n}\n",
+        "compute { ->\n    String!,\n    Error!,\n: }\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0062",
+            Some("invalid_function_signature.multiple_error_return_slots"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("Error").span_in(source))
+        );
+        assert_eq!(
+            ast_error_label_spans(diagnostic),
+            vec![Some(LayoutSite::first("String").span_in(source))]
+        );
+    }
 }
 
 #[test]
 fn parses_generic_function_declaration_without_emitting_executable_function() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "identity type T {value T  -> T:\n    return value\n}\n\nio.line([: [\"ready\"]])\n",
+        "T = {}\nidentity {value T  -> T:\n    return value\n}\n\nio.line([: [\"ready\"]])\n",
     );
 
     let generic_function_emitted = ast.nodes.iter().any(|node| match &node.kind {
@@ -657,7 +1101,7 @@ fn parses_generic_function_declaration_without_emitting_executable_function() {
 
 #[test]
 fn same_file_generic_calls_emit_requests_without_eager_function_bodies() {
-    let source = "identity type T {value T  -> T:\n    return value\n}\n\nvalue = identity(1)\n";
+    let source = "T = {}\nidentity {value T  -> T:\n    return value\n}\n\nvalue = identity(1)\n";
     let (build_result, path_fork, string_table) = parse_single_file_ast_build_result(source)
         .expect("source should parse into a request-only AST");
     let ast = build_result.ast;
@@ -738,26 +1182,21 @@ fn same_file_generic_calls_emit_requests_without_eager_function_bodies() {
 #[test]
 fn generic_receiver_diagnostic_retains_exact_multibyte_member_span() {
     let source = "prefix String = \"é\"\n\
-DISPLAY_TEXT = {\n\
-    display {This -> String}\n\
-}\n\
 Plain = (\n\
     text String,\n\
 )\n\
-Box type A = (\n\
+A = {}\n\
+Box of A = (\n\
     value A,\n\
 )\n\
-show type A is DISPLAY_TEXT {this Box of A  -> String:\n\
-    return this.value.display()\n\
-}\n\
-box = Box(Plain(\"no evidence\"))\n\
+box Box of Plain = Box(Plain(\"no evidence\"))\n\
 value = box.show()\n";
 
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
-        "MOTH-RULE-0057",
-        Some("invalid_generic_instantiation.missing_trait_evidence"),
+        "MOTH-RULE-0048",
+        Some("invalid_field_access.unknown_member"),
     );
     let member_start = source
         .find("box.show()")
@@ -807,9 +1246,35 @@ consume {enabled Bool = runtime() :\n\
 }
 
 #[test]
+fn generic_receiver_limit_requires_evidence_at_the_nominal_application() {
+    let source = "prefix String = \"é\"\n\
+        DISPLAY_TEXT = {display {This -> String}}\n\
+        Plain = (text String)\n\
+        A = DISPLAY_TEXT\n\
+        Box of A = (value A)\n\
+        show {this Box of A -> String: return this.value.display()}\n\
+        box Box of Plain = Box(Plain(\"no evidence\"))\n\
+        value = box.show()\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0057",
+        Some("invalid_generic_instantiation.missing_nominal_trait_evidence"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("of", 2).span_in(source)),
+    );
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        vec![Some(LayoutSite::first("display").span_in(source))],
+    );
+}
+
+#[test]
 fn fallible_generic_calls_remain_request_only() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "raise type E {err E  -> E!:\n    return! err\n}\n\nrecover {  -> String:\n    raise(Error(\"boom\")) catch |err| {\n        return err.message\n    }\n    return \"unreachable\"\n}\n\nvalue = recover()\n",
+        "E = {}\nraise {err E  -> E!:\n    return! err\n}\n\nrecover {  -> String:\n    raise(Error(\"boom\")) catch |err| {\n        return err.message\n    }\n    return \"unreachable\"\n}\n\nvalue = recover()\n",
     )
     .expect("fallible generic call should emit a deferred request");
 
@@ -827,7 +1292,7 @@ fn fallible_generic_calls_remain_request_only() {
 #[test]
 fn static_true_assertion_retains_validation_only_generic_message_request() {
     let (build_result, _, _) = parse_single_file_ast_build_result(
-        "identity type T {value T  -> T:\n    return value\n}\n\nassert(true, identity(\"inactive\"))\n",
+        "T = {}\nidentity {value T  -> T:\n    return value\n}\n\nassert(true, identity(\"inactive\"))\n",
     )
     .expect("inactive generic assertion message should still be frontend-valid");
 
@@ -865,10 +1330,11 @@ fn static_true_assertion_completes_pending_validation_ticket_without_dropping_si
     for condition in ["true", "1 + 2 is 3"] {
         let source = format!(
             "\
-describe type T {{value T  -> String:
+T = {{}}
+describe {{value T  -> String:
     return \"inactive\"
 }}
-identity type T {{value T  -> T:
+identity {{value T  -> T:
     return value
 }}
 
@@ -912,7 +1378,8 @@ active = identity(value)
 #[test]
 fn numeric_true_condition_reclassifies_original_concrete_message_request_only() {
     let source = "\
-identity type T {value T  -> T:
+T = {}
+identity {value T  -> T:
     return value
 }
 check { :
@@ -946,7 +1413,8 @@ active = identity(4)
 #[test]
 fn executable_generic_request_takes_precedence_over_pending_assertion_validation() {
     let source = "\
-describe type T {value T  -> String:
+T = {}
+describe {value T  -> String:
     return \"message\"
 }
 
@@ -969,7 +1437,8 @@ active = describe(value)
 #[test]
 fn inactive_static_if_drops_known_true_assertion_validation_requests() {
     let source = "\
-describe type T {value T  -> String:
+T = {}
+describe {value T  -> String:
     return \"inactive\"
 }
 
@@ -993,10 +1462,11 @@ if false {
 #[test]
 fn abstract_generic_body_does_not_publish_assertion_validation_requests() {
     let source = "\
-describe type T {value T  -> String:
+T = {}
+describe {value T  -> String:
     return \"inactive\"
 }
-unused type T {value T :
+unused {value T :
     assert(true, describe(value))
 }
 ";
@@ -1015,14 +1485,14 @@ unused type T {value T :
 #[test]
 fn static_true_assertion_still_reports_invalid_generic_message() {
     assert_type_mismatch_context(
-        "identity type T {value T  -> T:\n    return value\n}\n\nassert(true, identity(1))\n",
+        "T = {}\nidentity {value T  -> T:\n    return value\n}\n\nassert(true, identity(1))\n",
         TypeMismatchContext::AssertionArgument,
     );
 }
 #[test]
 fn static_false_assertion_retains_active_generic_message_requests() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "identity type T {value T  -> T:\n    return value\n}\n\nassert(false, identity(\"active\"))\n",
+        "T = {}\nidentity {value T  -> T:\n    return value\n}\n\nassert(false, identity(\"active\"))\n",
     )
     .expect("active generic assertion message should be frontend-valid");
 
@@ -1036,7 +1506,7 @@ fn static_false_assertion_retains_active_generic_message_requests() {
 #[test]
 fn dynamic_assertion_retains_generic_message_requests() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "condition {  -> Bool:\n    return true\n}\n\nidentity type T {value T  -> T:\n    return value\n}\n\nassert(condition(), identity(\"dynamic\"))\n",
+        "condition {  -> Bool:\n    return true\n}\n\nT = {}\nidentity {value T  -> T:\n    return value\n}\n\nassert(condition(), identity(\"dynamic\"))\n",
     )
     .expect("dynamic assertion message should remain frontend-valid");
 
@@ -1050,7 +1520,7 @@ fn dynamic_assertion_retains_generic_message_requests() {
 #[test]
 fn static_if_discards_inactive_generic_requests() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= true\nidentity type T {value T  -> T:\n    return value\n}\n\nactive ~= 0\ninactive ~= \"\"\nif enabled {\n    ~active = 1\nelse:\n    ~inactive = identity(\"inactive\")\n}\n",
+        "enabled #= true\nT = {}\nidentity {value T  -> T:\n    return value\n}\n\nactive ~= 0\ninactive ~= \"\"\nif enabled {\n    ~active = 1\nelse:\n    ~inactive = identity(\"inactive\")\n}\n",
     )
     .expect("both static-if branches should remain frontend-valid");
 
@@ -1063,7 +1533,7 @@ fn static_if_discards_inactive_generic_requests() {
 #[test]
 fn static_if_keeps_active_duplicate_after_inactive_first_request() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= false\nidentity type T {value T  -> T:\n    return value\n}\n\nvalue ~= 0\nif enabled {\n    ~value = identity(1)\nelse:\n    ~value = identity(2)\n}\n",
+        "enabled #= false\nT = {}\nidentity {value T  -> T:\n    return value\n}\n\nvalue ~= 0\nif enabled {\n    ~value = identity(1)\nelse:\n    ~value = identity(2)\n}\n",
     )
     .expect("both duplicate generic calls should remain frontend-valid");
 
@@ -1077,7 +1547,7 @@ fn static_if_keeps_active_duplicate_after_inactive_first_request() {
 #[test]
 fn generic_template_terminality_uses_static_module_constant_selection() {
     let (build_result, _path_fork, _string_table) = parse_single_file_ast_build_result(
-        "enabled #= true\nchoose type T {value T  -> T:\n    if enabled {\n        return value\n    }\n}\n\nselected = choose(7)\n",
+        "enabled #= true\nT = {}\nchoose {value T  -> T:\n    if enabled {\n        return value\n    }\n}\n\nselected = choose(7)\n",
     )
     .expect("generic template terminality should consume its specialised validated body");
 
@@ -2053,7 +2523,7 @@ greet {this Holder, name String? = fallback_text, required String?  -> String:\n
 #[test]
 fn optional_present_default_does_not_supply_generic_function_type_argument() {
     let source = "fallback_text #= \"guest\"\n\
-choose type T {value T, label String? = fallback_text, required String?  -> T:\n\
+T = {}\nchoose {value T, label String? = fallback_text, required String?  -> T:\n\
     return value\n\
 }\n\
 result = choose(7, required = none)\n";

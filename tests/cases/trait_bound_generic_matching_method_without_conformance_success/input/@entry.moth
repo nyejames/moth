@@ -8,29 +8,36 @@ display {this Plain -> String:
     return [:plain [this.text]]
 }
 
-Box type T is DISPLAY_TEXT = (value T)
+TDisplayText = DISPLAY_TEXT
+Item = DISPLAY_TEXT
+T = {}
+TCaptioned = CAPTIONED
 
-show type Item is DISPLAY_TEXT {item Item -> String:
+Box of TDisplayText = (value TDisplayText)
+
+show {item Item -> String:
     return item.display()
 }
 
-Envelope type T = (content T, caption String)
+Envelope of T = (content T, caption String)
 
 CAPTIONED = { describe {This -> String} }
 
-describe type T {this Envelope of T -> String:
+describe {this Envelope of T -> String:
     return this.caption
 }
 
-caption_of type T is CAPTIONED {input T -> String:
+caption_of {input TCaptioned -> String:
     return input.describe()
 }
 
-unused type T {input T -> String:
-    return caption_of(Envelope(input, "symbolic"))
+unused {input T -> String:
+    envelope Envelope of T = Envelope(input, "symbolic")
+    return caption_of(envelope)
 }
 
 boxed Box of Plain = Box(Plain("boxed"))
+applied Envelope of I32 = Envelope(7, "applied")
 
 $runtime
-[:[show(boxed.value)] | [show(Plain("unboxed"))] | [caption_of(Envelope(7, "applied"))]]
+[:[show(boxed.value)] | [show(Plain("unboxed"))] | [caption_of(applied)]]

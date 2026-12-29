@@ -33,9 +33,35 @@ pub(crate) use export_scanner::scan_exports;
 mod tests;
 
 use comment_extractor::extract_annotations;
-use parsed_js_module::ParsedJsModule;
+use parsed_js_module::{JsDiagnosticKind, ParsedJsModule};
+
+use crate::compiler_frontend::compiler_messages::ReservedNameOwner;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, compiler_owned_name, naming_violation,
+};
+use moth_lexical::identifier::is_reserved_user_name;
 
 use crate::projects::html_project::external_js::runtime_module_registry::RuntimeModuleRegistry;
+
+/// Apply the source binding policy before accepting either an annotation name
+/// or a signature parameter. Keep the owner's identity for the provider diagnostic.
+fn name_error(name: &str, category: IdentifierNamingKind) -> Option<JsDiagnosticKind> {
+    let reserved = if is_reserved_user_name(name) {
+        Some(ReservedNameOwner::Keyword)
+    } else {
+        compiler_owned_name(name)
+    };
+    if let Some(reserved_by) = reserved {
+        return Some(JsDiagnosticKind::ReservedMothName {
+            name: name.to_owned(),
+            reserved_by,
+        });
+    }
+    naming_violation(name, category).map(|expected| JsDiagnosticKind::InvalidMothName {
+        name: name.to_owned(),
+        expected,
+    })
+}
 
 /// Parses a single JS source file into a `ParsedJsModule` using an explicit registry.
 ///

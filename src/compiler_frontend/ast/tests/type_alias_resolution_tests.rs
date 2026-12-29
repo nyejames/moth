@@ -209,6 +209,69 @@ Holder = (
 }
 
 #[test]
+fn capacity_alias_does_not_publish_a_receiver_before_nominal_limits_resolve() {
+    let source = r#"capacity #I32 = 2
+Names as [capacity String]
+Held = INTEGER
+Fresh = INTEGER
+Box of Held = (value Held)
+get {this Box of Fresh -> Fresh: return this.value}
+"#;
+    let (ast, mut paths, mut strings) = parse_single_file_ast(source);
+    let id = nominal_type_id(&ast, &mut strings, "Box", &mut paths);
+    assert!(ast.type_environment.get(id).is_some());
+    let failure =
+        parse_single_file_ast_diagnostic(&source.replace("Fresh = INTEGER", "Fresh = {}"));
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0041",
+        Some("invalid_receiver_declaration.generic_parameter_alignment"),
+    );
+}
+
+#[test]
+fn capacity_const_body_recognises_a_pending_runtime_generic_receiver() {
+    let failure = parse_single_file_ast_diagnostic(
+        r#"Held = INTEGER
+Box of Held = (value Held)
+get {this Box of Held -> Held: return this.value}
+size #{box Box of I32 -> I32: return box.get()}
+sample #Box of I32 = Box(2)
+capacity #I32 = size(sample)
+Names as [capacity String]
+"#,
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.const_function_runtime_operation"),
+    );
+}
+
+#[test]
+fn direct_capacity_initializer_cannot_schedule_a_provisional_generic_contract() {
+    for (result, body, initializer) in [
+        ("I32", "2", "sample.get()"),
+        ("Bool", "true", "if sample.get() then 2 else 1"),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&format!(
+            r#"Held = INTEGER
+Box of Held = (value Held)
+get {{this Box of Held -> {result}: return {body}}}
+sample #Box of I32 = Box(2)
+capacity #I32 = {initializer}
+Names as [capacity String]
+"#
+        ));
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.constant_initializer_not_foldable"),
+        );
+    }
+}
+
+#[test]
 fn unknown_alias_target_is_a_user_diagnostic() {
     let failure = parse_single_file_ast_diagnostic("Missing as Unknown\n");
     assert_ast_diagnostic(&failure, "MOTH-RULE-0035", None);

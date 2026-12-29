@@ -1,0 +1,14 @@
+$export
+READABLE = {
+    text String,
+}
+
+$export
+@helper READABLE as NUMBER_READABLE
+
+$export
+text_of {
+    value READABLE -> String
+:
+    return value.text
+}

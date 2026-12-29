@@ -458,7 +458,11 @@ impl ExpressionFailureFacts {
                         ResolvedCastEvidence::Builtin { policy } => {
                             builtin_cast_failure_codes(*policy, cast.fallibility)
                         }
-                        _ => &[],
+                        ResolvedCastEvidence::GenericStoreConversion { failure_codes } => {
+                            failure_codes
+                        }
+                        ResolvedCastEvidence::GenericBound
+                        | ResolvedCastEvidence::UserDefined { .. } => &[],
                     };
                     if !store_conversion {
                         facts.record_implicit(ImplicitFailureContributor {
@@ -471,7 +475,7 @@ impl ExpressionFailureFacts {
                             cast.evidence,
                             ResolvedCastEvidence::Builtin {
                                 policy: BuiltinCastPolicyId::NumericConversion { .. }
-                            }
+                            } | ResolvedCastEvidence::GenericStoreConversion { .. }
                         )
                         && !codes.is_empty()
                     {
@@ -521,6 +525,7 @@ impl ExpressionFailureFacts {
             | V::Reference(_)
             | V::Closure(_)
             | V::PendingDefault(_)
+            | V::GenericNumericLiteral
             | V::Copy(_)
             | V::ValueBlock(_)
             | V::Template(_)

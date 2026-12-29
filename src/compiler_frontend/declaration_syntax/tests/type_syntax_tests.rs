@@ -504,32 +504,27 @@ fn signature_parameter_rejects_reserved_trait_this_type() {
 }
 
 #[test]
-fn declaration_target_rejects_type_keyword_inside_type_annotation() {
+fn declaration_target_keeps_ordinary_names_and_dec_family_limit_as_named_types() {
     let mut string_table = StringTable::new();
-    let _path_fork = PathInternerFork::empty();
-    let stream = stream_from_tokens(
-        vec![token(TokenTag::TYPE), token(TokenTag::EOF)],
-        &mut string_table,
-    );
+    for spelling in ["Type", "Decimal", "DECIMAL", "DEC"] {
+        let type_name = string_table.intern(spelling);
+        let stream = stream_from_tokens(
+            vec![symbol_token(type_name), token(TokenTag::EOF)],
+            &mut string_table,
+        );
 
-    let error = unwrap_type_parse_diagnostic(
-        parse_type_annotation_test(
+        let parsed = parse_type_annotation_test(
             &stream,
             TypeAnnotationContext::DeclarationTarget,
             &mut string_table,
         )
-        .expect_err("type keyword should be reserved"),
-    );
+        .expect("the type syntax parser must preserve the named reference");
 
-    assert_diagnostic_family_view::<InvalidTypeAnnotationView>(
-        error,
-        |facts| {
-            facts.context == TypeAnnotationContext::DeclarationTarget
-                && facts.code == InvalidTypeAnnotationCode::ExpectedTypeAnnotation
-                && facts.token == Some(DiagnosticToken::from_static_tag(TokenTag::TYPE))
-        },
-        "InvalidTypeAnnotation(ExpectedTypeAnnotation(Type))",
-    );
+        assert!(
+            matches!(parsed, ParsedTypeRef::Named { name, span: Some(_), .. } if name == type_name),
+            "{spelling} must not parse as a builtin type: {parsed:?}"
+        );
+    }
 }
 
 #[test]

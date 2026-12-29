@@ -824,9 +824,10 @@ impl TestSourceTokensBuilder {
 
     pub(crate) fn finish(self) -> Result<Arc<SourceTokens>, InfrastructureFailure> {
         let mut source_tokens = self.finish_unfrozen()?;
-        Arc::get_mut(&mut source_tokens)
-            .expect("test source token owner should be unique before freeze")
-            .freeze_numeric_literals();
+        let canonical = Arc::get_mut(&mut source_tokens)
+            .expect("test source token owner should be unique before freeze");
+        canonical.freeze_numeric_literals();
+        canonical.freeze_token_sequences();
         Ok(source_tokens)
     }
 
@@ -1116,6 +1117,9 @@ impl SourceTokens {
 
     pub(crate) fn freeze_numeric_literals(&mut self) {
         self.numeric_literals.freeze();
+    }
+
+    pub(crate) fn freeze_token_sequences(&mut self) {
         self.sequence_store.freeze();
     }
 

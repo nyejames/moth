@@ -1,4 +1,6 @@
-render type T {name T  -> String:
+T = {}
+
+render {name T  -> String:
     return [: generic body content [@docs/intro.mtf::Content] ]
 }
 

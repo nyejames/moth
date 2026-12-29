@@ -8,9 +8,10 @@ use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+use crate::compiler_frontend::hir::hir_datatypes::{HirTypeClass, classify_hir_type};
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::reachability::collect_reachability_from_function_link_facts;
-use crate::compiler_frontend::hir::statements::HirStatementKind;
+use crate::compiler_frontend::hir::statements::{HirLocalDestination, HirStatementKind};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::hir::utils::{collect_reachable_blocks, for_each_terminator_target};
 use crate::compiler_frontend::module_compilation::CompiledModuleArtifact;
@@ -20,6 +21,7 @@ use crate::compiler_frontend::public_interface::{
     PublicTraitRequirementKind,
 };
 use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, OriginFunctionId};
+use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 const BASE_HELPER: &str = "compute {value I32  -> I32:\n    return value\n}\n";
@@ -820,7 +822,7 @@ fn imported_generic_inferred_text_local_uses_donor_token_spellings() {
         ),
         (
             "src/child/@mod.moth",
-            "$export\ngreeting type T {unused T -> String:\n    label = [:Hello]\n    return label\n}\n",
+            "T = {}\n$export\ngreeting {unused T -> String:\n    label = [:Hello]\n    return label\n}\n",
         ),
     ]);
     assert_eq!(entry_runtime_fragment_pushes(entry_artifact(&compiled)), 1);
@@ -1224,10 +1226,12 @@ STORED = {
     values [I32],
 }
 
-Inspection type Item is STORED = (subject Item)
+Stored = STORED
+Inspection of Stored = (subject Stored)
+Item = {}
 
 $export
-identity type Item {
+identity {
     value Item -> Item
 :
     return value
@@ -1237,7 +1241,8 @@ identity type Item {
     for unrelated in [
         "Unused as Inspection of Heavy\n",
         "UNUSED = { sample Heavy, }\n",
-        r"inspect_heavy type Ticket {
+        r"Ticket = {}
+inspect_heavy {
     ticket Ticket -> Ticket
 :
     sample Inspection of Heavy = Inspection(Heavy([]))
@@ -2016,6 +2021,114 @@ fn declared_guarantees_distinguish_otherwise_equal_public_interfaces() {
 }
 
 #[test]
+fn reusable_slot_fingerprints_track_limits_and_relationships_not_names_or_bodies() {
+    let signature = |provider: &str| {
+        let compiled = compile_fixture(&[
+            ("src/@entry.moth", "[:entry]\n"),
+            ("src/child/@mod.moth", provider),
+        ]);
+        interface_fingerprint_content(normal_interface_for(&compiled, "child"))
+    };
+    let linked =
+        signature("Item = {}\n$export\nchoose {first Item, second Item -> Item: return first}\n");
+    assert_eq!(
+        linked,
+        signature("Item = {}\n$export\nchoose {first Item, second Item -> Item: return second}\n")
+    );
+    assert_eq!(
+        linked,
+        signature(
+            "Element = {}\n$export\nchoose {first Element, second Element -> Element: return first}\n"
+        )
+    );
+    assert_ne!(
+        linked,
+        signature(
+            "Item = NUMERIC\n$export\nchoose {first Item, second Item -> Item: return first}\n"
+        )
+    );
+    assert_ne!(
+        signature(
+            "Item = {}\nOther = {}\n$export\nchoose {first Item, second Other -> Item: return first}\n"
+        ),
+        signature(
+            "Item = {}\nOther = {}\n$export\nchoose {first Item, second Other -> Other: return second}\n"
+        ),
+    );
+    assert_eq!(
+        signature(
+            "One = CASTABLE_TO_STRING\nTwo = CASTABLE_TO_STRING\n$export\nconsume {first One, second Two -> I32: return 1}\n"
+        ),
+        signature(
+            "$export\nconsume {first CASTABLE_TO_STRING, second CASTABLE_TO_STRING -> I32: return 1}\n"
+        ),
+    );
+}
+
+#[test]
+fn public_interleaved_slots_keep_repeated_input_and_result_linked() {
+    use crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType;
+    use crate::compiler_frontend::public_interface::PublicCallableReturnContract;
+    use moth_lexical::numeric::fixed_scalar::FixedScalar;
+    let compiled = compile_fixture(&[
+        (
+            "src/@entry.moth",
+            "@child select as choose\na I16 = 1\nb I32 = 2\nc I64 = 3\nresult = choose(a, b, c, b)\n$runtime\n[:[result]]\n",
+        ),
+        (
+            "src/child/@mod.moth",
+            "Item = {}\n$export\nselect {a CASTABLE_TO_STRING, b Item, c CASTABLE_TO_STRING, d Item -> Item: return d}\n",
+        ),
+    ]);
+    let interface = normal_interface_for(&compiled, "child");
+    let function = interface
+        .declarations
+        .iter()
+        .find_map(|declaration| match &declaration.semantics {
+            PublicDeclarationSemantics::Function(function) => Some(function),
+            _ => None,
+        })
+        .expect("exported signature");
+    let position = |identity: &CanonicalTypeIdentity| match identity {
+        CanonicalTypeIdentity::GenericParameter(slot) => slot.position(),
+        _ => panic!("generic slot"),
+    };
+    assert_eq!(
+        function
+            .parameters
+            .iter()
+            .map(|input| position(&input.type_identity))
+            .collect::<Vec<_>>(),
+        [0, 1, 2, 1]
+    );
+    let PublicCallableReturnContract::Returns {
+        success,
+        error: None,
+    } = &function.return_contract
+    else {
+        panic!("ordinary result")
+    };
+    assert_eq!(
+        success
+            .iter()
+            .map(|output| position(&output.type_identity))
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    let request = compiled
+        .project
+        .generated
+        .sidecars()
+        .find(|s| s.identity.declaration().defining_name() == "select")
+        .expect("aliased request");
+    assert_eq!(
+        request.identity.type_arguments(),
+        &[FixedScalar::I16, FixedScalar::I32, FixedScalar::I64]
+            .map(|width| CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(width)))
+    );
+}
+
+#[test]
 fn reexported_field_bound_retains_canonical_type_and_changes_fingerprint() {
     let compile = |member: &str| {
         let provider = format!(
@@ -2023,7 +2136,7 @@ fn reexported_field_bound_retains_canonical_type_and_changes_fingerprint() {
              $export\nOtherPosition = (row I32)\n\n\
              PositionAlias as Position\n\n\
              $export\nPOSITIONED = {{{member}}}\n\n\
-             $export\nkeep type Item is POSITIONED {{item Item -> Item:\n    return item\n}}\n"
+             Item = POSITIONED\n$export\nkeep {{item Item -> Item:\n    return item\n}}\n"
         );
         compile_fixture(&[
             ("src/@entry.moth", "$runtime\n[:unused]\n"),
@@ -2184,10 +2297,11 @@ fn structural_trait_signature_and_guarantee_edits_revalidate_the_requester() {
 
 #[test]
 fn structural_provider_member_type_edits_reject_the_same_applied_receiver() {
-    let provider = r"$export
-Number type Tag = (value I32, tag Tag)
+    let provider = r"Tag = {}
+$export
+Number of Tag = (value I32, tag Tag)
 
-read type Tag {
+read {
     this Number of Tag -> I32
 :
     return 1
@@ -2206,8 +2320,9 @@ READS = {
     read {This -> I32},
 }
 
+Item = READS
 $export
-consume type Item is READS {
+consume {
     item Item -> String
 :
     return [:[item.value]/[item.read()]]
@@ -2531,6 +2646,86 @@ fn private_helper_constraint_changes_invalidate_the_provider_interface_fingerpri
             "a {name} private helper must invalidate the provider public interface"
         );
     }
+}
+
+#[test]
+fn concrete_decimal_binding_result_retains_only_the_second_input() {
+    let entry = r#"@core/scalars second
+
+retain_reading {
+    earlier Dec2, later Dec2 -> Dec2
+:
+    return second(earlier, later)
+}
+
+retained Dec2 = retain_reading(-19.25, 9007199254740993.01)
+$runtime
+[:[retained]]
+"#;
+    let mut surface = HtmlProjectBuilder::for_integration_tests().frontend_surface();
+    let compiled = successful_compilation_value(compile_fixture_result_with_surface(
+        &[("src/@entry.moth", entry)],
+        &mut surface,
+    ));
+    let module = &only_project_artifact(&compiled).module;
+    let executable = &module.executable;
+    let hir = &executable.hir;
+    let registry = &module.link_facts.external_package_registry;
+    let (block, args, results) = hir
+        .blocks
+        .iter()
+        .find_map(|block| {
+            block
+                .statements
+                .iter()
+                .find_map(|statement| match &statement.kind {
+                    HirStatementKind::Call {
+                        target: CallTarget::External(id),
+                        args,
+                        results,
+                    } if registry.canonical_scalar_instance_identity(*id).is_some() => {
+                        Some((block, *args, results))
+                    }
+                    _ => None,
+                })
+        })
+        .expect("retain_reading must call the concrete scalar instance");
+    let [_, later] = hir.expressions.values(args) else {
+        panic!("second must take two operands");
+    };
+    let HirExpressionKind::Load(later) = &hir.expressions.expression(*later).kind else {
+        panic!("the second operand must read the caller's later input");
+    };
+
+    let HirTerminator::Return(values) = &block.terminator else {
+        panic!("retain_reading must return the call result");
+    };
+    let [returned] = hir.expressions.values(*values) else {
+        panic!("retain_reading must return one result");
+    };
+    let returned_value = hir.expressions.expression(*returned);
+    assert!(matches!(
+        (&returned_value.kind, results.as_slice()),
+        (HirExpressionKind::Load(place), [HirLocalDestination::Define(result)])
+            if place.root == *result
+    ));
+    assert_eq!(
+        classify_hir_type(returned_value.ty, &executable.type_environment).unwrap(),
+        HirTypeClass::Number(NumberScale::new(2).unwrap())
+    );
+
+    // Dec has no in-place mutation surface. The return read carries the analysed value
+    // provenance, not an alias to the input's writable slot or a physical allocation identity.
+    let returned_fact = executable
+        .borrow_analysis
+        .borrow_facts()
+        .value_fact(*returned)
+        .expect("the return read must have a borrow fact");
+    assert_eq!(
+        returned_fact.roots,
+        [later.root],
+        "the result must retain only the second input, not both inputs or a fresh root"
+    );
 }
 
 /// Switching only a private foreign call changes the published guarantees through source wrappers

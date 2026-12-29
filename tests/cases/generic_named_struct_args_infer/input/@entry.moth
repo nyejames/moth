@@ -1,11 +1,15 @@
-Pair type Left, Right = (
-    left Left,
+Left = {}
+Right = {}
+
+Pair of Left, Right = (
     right Right,
+    left Left,
 )
 
-pair = Pair(right = "two", left = 1)
+pair Pair of I32, String = Pair(right = "two", left = 1)
+reversed Pair of I32, String = Pair(left = 3, right = "four")
 left I32 = pair.left
 right String = pair.right
 
 $runtime
-[: named struct generic inference]
+[: named struct generic inference [left] [right] [reversed.left] [reversed.right]]

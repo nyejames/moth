@@ -1,0 +1,7 @@
+Item = {}
+
+one {
+    seed Item -> Item
+:
+    return 1
+}

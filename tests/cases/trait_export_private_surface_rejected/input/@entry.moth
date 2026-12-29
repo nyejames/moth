@@ -1,5 +1,7 @@
 @sub PUBLIC_TRAIT
 
-identity type T is PUBLIC_TRAIT {value T -> T:
+T = PUBLIC_TRAIT
+
+identity {value T -> T:
     return value
 }

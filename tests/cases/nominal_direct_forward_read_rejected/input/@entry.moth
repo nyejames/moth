@@ -1,0 +1,22 @@
+Item = {}
+Left = {}
+Right = {}
+
+Box of Item = (value Item)
+Wide as Box of I64
+Narrow as Box of I32
+
+select {
+    wide Left, narrow Right, known_wide Left, known_narrow Right -> Left
+:
+    return wide
+}
+
+base = 1
+doubled = base + base
+alias = copy doubled
+known_wide Wide = Box(10)
+known_narrow Narrow = Box(20)
+result = select(Box(doubled), Box(alias), known_wide, known_narrow)
+$runtime
+[:[result.value]]

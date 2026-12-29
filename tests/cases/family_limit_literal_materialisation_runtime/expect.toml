@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "L20 inc=41/2048/13.34 lim=127/127/127 fail=-1/42 L21 s16=30000/60000 us=3000000/4000000000/9000000000 of=-1/-7"

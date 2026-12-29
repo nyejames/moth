@@ -586,7 +586,7 @@ fn build_trait_source_facts(
 /// Collect every local bound `TraitId` from the exported generic parameter lists of the
 /// resolved roots.
 ///
-/// WHAT: gathers `TraitId`s from the `TypeEnvironment`'s `trait_bounds` for each root's
+/// Gathers `TraitId`s from resolved limits in the `TypeEnvironment` for each root's
 /// canonical generic parameter list. Function roots carry their list ID directly;
 /// Custom Type roots resolve their list ID through the `TypeEnvironment` definition.
 /// WHY: only the bounds on exported roots need stable trait identity projection; receiver-method
@@ -644,9 +644,7 @@ fn collect_bound_trait_ids_from_list(
     };
 
     for parameter in &list.parameters {
-        for trait_id in &parameter.trait_bounds {
-            bound_trait_ids.insert(*trait_id);
-        }
+        bound_trait_ids.extend(parameter.limit.traits().iter().copied());
     }
 
     Ok(())

@@ -8,7 +8,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
     UnescapedImplicitTemplateCloseView, UnknownDirectiveView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
-    self, CommonSyntaxMistakeCode, InvalidCharacterView, InvalidNumberLiteralView,
+    self, CommonSyntaxMistakeCode, InvalidCharLiteralCode, InvalidCharLiteralView,
+    InvalidCharacterContext, InvalidCharacterView, InvalidNumberLiteralView,
     InvalidStringEscapeCode, InvalidStringEscapeView, SourceSpanCapacityView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
@@ -17,7 +18,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::render::{
-    DiagnosticRenderContext, terminal::format_guidance_view,
+    DiagnosticRenderContext, terminal::format_guidance_view, terse::format_terse_diagnostic_view,
 };
 use crate::compiler_frontend::compiler_messages::{
     CommonSyntaxMistakeReason, DiagnosticBag, DiagnosticCompoundAssignmentOperator,
@@ -113,38 +114,29 @@ fn tokenize_source_error_in_mode(
     (expect_lexical_diagnostic(diagnostic), string_table)
 }
 
-fn assert_invalid_character_at_dollar(source: &str) {
-    assert_invalid_character_after_dollar(source, '$');
-}
+fn assert_invalid_character(
+    source: &str,
+    range: (u32, u32),
+    character: char,
+    context: InvalidCharacterContext,
+    message: &str,
+) {
+    let (diagnostics, string_table) = tokenize_source_error(source);
+    assert_eq!(diagnostics.len(), 1, "{source:?}");
+    assert_eq!(diagnostic_byte_range(&diagnostics), range, "{source:?}");
 
-fn assert_invalid_character_after_dollar(source: &str, character: char) {
-    let (diagnostic, _string_table) = tokenize_source_error(source);
-    let offset = source
-        .find('$')
-        .expect("the rejected syntax must contain a dollar marker");
-    let mut span_builder = ExtendedSpanBuilder::new();
-    let expected_span = SourceSpan::new(
-        SourceId::COMPILATION_ROOT,
-        LocalSpan::exact(offset as u32, 1, &mut span_builder).expect("the short test span fits"),
-    );
-
-    let diagnostic = first_diagnostic_view(&diagnostic);
-    assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0007");
+    let diagnostic = first_diagnostic_view(&diagnostics);
     assert_eq!(
-        diagnostic
-            .family_view::<InvalidCharacterView>()
-            .expect("the diagnostic is an invalid character")
-            .character,
-        character,
+        diagnostic.descriptor().code,
+        "MOTH-SYNTAX-0007",
+        "{source:?}"
     );
-    let primary_span = match diagnostic.primary_site() {
-        SiteRef::Local(span) | SiteRef::Foreign { span, .. } => span,
-        SiteRef::Absent => panic!("invalid character diagnostics retain their source position"),
-    };
-    assert_eq!(
-        primary_span, expected_span,
-        "the removed marker should retain its exact authored location",
-    );
+    let facts = diagnostic
+        .family_view::<InvalidCharacterView>()
+        .expect("the diagnostic is an invalid character");
+    assert_eq!(facts.character, character, "{source:?}");
+    assert_eq!(facts.context, context, "{source:?}");
+    assert_lexical_diagnostic_message(diagnostic, &string_table, message);
 }
 
 fn assert_unknown_directive(
@@ -277,6 +269,19 @@ fn diagnostic_byte_range(diagnostics: &CompactDiagnosticBagForTest) -> (u32, u32
         SiteRef::Absent => panic!("tokenizer diagnostics should retain an authored source span"),
     };
     span_byte_range(span.local())
+}
+
+fn assert_lexical_diagnostic_message(
+    diagnostic: DiagnosticView<'_>,
+    string_table: &StringTable,
+    message: &str,
+) {
+    let context = DiagnosticRenderContext::new(string_table);
+    assert_eq!(format_guidance_view(diagnostic, context), [message]);
+    assert_eq!(
+        format_terse_diagnostic_view(diagnostic, context),
+        format!("E|{}|||{message}", diagnostic.descriptor().code),
+    );
 }
 
 fn assert_invalid_number_literal(
@@ -623,12 +628,12 @@ fn tokenizes_double_slash_equals_as_integer_division_assignment_operator() {
 
 #[test]
 fn rejects_uppercase_exponent_marker() {
-    let (error, string_table) = tokenize_source_error("value = 1E6\n");
+    let (error, string_table) = tokenize_source_error("value = 1E2\n");
 
     assert_invalid_number_literal(
         &error,
         &string_table,
-        "1E6",
+        "1E2",
         NumberLiteralErrorReason::UppercaseExponentMarker,
     );
 }
@@ -653,14 +658,37 @@ fn rejects_missing_exponent_digits() {
 
 #[test]
 fn rejects_multiple_decimal_points_in_numeric_literal() {
-    let (error, string_table) = tokenize_source_error("value = 1.2.3\n");
+    for (source, prefix, dot) in [
+        ("value = 1.2.3\n", "1.2", 11),
+        ("value = 1.2.", "1.2", 11),
+        ("value = -1_000.2.3\n", "-1_000.2", 16),
+    ] {
+        let (diagnostics, string_table) = tokenize_source_error(source);
+        assert_eq!(diagnostics.len(), 1, "{source:?}");
+        assert_eq!(
+            diagnostic_byte_range(&diagnostics),
+            (dot, dot + 1),
+            "{source:?}"
+        );
+        assert_invalid_number_literal(
+            &diagnostics,
+            &string_table,
+            prefix,
+            NumberLiteralErrorReason::MultipleDecimalPoints,
+        );
 
-    assert_invalid_number_literal(
-        &error,
-        &string_table,
-        "1.2",
-        NumberLiteralErrorReason::MultipleDecimalPoints,
-    );
+        let diagnostic = first_diagnostic_view(&diagnostics);
+        assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0008");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_number_literal.multiple_decimal_points"),
+        );
+        assert_lexical_diagnostic_message(
+            diagnostic,
+            &string_table,
+            &format!("Unexpected second decimal point after '{prefix}'."),
+        );
+    }
 }
 
 #[test]
@@ -685,8 +713,8 @@ fn rejects_non_ascii_numeric_leads_as_invalid_characters() {
 }
 
 #[test]
-fn tokenizes_lowercase_exponent_literals() {
-    let (file_tokens, string_table) = tokenize_source("value = 1e6 1e-6 1e+6 1.0e+21\n");
+fn tokenizes_decimal_and_lowercase_exponent_literals() {
+    let (file_tokens, string_table) = tokenize_source("value = 1.2 1e2 1e6 1e-6 1e+6 1.0e+21\n");
     let numeric_texts: Vec<String> = token_refs(file_tokens.tokens.as_ref())
         .filter_map(numeric_payload)
         .map(|token| string_table.resolve(token.normalized_text).to_owned())
@@ -694,8 +722,8 @@ fn tokenizes_lowercase_exponent_literals() {
 
     assert_eq!(
         numeric_texts,
-        vec!["1e6", "1e-6", "1e+6", "1.0e+21"],
-        "lowercase exponent literals should keep their normalized text"
+        vec!["1.2", "1e2", "1e6", "1e-6", "1e+6", "1.0e+21"],
+        "decimal and lowercase exponent literals should keep their normalized text"
     );
 }
 
@@ -1300,14 +1328,43 @@ fn tokenizes_reserved_trait_keywords_as_reserved_tokens() {
 }
 
 #[test]
-fn tokenizes_generic_keywords_as_reserved_tokens() {
-    let (file_tokens, _string_table) = tokenize_source("type of\n");
-    let tokens = file_tokens.tokens.as_ref();
-
-    assert_eq!(token_at(tokens, 1).tag(), TokenTag::TYPE);
-    assert_eq!(token_at(tokens, 2).tag(), TokenTag::OF);
-    assert_ne!(token_at(tokens, 1).tag(), TokenTag::SYMBOL);
-    assert_ne!(token_at(tokens, 2).tag(), TokenTag::SYMBOL);
+fn tokenizes_type_any_and_generic_family_spellings_as_symbols() {
+    let names = [
+        "type",
+        "Type",
+        "TYPE",
+        "_type",
+        "any",
+        "Any",
+        "_ANY",
+        "ANY",
+        "NUMERIC",
+        "INTEGER",
+        "SIGNED_INTEGER",
+        "FLOAT",
+        "DEC",
+        "INT_16_PLUS",
+        "INT_32_PLUS",
+        "FLOAT_32_PLUS",
+        "Dec",
+        "Dec0",
+        "Dec256",
+        "Decimal",
+        "DECIMAL",
+    ];
+    let (lexed, strings) = tokenize_source(&format!("{} of is and\n", names.join(" ")));
+    let tokens = lexed.tokens.as_ref();
+    for (index, name) in names.into_iter().enumerate() {
+        let token = token_at(tokens, index + 1);
+        assert_eq!(token.tag(), TokenTag::SYMBOL, "{name}");
+        assert!(token_string_is(token, &strings, name), "{name}");
+    }
+    for (offset, tag) in [TokenTag::OF, TokenTag::IS, TokenTag::AND]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(token_at(tokens, names.len() + offset + 1).tag(), tag);
+    }
 }
 
 #[test]
@@ -1918,8 +1975,41 @@ fn rejects_removed_source_forms_as_unknown_directives() {
 }
 
 #[test]
-fn rejects_removed_reactive_assignment_marker_as_invalid_character() {
-    assert_invalid_character_after_dollar("value $= \"name\"\n", '=');
+fn reports_malformed_dollar_directive_prefix() {
+    for (source, range) in [
+        ("value $= \"name\"\n", (6, 7)),
+        ("$1", (0, 1)),
+        ("$🦋", (0, 1)),
+        ("$|", (0, 1)),
+    ] {
+        assert_invalid_character(
+            source,
+            range,
+            '$',
+            InvalidCharacterContext::DirectiveNameStart,
+            "Expected a directive name immediately after '$'.",
+        );
+    }
+
+    assert_invalid_character(
+        "value = 🦋",
+        (8, 12),
+        '🦋',
+        InvalidCharacterContext::Ordinary,
+        "Invalid character: '🦋'",
+    );
+}
+
+#[test]
+fn quoted_dollar_marker_and_ordinary_assignment_remain_valid() {
+    for (source, expected_text) in [(r#"value = "$=""#, "$="), (r#"value = "name""#, "name")] {
+        let (lexed, string_table) = tokenize_source(source);
+        assert!(token_refs(lexed.tokens.as_ref()).any(|token| token.tag() == TokenTag::ASSIGN));
+        assert_eq!(
+            collect_literal_texts(&lexed, &string_table),
+            [expected_text]
+        );
+    }
 }
 
 #[test]
@@ -1968,7 +2058,13 @@ fn newline_token_records_a_blank_physical_line() {
 
 #[test]
 fn rejects_removed_template_subscription_spelling_as_ordinary_syntax() {
-    assert_invalid_character_at_dollar("[:[$(count)]]");
+    assert_invalid_character(
+        "[:[$(count)]]",
+        (3, 4),
+        '$',
+        InvalidCharacterContext::Ordinary,
+        "Invalid character: '$'",
+    );
 }
 
 #[test]
@@ -2599,6 +2695,88 @@ fn skipped_trivia_is_excluded_from_the_following_token_range() {
 }
 
 #[test]
+fn malformed_character_literals_report_the_failed_scalar_boundary() {
+    let extra_scalar_message = "Expected a closing single quote here. A character literal can contain only one Unicode scalar.";
+    let missing_quote_message = "Reached the end of the file without a closing single quote. A character literal needs exactly one Unicode scalar between its quotes.";
+    for (source, range, reason, key, message) in [
+        (
+            "letter = ''",
+            (9, 11),
+            InvalidCharLiteralCode::Empty,
+            "invalid_char_literal.empty",
+            "An empty character literal is invalid. Supply exactly one Unicode scalar.",
+        ),
+        (
+            "letter = 'a",
+            (11, 11),
+            InvalidCharLiteralCode::MissingClosingQuote,
+            "invalid_char_literal.missing_closing_quote",
+            missing_quote_message,
+        ),
+        (
+            "letter = '",
+            (10, 10),
+            InvalidCharLiteralCode::MissingClosingQuote,
+            "invalid_char_literal.missing_closing_quote",
+            missing_quote_message,
+        ),
+        (
+            "letter = 'ab'",
+            (11, 12),
+            InvalidCharLiteralCode::UnexpectedScalar,
+            "invalid_char_literal.unexpected_scalar",
+            extra_scalar_message,
+        ),
+        (
+            "letter = '🦋b'",
+            (14, 15),
+            InvalidCharLiteralCode::UnexpectedScalar,
+            "invalid_char_literal.unexpected_scalar",
+            extra_scalar_message,
+        ),
+        (
+            "letter = 'a🦋'",
+            (11, 15),
+            InvalidCharLiteralCode::UnexpectedScalar,
+            "invalid_char_literal.unexpected_scalar",
+            extra_scalar_message,
+        ),
+    ] {
+        let (diagnostics, string_table) = tokenize_source_error(source);
+        assert_eq!(diagnostics.len(), 1, "{source:?}");
+        assert_eq!(diagnostic_byte_range(&diagnostics), range, "{source:?}");
+
+        let diagnostic = first_diagnostic_view(&diagnostics);
+        assert_eq!(
+            diagnostic.descriptor().code,
+            "MOTH-SYNTAX-0009",
+            "{source:?}"
+        );
+        let facts = diagnostic
+            .family_view::<InvalidCharLiteralView>()
+            .expect("the diagnostic is an invalid character literal");
+        assert_eq!(facts.reason, reason, "{source:?}");
+        assert_eq!(diagnostic.reason_key(), Some(key), "{source:?}");
+        assert_lexical_diagnostic_message(diagnostic, &string_table, message);
+    }
+}
+
+#[test]
+fn character_literals_accept_one_unicode_scalar_including_apostrophe() {
+    for (source, character, range) in [
+        ("letter = '🦋'", '🦋', (9, 15)),
+        ("letter = '''", '\'', (9, 12)),
+    ] {
+        let (lexed, _) = tokenize_source(source);
+        let token = token_refs(lexed.tokens.as_ref())
+            .find(|token| token.tag() == TokenTag::CHAR_LITERAL)
+            .expect("a one-scalar literal should emit a character token");
+        assert_eq!(token.char_value(), Some(character), "{source:?}");
+        assert_eq!(token_byte_range(token), range, "{source:?}");
+    }
+}
+
+#[test]
 fn malformed_and_unclosed_diagnostics_keep_recorded_byte_ranges() {
     let string_source = "prefix = 1\r\nvalue = \"authored text";
     let (string_diagnostic, _string_table) = tokenize_source_error(string_source);
@@ -2806,8 +2984,8 @@ fn lexical_failure_retains_extended_token_span_builder_rows() {
     };
     let diagnostic = expect_lexical_diagnostic(diagnostic);
 
-    let (diagnostic_start, _diagnostic_end) = diagnostic_byte_range(&diagnostic);
-    assert_eq!(diagnostic_start, (source.len() - 1) as u32);
+    let eof = source.len() as u32;
+    assert_eq!(diagnostic_byte_range(&diagnostic), (eof, eof));
     assert_eq!(
         span_builder.len(),
         1,

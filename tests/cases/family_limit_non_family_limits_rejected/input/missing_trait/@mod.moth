@@ -1,0 +1,19 @@
+LABEL = {
+    label {This -> String},
+}
+
+Textual = LABEL
+
+describe {
+    value Textual -> String
+:
+    return value.label()
+}
+
+Plain = (count I32)
+
+probe {
+    item Plain -> String
+:
+    return describe(item)
+}

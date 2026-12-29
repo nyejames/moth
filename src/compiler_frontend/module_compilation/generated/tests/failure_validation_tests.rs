@@ -2,7 +2,13 @@
 
 use super::*;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
-use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+use crate::compiler_frontend::compiler_errors::CompilationOutcome;
+use crate::compiler_frontend::compiler_messages::CapacityResource;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::CompilerCapacityExceededView;
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
+    compact_bag_for_test, finish_prepared_batch,
+};
 use crate::compiler_frontend::hir::functions::HirFunctionOriginLookup;
 use crate::compiler_frontend::module_compilation::FrontendOptions;
 use crate::compiler_frontend::module_compilation::generated::test_fixtures::{
@@ -17,6 +23,13 @@ use std::sync::Arc;
 
 const INFALLIBLE_CATCH: &str = "invalid_fallible_handling.catch_on_non_fallible";
 const GENERIC_RECURSION: &str = "invalid_generic_instantiation.recursive_function_instantiation";
+
+#[derive(Clone, Copy)]
+enum ExpectedCheck {
+    Valid,
+    Rule(&'static str),
+    CapacityAt(&'static str),
+}
 
 #[test]
 fn inactive_failure_query_reopens_only_the_recursive_owner_and_its_handler_route() {
@@ -48,8 +61,8 @@ result = probe(3, true)
 ";
 
     for (alternate, selected, reason) in [
-        ("value", "value * 2", Some(INFALLIBLE_CATCH)),
-        ("value * 2", "value", None),
+        ("value", "value * 2", ExpectedCheck::Rule(INFALLIBLE_CATCH)),
+        ("value * 2", "value", ExpectedCheck::Valid),
     ] {
         check_source(
             &source
@@ -67,7 +80,7 @@ result = probe(3, true)
 fn inactive_failure_query_closes_through_exact_generated_trait_dispatch() {
     let source = "selected #= false
 
-NUMERIC = {
+CALCULATOR = {
     calculate {This, operand I32, again Bool -> I32}
 }
 
@@ -85,7 +98,8 @@ calculate {this Scale, operand I32, again Bool  -> I32:
 }
 
 
-process type T is NUMERIC {value T, operand I32, again Bool  -> I32:
+T = CALCULATOR
+process {value T, operand I32, again Bool  -> I32:
     return value.calculate(operand, again)
 }
 
@@ -93,8 +107,12 @@ result = Scale(2).calculate(3, true)
 ";
 
     for (alternate, selected, reason) in [
-        ("operand", "this.factor * operand", Some(INFALLIBLE_CATCH)),
-        ("this.factor * operand", "operand", None),
+        (
+            "operand",
+            "this.factor * operand",
+            ExpectedCheck::Rule(INFALLIBLE_CATCH),
+        ),
+        ("this.factor * operand", "operand", ExpectedCheck::Valid),
     ] {
         check_source(
             &source
@@ -115,11 +133,12 @@ fn inactive_failure_query_preserves_mixed_catch_labels_and_assertion_site() {
 
 DomainError = (: Missing)
 
-multiply type T {marker T, operand I32  -> I32:
+T = {}
+multiply {marker T, operand I32  -> I32:
     return operand * 2
 }
 
-message type T {marker T, value I32  -> String:
+message {marker T, value I32  -> String:
     doubled = value * 2
     return \"unused-message\"
 }
@@ -148,11 +167,13 @@ result = recover(3)
         &[
             (
                 Obligation::Catch(0),
-                Some("invalid_fallible_handling.custom_error_mixed_with_implicit_failure"),
+                ExpectedCheck::Rule(
+                    "invalid_fallible_handling.custom_error_mixed_with_implicit_failure",
+                ),
             ),
             (
                 Obligation::Assertion(0),
-                Some("invalid_fallible_handling.assertion_message_cannot_escape"),
+                ExpectedCheck::Rule("invalid_fallible_handling.assertion_message_cannot_escape"),
             ),
         ],
         &["message", "multiply"],
@@ -165,11 +186,12 @@ fn inactive_failure_query_diagnoses_a_generated_request_cycle() {
     check_source(
         "selected #= false
 
-left type T {value T  -> T:
+T = {}
+left {value T  -> T:
     return right(value)
 }
 
-right type T {value T  -> T:
+right {value T  -> T:
     return left(value)
 }
 
@@ -183,16 +205,90 @@ recover {value I32  -> I32:
 result = recover(3)
 ",
         "recover",
-        &[(Obligation::Catch(0), Some(GENERIC_RECURSION))],
+        &[(Obligation::Catch(0), ExpectedCheck::Rule(GENERIC_RECURSION))],
         &["left", "right"],
         None,
     );
 }
 
+#[test]
+fn inactive_failure_projection_charges_only_demanded_base_and_nested_calls() {
+    let source = "selected #= false
+nested #= NESTED
+
+Item = {}
+First = {}
+Second = {}
+Pair of First, Second = (
+    flag Bool,
+:
+    Both = (first First, second Second),
+    Empty,
+)
+LayerOne as Pair of Bool, Bool
+LayerTwo as Pair of LayerOne, LayerOne
+LayerThree as Pair of LayerTwo, LayerTwo
+
+expensive {
+    marker Item, value I32 -> I32
+:
+    return value * 2
+}
+
+relay {
+    marker Item, value I32 -> I32
+:
+    if nested {
+        nested_marker LayerThree = Pair::Empty(true)
+        return expensive(nested_marker, value)
+    }
+    return value * 2
+}
+
+probe {
+    value I32 -> I32
+:
+    if selected {
+        base_marker LayerThree = Pair::Empty(true)
+        return expensive(base_marker, value)DIRECT
+    }
+    if selected {
+        return relay(true, value) catch then 0
+    }
+    return value
+}
+
+result = probe(3)
+";
+    for (nested, direct, expected, opened) in [
+        ("false", "", ExpectedCheck::Valid, &["relay"][..]),
+        (
+            "true",
+            "",
+            ExpectedCheck::CapacityAt("expensive(nested_marker, value)"),
+            &["relay"][..],
+        ),
+        (
+            "false",
+            " catch then 0",
+            ExpectedCheck::CapacityAt("expensive(base_marker, value)"),
+            &[][..],
+        ),
+    ] {
+        check_source(
+            &source.replace("NESTED", nested).replace("DIRECT", direct),
+            "probe",
+            &[(Obligation::Catch(0), expected)],
+            opened,
+            None,
+        );
+    }
+}
+
 fn check_source(
     source: &str,
     name: &str,
-    checks: &[(Obligation, Option<&str>)],
+    checks: &[(Obligation, ExpectedCheck)],
     expected_generated: &[&str],
     expected_warning: Option<&str>,
 ) {
@@ -222,26 +318,32 @@ fn check_source(
         .map(|(path, origin)| PrivateFunctionOriginSeed { path, origin })
         .collect::<Vec<_>>();
     let base = build.authored_failure_validation.take().unwrap();
-    let mut validation = ModuleFailureValidation::new(
-        origin,
-        base,
-        capture.context(),
-        &FxHashMap::default(),
-        &private_origins,
-    )
-    .unwrap();
     let source_owner = capture.context().frozen_identity_handle.clone();
     let style_directives = capture.context().style_directives.clone();
     let external_packages = Arc::clone(&capture.context().external_package_registry);
-    let base_requester = if validation.base_requests.is_empty() {
-        None
-    } else {
+    let base_requester = if base
+        .callees
+        .values()
+        .any(|callee| matches!(callee, AuthoredFailureCallee::Generated(_)))
+    {
         Some(
             capture
                 .finish_preparation(&build.ast.const_values, &resources.borrow(), &paths)
                 .unwrap(),
         )
+    } else {
+        None
     };
+    let mut validation = ModuleFailureValidation::new(
+        origin,
+        base,
+        source_owner.clone(),
+        &FxHashMap::default(),
+        &private_origins,
+    );
+    // Eight units admit the small relay and evidence fixtures, but not the 15-node
+    // LayerThree argument, even before charging its generated body.
+    validation.specialization_work = GeneratedSpecializationWork::new(8);
     let source_files = Arc::new(SourceDatabase::empty());
     let dependency_resolution = ExternalImportResolutionTable::new();
     let source_providers = SourceProviderDependencySet::default();
@@ -282,7 +384,34 @@ fn check_source(
         } else {
             validation.check(owner.clone(), obligation, &mut input)
         };
-        if expected_reason == Some(GENERIC_RECURSION) {
+        if let ExpectedCheck::CapacityAt(call) = expected_reason {
+            let Err(PreparedFailure::Diagnosed(batch)) = result else {
+                panic!("the oversized demanded key should diagnose its call");
+            };
+            let CompilationOutcome::Diagnosed(reports) =
+                finish_prepared_batch(batch, Default::default()).unwrap()
+            else {
+                panic!("the capacity failure must freeze as a diagnostic");
+            };
+            let (_, diagnostic) = reports.iter().next().expect("one capacity diagnostic");
+            assert_eq!(reports.counts().errors, 1);
+            assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0037");
+            assert!(matches!(
+                diagnostic
+                    .family_view::<CompilerCapacityExceededView>()
+                    .unwrap()
+                    .resource,
+                CapacityResource::GeneratedSpecialization
+            ));
+            let (SiteRef::Local(span) | SiteRef::Foreign { span, .. }) = diagnostic.primary_site()
+            else {
+                panic!("the capacity diagnostic must retain the demanded call site");
+            };
+            let start = span.local().inline_range().unwrap().start() as usize;
+            assert!(source[start..].starts_with(call));
+            continue;
+        }
+        if matches!(expected_reason, ExpectedCheck::Rule(GENERIC_RECURSION)) {
             let Err(PreparedFailure::Diagnosed(batch)) = result else {
                 panic!("a canonical generated-only cycle should diagnose its requester");
             };
@@ -292,7 +421,7 @@ fn check_source(
         }
         let result = result.expect("required typed equations should resolve");
         let Some(draft) = result else {
-            assert_eq!(expected_reason, None);
+            assert!(matches!(expected_reason, ExpectedCheck::Valid));
             continue;
         };
         let equation = validation.equation(&owner).unwrap();
@@ -326,7 +455,10 @@ fn check_source(
         );
         let diagnostic = diagnostics.first().unwrap();
         assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0051");
-        assert_eq!(diagnostic.reason_key(), expected_reason);
+        let ExpectedCheck::Rule(expected_reason) = expected_reason else {
+            panic!("unexpected rule diagnostic: {:?}", diagnostic.reason_key());
+        };
+        assert_eq!(diagnostic.reason_key(), Some(expected_reason));
     }
     let mut opened = validation
         .generated

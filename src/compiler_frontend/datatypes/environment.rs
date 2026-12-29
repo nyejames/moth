@@ -11,7 +11,7 @@
 //! - Type compatibility POLICY does NOT belong here (see `type_coercion`).
 
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTypeIdentity, builtin_key_for_canonical_builtin,
+    CanonicalTypeIdentity, ExternalOpaqueTypeIdentity, builtin_key_for_canonical_builtin,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -35,7 +35,7 @@ use super::definitions::{
     FunctionTypeDefinition, GenericInstanceDefinition, GenericParameterDefinition, TypeDefinition,
 };
 use super::generic_bindings::{BindingConflict, GenericTypeBindings};
-use super::generic_parameters::TypeParameterId;
+use super::generic_parameters::{GenericLimit, NumericFamily, TypeParameterId};
 use super::ids::{
     BuiltinTypeConstructor, BuiltinTypeKey, ConstructedTypeKey, FunctionTypeKey,
     GenericInstanceKey, GenericParameterId, GenericParameterListId, NominalTypeId, TypeConstructor,
@@ -143,16 +143,15 @@ pub struct TypeEnvironment {
 
     // Generic parameter list storage (indexed by GenericParameterListId.0).
     generic_parameter_lists: Vec<GenericParameterList>,
+    /// Only allocated for valid scalar instantiations without a target mapping. Keeping
+    /// these local makes a failed module or specialisation discard all provisional rows.
+    pub(crate) unmapped_scalars:
+        Option<Box<crate::compiler_frontend::external_packages::UnmappedScalarInstances>>,
 
     generic_parameter_ids: FxHashMap<GenericParameterId, TypeId>,
 
-    // Direct index from generic parameter ID to its declaration-site trait bounds.
-    //
-    // Parameter-owning lists update this index together with their descriptor bounds.
-    // Callable contracts may reuse nominal parameter identities with declaration-specific
-    // bounds; those lists do not alter this index. Callable validation reads its own list,
-    // while `trait_bounds_for_generic_parameter` reads the parameter owner's bounds.
-    trait_bounds_by_generic_parameter_id: FxHashMap<GenericParameterId, Vec<TraitId>>,
+    // A receiver may rename its nominal's slots, but only the owner defines their limits.
+    parameter_owners: FxHashMap<GenericParameterId, (GenericParameterListId, u32)>,
 
     nominal_by_path: FxHashMap<PathId, NominalTypeId>,
 
@@ -202,7 +201,7 @@ pub struct GenericParameterList {
 pub struct GenericParameter {
     pub id: GenericParameterId,
     pub name: StringId,
-    pub(crate) trait_bounds: Vec<TraitId>,
+    pub(crate) limit: GenericLimit<TraitId>,
 }
 
 /// Result of registering a declaration-local generic parameter list.
@@ -295,6 +294,7 @@ impl TypeEnvironment {
     pub fn new() -> Self {
         let mut env = Self {
             base: None,
+            unmapped_scalars: None,
             types: Vec::new(),
             builtin_ids: FxHashMap::default(),
             constructed_ids: FxHashMap::default(),
@@ -306,7 +306,7 @@ impl TypeEnvironment {
             nominal_registrations: Vec::new(),
             generic_parameter_lists: Vec::new(),
             generic_parameter_ids: FxHashMap::default(),
-            trait_bounds_by_generic_parameter_id: FxHashMap::default(),
+            parameter_owners: FxHashMap::default(),
             nominal_by_path: FxHashMap::default(),
             imported_field_sites: FxHashMap::default(),
             next_generic_parameter_id: 0,
@@ -372,6 +372,7 @@ impl TypeEnvironment {
     pub(crate) fn fork_for_generated(&self) -> Self {
         Self {
             base: Some(Arc::new(self.clone())),
+            unmapped_scalars: self.unmapped_scalars.clone(),
             types: Vec::new(),
             builtin_ids: FxHashMap::default(),
             constructed_ids: FxHashMap::default(),
@@ -383,7 +384,7 @@ impl TypeEnvironment {
             nominal_registrations: Vec::new(),
             generic_parameter_lists: Vec::new(),
             generic_parameter_ids: FxHashMap::default(),
-            trait_bounds_by_generic_parameter_id: FxHashMap::default(),
+            parameter_owners: FxHashMap::default(),
             nominal_by_path: FxHashMap::default(),
             imported_field_sites: FxHashMap::default(),
             next_generic_parameter_id: self.next_generic_parameter_id,
@@ -481,31 +482,49 @@ impl TypeEnvironment {
         self.generic_parameter_lists.get(index - inherited_count)
     }
 
-    /// Returns the trait bounds recorded on a canonical generic parameter.
-    ///
-    /// WHAT: the bounds of the declaration that owns the parameter, looked up by semantic ID.
-    /// WHY: method and cast lookup in a generic body must not use this for the body's own
-    ///      parameters. A method can share its type's parameter but declare other bounds, so that
-    ///      lookup asks `ActiveGenericTypeContext::declared_bounds` instead.
+    pub(crate) fn generic_parameter_limit(
+        &self,
+        id: GenericParameterId,
+    ) -> Option<&GenericLimit<TraitId>> {
+        let Some(&(owner, position)) = self.parameter_owners.get(&id) else {
+            return self.base.as_ref()?.generic_parameter_limit(id);
+        };
+        Some(
+            &self
+                .generic_parameters(owner)?
+                .parameters
+                .get(position as usize)?
+                .limit,
+        )
+    }
+
+    /// The closed family of an open operand, not the family of a concrete value.
+    pub(crate) fn numeric_parameter_family(&self, type_id: TypeId) -> Option<NumericFamily> {
+        let parameter = self.bare_generic_parameter(type_id)?;
+        match self.generic_parameter_limit(parameter)? {
+            GenericLimit::Numeric(family) => Some(*family),
+            _ => None,
+        }
+    }
+
+    /// Decimal bases take an I32 exponent, including before scale selection.
+    pub(crate) fn is_decimal_domain(&self, id: TypeId) -> bool {
+        self.number_scale(id).is_some()
+            || self.numeric_parameter_family(id) == Some(NumericFamily::Dec)
+    }
+
     pub(crate) fn trait_bounds_for_generic_parameter(
         &self,
-        parameter_id: GenericParameterId,
+        id: GenericParameterId,
     ) -> Option<&[TraitId]> {
-        self.trait_bounds_by_generic_parameter_id
-            .get(&parameter_id)
-            .map(|bounds| bounds.as_slice())
-            .or_else(|| {
-                self.base
-                    .as_ref()?
-                    .trait_bounds_for_generic_parameter(parameter_id)
-            })
+        self.generic_parameter_limit(id).map(GenericLimit::traits)
     }
 
     /// Registers a generic parameter list and returns its canonical semantic IDs.
     pub(crate) fn register_generic_parameter_list(
         &mut self,
         parameters: impl ExactSizeIterator<Item = (TypeParameterId, StringId)>,
-        resolved_bounds_by_local: &FxHashMap<TypeParameterId, Vec<TraitId>>,
+        resolved_bounds_by_local: &FxHashMap<TypeParameterId, GenericLimit<TraitId>>,
     ) -> RegisteredGenericParameterList {
         let id = GenericParameterListId(self.next_generic_parameter_list_id);
         self.next_generic_parameter_list_id += 1;
@@ -519,18 +538,15 @@ impl TypeEnvironment {
             // Registering the list also interns each parameter as a type so later
             // resolution can query a stable TypeId without re-promoting local IDs.
             self.intern_generic_parameter(canonical_id, name);
-            let trait_bounds = resolved_bounds_by_local
-                .get(&local_id)
-                .cloned()
-                .unwrap_or_default();
-
-            self.trait_bounds_by_generic_parameter_id
-                .insert(canonical_id, trait_bounds.clone());
-
+            self.parameter_owners
+                .insert(canonical_id, (id, canonical_parameters.len() as u32));
             canonical_parameters.push(GenericParameter {
                 id: canonical_id,
                 name,
-                trait_bounds,
+                limit: resolved_bounds_by_local
+                    .get(&local_id)
+                    .copied()
+                    .unwrap_or_default(),
             });
         }
 
@@ -544,16 +560,12 @@ impl TypeEnvironment {
         }
     }
 
-    /// Registers declaration-specific bounds over already-owned generic parameter identities.
-    ///
-    /// Public receiver methods and public generic functions share the owner's exported TypeIds,
-    /// not their callable contracts. Keep each declaration's names and bounds in a separate list
-    /// without allocating parameters or changing the owner's bounds used by generic-type queries.
+    /// Preserve the callable's source spellings over its owner's canonical positional slots.
     pub(crate) fn register_generic_parameter_contract(
         &mut self,
         parameter_owner: GenericParameterListId,
         parameters: impl ExactSizeIterator<Item = (TypeParameterId, StringId)>,
-        resolved_bounds_by_local: &FxHashMap<TypeParameterId, Vec<TraitId>>,
+        resolved_bounds_by_local: &FxHashMap<TypeParameterId, GenericLimit<TraitId>>,
     ) -> Option<RegisteredGenericParameterList> {
         let owner = self.generic_parameters(parameter_owner)?;
         if owner.parameters.len() != parameters.len() {
@@ -562,16 +574,16 @@ impl TypeEnvironment {
         let mut canonical_parameters = Vec::with_capacity(parameters.len());
         let mut canonical_by_local = FxHashMap::default();
         for ((local_id, name), parameter) in parameters.zip(&owner.parameters) {
+            let limit = resolved_bounds_by_local
+                .get(&local_id)
+                .copied()
+                .unwrap_or_default();
+            if limit != parameter.limit {
+                return None;
+            }
             let id = parameter.id;
             canonical_by_local.insert(local_id, id);
-            canonical_parameters.push(GenericParameter {
-                id,
-                name,
-                trait_bounds: resolved_bounds_by_local
-                    .get(&local_id)
-                    .cloned()
-                    .unwrap_or_default(),
-            });
+            canonical_parameters.push(GenericParameter { id, name, limit });
         }
         let list_id = GenericParameterListId(self.next_generic_parameter_list_id);
         self.next_generic_parameter_list_id += 1;
@@ -594,7 +606,7 @@ impl TypeEnvironment {
     pub(crate) fn update_generic_parameter_bounds(
         &mut self,
         list_id: GenericParameterListId,
-        resolved_bounds_by_local: &FxHashMap<TypeParameterId, Vec<TraitId>>,
+        resolved_bounds_by_local: &FxHashMap<TypeParameterId, GenericLimit<TraitId>>,
         canonical_by_local: &FxHashMap<TypeParameterId, GenericParameterId>,
     ) {
         let index = list_id.0 as usize;
@@ -622,14 +634,10 @@ impl TypeEnvironment {
                 continue;
             };
 
-            let trait_bounds = resolved_bounds_by_local
+            parameter.limit = resolved_bounds_by_local
                 .get(local_id)
-                .cloned()
+                .copied()
                 .unwrap_or_default();
-
-            parameter.trait_bounds = trait_bounds.clone();
-            self.trait_bounds_by_generic_parameter_id
-                .insert(*canonical_id, trait_bounds);
         }
     }
 
@@ -1398,6 +1406,68 @@ impl TypeEnvironment {
         Ok(())
     }
 
+    /// Recover a requester's existing evidence key from an admitted canonical
+    /// demand. Applied and constructed types need not appear in the nominal
+    /// reverse index. Walk only this key, never expand unrelated local type DAGs.
+    pub(crate) fn lookup_canonical_application(
+        &self,
+        identity: &CanonicalTypeIdentity,
+        external: &impl Fn(&ExternalOpaqueTypeIdentity) -> Option<ExternalTypeId>,
+    ) -> Option<TypeId> {
+        let lookup =
+            |part: &CanonicalTypeIdentity| self.lookup_canonical_application(part, external);
+        let constructed = |constructor, arguments: Box<[TypeId]>| {
+            self.constructed_type_id(&ConstructedTypeKey {
+                constructor: TypeConstructor::Builtin(constructor),
+                arguments,
+            })
+        };
+        let application = |base, arguments: &[CanonicalTypeIdentity]| {
+            let TypeDefinition::Custom(nominal) =
+                self.get(self.type_id_for_canonical_identity(&base)?)?
+            else {
+                return None;
+            };
+            self.generic_instance_type_id(&GenericInstanceKey {
+                base: nominal.id,
+                arguments: arguments.iter().map(lookup).collect::<Option<_>>()?,
+            })
+        };
+        match identity {
+            CanonicalTypeIdentity::GenericInstance { base, arguments } => application(
+                CanonicalTypeIdentity::SourceNominal(base.clone()),
+                arguments,
+            ),
+            CanonicalTypeIdentity::ModulePrivateGenericInstance { base, arguments } => application(
+                CanonicalTypeIdentity::ModulePrivateNominal(base.clone()),
+                arguments,
+            ),
+            CanonicalTypeIdentity::Collection {
+                element,
+                fixed_capacity,
+            } => constructed(
+                BuiltinTypeConstructor::Collection {
+                    fixed_capacity: *fixed_capacity,
+                },
+                Box::new([lookup(element)?]),
+            ),
+            CanonicalTypeIdentity::Option(inner) => {
+                constructed(BuiltinTypeConstructor::Option, Box::new([lookup(inner)?]))
+            }
+            CanonicalTypeIdentity::OrderedMap { key, value } => constructed(
+                BuiltinTypeConstructor::OrderedMap,
+                Box::new([lookup(key)?, lookup(value)?]),
+            ),
+            CanonicalTypeIdentity::Function(function) => {
+                self.function_type_id(&function.intern_key(|part| lookup(part).ok_or(())).ok()?)
+            }
+            CanonicalTypeIdentity::ExternalOpaque(origin) => {
+                self.external_type_id(external(origin)?)
+            }
+            _ => self.type_id_for_canonical_identity(identity),
+        }
+    }
+
     pub(crate) fn type_id_for_canonical_identity(
         &self,
         identity: &CanonicalTypeIdentity,
@@ -1504,29 +1574,39 @@ impl TypeEnvironment {
     /// WHY: numeric origin linking and call-slot routing must see parameters inside nominal
     ///      instances and function signatures before the call's exact argument types are known.
     pub(crate) fn contains_generic_parameter(&self, id: TypeId) -> bool {
+        self.any_generic_parameter(id, &mut |_| true)
+    }
+
+    /// Stop at the first matching occurrence. Waiting calls only need to know whether a
+    /// slot still depends on any unbound parameter, not the set of parameters it mentions.
+    pub(crate) fn any_generic_parameter(
+        &self,
+        id: TypeId,
+        matches: &mut impl FnMut(GenericParameterId) -> bool,
+    ) -> bool {
         match self.get(id) {
-            Some(TypeDefinition::GenericParameter(..)) => true,
+            Some(TypeDefinition::GenericParameter(parameter)) => matches(parameter.id),
             Some(TypeDefinition::Constructed(constructed)) => constructed
                 .arguments
                 .iter()
-                .any(|argument| self.contains_generic_parameter(*argument)),
+                .any(|argument| self.any_generic_parameter(*argument, matches)),
             Some(TypeDefinition::GenericInstance(instance)) => instance
                 .arguments
                 .iter()
-                .any(|argument| self.contains_generic_parameter(*argument)),
+                .any(|argument| self.any_generic_parameter(*argument, matches)),
             Some(TypeDefinition::Function(function)) => {
                 function
                     .parameters
                     .iter()
-                    .any(|parameter| self.contains_generic_parameter(parameter.type_id))
+                    .any(|parameter| self.any_generic_parameter(parameter.type_id, matches))
                     || function.return_contract.ordinary().is_some_and(|returns| {
                         returns
                             .success()
                             .iter()
-                            .any(|returned| self.contains_generic_parameter(*returned))
+                            .any(|returned| self.any_generic_parameter(*returned, matches))
                             || returns
                                 .error()
-                                .is_some_and(|error| self.contains_generic_parameter(error))
+                                .is_some_and(|error| self.any_generic_parameter(error, matches))
                     })
             }
             _ => false,
@@ -1719,7 +1799,10 @@ impl TypeEnvironment {
                 while let Some(inner) = self.option_inner_type(ty) {
                     ty = inner;
                 }
-                if ty != self.builtins.string && self.fixed_scalar(ty).is_none() {
+                if ty != self.builtins.string
+                    && self.fixed_scalar(ty).is_none()
+                    && self.numeric_parameter_family(ty).is_none()
+                {
                     match self.get(ty) {
                         Some(TypeDefinition::Builtin(builtin))
                             if matches!(
@@ -1986,25 +2069,18 @@ impl TypeEnvironment {
         concrete_type_id: TypeId,
         bindings: &mut GenericTypeBindings,
     ) -> Result<bool, BindingConflict> {
-        // WHAT: stage every binding produced by one complete structural walk in a clone
-        //       and commit it into the caller's map only when the walk reports a match.
-        // WHY: a structural mismatch (`Ok(false)`) or a binding conflict (`Err`) partway
-        //      through a nested constructed/generic-instance walk must not leave partial
-        //      bindings behind, since those could poison a later constraint or turn a
-        //      mismatch into a spurious binding-conflict diagnostic.
-        let mut staged = bindings.clone();
-        match self.collect_type_parameter_bindings_inner(
+        // One structural walk owns the new bindings until it succeeds. A mismatch or conflict
+        // rolls back only those bindings, preserving evidence from all earlier walks.
+        let before = bindings.binding_count();
+        let result = self.collect_type_parameter_bindings_inner(
             template_type_id,
             concrete_type_id,
-            &mut staged,
-        ) {
-            Ok(true) => {
-                *bindings = staged;
-                Ok(true)
-            }
-            Ok(false) => Ok(false),
-            Err(conflict) => Err(conflict),
+            bindings,
+        );
+        if !matches!(result, Ok(true)) {
+            bindings.rollback_to(before);
         }
+        result
     }
 
     /// Recursive structural walker that matches one template position against one concrete type.
@@ -2071,7 +2147,11 @@ impl TypeEnvironment {
                 .map(|()| true);
         }
 
-        if template_type_id == concrete_type_id {
+        // Aligned receiver methods share their nominal's symbolic arguments. Even an
+        // identical open shape must contribute those arguments to the callee's bindings.
+        if template_type_id == concrete_type_id
+            && !self.contains_generic_parameter(template_type_id)
+        {
             return Ok(true);
         }
 

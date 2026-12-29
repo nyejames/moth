@@ -1,6 +1,8 @@
 @provider READER, read_second
 
-probe type T is READER {
+T = READER
+
+probe {
     must NOT_FAIL,
     item T -> I32
 :

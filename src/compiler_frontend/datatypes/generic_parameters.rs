@@ -11,12 +11,14 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, TypeId,
 };
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::traits::ids::TraitId;
 use moth_lexical::identifier::is_reserved_dec_family_name;
-use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use moth_lexical::numeric::decimal::NumberScale;
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Semantic diagnostic input for generic-parameter scope validation.
@@ -36,6 +38,156 @@ type GenericParameterScopeResult<T> = Result<T, GenericParameterScopeFailure>;
 //  Generic Parameter Declarations
 // -----------------------------------------------------------
 
+/// Closed semantic limits. These names are not lexical keywords, trait identities or ABI widths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum NumericFamily {
+    Numeric,
+    Integer,
+    SignedInteger,
+    Float,
+    Dec,
+    Int16Plus,
+    Int32Plus,
+    Float32Plus,
+}
+
+impl NumericFamily {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Numeric => "NUMERIC",
+            Self::Integer => "INTEGER",
+            Self::SignedInteger => "SIGNED_INTEGER",
+            Self::Float => "FLOAT",
+            Self::Dec => "DEC",
+            Self::Int16Plus => "INT_16_PLUS",
+            Self::Int32Plus => "INT_32_PLUS",
+            Self::Float32Plus => "FLOAT_32_PLUS",
+        }
+    }
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "NUMERIC" => Self::Numeric,
+            "INTEGER" => Self::Integer,
+            "SIGNED_INTEGER" => Self::SignedInteger,
+            "FLOAT" => Self::Float,
+            "DEC" => Self::Dec,
+            "INT_16_PLUS" => Self::Int16Plus,
+            "INT_32_PLUS" => Self::Int32Plus,
+            "FLOAT_32_PLUS" => Self::Float32Plus,
+            _ => return None,
+        })
+    }
+
+    /// Whether this closed family admits one canonical numeric scalar.
+    ///
+    /// `Byte` (octet), `Bool` and `Char` are never members, and `DEC`/`NUMERIC` admit every
+    /// canonical `Dec` scale (`Dec` and `Dec0` share scale zero).
+    pub(crate) fn contains(self, scalar: NumericScalar) -> bool {
+        match scalar {
+            NumericScalar::Fixed(scalar) => match self {
+                Self::Numeric => scalar.class() != FixedScalarClass::Octet,
+                Self::Integer => matches!(
+                    scalar.class(),
+                    FixedScalarClass::SignedInteger | FixedScalarClass::UnsignedInteger
+                ),
+                Self::SignedInteger => scalar.class() == FixedScalarClass::SignedInteger,
+                Self::Float => scalar.class() == FixedScalarClass::BinaryFloat,
+                Self::Dec => false,
+                Self::Int16Plus => matches!(
+                    scalar,
+                    FixedScalar::I16
+                        | FixedScalar::U16
+                        | FixedScalar::I32
+                        | FixedScalar::U32
+                        | FixedScalar::I64
+                        | FixedScalar::U64
+                ),
+                Self::Int32Plus => matches!(
+                    scalar,
+                    FixedScalar::I32 | FixedScalar::U32 | FixedScalar::I64 | FixedScalar::U64
+                ),
+                Self::Float32Plus => matches!(scalar, FixedScalar::F32 | FixedScalar::F64),
+            },
+            NumericScalar::Number(_) => matches!(self, Self::Numeric | Self::Dec),
+        }
+    }
+
+    /// Whether every member of `self` is also a member of `required`, so a parameter
+    /// limited to `self` can be forwarded to a slot requiring `required`.
+    pub(crate) fn implies(self, required: Self) -> bool {
+        self.counterexample(required).is_none()
+    }
+
+    /// One member of `self` outside `required`, or `None` when `self` implies `required`.
+    ///
+    /// Every non-decimal family's complete fixed membership is in `witnesses()`, and for
+    /// `DEC`/`NUMERIC` two distinct scales suffice: only `Numeric` and `Dec` admit both
+    /// `Dec0` and `Dec1` alongside whatever fixed witnesses apply, so `Dec0` itself fails
+    /// every non-`Dec`/`Numeric` requirement. No `Dec` scale enumeration is needed.
+    pub(crate) fn counterexample(self, required: Self) -> Option<NumericScalar> {
+        self.witnesses().find(|scalar| !required.contains(*scalar))
+    }
+
+    /// Compact representatives for family-wide proofs: every included fixed member and,
+    /// for families admitting `Dec`, the two canonical boundary scales `Dec0` and `Dec1`.
+    pub(crate) fn witnesses(self) -> impl Iterator<Item = NumericScalar> {
+        // Scale equality and zero versus positive scale are the only decimal
+        // distinctions in the operator table. Zero is also the strictest scale
+        // for exact literal reception.
+        const ONE: NumberScale = NumberScale::new(1).expect("valid decimal scale");
+        FixedScalar::ALL
+            .into_iter()
+            .map(NumericScalar::Fixed)
+            .chain([
+                NumericScalar::Number(NumberScale::ZERO),
+                NumericScalar::Number(ONE),
+            ])
+            .filter(move |scalar| self.contains(*scalar))
+    }
+}
+
+/// One limit per owner-local slot. Only the trait identity changes when a
+/// declaration crosses a source, semantic or canonical boundary. A direct
+/// input has a display spelling, but never a name in a generic body.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(crate) enum GenericLimit<T> {
+    #[default]
+    Unrestricted,
+    Numeric(NumericFamily),
+    Trait {
+        identity: T,
+        direct: bool,
+    },
+}
+
+impl<T> GenericLimit<T> {
+    pub(crate) fn is_direct(&self) -> bool {
+        matches!(self, Self::Trait { direct: true, .. })
+    }
+
+    /// Evidence consumers see zero or one trait, never a synthetic empty or numeric trait.
+    pub(crate) fn traits(&self) -> &[T] {
+        match self {
+            Self::Trait { identity, .. } => std::slice::from_ref(identity),
+            Self::Unrestricted | Self::Numeric(_) => &[],
+        }
+    }
+
+    pub(crate) fn try_map_trait<U, E>(
+        &self,
+        resolve: impl FnOnce(&T) -> Result<U, E>,
+    ) -> Result<GenericLimit<U>, E> {
+        Ok(match self {
+            Self::Unrestricted => GenericLimit::Unrestricted,
+            Self::Numeric(family) => GenericLimit::Numeric(*family),
+            Self::Trait { identity, direct } => GenericLimit::Trait {
+                identity: resolve(identity)?,
+                direct: *direct,
+            },
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TypeParameterId(pub u32);
 
@@ -44,18 +196,8 @@ pub struct GenericParameter {
     pub id: TypeParameterId,
     pub name: StringId,
     pub span: Option<SourceSpan>,
-    pub trait_bounds: Vec<GenericTraitBound>,
-}
-
-/// Parsed declaration-site trait bound on one generic parameter.
-///
-/// WHAT: records `type T is TRAIT` before AST resolves `TRAIT` to a stable `TraitId`.
-/// WHY: bounds belong to generic parameter metadata from the start; later stages should not
-///      recover them from raw tokens or a parallel declaration table.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct GenericTraitBound {
-    pub trait_name: StringId,
-    pub span: Option<SourceSpan>,
+    pub(crate) limit: GenericLimit<StringId>,
+    pub(crate) limit_span: Option<SourceSpan>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -64,22 +206,16 @@ pub struct GenericParameterList {
 }
 
 impl GenericParameter {
-    /// Remap the parameter name and all bound names into a merged string table.
-    ///
-    // Called by per-file frontend output remapping before module-wide dependency sorting.
     pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
         self.name = remap.get(self.name);
-        for trait_bound in &mut self.trait_bounds {
-            trait_bound.remap_string_ids(remap);
+        if let GenericLimit::Trait { identity, .. } = &mut self.limit {
+            *identity = remap.get(*identity);
         }
     }
 
     pub fn rebind_source_identity(&mut self, source_id: SourceId) {
-        if let Some(span) = &mut self.span {
+        for span in [&mut self.span, &mut self.limit_span].into_iter().flatten() {
             *span = SourceSpan::new(source_id, span.local());
-        }
-        for trait_bound in &mut self.trait_bounds {
-            trait_bound.rebind_source_identity(source_id);
         }
     }
 }
@@ -103,33 +239,21 @@ impl GenericParameterList {
     pub(crate) fn is_empty(&self) -> bool {
         self.parameters.is_empty()
     }
-
-    pub(crate) fn contains_name(&self, name: StringId) -> bool {
-        self.parameters
-            .iter()
-            .any(|parameter| parameter.name == name)
-    }
-}
-
-impl GenericTraitBound {
-    pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
-        self.trait_name = remap.get(self.trait_name);
-    }
-
-    pub fn rebind_source_identity(&mut self, source_id: SourceId) {
-        if let Some(span) = &mut self.span {
-            *span = SourceSpan::new(source_id, span.local());
-        }
-    }
 }
 
 // -----------------------------------------------------------
 //  Scope Validation
 // -----------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ParameterKey {
+    Named(StringId),
+    Direct(SourceSpan),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct GenericParameterScope {
-    parameters_by_name: FxHashMap<StringId, ScopedGenericParameter>,
+    parameters: FxHashMap<ParameterKey, ScopedGenericParameter>,
 }
 
 /// Generic type state visible while parsing one executable generic body.
@@ -148,10 +272,7 @@ pub(crate) struct ActiveGenericTypeContext {
 }
 
 impl ActiveGenericTypeContext {
-    /// Returns the trait bounds the body's own declaration places on one of its parameters.
-    ///
-    /// A public receiver method shares its type's parameter identities but declares its own
-    /// bounds, so the bounds recorded for the identity belong to the type and may differ.
+    /// Only a trait limit grants access to requirements in the template body.
     pub(crate) fn declared_bounds<'environment>(
         &self,
         parameter_id: GenericParameterId,
@@ -162,7 +283,7 @@ impl ActiveGenericTypeContext {
             .parameters
             .iter()
             .find(|parameter| parameter.id == parameter_id)
-            .map(|parameter| parameter.trait_bounds.as_slice())
+            .map(|parameter| parameter.limit.traits())
     }
 }
 
@@ -182,9 +303,13 @@ pub(crate) struct ScopedGenericParameter {
 
 impl GenericParameterScope {
     pub(crate) fn empty() -> Self {
-        Self {
-            parameters_by_name: FxHashMap::default(),
-        }
+        Self::default()
+    }
+
+    pub(crate) fn resolve_direct(&self, span: SourceSpan) -> Option<GenericParameterId> {
+        self.parameters
+            .get(&ParameterKey::Direct(span))?
+            .canonical_id
     }
 
     pub(crate) fn from_parameter_list(
@@ -196,7 +321,16 @@ impl GenericParameterScope {
         let mut scope = Self::empty();
 
         for parameter in &parameter_list.parameters {
-            if scope.parameters_by_name.contains_key(&parameter.name) {
+            if parameter.limit.is_direct() {
+                if let Some(site) = parameter.span {
+                    scope.parameters.insert(
+                        ParameterKey::Direct(site),
+                        scoped_parameter(parameter, canonical_by_local),
+                    );
+                }
+                continue;
+            }
+            if scope.contains_name(parameter.name) {
                 return Err(GenericParameterScopeFailure {
                     reason: InvalidDeclarationReason::DuplicateGenericParameter {
                         parameter_name: parameter.name,
@@ -224,8 +358,8 @@ impl GenericParameterScope {
                 });
             }
 
-            scope.parameters_by_name.insert(
-                parameter.name,
+            scope.parameters.insert(
+                ParameterKey::Named(parameter.name),
                 scoped_parameter(parameter, canonical_by_local),
             );
         }
@@ -245,8 +379,11 @@ impl GenericParameterScope {
         let mut scope = Self::empty();
 
         for parameter in &parameter_list.parameters {
-            scope.parameters_by_name.insert(
-                parameter.name,
+            if parameter.limit.is_direct() {
+                continue;
+            }
+            scope.parameters.insert(
+                ParameterKey::Named(parameter.name),
                 ScopedGenericParameter {
                     // The local ID is only a diagnostic placeholder; `canonical_id` carries
                     // type identity for body emission.
@@ -262,16 +399,19 @@ impl GenericParameterScope {
     }
 
     pub(crate) fn resolve(&self, name: StringId) -> Option<&ScopedGenericParameter> {
-        self.parameters_by_name.get(&name)
+        self.parameters.get(&ParameterKey::Named(name))
     }
 
     pub(crate) fn contains_name(&self, name: StringId) -> bool {
-        self.parameters_by_name.contains_key(&name)
+        self.resolve(name).is_some()
     }
 
     /// Visible generic parameter names in this scope.
     pub(crate) fn parameter_names(&self) -> impl Iterator<Item = StringId> + '_ {
-        self.parameters_by_name.keys().copied()
+        self.parameters.keys().filter_map(|key| match key {
+            ParameterKey::Named(name) => Some(*name),
+            ParameterKey::Direct(_) => None,
+        })
     }
 }
 

@@ -19,9 +19,9 @@ use super::super::{
     PublicTraitRequirementKind, receiver_method_semantics_from_seed,
 };
 use super::test_support::{
-    choice_origin, constant_origin, empty_fields, free_function_origin, module_origin,
-    nominal_origins_map, path, receiver_entry, register_struct, struct_origin, struct_root,
-    this_type, trait_binding, trait_origin, trait_origins_map, trait_root,
+    choice_origin, constant_origin, empty_fields, flat_fixture_origins, free_function_origin,
+    module_origin, nominal_origins_map, path, receiver_entry, register_struct, struct_origin,
+    struct_root, this_type, trait_binding, trait_origin, trait_origins_map, trait_root,
 };
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::const_eval::{
@@ -407,7 +407,9 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         &mut path_fork,
     );
 
-    let export_seed = DirectExportSeed::new(module_origin(), bindings, nominal_origins.clone());
+    let local_origins =
+        flat_fixture_origins(&root_table.roots, &bindings, &string_table, &path_fork);
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
 
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
@@ -605,8 +607,10 @@ fn builder_attaches_const_receiver_without_a_runtime_origin() {
         &mut path_fork,
     );
 
-    let export_seed =
-        DirectExportSeed::new(module_origin(), vec![binding], nominal_origins.clone());
+    let bindings = vec![binding];
+    let local_origins =
+        flat_fixture_origins(&root_table.roots, &bindings, &string_table, &path_fork);
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
 
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
@@ -714,7 +718,9 @@ fn projects_never_function_and_receiver_method_contracts() {
         &mut string_table,
         &mut path_fork,
     );
-    let export_seed = DirectExportSeed::new(module_origin(), bindings, nominal_origins.clone());
+    let local_origins =
+        flat_fixture_origins(&root_table.roots, &bindings, &string_table, &path_fork);
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
 
     let mut catalog = ReceiverMethodCatalog::default();
     catalog.by_function_path.insert(method_fn_path, entry);
@@ -834,9 +840,7 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
     );
     let list_id = registered_list.list_id;
 
-    // Register a generic struct Box<A> whose generic parameter list matches the method
-    // template below.
-    let (_, struct_type_id) = register_struct(
+    let (nominal_id, struct_type_id) = register_struct(
         &mut env,
         &mut string_table,
         "Box",
@@ -845,11 +849,23 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         &mut path_fork,
     );
 
+    let method_list = env
+        .register_generic_parameter_contract(
+            list_id,
+            [(TypeParameterId(0), string_table.intern("Item"))].into_iter(),
+            &FxHashMap::default(),
+        )
+        .expect("a differently spelled method generic has the same positional limit");
+    let method_parameter_type = env
+        .type_id_for_generic_parameter(method_list.canonical_by_local[&TypeParameterId(0)])
+        .unwrap();
+    let applied_receiver =
+        env.intern_generic_instance(nominal_id, Box::new([method_parameter_type]));
     let receiver_path = path("Box", &mut string_table, &mut path_fork);
     let method_fn_path = path("render", &mut string_table, &mut path_fork);
     let receiver = FunctionParameter {
         id: path("this", &mut string_table, &mut path_fork),
-        type_id: struct_type_id,
+        type_id: applied_receiver,
         value_mode: ValueMode::MutableReference,
         default: None,
         binding_span: None,
@@ -897,8 +913,10 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         &mut path_fork,
     );
 
-    let export_seed =
-        DirectExportSeed::new(module_origin(), vec![binding], nominal_origins.clone());
+    let bindings = vec![binding];
+    let local_origins =
+        flat_fixture_origins(&root_table.roots, &bindings, &string_table, &path_fork);
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
 
     let mut receiver_catalog = ReceiverMethodCatalog::default();
     receiver_catalog
@@ -910,15 +928,15 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         callable_body_provenance: Default::default(),
     };
 
-    // Build a generic function template for the receiver method, using the same generic
-    // parameter list as the receiver nominal so the aliasing step sees matching parameters.
+    // The method's body name differs from the nominal's public display name.
     let template = GenericFunctionTemplate {
+        external_binding: None,
         function_path: method_fn_path,
         source_file: PathId::ROOT,
         declaration_identity: None,
         generic_parameter_owner: None,
-        generic_parameter_list_id: list_id,
-        signature: FunctionSignature::default(),
+        generic_parameter_list_id: method_list.list_id,
+        signature: method_signature,
         fast_math: false,
         required_constraints: ConstraintObligations::default(),
         symbolic_guarantee_dependencies: Default::default(),
@@ -978,11 +996,24 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         panic!("expected a struct declaration record");
     };
     let method = &receiver.receiver_methods[0];
-    assert!(matches!(
-        method.category,
-        PublicReceiverMethodCategory::GenericTemplate(_)
-    ));
+    let PublicReceiverMethodCategory::GenericTemplate(template) = &method.category else {
+        panic!("expected the aligned generic method contract");
+    };
     assert_eq!(method.method_origin, method_origin);
+    assert_eq!(template.generic_parameters, receiver.generic_parameters);
+    let nominal_parameter = &receiver.generic_parameters[0].identity;
+    assert_eq!(nominal_parameter.authored_name(), "A");
+    let CanonicalTypeIdentity::GenericInstance { arguments, .. } =
+        &method.parameters[0].type_identity
+    else {
+        panic!("expected the applied receiver");
+    };
+    assert_eq!(
+        arguments.as_ref(),
+        &[CanonicalTypeIdentity::GenericParameter(
+            nominal_parameter.clone()
+        )],
+    );
     assert_eq!(method.parameters.len(), 1);
     assert_eq!(method.parameters[0].name.as_deref(), Some("this"));
     assert_eq!(
@@ -1201,7 +1232,10 @@ fn free_function_retains_folded_parameter_defaults_in_authored_order() {
         OriginDeclarationId::Function(free_function_origin("render")),
     );
 
-    let export_seed = DirectExportSeed::new(module_origin(), vec![binding], FxHashMap::default());
+    let bindings = vec![binding];
+    let local_origins =
+        flat_fixture_origins(&root_table.roots, &bindings, &string_table, &path_fork);
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
 
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
@@ -1348,8 +1382,10 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
         &mut path_fork,
     );
 
-    let export_seed =
-        DirectExportSeed::new(module_origin(), vec![binding], nominal_origins.clone());
+    let bindings = vec![binding];
+    let local_origins =
+        flat_fixture_origins(&root_table.roots, &bindings, &string_table, &path_fork);
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
 
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
@@ -1509,8 +1545,10 @@ fn custom_common_and_payload_defaults_are_published() {
         &mut path_fork,
     );
 
-    let export_seed =
-        DirectExportSeed::new(module_origin(), vec![binding], nominal_origins.clone());
+    let bindings = vec![binding];
+    let local_origins =
+        flat_fixture_origins(&root_table.roots, &bindings, &string_table, &path_fork);
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
 
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
@@ -1650,8 +1688,10 @@ fn receiver_method_retains_folded_parameter_defaults() {
         &mut path_fork,
     );
 
-    let export_seed =
-        DirectExportSeed::new(module_origin(), vec![binding], nominal_origins.clone());
+    let bindings = vec![binding];
+    let local_origins =
+        flat_fixture_origins(&root_table.roots, &bindings, &string_table, &path_fork);
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
 
     let mut receiver_catalog = ReceiverMethodCatalog::default();
     receiver_catalog

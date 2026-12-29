@@ -31,7 +31,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::UnescapedImplicitTemplateCloseView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::CompilerCapacityExceededView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
-    InvalidCharacterView, MissingClosingDelimiterView, UnexpectedTrailingCommaView,
+    InvalidCharLiteralCode, InvalidCharLiteralView, InvalidCharacterContext, InvalidCharacterView,
+    MissingClosingDelimiterView, UnexpectedTrailingCommaView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
     NonUtf8SourceView, SourceSpanCapacityView, UnexpectedEndOfFileView,
@@ -112,8 +113,37 @@ pub(crate) fn render_invalid_character(
     view: &InvalidCharacterView,
     _context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
+    let character = view.character;
+    let message = match view.context {
+        InvalidCharacterContext::Ordinary => format!("Invalid character: '{character}'"),
+        InvalidCharacterContext::DirectiveNameStart => {
+            format!("Expected a directive name immediately after '{character}'.")
+        }
+    };
     RenderedPayload {
-        message: format!("Invalid character: '{}'", view.character),
+        message,
+        guidance: Vec::new(),
+    }
+}
+
+pub(crate) fn render_invalid_char_literal(
+    _diagnostic: &DiagnosticView<'_>,
+    view: &InvalidCharLiteralView,
+    _context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let message = match view.reason {
+        InvalidCharLiteralCode::Empty => {
+            "An empty character literal is invalid. Supply exactly one Unicode scalar."
+        }
+        InvalidCharLiteralCode::MissingClosingQuote => {
+            "Reached the end of the file without a closing single quote. A character literal needs exactly one Unicode scalar between its quotes."
+        }
+        InvalidCharLiteralCode::UnexpectedScalar => {
+            "Expected a closing single quote here. A character literal can contain only one Unicode scalar."
+        }
+    };
+    RenderedPayload {
+        message: message.to_owned(),
         guidance: Vec::new(),
     }
 }
@@ -401,6 +431,9 @@ fn capacity_message(resource: CapacityResource) -> String {
         CapacityResource::Hir(resource) => hir_capacity_message(resource),
         CapacityResource::Ast(resource) => ast_capacity_message(resource),
         CapacityResource::CustomTypeNesting => "This inline field exceeds the compiler's nesting capacity for Custom Types. Extract a named type.".into(),
+        CapacityResource::GeneratedSpecialization => {
+            "This call exceeds the compiler's capacity for concrete generic specialisation. Reduce the number or size of the concrete types requested.".into()
+        }
         CapacityResource::PathNodes => {
             "This source exceeds the compiler's capacity for path nodes.".into()
         }
@@ -733,7 +766,7 @@ fn trait_name_used_as_type_message(
 ) -> String {
     let trait_text = context.string_table.resolve(trait_name);
     format!(
-        "Trait '{trait_text}' is a static contract and cannot be used as a value type. Use `type T is {trait_text}` for static reuse or a choice for runtime heterogeneity."
+        "Trait '{trait_text}' is a static contract and cannot be used as a value type. Declare `Item = {trait_text}` and repeat `Item` to link inputs and results. If the function chooses the result, use a concrete type or declared variants."
     )
 }
 pub(crate) fn render_trait_name_used_as_type(

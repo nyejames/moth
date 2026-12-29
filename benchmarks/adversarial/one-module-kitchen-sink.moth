@@ -48,19 +48,31 @@ measure {this Point  -> F64:
 
 
 -- Generic helpers
-identity type T {value T  -> T:
+T = {}
+A = {}
+B = {}
+
+identity {
+    value T -> T
+:
     return value
 }
 
-make_pair type A, B {left A, right B  -> Pair of A, B:
+make_pair {
+    left A, right B -> Pair of A, B
+:
     return Pair(left, right)
 }
 
-render type Item is DESCRIBED {item Item  -> String:
+Described = DESCRIBED
+
+render {
+    item Described -> String
+:
     return item.describe()
 }
 
-Pair type A, B = (
+Pair of A, B = (
     first A,
     second B,
 )

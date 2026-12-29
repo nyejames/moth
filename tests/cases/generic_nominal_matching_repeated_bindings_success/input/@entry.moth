@@ -1,4 +1,6 @@
-Pair type T = (
+T = {}
+
+Pair of T = (
     left T,
     right T,
 )

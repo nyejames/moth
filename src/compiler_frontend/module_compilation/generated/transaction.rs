@@ -18,7 +18,7 @@ use crate::compiler_frontend::module_compilation::generated::known::KnownGenerat
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -33,6 +33,13 @@ impl GeneratedRequestId {
     }
 }
 
+/// A call edge being visited, distinct from the first registration of its canonical key.
+#[derive(Clone, Copy)]
+pub(in crate::compiler_frontend::module_compilation) struct GeneratedRequestVisit {
+    pub(super) id: GeneratedRequestId,
+    pub(super) call_span: Option<SourceSpan>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum GeneratedRequestState {
     Pending,
@@ -43,16 +50,16 @@ enum GeneratedRequestState {
 struct GeneratedRequestRecord {
     identity: GeneratedFunctionIdentity,
     display_name: String,
-    call_span: Option<SourceSpan>,
+    call_span: Option<(SourceSpan, FrozenIdentityHandle)>,
     state: GeneratedRequestState,
 }
 
 /// One generated request as authored by AST, carrying the call span diagnostics need.
 #[derive(Clone, Debug)]
-pub(crate) struct GeneratedRequestFacts {
+pub(crate) struct GeneratedRequestFacts<'requester> {
     pub(crate) identity: GeneratedFunctionIdentity,
     pub(crate) display_name: String,
-    pub(crate) call_span: Option<SourceSpan>,
+    pub(crate) call_span: Option<(SourceSpan, &'requester FrozenIdentityHandle)>,
 }
 
 /// Result of attempting to enter one request during depth-first fixed-point materialisation.
@@ -61,6 +68,49 @@ pub(crate) enum GeneratedRequestEntry {
     Materialise,
     Complete,
     Recursive,
+}
+
+/// A module-wide budget for concrete generated keys, shared by executable and proof requests.
+pub(crate) struct GeneratedSpecializationWork {
+    remaining: usize,
+    largest_key: usize,
+    projected: FxHashSet<GeneratedFunctionIdentity>,
+}
+
+impl Default for GeneratedSpecializationWork {
+    fn default() -> Self {
+        Self::new(65_536)
+    }
+}
+
+impl GeneratedSpecializationWork {
+    pub(super) fn new(remaining: usize) -> Self {
+        Self {
+            remaining,
+            largest_key: 0,
+            projected: FxHashSet::default(),
+        }
+    }
+
+    pub(super) fn projection_allowance(&self) -> usize {
+        // A key that would not fit the remainder may still be a duplicate of an earlier key.
+        // At most one bounded candidate exists beyond the retained keys while testing equality.
+        self.remaining.max(self.largest_key)
+    }
+
+    pub(super) fn retain(
+        &mut self,
+        identity: GeneratedFunctionIdentity,
+        nodes: usize,
+    ) -> Option<GeneratedFunctionIdentity> {
+        if let Some(existing) = self.projected.get(&identity) {
+            return Some(existing.clone());
+        }
+        self.remaining = self.remaining.checked_sub(nodes)?;
+        self.largest_key = self.largest_key.max(nodes);
+        self.projected.insert(identity.clone());
+        Some(identity)
+    }
 }
 
 /// Transactional request state for one module compilation.
@@ -76,6 +126,8 @@ pub(crate) struct GeneratedFunctionTransaction<'a> {
     completed_by_identity: FxHashMap<GeneratedFunctionIdentity, GeneratedFunctionId>,
     /// Transient warnings keyed separately from warning-free sidecar payloads through convergence.
     completed_warnings: FxHashMap<GeneratedFunctionIdentity, DiagnosticBag>,
+    pub(in crate::compiler_frontend::module_compilation) specialization_work:
+        GeneratedSpecializationWork,
 }
 
 impl<'a> GeneratedFunctionTransaction<'a> {
@@ -87,19 +139,28 @@ impl<'a> GeneratedFunctionTransaction<'a> {
             completed_records: Vec::new(),
             completed_by_identity: FxHashMap::default(),
             completed_warnings: FxHashMap::default(),
+            specialization_work: GeneratedSpecializationWork::default(),
         }
     }
 
     /// Register newly emitted requests, skipping anything already published or completed here.
-    pub(crate) fn register_requests(
+    pub(crate) fn register_requests<'requester>(
         &mut self,
-        requests: impl IntoIterator<Item = GeneratedRequestFacts>,
+        requests: impl IntoIterator<Item = GeneratedRequestFacts<'requester>>,
     ) -> Vec<GeneratedRequestId> {
+        self.register_requests_with(requests, |id, _| id)
+    }
+
+    pub(super) fn register_requests_with<'requester, Visit>(
+        &mut self,
+        requests: impl IntoIterator<Item = GeneratedRequestFacts<'requester>>,
+        visit: impl Fn(GeneratedRequestId, Option<SourceSpan>) -> Visit,
+    ) -> Vec<Visit> {
         let mut requests = requests.into_iter().collect::<Vec<_>>();
         requests.sort_by(|left, right| left.identity.cmp(&right.identity));
         requests.dedup_by(|left, right| left.identity == right.identity);
 
-        let mut request_ids = Vec::with_capacity(requests.len());
+        let mut visits = Vec::with_capacity(requests.len());
         for request in requests {
             if self.known.contains(&request.identity)
                 || self.completed_by_identity.contains_key(&request.identity)
@@ -107,6 +168,7 @@ impl<'a> GeneratedFunctionTransaction<'a> {
                 continue;
             }
 
+            let call_span = request.call_span;
             let request_id = if let Some(request_id) = self.ids_by_identity.get(&request.identity) {
                 *request_id
             } else {
@@ -116,14 +178,14 @@ impl<'a> GeneratedFunctionTransaction<'a> {
                 self.records.push(GeneratedRequestRecord {
                     identity: request.identity,
                     display_name: request.display_name,
-                    call_span: request.call_span,
+                    call_span: call_span.map(|(span, owner)| (span, owner.clone())),
                     state: GeneratedRequestState::Pending,
                 });
                 request_id
             };
-            request_ids.push(request_id);
+            visits.push(visit(request_id, call_span.map(|(span, _)| span)));
         }
-        request_ids
+        visits
     }
 
     /// The request registered here for one identity, absent when it was already published.
@@ -145,10 +207,18 @@ impl<'a> GeneratedFunctionTransaction<'a> {
     pub(crate) fn request_facts(
         &self,
         request_id: GeneratedRequestId,
-    ) -> (String, Option<SourceSpan>) {
+    ) -> (&str, Option<(SourceSpan, &FrozenIdentityHandle)>) {
         self.records
             .get(request_id.index())
-            .map(|record| (record.display_name.clone(), record.call_span))
+            .map(|record| {
+                (
+                    record.display_name.as_str(),
+                    record
+                        .call_span
+                        .as_ref()
+                        .map(|(span, owner)| (*span, owner)),
+                )
+            })
             .unwrap_or_else(|| out_of_range(request_id))
     }
 

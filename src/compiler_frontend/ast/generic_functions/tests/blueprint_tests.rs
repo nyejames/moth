@@ -1,7 +1,11 @@
 //! Nominal blueprint agreement and diagnostic provenance.
 
+use super::super::stable_types::StableGenericParameter;
 use super::*;
-use crate::compiler_frontend::canonical_type_identity::CanonicalBuiltinType;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalTraitIdentity,
+};
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::semantic_identity::{
     ConstSiteOrigin, ConstSiteOwner, OriginTypeId, StableModuleOriginIdentity,
     StableOwnedSourceIdentity, StablePackageIdentity,
@@ -30,10 +34,10 @@ fn field() -> NominalFieldBlueprint {
 
 fn blueprint() -> NominalMaterialisationBlueprint {
     NominalMaterialisationBlueprint {
-        generic_parameters: vec![NominalGenericParameterBlueprint {
+        generic_parameters: vec![StableGenericParameter {
             name: "T".to_owned(),
             exported_identity: None,
-            bounds: Box::new([]),
+            limit: GenericLimit::Unrestricted,
         }]
         .into_boxed_slice(),
         definition: NominalMaterialisationDefinition {
@@ -192,15 +196,20 @@ fn nominal_blueprint_agreement_checks_both_member_sets_but_not_provenance() {
     let mut changed = source.clone();
     changed.definition.variants[0].payload_fields[0].name = "other".to_owned();
     assert!(source != changed);
+    let mut renamed = source.clone();
+    renamed.generic_parameters[0].name = "U".to_owned();
+    assert!(source == renamed);
     let mut changed = source.clone();
-    changed.generic_parameters[0].name = "U".to_owned();
-    assert!(source != changed);
-    let mut changed = source.clone();
-    changed.generic_parameters[0].bounds = vec![CanonicalTraitIdentity::Core(
-        crate::compiler_frontend::canonical_type_identity::CanonicalCoreTraitIdentity::Displayable,
-    )]
-    .into_boxed_slice();
-    assert!(source != changed);
+    for limit in [
+        GenericLimit::Numeric(NumericFamily::Integer),
+        GenericLimit::Trait {
+            identity: CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
+            direct: false,
+        },
+    ] {
+        changed.generic_parameters[0].limit = limit;
+        assert!(source != changed);
+    }
     let origin = OriginTypeId::new(
         StableModuleOriginIdentity::from_portable_path(
             StablePackageIdentity::project_local("blueprint-tests"),

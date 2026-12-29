@@ -1,0 +1,85 @@
+Number = NUMERIC
+Whole = INTEGER
+Wide16 = INT_16_PLUS
+Wide32 = INT_32_PLUS
+
+increment {
+    value Number -> Number, Error!
+:
+    return value + 1
+}
+
+limit {
+    seed Whole -> Whole
+:
+    return 127
+}
+
+scale16 {
+    value Wide16 -> Wide16, Error!
+:
+    return value * 1_000
+}
+
+microseconds {
+    seconds Wide32 -> Wide32, Error!
+:
+    return seconds * 1_000_000
+}
+
+-- Generic-context 1 materialises at each NUMERIC member and arithmetic keeps its domain checks.
+i8_seed I8 = 40
+i8_ok I8 = increment(i8_seed) catch then -1
+assert(i8_ok is 41)
+
+i8_max I8 = 127
+i8_fail I8 = increment(i8_max) catch then -1
+assert(i8_fail is -1)
+
+u8_max U8 = 255
+u8_fail U8 = increment(u8_max) catch then 42
+assert(u8_fail is 42)
+
+f16_base F16 = 2048.0
+f16_inc F16 = increment(f16_base) catch then 0.0
+assert(f16_inc is 2048.0)
+
+dec_base Dec2 = 12.34
+dec_inc Dec2 = increment(dec_base) catch then 0
+exp_dec_inc Dec2 = 13.34
+assert(dec_inc is exp_dec_inc)
+
+-- INTEGER 127 is valid across signed and unsigned members including I8.
+lim_i8_seed I8 = 1
+l_i8 I8 = limit(lim_i8_seed)
+lim_u8_seed U8 = 2
+l_u8 U8 = limit(lim_u8_seed)
+lim_u64_seed U64 = 4
+l_u64 U64 = limit(lim_u64_seed)
+assert(l_i8 is 127 and l_u8 is 127 and l_u64 is 127)
+
+-- INT_16_PLUS 1_000 materialises at every member; products still check at selected width.
+s16_a I16 = 30
+s16_ok I16 = scale16(s16_a) catch then -1
+s16_b U16 = 60
+s16_u16 U16 = scale16(s16_b) catch then 0
+s16_ov I16 = 33
+s16_fail I16 = scale16(s16_ov) catch then -1
+assert(s16_ok is 30000 and s16_u16 is 60000 and s16_fail is -1)
+
+-- INT_32_PLUS 1_000_000 keeps U32 and I64 result domains and checks I32 overflow.
+us_a I32 = 3
+us_i32 I32 = microseconds(us_a) catch then -1
+us_b U32 = 4000
+us_u32 U32 = microseconds(us_b) catch then 0
+us_c I64 = 9000
+us_i64 I64 = microseconds(us_c) catch then 0
+us_ov I32 = 3000
+us_fail I32 = microseconds(us_ov) catch then -7
+assert(us_i32 is 3000000 and us_fail is -7)
+exp_us_u32 U32 = 4000000000
+exp_us_i64 I64 = 9000000000
+assert(us_u32 is exp_us_u32 and us_i64 is exp_us_i64)
+
+$runtime
+[:L20 inc=[i8_ok]/[f16_inc]/[dec_inc] lim=[l_i8]/[l_u8]/[l_u64] fail=[i8_fail]/[u8_fail] L21 s16=[s16_ok]/[s16_u16] us=[us_i32]/[us_u32]/[us_i64] of=[s16_fail]/[us_fail]]

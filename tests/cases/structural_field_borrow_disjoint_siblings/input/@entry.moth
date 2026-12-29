@@ -5,7 +5,9 @@ HAS_RIGHT = {
     right Counter,
 }
 
-right_view type T is HAS_RIGHT {
+T = HAS_RIGHT
+
+right_view {
     pair T -> Counter
 :
     return pair.right

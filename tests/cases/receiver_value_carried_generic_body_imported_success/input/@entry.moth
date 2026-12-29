@@ -1,6 +1,8 @@
 @helper make_square
 
-wrap type T {value T  -> I32:
+T = {}
+
+wrap {value T  -> I32:
     return make_square().edge()
 }
 

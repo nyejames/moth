@@ -2,25 +2,29 @@ READS = {
     read {must NOT_FAIL, This -> I32},
 }
 
-Box type Item = (value Item)
+Item = {}
+ItemReads = READS
 
-grow type Item {
+Box of Item = (value Item)
+
+grow {
     value Item -> I32
 :
     next Box of Item = Box(value)
     return grow(next)
 }
 
-read type Item {
+read {
     this Box of Item -> I32
 :
     return grow(this.value)
 }
 
-inspect type Item is READS {
-    item Item -> I32
+inspect {
+    item ItemReads -> I32
 :
     return 42
 }
 
-answer = inspect(Box("proof only"))
+boxed Box of String = Box("proof only")
+answer = inspect(boxed)

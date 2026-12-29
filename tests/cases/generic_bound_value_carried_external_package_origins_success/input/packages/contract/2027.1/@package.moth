@@ -15,8 +15,10 @@ LABELED = {
     label {This -> String},
 }
 
+Item = LABELED
+
 $export
-show type Item is LABELED {item Item -> String:
+show {item Item -> String:
     other = make_label("decoy")
     return [:[item.label()] | [other.label()]]
 }

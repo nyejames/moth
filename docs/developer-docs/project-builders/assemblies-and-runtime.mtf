@@ -42,6 +42,13 @@ The @../../docs/progress/packages-and-builders (packages and builders progress
 matrix) records target availability. Exact numeric support doesn't grant a
 missing package lowering.
 
+An instantiated scalar binding carries a semantic contract independently
+of its physical adapter. A reachable call with no adapter on the selected
+path is rejected. A builder cannot turn another target's adapter into an
+implicit fallback or use it to choose the call's numeric type. For an
+HTML-Wasm page, `page.js` only bootstraps `page.wasm`. It does not lower
+the Moth entry again to cover unsupported Wasm operations.
+
 ### Read constant and runtime templates
 
 An entry's template assembly view exposes folded fragments with their body or

@@ -6,6 +6,7 @@ use crate::compiler_frontend::ast::module_ast::environment::{
     AstEnvironmentInput, AstModuleEnvironmentBuilder,
 };
 use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::generic_parameters::{GenericLimit, NumericFamily};
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -22,7 +23,9 @@ use std::sync::Arc;
 fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
     let (mut build_result, mut path_fork, mut string_table) =
         parse_single_file_ast_build_result(concat!(
-            "probe type T, E {value T, err E, label String = [[:requester-default[from]]:]  -> T, E, E!:\n",
+            "Number = NUMERIC\n",
+            "Failure = {}\n",
+            "probe {value Number, err Failure, label String = [[:requester-default[from]]:] -> Number, Failure, Failure!:\n",
             "    return value, err\n",
             "}\n",
         ))
@@ -167,6 +170,14 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         .type_environment
         .generic_parameters(installed.generic_parameter_list_id)
         .expect("installed template should own generated parameters");
+    assert_eq!(
+        generated_parameters.parameters[0].limit,
+        GenericLimit::Numeric(NumericFamily::Numeric)
+    );
+    assert_eq!(
+        generated_parameters.parameters[1].limit,
+        GenericLimit::Unrestricted
+    );
     let slots = generated_parameters
         .parameters
         .iter()

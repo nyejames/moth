@@ -124,6 +124,7 @@ fn wasm_bootstrap_script(body: &str) -> String {
          }}\n\
          (async () => {{\n\
          const {{ instance }} = await __moth_instantiate_wasm(\"./page.wasm\", {{}});\n\
+         instance.exports.moth_start();\n\
          {body}\n\
          }})();\n"
     )
@@ -967,6 +968,245 @@ fn rendered_output_reports_a_required_artifact_of_the_wrong_kind() {
 }
 
 // ─── Harness output protocol ────────────────────────────────────────────────
+
+fn nested_wasm_result(
+    directory: &str,
+    wasm_path: Option<&str>,
+    document_path: Option<&str>,
+    html: Option<&str>,
+    script: String,
+    bytes: Vec<u8>,
+    homepage: bool,
+) -> super::super::CaseExecutionResult {
+    let expectation = SuccessExpectation {
+        warnings: WarningExpectation::Forbid,
+        success_contract: None,
+        artifact_assertions: Vec::new(),
+        golden: GoldenExpectation::default(),
+        artifacts_must_not_exist: Vec::new(),
+        rendered_output: RenderedOutputExpectation {
+            wasm_pages: Box::new([super::super::types::WasmRenderedPageExpectation {
+                directory: directory.into(),
+                wasm_fetch_path: wasm_path.map(str::to_owned),
+                document_path: document_path.map(str::to_owned),
+                exact: "nested".into(),
+            }]),
+            ..Default::default()
+        },
+    };
+    let case = success_test_case(BackendId::HtmlWasm, expectation.clone());
+    let mut files = vec![
+        (
+            PathBuf::from(directory).join("page.js"),
+            FileKind::Js(script),
+        ),
+        (
+            PathBuf::from(directory).join("page.wasm"),
+            FileKind::Wasm(bytes),
+        ),
+    ];
+    if homepage {
+        files.extend([
+            (
+                PathBuf::from("index.html"),
+                FileKind::Html(VALID_HTML_WASM.to_owned()),
+            ),
+            (
+                PathBuf::from("page.js"),
+                FileKind::Js(wasm_bootstrap_script("")),
+            ),
+            (
+                PathBuf::from("page.wasm"),
+                FileKind::Wasm(wasm_module_with_trap(TestWasmTrap::Unreachable)),
+            ),
+        ]);
+    }
+    if let Some(html) = html {
+        files.push((
+            PathBuf::from(directory).join("index.html"),
+            FileKind::Html(html.into()),
+        ));
+    }
+    validate_success_result(
+        &case,
+        build_result_with_output_files(files),
+        None,
+        &expectation,
+    )
+}
+
+#[test]
+fn nested_wasm_requires_the_sibling_entry_and_real_mounts() {
+    let bytes = || wasm_module_with_trap(TestWasmTrap::Unreachable);
+    let nested = |html: &str, script, module| {
+        nested_wasm_result("docs", None, None, Some(html), script, module, true)
+    };
+    let normal = wasm_bootstrap_script("console.log('nested');");
+    for (script, module, observed) in [
+        ("console.log('nested');".to_string(), vec![0xff], 0),
+        (
+            normal.replace("instance.exports.moth_start();", ""),
+            bytes(),
+            0,
+        ),
+        (
+            wasm_bootstrap_script("instance.exports.moth_start(); console.log('nested');"),
+            bytes(),
+            2,
+        ),
+    ] {
+        let result = nested(VALID_HTML_WASM, script, module);
+        assert_eq!(result.failure_kind, Some(FailureKind::HarnessFailed));
+        let reason = result.failure_reason.unwrap();
+        assert!(
+            reason.contains(&format!("moth_start exactly once, observed {observed}")),
+            "{reason}"
+        );
+    }
+    let hydrate = || {
+        wasm_bootstrap_script(
+            "document.getElementById('moth-slot-0').insertAdjacentHTML('beforeend', 'nested');",
+        )
+    };
+    let slot = r#"<div id="moth-slot-0"></div>"#;
+    let page =
+        |prefix: &str| VALID_HTML_WASM.replace("<script src", &format!("{prefix}\n<script src"));
+    let inert = format!("<template>{slot}</template>");
+    let nested_inert = format!("<template>{inert}{slot}</template>");
+    for body in [
+        slot,
+        &format!("{inert}{slot}"),
+        &format!("{nested_inert}{slot}"),
+    ] {
+        let success = nested(&page(body), hydrate(), bytes());
+        assert!(success.passed, "{:?}", success.failure_reason);
+    }
+    for (html, expected) in [
+        (VALID_HTML_WASM.to_owned(), "Missing runtime mount slot"),
+        (page(&inert), "Missing runtime mount slot"),
+        (page(&nested_inert), "Missing runtime mount slot"),
+        (page(&slot.repeat(2)), "Duplicate runtime mount slot"),
+    ] {
+        let result = nested(&html, hydrate(), bytes());
+        assert_eq!(result.failure_kind, Some(FailureKind::HarnessFailed));
+        let reason = result.failure_reason.unwrap();
+        assert!(reason.contains(expected), "{reason}");
+    }
+    for src in ["./page.js", "../docs/page.js", ".&#47;page.js"] {
+        let html = page(&format!(r#"<script defer src="{src}"></script>"#));
+        let result = nested(&html, normal.clone(), bytes());
+        assert_eq!(result.failure_kind, Some(FailureKind::HarnessFailed));
+        let reason = result.failure_reason.unwrap();
+        assert!(reason.contains("exactly once"), "{reason}");
+    }
+    let other = page(r#"<script defer src="/assets/page.js"></script>"#);
+    let unrelated = nested(&other, normal, bytes());
+    assert!(unrelated.passed, "{:?}", unrelated.failure_reason);
+}
+
+#[test]
+fn wasm_fetches_use_the_document_base_and_never_satisfy_runtime_errors() {
+    let run = |directory: &str,
+               wasm_path: Option<&str>,
+               document_path: Option<&str>,
+               fetch: &str,
+               html: Option<&str>| {
+        nested_wasm_result(
+            directory,
+            wasm_path,
+            document_path,
+            html,
+            wasm_bootstrap_script("console.log('nested');").replace("./page.wasm", fetch),
+            wasm_module_with_trap(TestWasmTrap::Unreachable),
+            true,
+        )
+    };
+    let slashless_html = VALID_HTML_WASM.replace("./page.js", "./docs/page.js");
+    let slashless = run(
+        "docs",
+        Some("site/docs/page.wasm"),
+        Some("site/docs"),
+        "./docs/page.wasm",
+        Some(&slashless_html),
+    );
+    assert!(slashless.passed, "{:?}", slashless.failure_reason);
+    let sole = nested_wasm_result(
+        "docs",
+        Some("site/docs/page.wasm"),
+        Some("site/docs"),
+        Some(&slashless_html),
+        wasm_bootstrap_script("console.log('nested');").replace("./page.wasm", "./docs/page.wasm"),
+        wasm_module_with_trap(TestWasmTrap::Unreachable),
+        false,
+    );
+    assert!(sole.passed, "{:?}", sole.failure_reason);
+    let fragment = run("guide#1", None, None, "./page.wasm", Some(VALID_HTML_WASM));
+    assert!(fragment.passed, "{:?}", fragment.failure_reason);
+    // A working pair of companions cannot prove that the page would load the bootstrap.
+    let missing = run("docs", None, None, "./page.wasm", None);
+    assert_eq!(missing.failure_kind, Some(FailureKind::HarnessFailed));
+    assert!(missing.failure_reason.unwrap().contains("docs/index.html"));
+    for head in [
+        "<!-- <base href=\"/\"> -->",
+        "<meta name=\"sample\" content=\"<base href='/'>\">",
+    ] {
+        let html = VALID_HTML_WASM.replace("<head>", &format!("<head>{head}"));
+        let inert = run("docs", None, None, "./page.wasm", Some(&html));
+        assert!(inert.passed, "{:?}", inert.failure_reason);
+    }
+    for (html, expected) in [
+        (VALID_HTML_WASM.replace(
+            "<script src=\"./page.js\"></script>",
+            "<!-- <script src=\"./page.js\"></script> -->\n<script src=\"./wrong.js\"></script>",
+        ), "exactly once"),
+        (VALID_HTML_WASM.replace(
+            "<script src=\"./page.js\">",
+            "<script src=\"./wrong.js\"></script>\n<script type=\"text/plain\">\n<script src=\"./page.js\">",
+        ), "exactly once"),
+        (VALID_HTML_WASM.replace("<head>", "<head><BASE href=\"/\">"), "base override"),
+        (VALID_HTML_WASM.replace("<head>", "<head><meta name=\"sample\" content=\"<!--\"><base href=\"/\"><!-- end -->"), "base override"),
+    ] {
+        let rejected = run("docs", None, None, "./page.wasm", Some(&html));
+        assert_eq!(rejected.failure_kind, Some(FailureKind::HarnessFailed));
+        let reason = rejected.failure_reason.unwrap();
+        assert!(reason.contains(expected), "{reason}");
+    }
+    let wrong = run(
+        "docs",
+        Some("site/docs/page.wasm"),
+        Some("site/docs"),
+        "./docs/page.wasm",
+        Some(VALID_HTML_WASM),
+    );
+    assert_eq!(wrong.failure_kind, Some(FailureKind::HarnessFailed));
+    assert!(
+        wrong
+            .failure_reason
+            .unwrap()
+            .contains("Unexpected Wasm bootstrap")
+    );
+    let result = run("docs", None, None, "/page.wasm", Some(VALID_HTML_WASM));
+    assert_eq!(result.failure_kind, Some(FailureKind::HarnessFailed));
+    let reason = result.failure_reason.unwrap();
+    assert!(
+        reason.contains("Unexpected Wasm fetch /page.wasm"),
+        "{reason}"
+    );
+    let (_, kind, reason) = validate_wasm_page(
+        wasm_bootstrap_script("await fetch('/wrong.wasm');"),
+        wasm_module_with_trap(TestWasmTrap::Unreachable),
+        RenderedOutputExpectation {
+            runtime_error_contains: vec!["Unexpected Wasm fetch".to_owned()],
+            ..Default::default()
+        },
+    );
+    assert_eq!(kind, Some(FailureKind::HarnessFailed), "{reason:?}");
+    assert!(
+        reason
+            .unwrap()
+            .contains("Unexpected Wasm fetch /wrong.wasm")
+    );
+}
 
 #[test]
 fn html_wasm_rendered_output_waits_for_bootstrap_completion() {

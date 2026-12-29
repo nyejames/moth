@@ -124,6 +124,10 @@ the same layout or ownership model.
     ]
 ]
 
+This profile does not expose the compiler's trusted scalar-parametric
+registration mechanism. A concrete Rust wrapper stays concrete in Moth,
+and registering it does not grant a linked limit or trusted execution facts.
+
 Rust integer and float types name their matching exact Moth types. Rust `i32`
 means `I32`, `f64` means `F64` and `u8` means `U8`, never `Byte`.
 The `Byte` wrapper preserves that separate octet identity. No adapter selects a

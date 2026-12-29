@@ -1,11 +1,13 @@
 card #String = [:[from]]
 held #= (wrap = card, ready = "RD")
 
-read type T {value T -> String: return held.ready}
-read_grouped type T {value T -> String: return ((held)).ready}
+T = {}
+
+read {value T -> String: return held.ready}
+read_grouped {value T -> String: return ((held)).ready}
 ordinary_file {-> String: return [((@part.mtf::Content)):X]}
 const_file #{-> String: return [((@part.mtf::Content)):X]}
-generic_file type T {value T -> String: return [((@part.mtf::Content)):X]}
+generic_file {value T -> String: return [((@part.mtf::Content)):X]}
 folded #= const_file()
 
 $runtime

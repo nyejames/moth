@@ -10,7 +10,7 @@ message_contains = ["'Box of I32'", "'TEXT_VALUE'", "common field 'value' has ty
 code = "MOTH-RULE-0073"
 reason = "invalid_trait_conformance.field_type_mismatch"
 path = "input/@entry.moth"
-line = 19
+line = 22
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
@@ -21,4 +21,4 @@ line = 2
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 path = "input/@entry.moth"
-line = 7
+line = 10

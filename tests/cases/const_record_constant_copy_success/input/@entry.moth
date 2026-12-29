@@ -2,7 +2,9 @@ Palette = (
     red String = "red",
     green String = "green",
 )
-Box type A = (value A)
+A = {}
+
+Box of A = (value A)
 
 palette #= Palette()
 other #= palette
@@ -15,7 +17,7 @@ copies {  -> String:
     deeper = copy nested.primary.green
     named_copy = copy named
     runtime_copy = copy runtime.red
-    box = Box("generic")
+    box Box of String = Box("generic")
     generic_copy = copy box.value
     return [:direct=[direct] nested=[deeper] named=[named_copy] runtime=[runtime_copy] generic=[generic_copy]]
 }

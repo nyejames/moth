@@ -102,6 +102,12 @@ The result is a document anatomy: HTML shell, paragraph text, script tags, runti
 
 External JavaScript assets arrive **demand-driven**. Import maps and glue appear because link facts and bindings required them, not because a page collected script tags out of habit.
 
+On the HTML-Wasm path, the browser loads the route's `page.js` to start
+`page.wasm`, not to run a second copy of the Moth program. The bootstrap
+supplies needed browser imports and consumes the Wasm entry's results.
+Runtime output assertions for this path execute the artefact pair rather
+than search JavaScript for lowered Moth values.
+
 ## Resources and output records
 
 The compiler hands over semantic facts and no physical decisions. A resource use is a stable origin plus the location that wanted it, and the strings carrying it still hold an unresolved anchor rather than a URL. Placement, conflicts, copying and link text are all builder work, and this is the stage that does it.

@@ -1,7 +1,9 @@
 @internal PRIVATE_DISPLAY
 
+U = PRIVATE_DISPLAY
+
 $export
-Pick type U is PRIVATE_DISPLAY = (:
+Pick of U = (:
     Some = ( value U ),
     Empty,
 )

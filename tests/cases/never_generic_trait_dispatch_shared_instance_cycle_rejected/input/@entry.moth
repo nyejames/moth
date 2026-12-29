@@ -2,11 +2,13 @@ STOPPABLE = {
     stop {This -> !}
 }
 
-settle type T is STOPPABLE {value T  -> !:
+T = STOPPABLE
+
+settle {value T  -> !:
     value.stop()
 }
 
-abort type T is STOPPABLE {value T  -> !:
+abort {value T  -> !:
     settle(value)
 }
 

@@ -54,7 +54,7 @@ pub(crate) use convergence::{builtin_failure_diagnostic, infer_builtin_failure_s
 
 // Generic lifetime regressions issue real canonical requests rather than inventing evidence keys.
 #[cfg(test)]
-pub(crate) use requests::install_generated_request_contracts;
+pub(crate) use requests::{GeneratedRequestProjectionFailure, install_generated_request_contracts};
 
 #[cfg(test)]
 #[path = "tests/fixtures.rs"]

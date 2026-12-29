@@ -1,0 +1,11 @@
+$export
+measure {
+    value Measured -> I32
+:
+    return value.length()
+}
+
+Measured = PRIVATE_SIZE
+PRIVATE_SIZE = {
+    length {This -> I32},
+}

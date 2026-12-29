@@ -70,8 +70,10 @@ kind = "binary"
 [[backends.html_wasm.artifact_assertions]]
 path = "blog/page.js"
 kind = "js"
-must_contain = [
-    '__moth_instantiate_wasm("/site/blog/page.wasm"',
-    '/site/blog/art/dot.svg',
-    '/site/blog/feed.xml',
-]
+must_contain = ['__moth_instantiate_wasm("/site/blog/page.wasm"']
+
+[[backends.html_wasm.rendered_wasm_pages]]
+directory = "blog"
+document_path = "site/blog"
+wasm_fetch_path = "site/blog/page.wasm"
+rendered_output_exact = '<p class="runtime">dot=/site/blog/art/dot.svg feed=/site/blog/feed.xml</p>'

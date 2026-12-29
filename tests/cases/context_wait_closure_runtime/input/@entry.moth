@@ -1,0 +1,9 @@
+Item = {}
+Fault = {}
+identity {value Item -> Item: return value}
+probe {cb {-> Fault}, err Fault, value Item -> Item, Fault!: return value}
+wrapper {problem Error -> Bool, Error!: return identity(probe({: return problem}, problem, true)!)}
+
+result = wrapper(Error("problem")) catch then false
+$runtime
+[:closure=[result]]

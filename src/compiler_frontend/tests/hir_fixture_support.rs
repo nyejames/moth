@@ -39,8 +39,8 @@ use crate::compiler_frontend::public_interface::{
     PublicSemanticInterface, SourceProviderDependency, SourceProviderDependencySet,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ExportBinding, ModuleRootRole, PublicExportRoute, StableModuleOriginIdentity,
-    StablePackageIdentity,
+    ExportBinding, ModuleRootRole, OriginDeclarationId, OriginTypeCategory, PublicExportRoute,
+    StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identity::DependencyShellId;
@@ -131,7 +131,18 @@ impl PreparedHirFixture {
         let (origin, draft, function_seeds, public_origins, nominal_origins) = match interface {
             Some(FixtureInterface::Donor(seed)) => {
                 let origin = seed.module_origin().clone();
-                let nominal_origins = seed.public_nominal_type_origins().clone();
+                let nominal_origins = seed
+                    .local_origins()
+                    .iter()
+                    .filter_map(|(path, origin)| match origin {
+                        OriginDeclarationId::Type(origin)
+                            if origin.category() == OriginTypeCategory::Custom =>
+                        {
+                            Some((*path, origin.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 let projected =
                     PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
                         export_seed: seed,
@@ -200,6 +211,7 @@ impl PreparedHirFixture {
             &packages,
             &paths,
             &mut ast,
+            &mut Default::default(),
         )
         .expect("fixture generic call contracts should install before lowering");
         drop(resources);

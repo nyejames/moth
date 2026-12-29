@@ -9,16 +9,19 @@ TITLED_VALUE = {
     heading {This -> String},
 }
 
+Item = TEXT_VALUE
+ItemTitledValue = TITLED_VALUE
+
 $export
-read_value type Item is TEXT_VALUE {
+read_value {
     item Item -> String
 :
     return item.value
 }
 
 $export
-format_title type Item is TITLED_VALUE {
-    item Item -> String
+format_title {
+    item ItemTitledValue -> String
 :
     return [:[item.heading()]: [item.value]]
 }

@@ -28,21 +28,14 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Generics
 
-    A box of text and a box of numbers store different types of
-    values. You can describe both with one declaration. The important
-    choice is which parts of a signature need to agree.
+    Start with @#generic-declarations (a function that returns the type
+    it receives). Then @#generic-limits (choose a limit) for arithmetic
+    or for the fields and methods of a @../traits/ (trait).
 
-    - Use `Item = {}` when you just need to store or pass a value.
-    - Use `Number = NUMERIC` when you need arithmetic.
-    - Use a @../traits/ (trait) when you need particular fields or methods.
-
-    Repeat the same name within a signature to link positions. Each new
-    function gets its own parameter. Calls infer the type from arguments
-    and context. Give a constructor a receiving type such as `Box of String`.
-
-    This guide uses the accepted reusable declaration syntax. See the
-    @../traits/#alpha-structural-example (Alpha structural matching example)
-    for declaration-local syntax.
+    Next, @#type-application (apply types with `of`) to build
+    @#generic-instances (different instances of the same Custom Type).
+    @#generic-inference (See how Moth infers types for calls), even when
+    the function comes from another package.
 ]
 
 [section:
@@ -52,6 +45,16 @@ listed = sync_navigation(sidebar_id)!
         [in advanced:[generic_declarations]]
 
         [generic_declarations_basic]
+    ]
+]
+
+[section:
+    [doc_level:
+        [in key:generic-limits]
+        [in title:Generic limits]
+        [in advanced:[generic_limits]]
+
+        [generic_limits_basic]
     ]
 ]
 
@@ -67,16 +70,6 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [in key:generic-inference]
-        [in title:Generic inference]
-        [in advanced:[generic_inference]]
-
-        [generic_inference_basic]
-    ]
-]
-
-[section:
-    [doc_level:
         [in key:generic-instances]
         [in title:Generic instances]
         [in advanced:[generic_instances]]
@@ -87,11 +80,11 @@ listed = sync_navigation(sidebar_id)!
 
 [section:
     [doc_level:
-        [in key:generic-limits]
-        [in title:Generic limits]
-        [in advanced:[generic_limits]]
+        [in key:generic-inference]
+        [in title:Generic inference]
+        [in advanced:[generic_inference]]
 
-        [generic_limits_basic]
+        [generic_inference_basic]
     ]
 ]
 

@@ -1,5 +1,5 @@
-A function call can get a type from its arguments or from the place
-that receives its result.
+A function call can get a type from an argument or an immediate receiving
+type, such as an annotation on the result.
 
 [codeblock, $code "moth":
     Item = {}
@@ -26,8 +26,8 @@ element type unknown.
 
 ### Passing a call directly
 
-A parameter with a known type can supply the same information. With
-`empty` from above, this call creates an empty collection of integers.
+A parameter with a known type can supply that type to a nested call.
+With `Item` and `empty` from above:
 
 [codeblock, $code "moth":
     consume {
@@ -35,16 +35,42 @@ A parameter with a known type can supply the same information. With
     :
     }
 
+    pick {
+        left Item, right Item -> Item
+    :
+        return left
+    }
+
     consume(empty())
+
+    known [I32] = [1, 2]
+    first = pick(empty(), known)
+    second = pick(known, empty())
+
+    -- Rejected: unknown = pick(empty(), empty())
+    resolved [I32] = pick(empty(), empty())
 ]
 
-A generic Custom Type also needs a receiving type. Its constructor
-arguments alone cannot choose the type.
+For `consume`, the parameter itself supplies `["[I32]"]`. For `pick`,
+either argument can supply the type for both. Two empty calls supply no
+element type between them, so give the result an annotation.
+
+### Sharing a numeric literal's type
+
+With `identity` from above, its signature links the literal argument
+to the result. An eligible later use in the same body can still choose
+the literal's type:
 
 [codeblock, $code "moth":
-    Item = {}
-    Envelope of Item = (payload = (value Item))
+    accept_u64 {
+        value U64
+    :
+    }
 
-    envelope Envelope of String = Envelope(payload = (value = "Hello"))
-    -- Rejected: missing = Envelope(payload = (value = "Hello"))
+    forwarded = identity(1)
+    accept_u64(forwarded)
 ]
+
+This works because the type of `1` can still be chosen. It doesn't let a
+later use type an otherwise unresolved `empty()` call. Moth never
+searches function bodies, matching traits or backends for a type.

@@ -2,19 +2,24 @@ READS = {
     read {must NOT_FAIL, This -> I32},
 }
 
-Box type Item = (label Item, value I32)
+Item = {}
+ItemReads = READS
 
-read type Item {must NOT_FAIL, this Box of Item -> I32:
+Box of Item = (label Item, value I32)
+
+read {must NOT_FAIL, this Box of Item -> I32:
     assert(this.value > 0)
     return this.value
 }
 
-inspect type Item is READS {item Item -> I32:
+inspect {item ItemReads -> I32:
     return item.read()
 }
 
-result = inspect(Box("local", 7))
-other = inspect(Box(true, 7))
+local Box of String = Box("local", 7)
+result = inspect(local)
+flagged Box of Bool = Box(true, 7)
+other = inspect(flagged)
 
 $runtime
 [:[result] [other]]

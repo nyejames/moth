@@ -23,21 +23,27 @@ stamp {
     return [:[prefix]desk:[this.title][suffix]]
 }
 
-format_body type Item is BODY_COPY {
+Item = BODY_COPY
+ItemProofCopy = PROOF_COPY
+ItemPublishableCopy = PUBLISHABLE_COPY
+IndexLookupCopy = LOOKUP_COPY
+Index = INDEXED_COPY
+
+format_body {
     item Item -> String
 :
     return [:[item.stamp(after = ")", before = "(")]=[item.body]]
 }
 
-format_proof type Item is PROOF_COPY {
-    item Item -> String
+format_proof {
+    item ItemProofCopy -> String
 :
     return [:[item.stamp(tail = "}", head = "{")]=[item.body]]
 }
 
 $export
-format_copy type Item is PUBLISHABLE_COPY {
-    item Item -> String
+format_copy {
+    item ItemPublishableCopy -> String
 :
     reference = format_body(Draft("spare", "Reference"))
     return [:[item.title] [format_body(item)] [format_proof(item)] / [reference]]
@@ -53,14 +59,14 @@ LOOKUP_COPY = {
     get {This, key String -> String, Error!},
 }
 
-lookup_copy type Index is LOOKUP_COPY {
-    catalogue Index, key String -> String, Error!
+lookup_copy {
+    catalogue IndexLookupCopy, key String -> String, Error!
 :
     return catalogue.get(key = key)!
 }
 
 $export
-copies_at type Index is INDEXED_COPY {
+copies_at {
     catalogue Index, key String -> String, Error!
 :
     body = lookup_copy(catalogue, key)!

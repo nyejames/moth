@@ -1,4 +1,5 @@
+T = {}
 Holder = (child = (value I32))
-Box type T = (value T)
+Box of T = (value T)
 holder = Holder(child = (value = 7))
 result = Box(holder.child)

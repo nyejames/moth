@@ -28,13 +28,18 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::OperatorOperandPosition;
 use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    generics_traits_api, token_lexical,
+};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
-use crate::compiler_frontend::numeric_text::parse::{materialize_fixed_scalar, materialize_number};
+use crate::compiler_frontend::numeric_text::parse::{
+    invalid_family_literal, materialize_fixed_scalar, materialize_number,
+};
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -47,6 +52,7 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::grammar::NumericLiteralKind;
 use moth_lexical::numeric::parse::literal_kind_initialises;
 
+use super::generic_arithmetic::ArithmeticCheck;
 use super::ordering;
 use super::result_type::{binary_missing_operand_position, resolve_expression_result_type};
 use super::typing_error::ExpressionTypingError;
@@ -358,6 +364,7 @@ fn evaluate_expression_inner(
     )?;
     let root = expression_from_resolved_items(
         ordered_nodes,
+        type_interner.environment(),
         expressions,
         const_values,
         string_table,
@@ -575,7 +582,8 @@ pub(super) fn materialize_pending_literal(
             PendingLiteralDestination::FixedScalar(scalar) => {
                 literal_kind_initialises(token.kind, *scalar)
             }
-            PendingLiteralDestination::Number { .. } => true,
+            PendingLiteralDestination::Number { .. }
+            | PendingLiteralDestination::Parameter { .. } => true,
         });
 
         match destination {
@@ -593,6 +601,26 @@ pub(super) fn materialize_pending_literal(
                     },
                 )?;
                 expressions.number(const_values, value, type_id, *span, *value_mode)?
+            }
+            Some(PendingLiteralDestination::Parameter { family, type_id }) => {
+                if let Some(witness) = invalid_family_literal(token, family, string_table) {
+                    return Err(generics_traits_api::generic_numeric_literal(
+                        token.source_text,
+                        family,
+                        witness,
+                        *span,
+                    )
+                    .into());
+                }
+                expressions.append_expression(
+                    ExpressionOp::GenericNumericLiteral {
+                        normalized: token.normalized_text,
+                        sign: token.sign,
+                    },
+                    *span,
+                    type_id,
+                    *value_mode,
+                )?
             }
             None => default_materialised_literal(
                 token,
@@ -640,6 +668,23 @@ pub(crate) enum PendingLiteralDestination {
     FixedScalar(FixedScalar),
     /// One exact-decimal destination carrying its already-resolved local identity.
     Number { scale: NumberScale, type_id: TypeId },
+    Parameter {
+        family: NumericFamily,
+        type_id: TypeId,
+    },
+}
+
+impl PendingLiteralDestination {
+    pub(super) fn is_decimal(self) -> bool {
+        matches!(
+            self,
+            Self::Number { .. }
+                | Self::Parameter {
+                    family: NumericFamily::Dec,
+                    ..
+                }
+        )
+    }
 }
 
 /// Classify one direct semantic type as an eligible pending-literal destination.
@@ -650,9 +695,12 @@ pub(super) fn pending_literal_destination_for_type_id(
     if let Some(scale) = type_environment.number_scale(type_id) {
         return Some(PendingLiteralDestination::Number { scale, type_id });
     }
+    if let Some(scalar) = type_environment.fixed_scalar(type_id) {
+        return Some(PendingLiteralDestination::FixedScalar(scalar));
+    }
     type_environment
-        .fixed_scalar(type_id)
-        .map(PendingLiteralDestination::FixedScalar)
+        .numeric_parameter_family(type_id)
+        .map(|family| PendingLiteralDestination::Parameter { family, type_id })
 }
 
 /// Default literal materialisation for an unconstrained numeric literal.
@@ -707,8 +755,13 @@ pub(crate) fn pending_expression_item_bug(function: &'static str) -> Infrastruct
 /// WHY: folding only the completed root would leave constant operands under a runtime operator.
 /// Operands are folded when pushed, so an operator only folds when all of its direct children are
 /// already constant; runtime children are never walked again.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the type environment supplies symbolic domains without borrowing the mutable expression or constant stores"
+)]
 pub(crate) fn expression_from_resolved_items(
     items: Vec<ExpressionRpnItem>,
+    types: &TypeEnvironment,
     expressions: &mut AstExpressionBuilder,
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
@@ -721,9 +774,22 @@ pub(crate) fn expression_from_resolved_items(
     // because the enclosing Dec power has not been constructed when the exponent folds. The
     // analysis returns no entries, and allocates no buffer, when the expression holds no power.
     let dec_exponent_depths = dec_power_exponent_depths(&items);
-    for (item_index, item) in items.into_iter().enumerate() {
+    let mut arithmetic = ArithmeticCheck::prepare(
+        &items,
+        expressions,
+        types,
+        scope.is_some_and(ScopeContext::fast_math_active),
+    )?;
+    for (item_index, item) in items.iter().enumerate() {
         let dec_exponent_depth = dec_exponent_depth_at(&dec_exponent_depths, item_index);
-        match item {
+        let known = arithmetic.advance(
+            item_index,
+            dec_exponent_depth,
+            expressions,
+            const_values,
+            string_table,
+        )?;
+        match *item {
             ExpressionRpnItem::Operand(id) => {
                 expressions.view(id)?;
                 let folded = fold_completed_node(
@@ -736,7 +802,10 @@ pub(crate) fn expression_from_resolved_items(
                 )?;
                 stack.push(folded);
             }
-            ExpressionRpnItem::ResolvedOperator(facts) => {
+            ExpressionRpnItem::ResolvedOperator(mut facts) => {
+                if known {
+                    facts.failure = None;
+                }
                 let right = if facts.operator.required_values() == 2 {
                     Some(stack.pop().ok_or_else(|| {
                         InfrastructureFailure::internal(
@@ -872,7 +941,7 @@ fn is_dec_power_item(item: &ExpressionRpnItem) -> bool {
 ///
 /// WHY: an expression without a `Dec` power records no depths, so no item carries exponent
 ///      context and the construction loop reads zero for each of them.
-fn dec_exponent_depth_at(depths: &[u32], item_index: usize) -> u32 {
+pub(super) fn dec_exponent_depth_at(depths: &[u32], item_index: usize) -> u32 {
     depths.get(item_index).copied().unwrap_or(0)
 }
 

@@ -6,8 +6,8 @@ try_to_string {
 :
     return this.text
 }
-
-render type Item is TRY_CASTABLE_TO_STRING {
+Item = TRY_CASTABLE_TO_STRING
+render {
     item Item -> String
 :
     return cast item catch then "invalid"

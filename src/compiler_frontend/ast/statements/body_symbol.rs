@@ -963,7 +963,7 @@ pub(crate) fn parse_symbol_statement(
         };
         // Declaration shape takes precedence over visible-name expression dispatch.
         let next = token_stream.peek_next_tag();
-        if matches!(next, Some(TokenTag::OPEN_CURLY | TokenTag::TYPE))
+        if next == Some(TokenTag::OPEN_CURLY)
             || (!prefixed
                 && next == Some(TokenTag::ASSIGN)
                 && token_stream
@@ -972,6 +972,7 @@ pub(crate) fn parse_symbol_statement(
                 && crate::compiler_frontend::headers::starts_custom_members(
                     token_stream.token_cursor_at(token_stream.position() + 3)?,
                     false,
+                    string_table,
                 ))
             || (next == Some(TokenTag::HASH)
                 && token_stream
@@ -1163,6 +1164,7 @@ pub(crate) fn parse_symbol_statement(
                         RetainedOperandInput {
                             chain_access: PostfixChainAccess::shared(),
                             value_mode: &ValueMode::ImmutableOwned,
+                            result_receiver: None,
                         },
                         context,
                         type_interner,

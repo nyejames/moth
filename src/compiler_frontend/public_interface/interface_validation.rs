@@ -14,7 +14,7 @@ use super::model::{
 };
 use crate::compiler_frontend::builtins::record_types::builtin_record_fields;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity,
+    CanonicalBuiltinType, CanonicalTraitIdentity, CanonicalTypeIdentity, GenericDeclarationOrigin,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -64,6 +64,7 @@ impl PublicSemanticInterface {
         self.validate_no_private_type_identities()?;
 
         let declarations_by_origin = self.validate_declarations_and_bindings()?;
+        self.validate_generic_trait_closure()?;
         self.validate_concrete_call_summaries(&declarations_by_origin, None)
     }
 
@@ -138,6 +139,45 @@ impl PublicSemanticInterface {
                 "public semantic surface references artefact-private type identity {:?}",
                 identity
             )));
+        }
+
+        Ok(())
+    }
+
+    fn validate_generic_trait_closure(&self) -> Result<(), InfrastructureFailure> {
+        let traits = self
+            .declarations
+            .iter()
+            .filter_map(|record| match &record.origin {
+                OriginDeclarationId::Trait(origin) => Some(origin),
+                _ => None,
+            })
+            .collect::<FxHashSet<_>>();
+
+        for declaration in &self.declarations {
+            let parameters = match &declaration.semantics {
+                PublicDeclarationSemantics::Function(function) => match &function.category {
+                    PublicFunctionCategory::GenericTemplate(template) => {
+                        &template.generic_parameters
+                    }
+                    PublicFunctionCategory::ConcreteLocal => continue,
+                },
+                PublicDeclarationSemantics::Custom(custom) => &custom.generic_parameters,
+                _ => continue,
+            };
+            // Aligned receiver descriptors must match their nominal, so the nominal list covers
+            // their limits too.
+            for parameter in parameters {
+                for identity in parameter.limit.traits() {
+                    if let CanonicalTraitIdentity::Source(origin) = identity
+                        && !traits.contains(origin)
+                    {
+                        return Err(publication_error(format!(
+                            "generic limit references trait {origin:?} missing from the interface closure"
+                        )));
+                    }
+                }
+            }
         }
 
         Ok(())
@@ -355,6 +395,9 @@ fn collect_expected_callable_summaries<'a>(
                     origin
                 )));
             }
+            if let PublicFunctionCategory::GenericTemplate(template) = &function.category {
+                validate_generic_function(origin, function, &template.generic_parameters)?;
+            }
             // Const callables carry their evaluation facts in the const executable contract.
             if !function.evaluation.has_runtime_body() {
                 return Ok(());
@@ -377,10 +420,22 @@ fn collect_expected_callable_summaries<'a>(
                     "declaration category was validated before callable collection"
                 );
             };
+            let nominal_parameters = &structure.generic_parameters;
+            if !nominal_parameters.is_empty() {
+                // A declaration-owned anonymous child can carry the enclosing list, never an
+                // independent parameter owner.
+                let generic_owner = OriginTypeId::new(
+                    receiver_origin.module_origin().clone(),
+                    receiver_origin.defining_name().to_owned(),
+                    receiver_origin.category(),
+                );
+                let owner = GenericDeclarationOrigin::nominal_type(generic_owner)?;
+                validate_generic_parameter_list(&owner, nominal_parameters, false)?;
+            }
             validate_receiver_methods_and_collect_summaries(
                 receiver_origin,
                 &structure.receiver_methods,
-                !structure.generic_parameters.is_empty(),
+                nominal_parameters,
                 expected,
             )?;
         }
@@ -391,10 +446,115 @@ fn collect_expected_callable_summaries<'a>(
     Ok(())
 }
 
+fn validate_generic_parameter_list(
+    owner: &GenericDeclarationOrigin,
+    parameters: &[PublicGenericParameterSurface],
+    allow_direct: bool,
+) -> Result<(), InfrastructureFailure> {
+    for (position, parameter) in parameters.iter().enumerate() {
+        if parameter.identity.declaration_origin() != owner
+            || parameter.identity.position() as usize != position
+        {
+            return Err(publication_error(format!(
+                "generic parameter {:?} does not describe slot {position} of {owner:?}",
+                parameter.identity,
+            )));
+        }
+        if !allow_direct && parameter.limit.is_direct() {
+            return Err(publication_error(format!(
+                "generic parameter {:?} has a direct trait limit outside an ordinary free function",
+                parameter.identity,
+            )));
+        }
+        if matches!(
+            parameter.limit.traits(),
+            [CanonicalTraitIdentity::ModulePrivate(_)]
+        ) {
+            return Err(publication_error(format!(
+                "generic parameter {:?} exposes an artefact-private trait limit",
+                parameter.identity,
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_generic_function(
+    origin: &OriginFunctionId,
+    function: &super::model::PublicFunctionSemantics,
+    parameters: &[PublicGenericParameterSurface],
+) -> Result<(), InfrastructureFailure> {
+    if parameters.is_empty() || !function.evaluation.has_runtime_body() {
+        return Err(publication_error(format!(
+            "function {origin:?} has no valid generic template contract"
+        )));
+    }
+    let owner = GenericDeclarationOrigin::free_function(origin.clone())?;
+    validate_generic_parameter_list(&owner, parameters, true)?;
+
+    // A direct slot may occur only once and only as the whole type of a required input.
+    let mut next_position = 0;
+    let mut invalid_slot = None;
+    let mut inspect = |identity: &CanonicalTypeIdentity, direct_input: bool| {
+        if invalid_slot.is_some() {
+            return;
+        }
+        let CanonicalTypeIdentity::GenericParameter(identity) = identity else {
+            return;
+        };
+        let position = identity.position() as usize;
+        let Some(parameter) = parameters
+            .get(position)
+            .filter(|slot| &slot.identity == identity)
+        else {
+            invalid_slot = Some(position);
+            return;
+        };
+        if position > next_position
+            || parameter.limit.is_direct() && (!direct_input || position < next_position)
+        {
+            invalid_slot = Some(position);
+        } else if position == next_position {
+            next_position += 1;
+        }
+    };
+
+    for input in &function.parameters {
+        if matches!(
+            input.type_identity,
+            CanonicalTypeIdentity::GenericParameter(_)
+        ) {
+            inspect(&input.type_identity, input.folded_default.is_none());
+        } else {
+            input
+                .type_identity
+                .visit(&mut |identity| inspect(identity, false));
+        }
+    }
+    if let PublicCallableReturnContract::Returns { success, error } = &function.return_contract {
+        for identity in success.iter().map(|slot| &slot.type_identity).chain(error) {
+            identity.visit(&mut |identity| inspect(identity, false));
+        }
+    }
+    if let Some(position) = invalid_slot {
+        return Err(publication_error(format!(
+            "function {origin:?} uses invalid generic slot {position} in its signature"
+        )));
+    }
+    if next_position != parameters.len() {
+        return Err(publication_error(format!(
+            "function {origin:?} has generic slots absent from its signature"
+        )));
+    }
+
+    Ok(())
+}
+
 fn validate_receiver_methods_and_collect_summaries<'a>(
     receiver_origin: &OriginTypeId,
     methods: &'a [PublicReceiverMethodSemantics],
-    generic_receiver: bool,
+    nominal_parameters: &[PublicGenericParameterSurface],
     expected: &mut FxHashMap<&'a OriginFunctionId, CallSignature<'a>>,
 ) -> Result<(), InfrastructureFailure> {
     let mut origins = FxHashSet::default();
@@ -414,8 +574,59 @@ fn validate_receiver_methods_and_collect_summaries<'a>(
             )));
         }
         if !method.evaluation.has_runtime_body() {
-            validate_const_receiver_contract(receiver_origin, method, generic_receiver)?;
+            validate_const_receiver_contract(
+                receiver_origin,
+                method,
+                !nominal_parameters.is_empty(),
+            )?;
+        } else if let PublicReceiverMethodCategory::GenericTemplate(template) = &method.category {
+            let aligned_receiver = matches!(
+                method.parameters.first().map(|parameter| &parameter.type_identity),
+                Some(CanonicalTypeIdentity::GenericInstance { base, arguments })
+                    if base == receiver_origin && arguments.len() == nominal_parameters.len()
+                        && arguments.iter().zip(nominal_parameters).all(|(argument, parameter)| {
+                            matches!(argument, CanonicalTypeIdentity::GenericParameter(identity)
+                                if identity == &parameter.identity)
+                        })
+            );
+            if !aligned_receiver
+                || nominal_parameters.is_empty()
+                || template.generic_parameters.as_slice() != nominal_parameters
+                || template
+                    .generic_parameters
+                    .iter()
+                    .any(|slot| slot.limit.is_direct())
+            {
+                return Err(publication_error(format!(
+                    "generic receiver method {:?} disagrees with its nominal parameter contract",
+                    method.method_origin,
+                )));
+            }
+            let mut unresolved_parameter = false;
+            visit_callable_type_identities(
+                &method.parameters,
+                &method.return_contract,
+                &mut |identity| {
+                    if let CanonicalTypeIdentity::GenericParameter(identity) = identity {
+                        unresolved_parameter |= !nominal_parameters
+                            .get(identity.position() as usize)
+                            .is_some_and(|parameter| &parameter.identity == identity);
+                    }
+                },
+            );
+            if unresolved_parameter {
+                return Err(publication_error(format!(
+                    "generic receiver method {:?} references a parameter outside its nominal",
+                    method.method_origin,
+                )));
+            }
         } else if method.has_concrete_runtime_body() {
+            if !nominal_parameters.is_empty() {
+                return Err(publication_error(format!(
+                    "concrete receiver method {:?} cannot specialise a generic nominal",
+                    method.method_origin,
+                )));
+            }
             insert_expected_summary(
                 &method.method_origin,
                 CallSignature {

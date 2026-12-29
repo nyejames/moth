@@ -1,0 +1,16 @@
+Whole = INTEGER
+
+identity {
+    value Whole -> Whole
+:
+    return value
+}
+
+cannot_retype {
+    seed Whole -> Whole
+:
+    assert(seed is 0)
+    prior = 1
+    result Whole = identity(prior + 1)
+    return result
+}

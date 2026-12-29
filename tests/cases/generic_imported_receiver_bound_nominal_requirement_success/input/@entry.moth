@@ -1,4 +1,6 @@
-@facade Box
+@facade Box, make_box
 
+boxed = make_box()
+assert(boxed.render() is "maker")
 $runtime
 [:imported box]

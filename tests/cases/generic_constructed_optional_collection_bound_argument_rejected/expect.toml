@@ -1,4 +1,4 @@
-# MOTH-TYPE-0001 reports the constructor argument at line 4, column 25 with expected [U64?] and
+# MOTH-TYPE-0001 reports the constructor argument at line 6, column 47 with expected [U64?] and
 # found [U64]. No html_wasm block is declared.
 
 [backends.html]
@@ -10,6 +10,6 @@ message_contains = ["expected [U64?]", "found [U64]"]
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-TYPE-0001"
 path = "input/@entry.moth"
-line = 4
-column = 25
+line = 6
+column = 47
 count = 1

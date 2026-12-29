@@ -1,0 +1,13 @@
+Key = {}
+Value = {}
+Row = {}
+
+empty_rows {
+    key Key, value Value -> [Row]
+:
+    return []
+}
+
+code I32 = 7
+label String = "cargo"
+rows = empty_rows(code, label)

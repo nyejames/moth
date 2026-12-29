@@ -37,6 +37,7 @@ pub(crate) enum LabelDraftMessage<'a> {
     PreviousDeclaration,
     ExpectedTypeOrigin,
     FoundTypeOrigin,
+    ConstructorFieldDeclaration,
     EarlierSelectedField,
     EarlierCaptureBinding,
     ConflictingAccess,
@@ -147,6 +148,7 @@ impl LabelMessageCode {
     pub(super) const CONSTRAINT_DEMAND: Self = Self(64);
     pub(super) const COMMON_FIELD_SITE: Self = Self(65);
     pub(super) const RECEIVER_LIMIT_REQUIREMENT: Self = Self(66);
+    pub(super) const CONSTRUCTOR_FIELD_DECLARATION: Self = Self(67);
     pub(super) const CONFLICTING_ACCESS: Self = Self(2);
     #[cfg(test)]
     pub(super) const VALUE_MOVED_HERE: Self = Self(3);
@@ -235,6 +237,7 @@ impl LabelMessageCode {
             Self::PREVIOUS_DECLARATION => "PREVIOUS_DECLARATION",
             Self::EXPECTED_TYPE_ORIGIN => "EXPECTED_TYPE_ORIGIN",
             Self::FOUND_TYPE_ORIGIN => "FOUND_TYPE_ORIGIN",
+            Self::CONSTRUCTOR_FIELD_DECLARATION => "CONSTRUCTOR_FIELD_DECLARATION",
             Self::EARLIER_SELECTED_FIELD => "EARLIER_SELECTED_FIELD",
             Self::EARLIER_CAPTURE_BINDING => "EARLIER_CAPTURE_BINDING",
             Self::CONFLICTING_ACCESS => "CONFLICTING_ACCESS",
@@ -397,6 +400,9 @@ pub(super) fn encode_label(
         LabelDraftMessage::PreviousDeclaration => plain(LabelMessageCode::PREVIOUS_DECLARATION),
         LabelDraftMessage::ExpectedTypeOrigin => plain(LabelMessageCode::EXPECTED_TYPE_ORIGIN),
         LabelDraftMessage::FoundTypeOrigin => plain(LabelMessageCode::FOUND_TYPE_ORIGIN),
+        LabelDraftMessage::ConstructorFieldDeclaration => {
+            plain(LabelMessageCode::CONSTRUCTOR_FIELD_DECLARATION)
+        }
         LabelDraftMessage::EarlierSelectedField => plain(LabelMessageCode::EARLIER_SELECTED_FIELD),
         LabelDraftMessage::EarlierCaptureBinding => {
             plain(LabelMessageCode::EARLIER_CAPTURE_BINDING)
@@ -697,6 +703,9 @@ impl LabelWord {
             LabelMessageCode::PREVIOUS_DECLARATION => DurableLabelMessage::PreviousDeclaration,
             LabelMessageCode::EXPECTED_TYPE_ORIGIN => DurableLabelMessage::ExpectedTypeOrigin,
             LabelMessageCode::FOUND_TYPE_ORIGIN => DurableLabelMessage::FoundTypeOrigin,
+            LabelMessageCode::CONSTRUCTOR_FIELD_DECLARATION => {
+                DurableLabelMessage::ConstructorFieldDeclaration
+            }
             LabelMessageCode::EARLIER_SELECTED_FIELD => DurableLabelMessage::EarlierSelectedField,
             LabelMessageCode::EARLIER_CAPTURE_BINDING => DurableLabelMessage::EarlierCaptureBinding,
             LabelMessageCode::CONFLICTING_ACCESS => DurableLabelMessage::ConflictingAccess,
@@ -870,6 +879,7 @@ pub(crate) enum DurableLabelMessage<'a> {
     PreviousDeclaration,
     ExpectedTypeOrigin,
     FoundTypeOrigin,
+    ConstructorFieldDeclaration,
     EarlierSelectedField,
     EarlierCaptureBinding,
     ConflictingAccess,

@@ -47,15 +47,14 @@ There is no blanket or specialised implementation syntax, local override,
 output coercion, operator integration or automatic derivation of hashing,
 ordering, formatting, iteration or serialisation.
 
-### Constraint sublanguage
+### Type-set languages and inferred limits
 
-Type-set constraints, union constraints, underlying-type constraints and
-user-defined numeric or operator constraints turn generic limits into a
-constraint sublanguage. This restriction concerns generic type limits. The
-separate research into user-authored mathematical proof constraints does not
-change it. A generic declaration uses `{}`, one trait or one closed
-numeric family. See @../generics/#generic-limits (Generic limits). Moth has no
-`where` clauses.
+A generic declaration uses `{}`, one trait or one closed numeric family.
+Users can't define or combine type sets, extend numeric families, impose
+underlying-type limits or write `where` clauses. The compiler doesn't
+infer or narrow a limit from the body. Execution constraints such as
+`must NOT_FAIL` don't change a generic limit.
+See @../generics/#generic-limits (Generic limits).
 
 ### Operator overloading
 
@@ -112,10 +111,10 @@ evidence stays compiler-owned and explicit.
 User-defined failure-conversion traits, error-conversion hooks and generic
 adapter searches stay outside the language. Only canonical `Error` receives
 implicit failure automatically. A custom error needs explicit mapping. Public
-bare-failure signatures such as a `fails` marker, a third escaping error
-channel and unchecked modes that bypass numeric checks are also outside scope.
-The `$fast_math` directive preserves
-Moth's exact widths, finite-value checks and Dec behaviour.
+bare-failure signatures such as a `fails` marker, conditional generic error
+signatures and additional escaping error channels are outside scope. So are
+unchecked modes that bypass numeric validity. The `$fast_math` directive
+preserves Moth's exact widths, finite-value checks and Dec behaviour.
 
 ### Exceptions and catchable panic systems
 
@@ -131,8 +130,10 @@ readability.
 
 ### Higher-kinded types
 
-Higher-kinded types, type functions, partial application and parameterized type
-aliases introduce a type-level abstraction language.
+Higher-kinded types, type functions, partial application and parameterised type
+aliases introduce a type-level abstraction language. A reusable generic
+declaration can't be copied or aliased. A concrete alias can name a fully
+applied type.
 
 ### User const generics
 

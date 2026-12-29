@@ -1,0 +1,177 @@
+Count as I16
+
+Number = NUMERIC
+Whole = INTEGER
+Signed = SIGNED_INTEGER
+Real = FLOAT
+Scale = DEC
+Wide16 = INT_16_PLUS
+Wide32 = INT_32_PLUS
+WideReal = FLOAT_32_PLUS
+
+keep_num {
+    value Number -> Number
+:
+    return value
+}
+
+keep_whole {
+    value Whole -> Whole
+:
+    return value
+}
+
+keep_signed {
+    value Signed -> Signed
+:
+    return value
+}
+
+keep_real {
+    value Real -> Real
+:
+    return value
+}
+
+keep_scale {
+    value Scale -> Scale
+:
+    return value
+}
+
+keep_16 {
+    value Wide16 -> Wide16
+:
+    return value
+}
+
+keep_32 {
+    value Wide32 -> Wide32
+:
+    return value
+}
+
+keep_wide_real {
+    value WideReal -> WideReal
+:
+    return value
+}
+
+same_scale {
+    left Scale, right Scale -> Scale
+:
+    return left
+}
+
+-- NUMERIC spans integers, binary floats and decimals.
+num_i8_in I8 = -128
+num_i8 I8 = keep_num(num_i8_in)
+num_u64_in U64 = 18446744073709551615
+num_u64 U64 = keep_num(num_u64_in)
+num_f16_in F16 = 1.5
+num_f16 F16 = keep_num(num_f16_in)
+num_f64_in F64 = -0.125
+num_f64 F64 = keep_num(num_f64_in)
+num_dec_in Dec2 = 12.34
+num_dec Dec2 = keep_num(num_dec_in)
+assert(num_i8 is num_i8_in and num_u64 is num_u64_in)
+assert(num_f16 is num_f16_in and num_f64 is num_f64_in and num_dec is num_dec_in)
+
+-- INTEGER admits all eight fixed widths and a transparent alias.
+w_i8_in I8 = -8
+w_i8 I8 = keep_whole(w_i8_in)
+w_i16_in I16 = -16
+w_i16 I16 = keep_whole(w_i16_in)
+w_i32_in I32 = -32
+w_i32 I32 = keep_whole(w_i32_in)
+w_i64_in I64 = -64
+w_i64 I64 = keep_whole(w_i64_in)
+w_u8_in U8 = 8
+w_u8 U8 = keep_whole(w_u8_in)
+w_u16_in U16 = 16
+w_u16 U16 = keep_whole(w_u16_in)
+w_u32_in U32 = 32
+w_u32 U32 = keep_whole(w_u32_in)
+w_u64_in U64 = 64
+w_u64 U64 = keep_whole(w_u64_in)
+assert(w_i8 is w_i8_in and w_i16 is w_i16_in and w_i32 is w_i32_in and w_i64 is w_i64_in)
+assert(w_u8 is w_u8_in and w_u16 is w_u16_in and w_u32 is w_u32_in and w_u64 is w_u64_in)
+
+alias_val Count = 77
+alias_int Count = keep_whole(alias_val)
+alias_16 Count = keep_16(alias_val)
+assert(alias_int is alias_val)
+
+-- SIGNED_INTEGER admits only I8 through I64.
+s_i8_in I8 = -127
+s_i8 I8 = keep_signed(s_i8_in)
+s_i16_in I16 = -1234
+s_i16 I16 = keep_signed(s_i16_in)
+s_i32_in I32 = -123456
+s_i32 I32 = keep_signed(s_i32_in)
+s_i64_in I64 = -9000000000
+s_i64 I64 = keep_signed(s_i64_in)
+assert(s_i8 is s_i8_in and s_i16 is s_i16_in and s_i32 is s_i32_in and s_i64 is s_i64_in)
+
+-- FLOAT admits F16, F32 and F64 without integer or Dec members.
+r_f16_in F16 = 0.5
+r_f16 F16 = keep_real(r_f16_in)
+r_f32_in F32 = 2.5
+r_f32 F32 = keep_real(r_f32_in)
+r_f64_in F64 = -3.25
+r_f64 F64 = keep_real(r_f64_in)
+assert(r_f16 is r_f16_in and r_f32 is r_f32_in and r_f64 is r_f64_in)
+
+-- DEC canonicalises Dec and Dec0 while admitting scales through Dec256.
+d_dec Dec = 42
+d_dec0 Dec0 = 42
+canon Dec = same_scale(d_dec, d_dec0)
+canon_as_dec0 Dec0 = canon
+d_s1 Dec1 = 3.5
+d_r1 Dec1 = keep_scale(d_s1)
+d_s7 Dec7 = 0.1234567
+d_r7 Dec7 = keep_scale(d_s7)
+d_s64 Dec64 = 5
+d_r64 Dec64 = keep_scale(d_s64)
+d_s256 Dec256 = 9
+d_r256 Dec256 = keep_scale(d_s256)
+assert(d_r1 is d_s1 and d_r7 is d_s7 and d_r64 is d_s64 and d_r256 is d_s256)
+
+-- INT_16_PLUS, INT_32_PLUS and FLOAT_32_PLUS exact lower-width cuts.
+p16_i16_in I16 = 100
+p16_i16 I16 = keep_16(p16_i16_in)
+p16_u16_in U16 = 200
+p16_u16 U16 = keep_16(p16_u16_in)
+p16_i32_in I32 = -300
+p16_i32 I32 = keep_16(p16_i32_in)
+p16_u32_in U32 = 400
+p16_u32 U32 = keep_16(p16_u32_in)
+p16_i64_in I64 = -500
+p16_i64 I64 = keep_16(p16_i64_in)
+p16_u64_in U64 = 600
+p16_u64 U64 = keep_16(p16_u64_in)
+assert(p16_i16 is p16_i16_in and p16_u16 is p16_u16_in and p16_i32 is p16_i32_in)
+assert(p16_u32 is p16_u32_in and p16_i64 is p16_i64_in and p16_u64 is p16_u64_in)
+
+p32_i32_in I32 = 700
+p32_i32 I32 = keep_32(p32_i32_in)
+p32_u32_in U32 = 800
+p32_u32 U32 = keep_32(p32_u32_in)
+p32_i64_in I64 = -900
+p32_i64 I64 = keep_32(p32_i64_in)
+p32_u64_in U64 = 1000
+p32_u64 U64 = keep_32(p32_u64_in)
+assert(p32_i32 is p32_i32_in and p32_u32 is p32_u32_in and p32_i64 is p32_i64_in and p32_u64 is p32_u64_in)
+
+f32_a_in F32 = 1.25
+f32_a F32 = keep_wide_real(f32_a_in)
+f64_a_in F64 = 2.75
+f64_a F64 = keep_wide_real(f64_a_in)
+assert(f32_a is f32_a_in and f64_a is f64_a_in)
+
+dec_ok = canon_as_dec0 is d_dec0
+alias_ok = alias_16 is alias_val and alias_int is alias_val
+wide_ok = p32_i32 is p32_i32_in and p16_i16 is p16_i16_in and f64_a is f64_a_in
+
+$runtime
+[:L01 dec_canon=[dec_ok] alias_int16=[alias_ok] wide_ok=[wide_ok]]

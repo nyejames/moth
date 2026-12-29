@@ -208,21 +208,10 @@ Existing = (\n\
     value I32,\n\
 )\n\
 \n\
-Box type Existing = (\n\
-    value Existing,\n\
-)\n";
+Existing = {}\n";
     let diagnostic = parse_single_file_ast_diagnostic(source);
-
-    let diagnostic = assert_ast_diagnostic(
-        &diagnostic,
-        "MOTH-RULE-0043",
-        Some("invalid_declaration.generic_parameter_name_collision"),
-    );
-
-    let parameter_start = source
-        .find("Box type ")
-        .expect("generic declaration should be present")
-        + "Box type ".len();
+    let diagnostic = assert_ast_diagnostic(&diagnostic, "MOTH-RULE-0002", None);
+    let parameter_start = source.rfind("Existing").unwrap();
     let mut span_builder = ExtendedSpanBuilder::new();
     let parameter_span = LocalSpan::exact(
         parameter_start as u32,
@@ -713,7 +702,7 @@ fn unknown_type_name_suggests_close_visible_candidates() {
         ),
         (
             "close generic parameter",
-            "identity type A {value A  -> Aa:\n    return value\n}\n",
+            "A = {}\nidentity {value A  -> Aa:\n    return value\n}\n",
             Some("Did you mean 'A'"),
         ),
         ("unrelated name", "x Xyzzy = 1\n", None),
@@ -1607,7 +1596,7 @@ fn map_type_syntax_rejects_invalid_source_key_types() {
         "ExcessiveInlineNesting for depth-three inline maps",
     );
     assert_source_invalid_map_type(
-        "Holder type Key = (\n    values [Key -> I32],\n)\n",
+        "Key = {}\nHolder of Key = (\n    values [Key -> I32],\n)\n",
         "invalid_map_type.unsupported_key_type",
         "UnsupportedKeyType for generic map keys",
     );

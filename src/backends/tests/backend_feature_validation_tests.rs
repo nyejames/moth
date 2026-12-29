@@ -54,8 +54,8 @@ use crate::compiler_frontend::hir::numeric::{
 use crate::compiler_frontend::hir::operators::HirBinOp;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::reachability::{
-    ReachableFloatStatementKind, ReachableNumericDelivery, collect_module_function_link_facts,
-    collect_reachability_from_function_link_facts,
+    HirReachability, ReachableExternalCall, ReachableFloatStatementKind, ReachableNumericDelivery,
+    collect_module_function_link_facts, collect_reachability_from_function_link_facts,
 };
 use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
@@ -3153,6 +3153,49 @@ fn wasm_feature_validation_rejects_never_call_to_a_linked_target_at_the_authored
         Some(authored_span),
         "linked Never-call target diagnostics must stay at the authored call"
     );
+}
+
+#[test]
+fn js_only_scalar_mapping_reports_unsupported_wasm_at_the_selected_call() {
+    let mut strings = StringTable::new();
+    let mut diagnostic_strings = DiagnosticStringBuilder::new(&mut strings);
+    let registry = ExternalPackageRegistry::new().with_test_packages_for_integration();
+    let (declaration, _) = registry
+        .resolve_package_function("@core/scalars", "second")
+        .expect("test scalar declaration");
+    let scalar = NumericScalar::Fixed(FixedScalar::I64);
+    let instance = registry.scalar_instance_id(declaration, &[scalar]).unwrap();
+    let span = test_source_span(23);
+    let mut selected = HirReachability::default();
+    selected
+        .reachable_external_calls
+        .push(ReachableExternalCall {
+            function_id: instance,
+            first_operand_type: Some(builtin_type_ids::fixed_scalar(FixedScalar::I64)),
+            generated_collection_call: false,
+            span: Some(span),
+        });
+
+    validate_hir_external_package_support(
+        &selected,
+        &registry,
+        BackendTarget::Js,
+        &mut diagnostic_strings,
+    )
+    .expect("I64 projection has a JavaScript mapping");
+    let error = validate_hir_external_package_support(
+        &selected,
+        &registry,
+        BackendTarget::Wasm,
+        &mut diagnostic_strings,
+    )
+    .expect_err("the I32 Wasm projection must not admit the I64 instance");
+    let diagnostic = compact_backend_diagnostic(error);
+    assert_eq!(
+        diagnostic.compact.first().unwrap().descriptor().code,
+        "MOTH-RULE-0058"
+    );
+    assert_eq!(diagnostic.primary_span, Some(span));
 }
 
 #[test]

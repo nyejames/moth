@@ -8,7 +8,9 @@
 
 enabled #= true
 
-identity type A {value A  -> A:
+A = {}
+
+identity {value A  -> A:
     return value
 }
 

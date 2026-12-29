@@ -1,0 +1,15 @@
+LABELLED = {
+    label String,
+}
+
+Labelled = LABELLED
+Tag = (label String)
+
+empty_labels {
+    -> [Labelled]
+:
+    return []
+}
+
+known [Tag] = empty_labels()
+unknown = empty_labels()

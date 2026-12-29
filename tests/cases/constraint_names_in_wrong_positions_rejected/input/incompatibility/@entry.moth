@@ -1,4 +1,1 @@
-SHOW = {
-    show {This -> String},
-}
-Cards type Item is SHOW and NOT_FAIL = (item Item)
+@definitions Cards, RestrictedCards

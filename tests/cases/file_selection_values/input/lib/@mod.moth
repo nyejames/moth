@@ -1,6 +1,8 @@
+T = {}
+
 -- A generic body keeps its own module as the base of its file paths.
 $export
-pick type T {
+pick {
     value T,
     file File
     -> T

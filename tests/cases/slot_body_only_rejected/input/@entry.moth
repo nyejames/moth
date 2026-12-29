@@ -1,0 +1,10 @@
+Item = {}
+
+retain {
+    value Item -> Item
+:
+    saved Other = value
+    return saved
+}
+
+Other = {}

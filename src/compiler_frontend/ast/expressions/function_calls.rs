@@ -5,11 +5,10 @@
 //! delivery. Arguments retain their own pending contributors independently of the outer call: a
 //! non-generic source call whose numeric-dependent arguments defer is retained as one pending
 //! operand together with its stable callee identity, parameter expectations, ordered result slots
-//! and authored operand `!`, and body completion resumes it exactly once. A visible external call
-//! retains the same way: its host identity, parameter expectations, already-settled result slots,
-//! float-integrity fact and authored operand `!` travel with the pending operand, and body
-//! completion rebuilds the ordinary host constructor without a registry lookup or a second token
-//! cursor. A `catch` is never consumed by a retained call: it protects the whole selected
+//! and authored operand `!`, and body completion resumes it exactly once. An ordinary external
+//! call retains its already-settled host facts. Scalar-parametric bindings use generic inference
+//! to select those facts and then emit the same host expression. A `catch` is never consumed by a
+//! retained call: it protects the whole selected
 //! expression, so the enclosing fragment owner retains it with the pending operand in place.
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_eval::{
@@ -113,6 +112,9 @@ pub(crate) enum ParsedFunctionCallExpression {
 
 /// Input bundle for external function calls.
 pub struct ExternalFunctionCallParseInput<'a, 'b, 'tokens> {
+    pub(crate) expected_context:
+        crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext<'a>,
+    pub(crate) enclosing_groups: usize,
     pub token_stream: &'a mut AstCursor<'tokens>,
     pub external_function_id: ExternalFunctionId,
     pub external_function: &'a ExternalFunctionDef,
@@ -128,13 +130,26 @@ pub struct ExternalFunctionCallParseInput<'a, 'b, 'tokens> {
     pub path_fork: &'a mut PathInternerFork,
 }
 
-struct ParsedExternalFunctionCall {
-    id: ExternalFunctionId,
-    args: Vec<CallArgument<OwnedExpr>>,
-    result_type_ids: Vec<TypeId>,
-    requires_external_float_validation: bool,
-    error_return_type_id: Option<TypeId>,
-    span: Option<SourceSpan>,
+pub(crate) struct ParsedExternalFunctionCall {
+    pub(crate) id: ExternalFunctionId,
+    pub(crate) args: Vec<CallArgument<OwnedExpr>>,
+    pub(crate) result_type_ids: Vec<TypeId>,
+    pub(crate) requires_external_float_validation: bool,
+    pub(crate) error_return_type_id: Option<TypeId>,
+    pub(crate) span: Option<SourceSpan>,
+}
+
+impl ParsedExternalFunctionCall {
+    fn into_fallible(self, error_type_id: TypeId) -> HandledFallibleHostCall {
+        HandledFallibleHostCall {
+            name: self.id,
+            args: self.args,
+            result_type_ids: self.result_type_ids,
+            requires_external_float_validation: self.requires_external_float_validation,
+            error_type_id,
+            call_span: self.span,
+        }
+    }
 }
 
 /// One external-package call retained until its numeric-dependent arguments resolve.
@@ -233,6 +248,9 @@ pub(crate) fn parse_function_call_expression(
             token_stream,
             external_function_id: function_id,
             external_function: host_function,
+            expected_context:
+                crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext::None,
+            enclosing_groups: 0,
             call_span,
             context,
             value_required,
@@ -1021,7 +1039,18 @@ fn const_composite_argument_kind(
 pub(crate) fn parse_external_function_call_expression(
     input: ExternalFunctionCallParseInput<'_, '_, '_>,
 ) -> Result<ParsedFunctionCallExpression, ExpressionParseError> {
+    if let Some(limits) = input
+        .context
+        .external_package_registry
+        .scalar_limits(input.external_function_id)
+    {
+        return crate::compiler_frontend::ast::generic_functions::scalar_binding::parse(
+            input, limits,
+        );
+    }
     let ExternalFunctionCallParseInput {
+        expected_context: _,
+        enclosing_groups: _,
         token_stream,
         external_function_id,
         external_function,
@@ -1321,7 +1350,7 @@ fn settle_external_call_facts(
     })
 }
 
-fn finish_external_function_call_expression(
+pub(crate) fn finish_external_function_call_expression(
     parsed_call: ParsedExternalFunctionCall,
     finish: CallFinishContext<'_, '_, '_>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
@@ -1336,76 +1365,43 @@ fn finish_external_function_call_expression(
         expression_builder,
         const_values,
         string_table,
-        path_fork: _path_fork,
+        path_fork,
     } = finish;
-    let ParsedExternalFunctionCall {
-        id,
-        args,
-        result_type_ids,
-        requires_external_float_validation,
-        error_return_type_id,
-        span,
-    } = parsed_call;
-
-    if let Some(error_type_id) = error_return_type_id {
-        let call = HandledFallibleHostCall {
-            name: id,
-            args,
-            result_type_ids,
-            requires_external_float_validation,
-            error_type_id,
-            call_span: span,
-        };
-
-        if token_stream_starts_typed_propagation_suffix(token_stream) {
-            return parse_fallible_handling_suffix_for_host_call_expression(
-                token_stream,
-                context,
-                FallibleHostCallSite {
-                    call,
-                    value_required,
-                    allow_boundary_catch,
-                },
-                warnings,
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                _path_fork,
-            );
-        }
-
-        let handled = expression_builder.handled_fallible_host_function_call_with_typed_arguments(
-            HandledFallibleHostFunctionCallInput {
-                id: call.name,
-                args: call.args,
-                result_type_ids: call.result_type_ids,
-                requires_external_float_validation: call.requires_external_float_validation,
-                error_type_id,
-                handling: FallibleExpressionHandling::Recover,
-                span: call.call_span,
+    if let Some(error_type_id) = parsed_call.error_return_type_id
+        && token_stream_starts_typed_propagation_suffix(token_stream)
+    {
+        return parse_fallible_handling_suffix_for_host_call_expression(
+            token_stream,
+            context,
+            FallibleHostCallSite {
+                call: parsed_call.into_fallible(error_type_id),
+                value_required,
+                allow_boundary_catch,
             },
-        )?;
-        return Ok(expression_builder.with_typed_error_producer(handled, error_type_id, None)?);
+            warnings,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        );
     }
 
     if token_stream.current_tag() == TokenTag::BANG {
         return Err(non_fallible_call_handler_diagnostic(
             token_stream,
-            result_type_ids.as_slice(),
+            &parsed_call.result_type_ids,
             TokenTag::BANG,
             type_interner.environment(),
         )
         .into());
     }
 
-    Ok(expression_builder.host_function_call_with_typed_arguments(
-        id,
-        args,
-        result_type_ids,
-        requires_external_float_validation,
-        span,
-    )?)
+    emit_external_function_call(
+        parsed_call,
+        DeferredCallHandling::Unhandled,
+        expression_builder,
+    )
 }
 
 /// Everything the retained external-call builder needs at one authored call site.
@@ -1624,32 +1620,39 @@ pub(crate) fn complete_deferred_external_call<
         })));
     }
 
-    let Some(error_type_id) = error_return_type_id else {
-        // The retention site already reported the authored operand `!` on an infallible callee,
-        // and a `catch` was never the call site's to consume, so an infallible retained call
-        // resumes as the plain host call.
-        return Ok(CompletedExpression::Value(
-            expression_builder.host_function_call_with_typed_arguments(
-                function_id,
-                args,
-                result_type_ids,
-                requires_external_float_validation,
-                call_span,
-            )?,
-        ));
-    };
+    emit_external_function_call(
+        ParsedExternalFunctionCall {
+            id: function_id,
+            args,
+            result_type_ids,
+            requires_external_float_validation,
+            error_return_type_id,
+            span: call_span,
+        },
+        authored_handling,
+        expression_builder,
+    )
+    .map(CompletedExpression::Value)
+}
 
-    let call = HandledFallibleHostCall {
-        name: function_id,
-        args,
-        result_type_ids,
-        requires_external_float_validation,
-        error_type_id,
-        call_span,
+/// Emits the ordinary host expression once operand handling is known. Whole-expression recovery
+/// remains the enclosing expression's decision, regardless of how the external call was selected.
+pub(crate) fn emit_external_function_call(
+    parsed_call: ParsedExternalFunctionCall,
+    authored_handling: DeferredCallHandling,
+    expression_builder: &mut AstExpressionBuilder,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let Some(error_type_id) = parsed_call.error_return_type_id else {
+        return Ok(expression_builder.host_function_call_with_typed_arguments(
+            parsed_call.id,
+            parsed_call.args,
+            parsed_call.result_type_ids,
+            parsed_call.requires_external_float_validation,
+            parsed_call.span,
+        )?);
     };
+    let call = parsed_call.into_fallible(error_type_id);
     match authored_handling {
-        // A resumed call uses the same handled Recover shape as the completed call path;
-        // whole-expression catch completion owns the delivery decision.
         DeferredCallHandling::Unhandled => {
             let handled = expression_builder
                 .handled_fallible_host_function_call_with_typed_arguments(
@@ -1663,19 +1666,15 @@ pub(crate) fn complete_deferred_external_call<
                         span: call.call_span,
                     },
                 )?;
-            Ok(CompletedExpression::Value(
-                expression_builder.with_typed_error_producer(handled, error_type_id, None)?,
-            ))
+            Ok(expression_builder.with_typed_error_producer(handled, error_type_id, None)?)
         }
-        // Replay the authored `!` through the same constructor the completed call path uses; the
-        // retention site already validated the callee's error slot and the authored value
-        // requirement, so no second decision exists here.
         DeferredCallHandling::Propagate { span } => {
-            Ok(CompletedExpression::Value(call.into_expression(
+            let propagation_span = span.or(call.call_span);
+            call.into_expression(
                 FallibleHandling::Propagate,
-                span.or(call_span),
+                propagation_span,
                 expression_builder,
-            )?))
+            )
         }
     }
 }
@@ -1687,7 +1686,7 @@ pub(crate) fn complete_deferred_external_call<
 ///      the HIR integrity guard at its resolved precision. The guard owns the single rounding
 ///      and finite check, so no JavaScript glue, package or lowering shape is exempted; every
 ///      other scalar, arity, or result shape stays outside this fact.
-fn external_call_requires_float_validation(
+pub(crate) fn external_call_requires_float_validation(
     result_type_ids: &[TypeId],
     type_environment: &TypeEnvironment,
 ) -> bool {
@@ -1779,6 +1778,8 @@ fn validate_external_signature_type_is_registered(
     match signature_type {
         ExternalSignatureType::Abi(_)
         | ExternalSignatureType::BuiltinError
+        | ExternalSignatureType::Decimal(_)
+        | ExternalSignatureType::NumericParameter(_)
         | ExternalSignatureType::StringContent => Ok(()),
         ExternalSignatureType::External(type_id) => {
             if context

@@ -10,8 +10,10 @@ proven {value I32 -> I32:
     return value
 }
 
+T = {}
+
 $export
-foreign_generic type T {value T -> T:
+foreign_generic {value T -> T:
     marker = add_one(1)
     return value
 }

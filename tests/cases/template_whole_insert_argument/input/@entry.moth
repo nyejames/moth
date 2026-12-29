@@ -15,7 +15,9 @@ empty_string_list #[String] = []
 wide #[U64] = [:[from r]]
 options #[I32?] = [:[from r]]
 points #[Point] = [:[from r]]
-Boxed type T = (value T)
+T = {}
+
+Boxed of T = (value T)
 boxes #[Boxed of I32] = [:[from r]]
 pair #[I32] = [:[from a][from b][from]]
 defaulted #[I32] = [:[from r = [8]]]
@@ -28,12 +30,13 @@ many #= [in r, [4, 5]]
 row #= [in r, [1, 2]]
 wide_value #U64 = 7
 wide_one #= [in r, wide_value]
--- An annotation types a stored operand, as it types an insert's body.
+-- An annotation types a stored numeric operand, as it types an insert's body.
 wide_typed #[U64] = [in r, 8]
 no_wide #[U64] = [in r, []]
 no_row #[[I32]] = [in r, []]
 at_most_two #[2 I32] = [in r, [4, 5]]
-boxed #= [in r, Boxed(3)]
+stored_box #Boxed of I32 = Boxed(3)
+boxed #= [in r, stored_box]
 missing #I32? = none
 maybe #= [in r, missing]
 no_values #[I32] = []
@@ -66,7 +69,8 @@ body_twin #[I32] = [named:[in r:[4]]]
 inline_row #[[I32]] = [table, [in r, [1, 2]]]
 inline_rows #[[I32]] = [table, [in r, [[1], [2, 3]]]]
 inline_wide #[U64] = [wide, [in r, 7], [in r, [8]]]
-inline_boxes #[Boxed of I32] = [boxes, [in r, Boxed(2)], boxed]
+inline_box #Boxed of I32 = Boxed(2)
+inline_boxes #[Boxed of I32] = [boxes, [in r, inline_box], boxed]
 inline_pair #[I32] = [pair, [in b, 2], 3, [in a, 1]]
 inline_fixed #[4 I32] = [fixed, [in r, [3, 4]]]
 kept_default #[I32] = [defaulted:]

@@ -9,9 +9,11 @@ file_names {
     return names
 }
 
+T = {}
+
 -- A generic body reads the files its own module owns.
 $export
-picked type T {
+picked {
     value T -> [String]
 :
     return @data/*.mtf::Content

@@ -25,7 +25,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 };
 use crate::compiler_frontend::ast::receiver_methods::{
     BuildReceiverMethodCatalogInput, ReceiverMethodCatalogError, ReceiverMethodEntry,
-    build_receiver_method_catalog,
+    build_receiver_method_catalog, validate_source_receiver_method_declaration,
 };
 use crate::compiler_frontend::ast::statements::functions::{
     FunctionParameter, FunctionSignature, SignatureDefaultMode, SignatureTypeFallbackPolicy,
@@ -34,9 +34,10 @@ use crate::compiler_frontend::ast::statements::functions::{
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
-    ResolvedFunctionSignature, intern_resolved_function_signature,
-    receiver_key_for_resolved_parameter, resolve_function_signature,
-    resolve_parsed_type_annotation, validate_generic_parameters_used,
+    ResolvedFunctionSignature, TypeResolutionFailureKind, collect_type_parameter_ids_from_type,
+    intern_resolved_function_signature, receiver_key_for_resolved_parameter,
+    resolve_function_signature, resolve_generic_base_type, resolve_parsed_type_annotation,
+    validate_generic_parameters_used,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -48,10 +49,11 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::environment::{
+    RegisteredGenericParameterList, TypeEnvironment,
+};
 use crate::compiler_frontend::datatypes::generic_parameters::{
-    GenericParameterList, TypeParameterId,
+    GenericLimit, GenericParameterList, TypeParameterId,
 };
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, TypeId, builtin_type_ids,
@@ -65,7 +67,9 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
     ParsedNamedTypeReference, collect_capacity_references_in_parsed_ref,
     for_each_named_type_in_parsed_ref,
 };
-use crate::compiler_frontend::headers::binding_environment::ReceiverMethodVisibility;
+use crate::compiler_frontend::headers::binding_environment::{
+    FileVisibility, ReceiverMethodVisibility,
+};
 use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::headers::{
@@ -73,10 +77,12 @@ use crate::compiler_frontend::headers::{
 };
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::public_interface::PublicDeclarationSemantics;
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
+use crate::compiler_frontend::traits::ids::TraitId;
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -112,6 +118,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             loop {
                 let previous = self.resolved_function_signatures_by_path.len();
                 self.resolve_receiver_method_signatures(
+                    true,
                     declaration_lanes,
                     sorted_headers,
                     trait_environment,
@@ -324,6 +331,15 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             return Ok(());
         };
 
+        if signature.evaluation == CallableEvaluation::Const && !generic_parameters.is_empty() {
+            return Err(names_declarations::invalid_declaration(
+                InvalidDeclarationReason::ConstFunctionCannotBeGeneric,
+                self.path_fork.component(header.declaration_path),
+                header.name_span,
+            )
+            .into());
+        }
+
         let visibility = self.header_visibility(header)?;
 
         let resolved_bounds_by_local = self.resolve_generic_parameter_bounds(
@@ -348,25 +364,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }
         }
 
-        let registered_generic_parameters = if generic_parameters.is_empty() {
-            None
-        } else {
-            Some(
-                self.type_environment.register_generic_parameter_list(
-                    generic_parameters
-                        .parameters
-                        .iter()
-                        .map(|parameter| (parameter.id, parameter.name)),
-                    &resolved_bounds_by_local,
-                ),
-            )
-        };
-
+        self.register_signature_generic_parameters(
+            header,
+            signature,
+            generic_parameters,
+            &resolved_bounds_by_local,
+            &visibility,
+            string_table,
+        )?;
+        let registered_generic_parameters = self
+            .generic_parameter_lists_by_path
+            .get(&header.declaration_path);
         let generic_parameter_scope = self.generic_parameter_scope(
             generic_parameters,
-            registered_generic_parameters
-                .as_ref()
-                .map(|registered| &registered.canonical_by_local),
+            registered_generic_parameters.map(|registered| &registered.canonical_by_local),
             Some(header.tokens.source()),
             &visibility,
             string_table,
@@ -394,6 +405,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 AstTypeInterner::new(&mut self.type_environment, &mut compatibility_cache);
             let signature = function_signature_from_syntax_with_unresolved_types(
                 signature,
+                generic_parameter_scope.as_ref(),
                 &source_owner,
                 &signature_context,
                 &mut type_interner,
@@ -413,6 +425,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         //  Resolve and validate signature
         // -------------------------------
 
+        let generic_parameter_list_id =
+            registered_generic_parameters.map(|registered| registered.list_id);
         let (mut type_resolution_context, path_fork) = self.type_resolution_context_with_path_fork(
             &visibility,
             generic_parameter_scope.as_ref(),
@@ -421,9 +435,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let resolved_signature = resolve_function_signature(
             &header.declaration_path,
             &unresolved_signature,
-            registered_generic_parameters
-                .as_ref()
-                .map(|parameters| parameters.list_id),
+            generic_parameter_list_id,
             &mut type_resolution_context,
             path_fork,
             string_table,
@@ -438,7 +450,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if resolved_signature.evaluation == CallableEvaluation::Const {
             validate_const_function_declaration(
                 header,
-                generic_parameters,
                 signature,
                 &resolved_signature,
                 self.path_fork,
@@ -492,7 +503,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
 
         let mut used_generic_parameters = FxHashSet::default();
-        if let Some(registered_generic_parameters) = registered_generic_parameters.as_ref() {
+        if let Some(registered_generic_parameters) = self
+            .generic_parameter_lists_by_path
+            .get(&header.declaration_path)
+        {
             collect_type_parameter_ids_from_signature_type_ids(
                 &resolved_signature.signature,
                 &self.type_environment,
@@ -503,7 +517,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         validate_generic_parameters_used(
             generic_parameters,
             &used_generic_parameters,
-            &header.declaration_path,
             header.name_span,
         )?;
 
@@ -539,7 +552,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         update_result?;
 
         if !generic_parameters.is_empty() {
-            let Some(registered_generic_parameters) = registered_generic_parameters.as_ref() else {
+            let Some(generic_parameter_list_id) = generic_parameter_list_id else {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "Generic function parameters were not registered before template construction.",
@@ -562,7 +575,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 header,
                 generic_parameters,
                 &resolved_signature.signature,
-                registered_generic_parameters.list_id,
+                generic_parameter_list_id,
                 self.header_source_path(header),
                 body,
             );
@@ -601,10 +614,175 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         Ok(())
     }
 
+    /// Register the declared contract once. Receiver methods keep their own contract row for
+    /// body work but reuse the owning nominal's canonical parameter identities.
+    fn register_signature_generic_parameters(
+        &mut self,
+        header: &Header,
+        signature: &FunctionSignatureSyntax,
+        generic_parameters: &GenericParameterList,
+        limits: &FxHashMap<TypeParameterId, GenericLimit<TraitId>>,
+        visibility: &FileVisibility,
+        strings: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        if generic_parameters.is_empty()
+            || self
+                .generic_parameter_lists_by_path
+                .contains_key(&header.declaration_path)
+        {
+            return Ok(());
+        }
+
+        let this_name = strings.intern("this");
+        let registered = if let Some(receiver) = signature
+            .parameters
+            .first()
+            .filter(|parameter| self.path_fork.component(parameter.id) == Some(this_name))
+        {
+            self.register_aligned_receiver_parameters(
+                header,
+                receiver,
+                generic_parameters,
+                limits,
+                visibility,
+                strings,
+            )?
+        } else {
+            let parameters = generic_parameters
+                .parameters
+                .iter()
+                .map(|parameter| (parameter.id, parameter.name));
+            self.type_environment
+                .register_generic_parameter_list(parameters, limits)
+        };
+        self.generic_parameter_lists_by_path
+            .insert(header.declaration_path, registered);
+        Ok(())
+    }
+
+    fn register_aligned_receiver_parameters(
+        &mut self,
+        header: &Header,
+        receiver: &SignatureMemberSyntax,
+        generic_parameters: &GenericParameterList,
+        limits: &FxHashMap<TypeParameterId, GenericLimit<TraitId>>,
+        visibility: &FileVisibility,
+        strings: &StringTable,
+    ) -> Result<RegisteredGenericParameterList, ExpressionParseError> {
+        let SignatureMemberKind::DeclaredType(ParsedTypeRef::Applied {
+            base,
+            arguments,
+            span,
+        }) = &receiver.kind
+        else {
+            return Err(generics_traits_api::invalid_receiver_declaration(
+                InvalidReceiverDeclarationReason::GenericOwnerAlignment,
+                receiver.span,
+            )
+            .into());
+        };
+        let ParsedTypeRef::Named { name, .. } = base.as_ref() else {
+            return Err(generics_traits_api::invalid_receiver_declaration(
+                InvalidReceiverDeclarationReason::GenericOwnerAlignment,
+                span.or(receiver.span),
+            )
+            .into());
+        };
+
+        let context = self.type_resolution_context_for(visibility, None);
+        let base_path = resolve_generic_base_type(
+            *name,
+            arguments.len(),
+            span.or(receiver.span),
+            &context,
+            strings,
+            &mut TypeResolutionFailureKind::Other,
+        )?;
+        validate_source_receiver_method_declaration(
+            &ReceiverKey::Custom(base_path),
+            &self.header_source_path(header),
+            &self.nominal_source_by_path,
+            receiver.span,
+        )?;
+        let owner = self
+            .generic_parameter_lists_by_path
+            .get(&base_path)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Generic receiver base has no registered parameter list.",
+                )
+            })?
+            .list_id;
+        let nominal_parameters = &self
+            .type_environment
+            .generic_parameters(owner)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Generic receiver's registered parameter list is missing.",
+                )
+            })?
+            .parameters;
+
+        let alignment_error = |span: Option<SourceSpan>| {
+            generics_traits_api::invalid_receiver_declaration(
+                InvalidReceiverDeclarationReason::GenericParameterAlignment,
+                span.or(receiver.span),
+            )
+        };
+        if let Some(extra) = generic_parameters.parameters.get(nominal_parameters.len()) {
+            return Err(alignment_error(extra.span).into());
+        }
+        if generic_parameters.parameters.len() != nominal_parameters.len() {
+            return Err(alignment_error(*span).into());
+        }
+        let mut nominal_names = None;
+        for ((argument, nominal), method) in arguments
+            .iter()
+            .zip(nominal_parameters)
+            .zip(&generic_parameters.parameters)
+        {
+            let ParsedTypeRef::Named { name, span, .. } = argument else {
+                return Err(alignment_error(*span).into());
+            };
+            if *name != method.name {
+                return Err(alignment_error(*span).into());
+            }
+            // A different reusable name can describe this position, but an authored
+            // nominal parameter still refers to its own position, not another one.
+            if *name != nominal.name
+                && nominal_names
+                    .get_or_insert_with(|| {
+                        nominal_parameters
+                            .iter()
+                            .map(|parameter| parameter.name)
+                            .collect::<FxHashSet<_>>()
+                    })
+                    .contains(name)
+            {
+                return Err(alignment_error(*span).into());
+            }
+        }
+        // The environment reuses canonical IDs only when the resolved limits match exactly.
+        // An early pre-trait probe can leave this contract pending until nominal limits resolve.
+        self.type_environment
+            .register_generic_parameter_contract(
+                owner,
+                generic_parameters
+                    .parameters
+                    .iter()
+                    .map(|parameter| (parameter.id, parameter.name)),
+                limits,
+            )
+            .ok_or_else(|| alignment_error(*span).into())
+    }
+
     /// Resolve eager const signature contracts and record pending receiver identities.
     /// Pending signatures are completed only when their authored call site selects them.
     pub(super) fn prepare_const_signature_shapes(
         &mut self,
+        traits_complete: bool,
         lanes: &DeclarationPassLanes,
         headers: &[Header],
         traits: &TraitEnvironment,
@@ -637,7 +815,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
         // Publish runtime receiver contracts without their defaults so compile-time consumers see
         // exact receiver, parameter and access shapes before argument routing.
-        self.resolve_receiver_method_signatures(lanes, headers, traits, strings)?;
+        self.resolve_receiver_method_signatures(traits_complete, lanes, headers, traits, strings)?;
         self.const_body_receiver_catalog(headers, strings)?;
         Ok(())
     }
@@ -668,7 +846,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let Some(parameter) = signature.parameters.first() else {
             return Ok(None);
         };
-        use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
         let annotation = match &parameter.kind {
             SignatureMemberKind::DeclaredType(annotation) => annotation,
             SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return Ok(None),
@@ -689,47 +866,33 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             Some(name) => name,
             None => strings.intern("<function>"),
         };
-        let registered_generic_parameters = if generic_parameters.is_empty() {
-            None
-        } else {
-            let Ok(resolved_bounds) = self.resolve_generic_parameter_bounds(
-                generic_parameters,
-                &visibility,
-                traits,
-                strings,
-            ) else {
+        // A generic runtime method needs only its owner identity for early lookup.
+        // Its nominal's final limits may not exist until after the capacity walk.
+        let receiver = if !generic_parameters.is_empty() {
+            let ParsedTypeRef::Applied {
+                base,
+                arguments,
+                span,
+            } = annotation
+            else {
                 return Ok(None);
             };
-            Some(
-                self.type_environment.register_generic_parameter_list(
-                    generic_parameters
-                        .parameters
-                        .iter()
-                        .map(|parameter| (parameter.id, parameter.name)),
-                    &resolved_bounds,
-                ),
-            )
-        };
-        let generic_parameter_scope = if let Some(registered) = &registered_generic_parameters {
-            match self.generic_parameter_scope(
-                generic_parameters,
-                Some(&registered.canonical_by_local),
-                Some(header.tokens.source()),
-                &visibility,
+            let ParsedTypeRef::Named { name, .. } = base.as_ref() else {
+                return Ok(None);
+            };
+            resolve_generic_base_type(
+                *name,
+                arguments.len(),
+                span.or(parameter.span),
+                &self.type_resolution_context_for(&visibility, None),
                 strings,
-            ) {
-                Ok(scope) => scope,
-                Err(_) => return Ok(None),
-            }
+                &mut TypeResolutionFailureKind::Other,
+            )
+            .ok()
+            .map(ReceiverKey::Custom)
         } else {
-            None
-        };
-        let receiver = {
-            let (mut context, _) = self.type_resolution_context_with_path_fork(
-                &visibility,
-                generic_parameter_scope.as_ref(),
-                Some(traits),
-            );
+            let (mut context, _) =
+                self.type_resolution_context_with_path_fork(&visibility, None, Some(traits));
             // An unresolved or invalid receiver still belongs to ordinary signature validation.
             resolve_parsed_type_annotation(annotation, parameter.span, &mut context, strings, None)
                 .ok()
@@ -738,9 +901,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     receiver_key_for_resolved_parameter(
                         function_name,
                         ty,
-                        registered_generic_parameters
-                            .as_ref()
-                            .map(|registered| registered.list_id),
+                        None,
                         context.type_environment,
                         parameter.span,
                     )
@@ -769,6 +930,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             early.pending_receivers.insert(
                 key.clone(),
                 PendingReceiverMethod {
+                    generic: !generic_parameters.is_empty(),
+                    evaluation: signature.evaluation,
                     path: header.declaration_path,
                     source_file,
                     declaration_span: header.name_span,
@@ -1265,6 +1428,7 @@ fn build_generic_function_template(
     );
 
     GenericFunctionTemplate {
+        external_binding: None,
         function_path: header.declaration_path.to_owned(),
         source_file,
         declaration_identity: None,
@@ -1286,119 +1450,24 @@ fn collect_type_parameter_ids_from_signature_type_ids(
     used_parameters: &mut FxHashSet<TypeParameterId>,
 ) {
     for parameter in &signature.parameters {
-        collect_type_parameter_ids_from_type_id(
+        collect_type_parameter_ids_from_type(
             parameter.type_id,
-            type_environment,
             canonical_by_local,
+            type_environment,
             used_parameters,
         );
     }
 
-    // A Never contract names no return type, so it contributes no generic parameter uses.
     if let Some(returns) = signature.return_contract.ordinary() {
-        for return_type_id in returns.success() {
-            collect_type_parameter_ids_from_type_id(
-                *return_type_id,
-                type_environment,
+        for type_id in returns.success().iter().copied().chain(returns.error()) {
+            collect_type_parameter_ids_from_type(
+                type_id,
                 canonical_by_local,
-                used_parameters,
-            );
-        }
-        if let Some(return_type_id) = returns.error() {
-            collect_type_parameter_ids_from_type_id(
-                return_type_id,
                 type_environment,
-                canonical_by_local,
                 used_parameters,
             );
         }
     }
-}
-
-fn collect_type_parameter_ids_from_type_id(
-    type_id: TypeId,
-    type_environment: &TypeEnvironment,
-    canonical_by_local: &FxHashMap<TypeParameterId, GenericParameterId>,
-    used_parameters: &mut FxHashSet<TypeParameterId>,
-) {
-    match type_environment.get(type_id) {
-        Some(TypeDefinition::GenericParameter(parameter)) => {
-            if let Some(local_id) =
-                local_id_for_canonical_parameter(parameter.id, canonical_by_local)
-            {
-                used_parameters.insert(local_id);
-            }
-        }
-
-        Some(TypeDefinition::Constructed(constructed)) => {
-            for argument in constructed.arguments.iter() {
-                collect_type_parameter_ids_from_type_id(
-                    *argument,
-                    type_environment,
-                    canonical_by_local,
-                    used_parameters,
-                );
-            }
-        }
-
-        Some(TypeDefinition::Function(function)) => {
-            for parameter in function.parameters.iter() {
-                collect_type_parameter_ids_from_type_id(
-                    parameter.type_id,
-                    type_environment,
-                    canonical_by_local,
-                    used_parameters,
-                );
-            }
-
-            if let Some(returns) = function.return_contract.ordinary() {
-                for return_type_id in returns.success() {
-                    collect_type_parameter_ids_from_type_id(
-                        *return_type_id,
-                        type_environment,
-                        canonical_by_local,
-                        used_parameters,
-                    );
-                }
-
-                if let Some(error_return) = returns.error() {
-                    collect_type_parameter_ids_from_type_id(
-                        error_return,
-                        type_environment,
-                        canonical_by_local,
-                        used_parameters,
-                    );
-                }
-            }
-        }
-
-        Some(TypeDefinition::GenericInstance(instance)) => {
-            for argument in instance.arguments.iter() {
-                collect_type_parameter_ids_from_type_id(
-                    *argument,
-                    type_environment,
-                    canonical_by_local,
-                    used_parameters,
-                );
-            }
-        }
-
-        Some(
-            TypeDefinition::Builtin(..) | TypeDefinition::Custom(..) | TypeDefinition::External(..),
-        )
-        | None => {}
-    }
-}
-
-fn local_id_for_canonical_parameter(
-    canonical_id: GenericParameterId,
-    canonical_by_local: &FxHashMap<TypeParameterId, GenericParameterId>,
-) -> Option<TypeParameterId> {
-    canonical_by_local
-        .iter()
-        .find_map(|(local_id, mapped_canonical_id)| {
-            (*mapped_canonical_id == canonical_id).then_some(*local_id)
-        })
 }
 
 /// Reject const declaration forms the compiler-only executor cannot represent.
@@ -1407,21 +1476,11 @@ fn local_id_for_canonical_parameter(
 ///      parameters and return contracts must fail before any body or caller depends on them.
 fn validate_const_function_declaration(
     header: &Header,
-    generic_parameters: &GenericParameterList,
     signature: &FunctionSignatureSyntax,
     resolved_signature: &ResolvedFunctionSignature,
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
     let function_name = path_fork.component(header.declaration_path);
-
-    if !generic_parameters.is_empty() {
-        return Err(names_declarations::invalid_declaration(
-            InvalidDeclarationReason::ConstFunctionCannotBeGeneric,
-            function_name,
-            header.name_span,
-        )
-        .into());
-    }
 
     for (index, parameter) in resolved_signature.signature.parameters.iter().enumerate() {
         if !parameter.value_mode.is_mutable() {

@@ -215,10 +215,17 @@ listed = sync_navigation(sidebar_id)!
         ]
 
         [matrix_data:
+            [: Trusted scalar bindings]
+            [:[status_partial]]
+            [: Compiler registration / HTML-JS / selected HTML-Wasm]
+            [$md: Test-only Core and Builder declarations link numeric parameters, preserve exact types and keep the declared error channel. `scalar_binding_wrapped_runtime` exercises aliases, generic wrappers, shared JS helpers and retained Dec values. `scalar_binding_wasm_only` runs an I32 projection without a JS adapter. Missing implementations reject active calls. `scalar_binding_forged_annotation_rejected` checks that JS annotations cannot grant these privileges. File-backed WAT, generic container bindings and public generic Math are not available.]
+        ]
+
+        [matrix_data:
             [: Core math package]
             [:[status_partial]]
             [: HTML-JS, constants compile-time (Wasm rejected)]
-            [$md: All 32 registered `F64` functions and 6 compile-time constants require an explicit dependency. `fast_hypot` is the only fast counterpart. Its failures always trap. Coverage includes direct, alias, namespace and re-exported calls, constraints and Wasm rejection. Generic `min`, `max`, `clamp` and uniformly fallible `abs` wait on trusted scalar bindings and JS/WAT delivery. HTML-Wasm lowering and const evaluation of function calls stay unsupported. See @../../packages/core/math (@core/math).]
+            [$md: All 32 registered `F64` functions and 6 compile-time constants require an explicit dependency. `fast_hypot` is the only fast counterpart. Its failures always trap. Coverage includes direct, alias, namespace and re-exported calls, constraints and Wasm rejection. Use `F64` inputs and results as in `core_math_basic_functions`. The generic `min`, `max`, `clamp` and fallible `abs` examples describe the accepted design, not the registered package. File-backed WAT is not available. HTML-Wasm lowering and const evaluation of function calls stay unsupported. See @../../packages/core/math (@core/math).]
         ]
 
         [matrix_data:
@@ -297,13 +304,6 @@ listed = sync_navigation(sidebar_id)!
             [:[status_deferred]]
             [: Frontend (rejection diagnostics)]
             [: JS provider diagnostics reject unsupported public binding forms. Add further binding forms only when their package contract is clear and fits existing ownership.]
-        ]
-
-        [matrix_data:
-            [: Generic binding-backed package functions]
-            [:[status_deferred]]
-            [: Frontend (rejection diagnostics)]
-            [: External signature validation rejects generic binding-backed surfaces. Binding-backed packages expose concrete functions, opaque types and constants only.]
         ]
 
         [matrix_data:

@@ -1,4 +1,6 @@
 @provider Wrapper
 
+wrapped Wrapper of I32 = Wrapper(1, "caption-text")
+
 $runtime
-[: [Wrapper(1, "caption-text").caption()]]
+[: [wrapped.caption()]]

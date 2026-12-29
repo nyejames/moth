@@ -9,7 +9,10 @@ size {this Card, height I32, width I32 -> String:
     return [:[this.name] first [height] second [width]]
 }
 
-local_size type T is SIZED {item T -> String:
+T = SIZED
+TSteps = STEPS
+
+local_size {item T -> String:
     return item.size(height = 2, width = 1)
 }
 
@@ -32,7 +35,7 @@ closing {this Card -> String:
     return "closing"
 }
 
-steps type T is STEPS {item T -> String:
+steps {item TSteps -> String:
     return [:[item.closing()] [item.opening()] [item.middle()]]
 }
 

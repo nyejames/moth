@@ -1,0 +1,12 @@
+SIZED = {
+    length {This -> I32},
+}
+
+Item = {}
+Box of Item = (value Item)
+
+measure {
+    this Box of Item, other SIZED -> I32
+:
+    return other.length()
+}

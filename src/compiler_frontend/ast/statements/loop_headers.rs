@@ -806,49 +806,33 @@ fn parse_pipe_binding_suffix_cursor(
         collect_top_level_cursor_indexes(token_stream, header_start, header_end, |tag| {
             tag == TokenTag::TYPE_PARAMETER_BRACKET
         })?;
-    if pipe_indices.is_empty() {
-        return Ok(None);
-    }
-
-    let last_index = header_end.checked_sub(1);
-    if last_index
-        .and_then(|index| token_tag_at(token_stream, index))
-        .is_none_or(|tag| tag != TokenTag::TYPE_PARAMETER_BRACKET)
-    {
-        // A complete binding pair followed by a step is the authored step in the wrong place,
-        // not a missing closing pipe. The step marker names the construct to move.
-        if let [_, close_pipe_index] = pipe_indices.as_slice()
-            && let Some(by_index) = find_top_level_cursor_token(
-                token_stream,
-                close_pipe_index.saturating_add(1),
-                header_end,
-                |tag| tag == TokenTag::BY,
-            )?
-        {
+    let (open_pipe_index, close_pipe_index) = match pipe_indices.as_slice() {
+        [] => return Ok(None),
+        [open, close] => (*open, *close),
+        [open] if *open + 1 < header_end => {
             return loop_header_error(
-                InvalidLoopHeaderReason::MisplacedLoopStep,
-                token_stream.span_at(by_index),
+                InvalidLoopHeaderReason::MissingClosingPipe,
+                token_stream.span_at(header_end - 1),
             );
         }
-        return loop_header_error(
-            InvalidLoopHeaderReason::MissingClosingPipe,
-            last_index.and_then(|index| token_stream.span_at(index)),
-        );
-    }
+        [open, ..] => {
+            return loop_header_error(
+                InvalidLoopHeaderReason::MalformedBindingPipes,
+                token_stream.span_at(*open),
+            );
+        }
+    };
 
-    if pipe_indices.len() != 2 {
+    let trailing_start = (close_pipe_index + 1..header_end).find(|index| {
+        token_tag_at(token_stream, *index).is_some_and(|tag| tag != TokenTag::NEWLINE)
+    });
+    // Only a step immediately following the closed binding pair has a targeted repair.
+    if let Some(start) = trailing_start
+        && token_tag_at(token_stream, start) == Some(TokenTag::BY)
+    {
         return loop_header_error(
-            InvalidLoopHeaderReason::MalformedBindingPipes,
-            token_stream.span_at(pipe_indices[0]),
-        );
-    }
-
-    let open_pipe_index = pipe_indices[0];
-    let close_pipe_index = pipe_indices[1];
-    if close_pipe_index <= open_pipe_index {
-        return loop_header_error(
-            InvalidLoopHeaderReason::MalformedBindingPipes,
-            token_stream.span_at(open_pipe_index),
+            InvalidLoopHeaderReason::MisplacedLoopStep,
+            token_stream.span_at(start),
         );
     }
 
@@ -864,6 +848,12 @@ fn parse_pipe_binding_suffix_cursor(
         close_pipe_index,
         string_table,
     )?;
+    if let Some(start) = trailing_start {
+        return loop_header_error(
+            InvalidLoopHeaderReason::UnexpectedAfterBindings,
+            token_stream.span_at(start),
+        );
+    }
 
     Ok(Some(CursorBindingSuffixSplit {
         core_end: open_pipe_index,

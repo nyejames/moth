@@ -1,0 +1,11 @@
+Item = {}
+
+Layer of Item = (value Item)
+
+$export
+grow {
+    value Item -> I32
+:
+    next Layer of Item = Layer(value)
+    return grow(next)
+}

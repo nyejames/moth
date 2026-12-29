@@ -10,7 +10,9 @@ format {
     return [:[this.text]:[value]]
 }
 
-show type Item is FORMATTER {
+Item = FORMATTER
+
+show {
     item Item -> String
 :
     return item.format(3)

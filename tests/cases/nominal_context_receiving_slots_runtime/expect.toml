@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "local/10 call=20 field/30 fallback/50 element/40 default=parameter/60 saved/70 flag/true mirror=70/70 slot/80"

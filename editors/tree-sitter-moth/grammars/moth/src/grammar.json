@@ -5044,24 +5044,79 @@
           }
         },
         {
-          "type": "ALIAS",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_block_open"
-          },
-          "named": false,
-          "value": "{"
-        },
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_block_open"
+                  },
+                  "named": false,
+                  "value": "{"
+                },
+                {
+                  "type": "REPEAT",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_statement_break"
+                  }
+                },
+                {
+                  "type": "STRING",
+                  "value": "}"
+                }
+              ]
+            },
+            {
+              "type": "FIELD",
+              "name": "limit",
+              "content": {
+                "type": "SYMBOL",
+                "name": "numeric_family"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "numeric_family": {
+      "type": "CHOICE",
+      "members": [
         {
-          "type": "REPEAT",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_statement_break"
-          }
+          "type": "STRING",
+          "value": "NUMERIC"
         },
         {
           "type": "STRING",
-          "value": "}"
+          "value": "INTEGER"
+        },
+        {
+          "type": "STRING",
+          "value": "SIGNED_INTEGER"
+        },
+        {
+          "type": "STRING",
+          "value": "FLOAT"
+        },
+        {
+          "type": "STRING",
+          "value": "DEC"
+        },
+        {
+          "type": "STRING",
+          "value": "INT_16_PLUS"
+        },
+        {
+          "type": "STRING",
+          "value": "INT_32_PLUS"
+        },
+        {
+          "type": "STRING",
+          "value": "FLOAT_32_PLUS"
         }
       ]
     },
@@ -5291,10 +5346,6 @@
           "value": "}"
         }
       ]
-    },
-    "trait_reference": {
-      "type": "SYMBOL",
-      "name": "identifier"
     },
     "trait_requirement": {
       "type": "SEQ",

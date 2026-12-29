@@ -110,9 +110,9 @@ behaviour. A fast range guard counts as fast use even when the loop header
 contains no authored arithmetic. This includes a guard in a statically skipped
 handler or in statements after a terminator.
 
-A generic function's constraints are verified separately for each materialised
-instance. A dormant generic template has no executable body, so it publishes no
-guarantee until an instance is materialised.
+Moth verifies a generic function's execution constraints for each concrete
+instance. A dormant generic template has no executable body and publishes no
+instance guarantee. The `must` items don't change the declared type limits.
 
 An unclassified external call rejects `must NOT_USE_FAST_MATH` because its fast behaviour
 cannot be certified absent. Replace the callable or use an officially trusted

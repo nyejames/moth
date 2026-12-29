@@ -19,6 +19,7 @@ use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisat
 use super::stable_types::GeneratedFoldedValueMaterialiser;
 use crate::build_system::create_project_modules::compile_project_frontend;
 use crate::builder_surface::BuilderSurface;
+use crate::builder_surface::core_packages::register_core_random_package;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::AstBuildResult;
 use crate::compiler_frontend::ast::Stage0ResolutionFacts;
@@ -48,15 +49,20 @@ use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext
 use crate::compiler_frontend::compiler_messages::render::terminal::format_guidance_view;
 use crate::compiler_frontend::compiler_messages::render::terse::format_terse_diagnostic_reports;
 use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::datatypes::{builtin_type_ids, environment::TypeEnvironment};
 use crate::compiler_frontend::execution_constraints::{
     ConstraintObligations, ExecutionConstraint, SelectedMethod,
 };
-use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::external_packages::{
+    CallTarget, ExternalPackageRegistry, ExternalSymbolId,
+};
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicFoldedValue,
 };
-use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
+use crate::compiler_frontend::headers::binding_environment::{
+    ResolvedQualifiedTarget, SourceFunctionTarget,
+};
 use crate::compiler_frontend::headers::parse_file_headers::{
     FileRole, HeaderParseOptions, bind_module_headers, prepare_file_from_tokens,
     prepare_header_syntax,
@@ -64,9 +70,12 @@ use crate::compiler_frontend::headers::parse_file_headers::{
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::functions::HirFunctionOriginLookup;
 use crate::compiler_frontend::hir::hir_builder::lower_module;
+use crate::compiler_frontend::hir::statements::HirStatementKind;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistry;
-use crate::compiler_frontend::module_compilation::generated::install_generated_request_contracts;
+use crate::compiler_frontend::module_compilation::generated::{
+    GeneratedRequestProjectionFailure, install_generated_request_contracts,
+};
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::paths::file_references::{
     ResolvedFileMember, ResolvedFileReference, ResolvedFileReferenceOutcome,
@@ -277,7 +286,7 @@ fn capture_test_body(
         path_fork,
         Some(&donor_identity),
         StableBodyCaptureFacts {
-            qualified_references: &[],
+            qualified_references: Vec::new(),
             stage0_resolution_facts: Some(&facts),
             frozen_identity_handle: FrozenIdentityHandle::new(),
         },
@@ -405,7 +414,7 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
         &path_fork,
         Some(&donor_identity),
         StableBodyCaptureFacts {
-            qualified_references: &[],
+            qualified_references: Vec::new(),
             stage0_resolution_facts: Some(&facts),
             frozen_identity_handle: FrozenIdentityHandle::new(),
         },
@@ -494,7 +503,7 @@ fn missing_content_fold_fails_loudly_during_capture() {
         &path_fork,
         Some(&donor_identity),
         StableBodyCaptureFacts {
-            qualified_references: &[],
+            qualified_references: Vec::new(),
             stage0_resolution_facts: Some(&facts),
             frozen_identity_handle: FrozenIdentityHandle::new(),
         },
@@ -724,7 +733,7 @@ fn frozen_body_preserves_multiple_referenced_canonical_path_expressions() {
         &path_fork,
         Some(&donor_identity),
         StableBodyCaptureFacts {
-            qualified_references: &[],
+            qualified_references: Vec::new(),
             stage0_resolution_facts: Some(&facts),
             frozen_identity_handle: FrozenIdentityHandle::new(),
         },
@@ -882,7 +891,7 @@ fn source_body_captures_share_donor_strings_after_construction_owners_drop() {
             &path_fork,
             Some(&donor_identity),
             StableBodyCaptureFacts {
-                qualified_references: &[],
+                qualified_references: Vec::new(),
                 stage0_resolution_facts: Some(&facts),
                 frozen_identity_handle: FrozenIdentityHandle::new(),
             },
@@ -1032,7 +1041,7 @@ fn canonical_string_only_donors_borrow_identity_without_retaining_file_tokens() 
         &path_fork,
         Some(&donor_identity),
         StableBodyCaptureFacts {
-            qualified_references: &[],
+            qualified_references: Vec::new(),
             stage0_resolution_facts: body.resolution_facts().map(Arc::as_ref),
             frozen_identity_handle: FrozenIdentityHandle::new(),
         },
@@ -1199,7 +1208,7 @@ fn donor_numeric_literal_text_renders_through_borrowed_origin() {
         &path_fork,
         Some(&donor_identity),
         StableBodyCaptureFacts {
-            qualified_references: &[],
+            qualified_references: Vec::new(),
             stage0_resolution_facts: body.resolution_facts().map(Arc::as_ref),
             frozen_identity_handle: FrozenIdentityHandle::new(),
         },
@@ -1625,8 +1634,9 @@ fn generated_materialisation_rejects_an_incompatible_string_prefix() {
 fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
     let source = concat!(
         "suffix #String = \"retained\"\n",
+        "T = {}\n",
         "$fast_math\n",
-        "draw type T {must NOT_USE_FAST_MATH, name T, fallback String = [[:donor-default[from]]:]  -> String:\n",
+        "draw {must NOT_USE_FAST_MATH, name T, fallback String = [[:donor-default[from]]:]  -> String:\n",
         "    return suffix\n",
         "}\n",
     );
@@ -1935,6 +1945,7 @@ fn retained_template(
     has_body: bool,
 ) -> GenericFunctionTemplate {
     GenericFunctionTemplate {
+        external_binding: None,
         function_path: path,
         source_file: path,
         declaration_identity: Some(declaration_identity),
@@ -1968,9 +1979,9 @@ fn resource_default_materialisation_fixture(
     const_template_default: bool,
 ) -> ResourceDefaultMaterialisationFixture {
     let source = if const_template_default {
-        "draw type T {name T, suffix String = [[:donor-prefix[from]]:]  -> String:\n    return suffix\n}\n"
+        "T = {}\ndraw {name T, suffix String = [[:donor-prefix[from]]:]  -> String:\n    return suffix\n}\n"
     } else {
-        "draw type T {name T, suffix String = \"fallback\"  -> String:\n    return \"ok\"\n}\n"
+        "T = {}\ndraw {name T, suffix String = \"fallback\"  -> String:\n    return \"ok\"\n}\n"
     };
     let (mut build_result, path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
@@ -2114,7 +2125,7 @@ struct ResourceBodyMaterialisationFixture {
 fn resource_body_materialisation_fixture(
     scoped_owner: Option<StableResourceOwnerId>,
 ) -> ResourceBodyMaterialisationFixture {
-    let source = "draw type T {name T  -> String:\n    return \"placeholder\"\n}\n";
+    let source = "T = {}\ndraw {name T  -> String:\n    return \"placeholder\"\n}\n";
     let (mut build_result, mut path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
 
@@ -2696,7 +2707,7 @@ fn materialised_generic_bodies_keep_colliding_path_facts_separate() {
             &path_fork,
             Some(&donor_identity),
             StableBodyCaptureFacts {
-                qualified_references: &[],
+                qualified_references: Vec::new(),
                 stage0_resolution_facts: Some(&facts),
                 frozen_identity_handle: FrozenIdentityHandle::new(),
             },
@@ -3609,9 +3620,11 @@ fn replayed_nested_nominal_application_demands_its_private_builtin_proof() {
     let (build, mut paths, mut strings) = parse_single_file_ast_build_result(
         r#"
 READS = { get {must NOT_FAIL, This, index I32 -> I32, Error!}, }
-Inspection type Subject is READS = (subject Subject)
+Subject = READS
+Inspection of Subject = (subject Subject)
 
-probe type Marker {marker Marker, items [I32] -> I32:
+Marker = {}
+probe {marker Marker, items [I32] -> I32:
     inspections [Inspection of [I32]] = [Inspection(items)]
     return inspections.length()
 }
@@ -3658,22 +3671,24 @@ HANDLER = {
     handle {This, request Request -> String},
 }
 
-Packet type T = (payload T, stamp Stamp)
+T = {}
+Receiver = HANDLER
+Packet of T = (payload T, stamp Stamp)
 
-handle type T {
+handle {
     this Packet of T, query Request -> String
 :
     return "handled"
 }
 
-render type T is HANDLER {
-    value T -> String
+render {
+    value Receiver -> String
 :
     return value.handle(request = Request::Query)
 }
 
 $export
-show type T {
+show {
     value T -> String
 :
     packet Packet of I32 = Packet(42, Stamp(7))
@@ -3826,6 +3841,7 @@ show type T {
         &capture.context().external_package_registry,
         &paths,
         &mut generated.build_result.ast,
+        &mut Default::default(),
     )
     .expect("the frozen private handler selection must issue the render request");
     let render = requests.pop().expect("show requests render").identity;
@@ -3858,6 +3874,7 @@ show type T {
         &capture.context().external_package_registry,
         &paths,
         &mut rendered.build_result.ast,
+        &mut Default::default(),
     )
     .expect("render should dispatch to the retained private receiver template");
     let [handle] = requests.as_slice() else {
@@ -3902,10 +3919,12 @@ $runtime
         (
             "carrier/@package.moth",
             r#"
-$export
-Box type T = (payload T, code I32)
+T = {}
 
-read_code type T {
+$export
+Box of T = (payload T, code I32)
+
+read_code {
     this Box of T -> I32
 :
     return this.code
@@ -3930,7 +3949,7 @@ unrelated {
 }
 
 $export
-Envelope type T = (boxed Box of T, receipt Receipt)
+Envelope of T = (boxed Box of T, receipt Receipt)
 
 $export
 make_numbers {
@@ -3959,7 +3978,8 @@ READ_CODE = {
     read_code {This -> I32},
 }
 
-read_bound type Data is READ_CODE {
+Data = READ_CODE
+read_bound {
     item Data -> I32
 :
     return item.read_code()
@@ -3969,12 +3989,16 @@ HAS_RECEIPT = {
     receipt_total {This -> I32},
 }
 
-total_bound type Value is HAS_RECEIPT {value Value -> I32:
+Value = HAS_RECEIPT
+total_bound {value Value -> I32:
     return value.receipt_total()
 }
 
+Marker = {}
+T = {}
+
 $export
-from_concrete type Marker {
+from_concrete {
     marker Marker, envelope Envelope of I32 -> I32
 :
     code = read_bound(envelope.boxed)
@@ -3982,21 +4006,21 @@ from_concrete type Marker {
 }
 
 $export
-from_symbolic type T {
+from_symbolic {
     envelope Envelope of T -> I32
 :
     return read_bound(envelope.boxed)
 }
 
 $export
-receipt_from_factory type Marker {
+receipt_from_factory {
     marker Marker -> I32
 :
     return make_numbers().receipt.total
 }
 
 $export
-keep type T {
+keep {
     item T -> T
 :
     return item
@@ -4157,7 +4181,7 @@ fn callable_only_nominal_signature_retains_private_blueprint() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
         "Packet = (details = (text String = \"retained\"))\n",
         "make {  -> Packet:\n    return Packet()\n}\n",
-        "draw type T {value T  -> String:\n    return make().details.text\n}\n",
+        "T = {}\ndraw {value T  -> String:\n    return make().details.text\n}\n",
     ))
     .expect("private callable nominal source should build");
     let preparation = prepare_closure_fixture(build_result, &path_fork);
@@ -4350,7 +4374,7 @@ fn detached_generic_retains_only_installed_string_constants_after_store_release(
     // The required constant's value is inlined from its sibling, not a retained path edge.
     source.push_str(concat!(
         "required #String = fixture_constant_0000\n",
-        "probe type T {value T  -> String:\n    return required\n}\n",
+        "T = {}\nprobe {value T  -> String:\n    return required\n}\n",
     ));
     let (build_result, paths, mut strings) =
         parse_single_file_ast_build_result(&source).expect("string constants should build");
@@ -4464,16 +4488,138 @@ fn no_generic_preparation_retains_no_local_folded_payload() {
 fn nested_template_retains_helper_only_constant_after_declaring_capture_release() {
     let (build_result, paths, strings) = parse_single_file_ast_build_result(concat!(
         "hidden #String = \"inner-only\"\n",
-        "inner type T {value T, suffix String = [[:[hidden][from]]:]  -> String:\n    return hidden\n}\n",
-        "outer type T {value T  -> String:\n    return inner(value)\n}\n",
+        "T = {}\ninner {value T, suffix String = [[:[hidden][from]]:]  -> String:\n    return hidden\n}\n",
+        "outer {value T  -> String:\n    return inner(value)\n}\n",
     ))
     .expect("nested generic source should build");
     assert_nested_closure_materialises(build_result, paths, strings, false);
 }
 
+#[test]
+fn frozen_qualified_scalar_call_rebases_to_the_active_registry() {
+    let mut donor_registry = ExternalPackageRegistry::new().with_test_packages_for_integration();
+    register_core_random_package(&mut donor_registry);
+    let mut recipient_registry = ExternalPackageRegistry::new();
+    register_core_random_package(&mut recipient_registry);
+    let recipient_registry = recipient_registry.with_test_packages_for_integration();
+    let second_id = |registry: &ExternalPackageRegistry| {
+        let Some(ExternalSymbolId::Function(id)) =
+            registry.resolve_package_symbol("@core/scalars", "second")
+        else {
+            panic!("each registry must expose the scalar binding");
+        };
+        id
+    };
+    let donor_id = second_id(&donor_registry);
+    let recipient_id = second_id(&recipient_registry);
+    assert_ne!(
+        donor_id, recipient_id,
+        "test with different declaration IDs"
+    );
+    let donor_symbol = donor_registry
+        .canonical_symbol_identity(ExternalSymbolId::Function(donor_id))
+        .expect("second has a canonical identity");
+    let arguments = [NumericScalar::Fixed(FixedScalar::I64)];
+    let donor_instance = donor_registry
+        .scalar_instance_id(donor_id, &arguments)
+        .expect("the donor maps I64");
+    let recipient_instance = recipient_registry
+        .scalar_instance_id(recipient_id, &arguments)
+        .expect("the recipient maps I64");
+    assert_ne!(
+        donor_instance, recipient_instance,
+        "test with different concrete instance IDs",
+    );
+
+    let (build, mut paths, mut strings) = parse_closure_files_with_registry(
+        &[(
+            "@entry.moth",
+            r#"Reading = INTEGER
+
+forward {
+    a Reading, b Reading -> Reading
+:
+    return @core/scalars second(a, b)
+}
+"#,
+        )],
+        donor_registry,
+    );
+    let donor = prepare_closure_fixture(build, &paths);
+    let declaring_context = &donor.stable_context;
+    let [forward] = declaring_context.artefacts.as_ref() else {
+        panic!("the declaring context must retain only forward");
+    };
+    let [(_, qualified)] = forward.body.qualified_references.as_ref() else {
+        panic!("forward must retain its qualified occurrence");
+    };
+    assert!(matches!(
+        &qualified.target,
+        ResolvedQualifiedTarget::External { symbol_id } if symbol_id == &donor_symbol
+    ));
+    let identity = GeneratedFunctionIdentity::new(
+        forward.declaration_identity.clone(),
+        Box::new([CanonicalTypeIdentity::Builtin(
+            CanonicalBuiltinType::FixedScalar(FixedScalar::I64),
+        )]),
+        Box::new([]),
+    );
+    let mut requester = donor.clone();
+    requester.external_package_registry = Arc::new(recipient_registry);
+    let providers = empty_provider_materialisations();
+    let generated = declaring_context
+        .materialise_ast_at(
+            0,
+            ModuleMaterialisationInput {
+                identity: &identity,
+                requester_context: &requester,
+                requester_call_span: None,
+                external_package_registry: &requester.external_package_registry,
+                string_table: &mut strings,
+                path_fork: &mut paths,
+                style_directives: &requester.style_directives,
+                provider_materialisations: &providers,
+                template_const_loop_iteration_limit: requester.template_const_loop_iteration_limit,
+                #[cfg(feature = "timers")]
+                timing_context: None,
+            },
+        )
+        .expect("the retained qualified call must open in the independent registry");
+    let lowered = lower_module(
+        generated.build_result.ast,
+        &mut strings,
+        &mut paths,
+        HirFunctionOriginLookup::default(),
+        generated.build_result.module_resources,
+        Default::default(),
+        &requester.external_package_registry,
+    )
+    .expect("the generated body must lower against the recipient registry");
+    assert!(
+        lowered
+            .hir_module
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
+                statement.kind,
+                HirStatementKind::Call { target: CallTarget::External(id), .. }
+                    if id == recipient_instance
+            )),
+        "the generated wrapper must call the recipient's concrete binding instance",
+    );
+}
+
 /// Build real per-file binding rows rather than relabelling a single-file token fixture.
 pub(super) fn parse_closure_files(
     files: &[(&str, &str)],
+) -> (AstBuildResult, PathInternerFork, StringTable) {
+    parse_closure_files_with_registry(files, ExternalPackageRegistry::new())
+}
+
+fn parse_closure_files_with_registry(
+    files: &[(&str, &str)],
+    registry: ExternalPackageRegistry,
 ) -> (AstBuildResult, PathInternerFork, StringTable) {
     let directory = tempfile::tempdir().expect("the fixture directory should create");
     let mut canonical_files = Vec::new();
@@ -4496,7 +4642,7 @@ pub(super) fn parse_closure_files(
             .expect("the real source snapshots should register"),
     );
     let styles = StyleDirectiveRegistry::built_ins();
-    let registry = Arc::new(ExternalPackageRegistry::new());
+    let registry = Arc::new(registry);
     let mut frontend = CompilerFrontend::new(
         Default::default(),
         strings,
@@ -4598,11 +4744,11 @@ fn nested_template_retains_distinct_source_dependency_visibility() {
         ("@entry.moth", "@outer outer\n"),
         (
             "outer.moth",
-            "@inner inner\nouter type T {value T  -> String:\n    return inner(value)\n}\n",
+            "@inner inner\nT = {}\nouter {value T  -> String:\n    return inner(value)\n}\n",
         ),
         (
             "inner.moth",
-            "@secret hidden\ninner type T {value T, suffix String = [[:[hidden][from]]:]  -> String:\n    return hidden\n}\n",
+            "@secret hidden\nT = {}\ninner {value T, suffix String = [[:[hidden][from]]:]  -> String:\n    return hidden\n}\n",
         ),
         ("secret.moth", "hidden #String = \"inner-only\"\n"),
     ]);
@@ -4633,7 +4779,7 @@ fn callable_only_choice_signature_retains_private_hir_shell() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
         "Signal = (label String = \"ready\" :\n    Ready = (detail = (count I32 = 4)),\n    Waiting,\n)\n",
         "make {  -> Signal:\n    return Signal::Ready()\n}\n",
-        "draw type T {value T  -> Bool:\n    return make() is make()\n}\n",
+        "T = {}\ndraw {value T  -> Bool:\n    return make() is make()\n}\n",
     ))
     .expect("private callable choice source should build");
     let preparation = prepare_closure_fixture(build_result, &path_fork);
@@ -4683,13 +4829,13 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
                 "@label DISPLAY_TEXT, Label\n@box Box\n",
                 "LabelBox as Box of Label\n",
                 "SHORT_DISPLAY = {\n    display {This -> String},\n}\n",
-                "inner type InnerValue is SHORT_DISPLAY {value InnerValue  -> String:\n",
+                "InnerValue = SHORT_DISPLAY\ninner {value InnerValue  -> String:\n",
                 "    return value.display()\n}\n",
-                "middle type MiddleValue is DISPLAY_TEXT {value MiddleValue  -> String:\n",
+                "MiddleValue = DISPLAY_TEXT\nmiddle {value MiddleValue  -> String:\n",
                 "    return inner(value)\n}\n",
-                "outer type OuterValue is DISPLAY_TEXT {value OuterValue  -> String:\n",
+                "OuterValue = DISPLAY_TEXT\nouter {value OuterValue  -> String:\n",
                 "    return middle(value)\n}\n",
-                "result = outer(Box(Label(\"ok\")))\n",
+                "boxed LabelBox = Box(Label(\"ok\"))\nresult = outer(boxed)\n",
             ),
         ),
         (
@@ -4704,8 +4850,8 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             "box.moth",
             concat!(
                 "@label DISPLAY_TEXT\n",
-                "Box type T is DISPLAY_TEXT = (value T, quality I32 = 0)\n",
-                "display type T is DISPLAY_TEXT {this Box of T  -> String:\n",
+                "T = DISPLAY_TEXT\nBox of T = (value T, quality I32 = 0)\n",
+                "display {this Box of T  -> String:\n",
                 "    return this.value.display()\n}\n",
             ),
         ),
@@ -4840,6 +4986,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
         &builder.context().external_package_registry,
         &path_fork,
         &mut build_result.ast,
+        &mut Default::default(),
     )
     .expect("the real request owner should canonicalise the selected evidence");
     assert_eq!(
@@ -4911,8 +5058,9 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
         &builder.context().external_package_registry,
         &path_fork,
         &mut build_result.ast,
+        &mut Default::default(),
     );
-    let Err(collision) = collision else {
+    let Err(GeneratedRequestProjectionFailure::Infrastructure(collision)) = collision else {
         panic!("different canonical instances cannot share one local target path");
     };
     assert_eq!(collision.kind, InfrastructureFailureKind::Internal);
@@ -5002,6 +5150,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             &next_builder.context().external_package_registry,
             &paths,
             &mut materialised.build_result.ast,
+            &mut Default::default(),
         )
         .expect("nested canonical requests must use their actual selected evidence");
         let capture = next_builder.context();
@@ -5027,10 +5176,18 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
                 "repeated bodyless receiver reconstruction must reuse the nominal parameter owner",
             );
         drop(resources);
+        let demand = &identity.evidence()[0];
+        let target = next
+            .evidence_target(demand.target_type_identity())
+            .expect("the target application must resolve in its issuer");
+        let bound = next
+            .trait_environment
+            .id_for_canonical_identity(demand.trait_identity())
+            .expect("the trait must resolve in its issuer");
         let reinstalled = next
-            .selected_members
-            .get(&identity.evidence()[0])
-            .and_then(|evidence_id| next.trait_evidence_environment.get(*evidence_id))
+            .trait_evidence_environment
+            .lookup(target, bound)
+            .and_then(|evidence_id| next.trait_evidence_environment.get(evidence_id))
             .expect("the consumer must reinstall the selected row");
         assert_eq!(
             next.stable_type_identity(reinstalled.target_type_id)
@@ -5105,7 +5262,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
 #[test]
 fn materialised_generic_body_does_not_republish_local_docs() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
-        "draw type T {value T  -> String:\n",
+        "T = {}\ndraw {value T  -> String:\n",
         "    --[:Authored local docs.]\n",
         "    text #String = \"x\"\n",
         "    return text\n",

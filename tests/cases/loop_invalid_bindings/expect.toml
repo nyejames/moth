@@ -1,7 +1,8 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0029", "MOTH-SYNTAX-0029", "MOTH-SYNTAX-0029", "MOTH-SYNTAX-0029", "MOTH-RULE-0039"]
+diagnostic_codes = ["MOTH-SYNTAX-0029", "MOTH-SYNTAX-0029", "MOTH-SYNTAX-0029", "MOTH-SYNTAX-0029", "MOTH-SYNTAX-0029", "MOTH-RULE-0039"]
+message_contains = ["Loop bindings must come last in the header."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0029"
@@ -34,6 +35,14 @@ occurrence = 4
 path = "input/trailing_comma/@entry.moth"
 line = 3
 column = 17
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0029"
+reason = "invalid_loop_header.unexpected_after_bindings"
+occurrence = 5
+path = "input/trailing_tokens/@entry.moth"
+line = 3
+column = 19
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0039"

@@ -1,4 +1,6 @@
-flaky type T {value T, divisor I32  -> I32:
+T = {}
+
+flaky {value T, divisor I32  -> I32:
     return divisor
 }
 

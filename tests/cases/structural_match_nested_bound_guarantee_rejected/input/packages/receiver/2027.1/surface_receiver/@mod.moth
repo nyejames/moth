@@ -4,8 +4,22 @@ READS = {
 }
 
 $export
-Box type T = (value T)
+READABLE = {
+    read {This -> I32},
+}
 
-describe type T is READS {this Box of T -> String:
+Item = READABLE
+
+$export
+Box of Item = (value Item)
+
+describe {this Box of Item -> String:
     return [:value [this.value.read()]]
+}
+
+$export
+make_box {
+    value Item -> Box of Item
+:
+    return Box(value)
 }

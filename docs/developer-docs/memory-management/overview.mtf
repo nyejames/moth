@@ -358,6 +358,16 @@ Local module compilation produces local lifetime constraints and exported summar
     ]
 
     [td:
+        [: Trusted scalar binding access, Dec selection or a concrete Wasm projection]
+        [: `docs/compiler-design-overview.md` > `Trusted scalar-parametric bindings`]
+        [:
+            - `docs/developer-docs/memory-management/borrow-validation/borrow-validation.mtf` > `Function and external-call summaries`
+            - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/lifetime-regions-and-escape-validation.mtf` > `External lifetime boundaries`
+            - `docs/developer-docs/memory-management/runtime-and-backend-lowering/runtime-and-backend-lowering.mtf` > `Compiler-owned scalar adapters`
+        ]
+    ]
+
+    [td:
         [: Native Rust host imports, selected exports, result frames, staged text, resource tokens or the host manifest]
         [:
             - `docs/developer-docs/memory-management/native-host-abi/overview.mtf`

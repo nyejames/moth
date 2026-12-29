@@ -1,5 +1,6 @@
+T = {}
 Holder = (child = (value I32))
-identity type T {value T -> T:
+identity {value T -> T:
     return value
 }
 holder = Holder(child = (value = 7))

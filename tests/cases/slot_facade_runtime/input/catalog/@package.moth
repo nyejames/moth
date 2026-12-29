@@ -1,0 +1,19 @@
+$export
+@models Manifest as PublishedReport, route as select_caption, route_named as select_caption_named, HAS_LENGTH as MEASURABLE, keep_count
+
+$export
+keep {
+    value Item -> Item
+:
+    return value
+}
+
+$export
+keep_number {
+    value Number -> Number
+:
+    return value
+}
+
+Item = {}
+Number = NUMERIC

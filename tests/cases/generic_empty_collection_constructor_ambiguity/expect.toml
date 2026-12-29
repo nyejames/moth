@@ -1,4 +1,12 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-TYPE-0002"]
+diagnostic_codes = ["MOTH-RULE-0057"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0057"
+reason = "invalid_generic_instantiation.cannot_infer_arguments"
+path = "input/@entry.moth"
+line = 6
+column = 11
+count = 1

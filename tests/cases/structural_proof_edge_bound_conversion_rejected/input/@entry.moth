@@ -2,29 +2,40 @@ READS = {
     read {must NOT_USE_FAST_MATH, This -> String},
 }
 
-Label type Tag = (tag Tag, number U8)
-Box type Item = (item Item)
+Tag = {}
+Readable = READS
 
-to_string type Tag {
+Label of Tag = (tag Tag, number U8)
+Box of Tag = (item Label of Tag)
+
+to_string {
     this Label of Tag -> String
 :
     doubled = this.number + this.number
     return [:number=[doubled]]
 }
 
-read type Item is CASTABLE_TO_STRING {
-    this Box of Item -> String
+read {
+    this Box of Tag -> String
 :
+    require_cast(this.item)
     return "uninvoked"
 }
 
-inspect type T is READS {
-    candidate T -> I32
+-- The selected read requires conversion evidence without performing a cast.
+require_cast {
+    candidate CASTABLE_TO_STRING
+:
+}
+
+inspect {
+    candidate Readable -> I32
 :
     return 42
 }
 
 NumberLabel as Label of Bool
-boxed Box of NumberLabel = Box(Label(true, 200))
+boxed Box of Bool = Box(Label(true, 200))
+label NumberLabel = boxed.item
 $runtime
-[:inspection=[inspect(boxed)]]
+[:number=[label.number], inspection=[inspect(boxed)]]

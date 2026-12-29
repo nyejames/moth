@@ -1,7 +1,7 @@
 //! JavaScript value-use lowering and per-function text storage planning.
 //!
-//! Before emission, retained edges, mutable parameters, shared return slots and
-//! non-consuming snapshots seed cell-backed storage. HIR transfers and validated call
+//! Before emission, retained edges, mutable parameters, shared inputs and return slots,
+//! and non-consuming snapshots seed cell-backed storage. HIR transfers and validated call
 //! alias facts propagate that storage class to a fixed point. This pass chooses how
 //! JavaScript carries validated sharing, not whether that sharing is legal.
 //!
@@ -313,7 +313,7 @@ struct TextStoragePlan {
     parameters: FxHashSet<LocalId>,
     cells: FxHashSet<LocalId>,
     links: FxHashMap<LocalId, Vec<LocalId>>,
-    joint_arguments: Vec<Vec<LocalId>>,
+    joint_inputs: Vec<Vec<LocalId>>,
     expression_stack: Vec<HirValueId>,
 }
 
@@ -336,16 +336,20 @@ impl TextStoragePlan {
         }
     }
 
+    fn text_local_load(emitter: &JsEmitter<'_>, value: HirValueId) -> Option<LocalId> {
+        let place = Self::text_load(emitter, value)?;
+        place.projections.is_empty().then_some(place.root)
+    }
+
     fn named_source(emitter: &JsEmitter<'_>, source: LocalId) -> bool {
         emitter.hir.side_table.local_origin_kind(source) == Some(HirLocalOriginKind::User)
     }
 
     fn retain(&mut self, emitter: &JsEmitter<'_>, value: HirValueId) {
-        if let Some(place) = Self::text_load(emitter, value)
-            && place.projections.is_empty()
-            && self.text.contains(&place.root)
+        if let Some(local) = Self::text_local_load(emitter, value)
+            && self.text.contains(&local)
         {
-            self.cells.insert(place.root);
+            self.cells.insert(local);
         }
     }
 
@@ -381,6 +385,19 @@ impl TextStoragePlan {
         self.expression_stack.push(value);
         while let Some(value) = self.expression_stack.pop() {
             match &expressions.expression(value).kind {
+                HirExpressionKind::Closure { captures, .. } => {
+                    // Captures are whole-binding loads. Shared captures cross in separate
+                    // argument bindings, so any common text carrier must exist before binding.
+                    let mut roots = expressions
+                        .values(*captures)
+                        .iter()
+                        .filter_map(|&capture| Self::text_local_load(emitter, capture));
+                    if let (Some(first), Some(second)) = (roots.next(), roots.next()) {
+                        let mut joint = vec![first, second];
+                        joint.extend(roots);
+                        self.joint_inputs.push(joint);
+                    }
+                }
                 HirExpressionKind::MapLiteral(entries) => {
                     for entry in expressions.map_entries(*entries) {
                         self.retain(emitter, entry.value);
@@ -448,8 +465,7 @@ impl TextStoragePlan {
             .iter()
             .enumerate()
             .filter_map(|(index, &value)| {
-                let place = Self::text_load(emitter, value)?;
-                place.projections.is_empty().then_some((index, place.root))
+                Self::text_local_load(emitter, value).map(|root| (index, root))
             })
             .peekable();
         if text_arguments.peek().is_none() {
@@ -497,7 +513,7 @@ impl TextStoragePlan {
             }
         }
         if roots.len() > 1 {
-            self.joint_arguments.push(roots);
+            self.joint_inputs.push(roots);
         }
     }
 
@@ -535,13 +551,13 @@ impl TextStoragePlan {
     }
 
     fn finish(mut self) -> TextStorage {
-        // Shared argument positions can reach distinct retained edges even when no
+        // Aliased arguments or captures can reach distinct retained edges even when no
         // edge escapes the callee. This includes repeated uses of the same binding.
-        if !self.joint_arguments.is_empty() {
+        if !self.joint_inputs.is_empty() {
             let mut components = FxHashMap::default();
             let mut pending = Vec::new();
             let mut seen = FxHashSet::default();
-            for roots in &self.joint_arguments {
+            for roots in &self.joint_inputs {
                 seen.clear();
                 for &root in roots {
                     if let Entry::Vacant(entry) = components.entry(root) {

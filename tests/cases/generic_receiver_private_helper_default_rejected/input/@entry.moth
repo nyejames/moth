@@ -1,8 +1,10 @@
-Counter = (
-    count I32,
+T = {}
+
+Counter of T = (
+    count T,
 )
 
-bump type T {this Counter, value T, label String = [in x: text]  -> T:
+bump {this Counter of T, value T, label String = [in x: text]  -> T:
     return value
 }
 

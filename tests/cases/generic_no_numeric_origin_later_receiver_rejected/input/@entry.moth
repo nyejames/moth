@@ -1,4 +1,5 @@
-empty type T {  -> [T]:
+T = {}
+empty {  -> [T]:
     return []
 }
 

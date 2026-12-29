@@ -1,6 +1,8 @@
 @model/typing make_box
 
-render type Item is CASTABLE_TO_STRING {
+Item = CASTABLE_TO_STRING
+
+render {
     value Item -> String
 :
     return cast value

@@ -9,7 +9,9 @@ apply {this Holder, change {n I32 -> I32} -> I32:
     return change(this.value)
 }
 
-raise type T is APPLIES {item T -> I32:
+T = APPLIES
+
+raise {item T -> I32:
     return item.apply({n: return n + 1})
 }
 

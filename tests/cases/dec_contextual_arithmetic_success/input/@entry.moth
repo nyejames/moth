@@ -138,7 +138,9 @@ make_dec {  -> Dec4:
     return 0.1 + 0.2
 }
 
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 
@@ -238,7 +240,7 @@ take_holder {value Holder of Dec4  -> Dec4:
 
 Money as Dec4
 
-Holder type T = (
+Holder of T = (
     value T,
 )
 

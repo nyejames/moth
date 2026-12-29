@@ -1244,8 +1244,9 @@ display {this Label  -> String:
 }
 
 
+T = DISPLAY_TEXT
 $export
-Box type T is DISPLAY_TEXT = (value T)
+Box of T = (value T)
 "#,
         )
         .unwrap();
@@ -1257,8 +1258,12 @@ Box type T is DISPLAY_TEXT = (value T)
 $export
 @right Box as RightBox, Label as RightLabel, DISPLAY_TEXT as RIGHT_TEXT
 
+Whole = INTEGER
 $export
-Message = (left LeftBox of LeftLabel, right RightBox of RightLabel)
+Count of Whole = (value Whole)
+
+$export
+Message = (left LeftBox of LeftLabel, right RightBox of RightLabel, count Count of I32)
 "#,
     )
     .unwrap();
@@ -1291,6 +1296,10 @@ Message = (left LeftBox of LeftLabel, right RightBox of RightLabel)
         });
         let left = bounds.next().unwrap();
         let right = bounds.next().unwrap();
+        let numeric = bounds.next().unwrap();
+        assert_eq!(numeric.name(), Some("INTEGER"));
+        assert_eq!(numeric.module_path(), None);
+        assert!(!numeric.same_bound(left)?);
         assert_eq!(left.name(), Some("DISPLAY_TEXT"));
         assert_eq!(left.name(), right.name());
         assert_eq!(left.package_name(), right.package_name());
@@ -3245,7 +3254,7 @@ fn registered_package_generic_runtime_helper_diagnostic_names_donor_site() {
     let ui_dir = tempfile::tempdir().expect("should create package directory");
     fs::write(
         ui_dir.path().join("@package.moth"),
-        "$export\nrender type T {x String, value T  -> String:\n    return [\n        in style: [x]\n    ]\n}\n",
+        "T = {}\n$export\nrender {x String, value T  -> String:\n    return [\n        in style: [x]\n    ]\n}\n",
     )
     .expect("should write package source");
     let builder = UiPackageBuilder {
@@ -3257,7 +3266,7 @@ fn registered_package_generic_runtime_helper_diagnostic_names_donor_site() {
     let messages = error.messages().join("\n");
     assert!(messages.contains("MOTH-SYNTAX-0022"), "{messages}");
     assert!(
-        messages.contains("|@package.moth|4:9|"),
+        messages.contains("|@package.moth|5:9|"),
         "the diagnostic must name the authored `in` in the donor package: {messages}"
     );
 }
@@ -3267,15 +3276,15 @@ fn registered_package_generic_late_template_diagnostics_name_donor_site() {
     for (shape, package_source, code, site) in [
         (
             "nested insert",
-            "$export\nrender type T {text String, value T  -> String:\n    return [:[in style:[text]]]\n}\n",
+            "T = {}\n$export\nrender {text String, value T  -> String:\n    return [:[in style:[text]]]\n}\n",
             "MOTH-RULE-0052",
-            "|@package.moth|3:12|",
+            "|@package.moth|4:12|",
         ),
         (
             "const return",
-            "$export\nrender type T {text String, value T  -> String:\n    return [\n        in style: [: red]\n    ]\n}\n",
+            "T = {}\n$export\nrender {text String, value T  -> String:\n    return [\n        in style: [: red]\n    ]\n}\n",
             "MOTH-SYNTAX-0022",
-            "|@package.moth|4:9|",
+            "|@package.moth|5:9|",
         ),
     ] {
         let project_dir = tempfile::tempdir().expect("should create project directory");

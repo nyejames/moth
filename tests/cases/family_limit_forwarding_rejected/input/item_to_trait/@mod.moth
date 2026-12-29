@@ -1,0 +1,17 @@
+Item = {}
+LABEL = {
+    label {This -> String},
+}
+Textual = LABEL
+
+describe {
+    value Textual -> String
+:
+    return value.label()
+}
+
+relay {
+    value Item -> String
+:
+    return describe(value)
+}

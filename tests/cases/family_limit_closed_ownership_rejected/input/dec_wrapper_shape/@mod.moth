@@ -1,0 +1,22 @@
+Scale = DEC
+
+Price = (amount Dec2)
+
+price_amount {
+    this Price -> Dec2
+:
+    return this.amount
+}
+
+accept {
+    value Scale -> Scale
+:
+    return value
+}
+
+probe {
+    value Price -> Bool
+:
+    kept = accept(value)
+    return true
+}

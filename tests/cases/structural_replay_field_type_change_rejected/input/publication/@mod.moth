@@ -10,15 +10,18 @@ BODY_COPY = {
     stamp {This, before String, after String -> String},
 }
 
-format_body type Item is BODY_COPY {
+Item = BODY_COPY
+ItemPublishableCopy = PUBLISHABLE_COPY
+
+format_body {
     item Item -> String
 :
     return [:[item.stamp(after = ")", before = "(")]=[item.body]]
 }
 
 $export
-format_copy type Item is PUBLISHABLE_COPY {
-    item Item -> String
+format_copy {
+    item ItemPublishableCopy -> String
 :
     return [:[item.title] [format_body(item)]]
 }

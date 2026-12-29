@@ -1,0 +1,13 @@
+Signed = SIGNED_INTEGER
+
+accept {
+    value Signed -> Signed
+:
+    return value
+}
+
+probe { -> Bool:
+    item F32 = 1.5
+    kept = accept(item)
+    return true
+}

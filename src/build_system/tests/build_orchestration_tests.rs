@@ -1868,30 +1868,206 @@ fn selected_package_facade_escape_retains_the_installed_source_excerpt() {
     )
     .expect("package facade");
     let declaration = "read_name {  -> String:";
-    fs::write(
-        module.join("@mod.moth"),
-        format!("@project name\n$export\n{declaration}\n    return name\n}}\n"),
-    )
-    .expect("package module");
+    let module_source = module.join("@mod.moth");
+    let build = |source: &str| {
+        fs::write(&module_source, source).expect("package module");
+        let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+        build_project(
+            &HtmlProjectBuilder::new(),
+            root.to_str().expect("UTF-8 test path"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut discovery_stops,
+        )
+        .unwrap_or_else(|never| match never {})
+    };
+    let assert_escape = |result, case, expected_line, reason| {
+        let reports = diagnosed_reports(&result);
+        let (report, diagnostic) = reports
+            .iter()
+            .find(|(_, view)| view.family_view::<ProjectContextEscapeView>().is_some())
+            .unwrap_or_else(|| {
+                panic!(
+                    "{case}: expected facade rejection, got {:?}",
+                    reports
+                        .iter()
+                        .map(|(_, view)| view.descriptor().code)
+                        .collect::<Vec<_>>()
+                )
+            });
+        assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0086", "{case}");
+        assert_eq!(diagnostic.reason_key(), Some(reason), "{case}");
+        if let Some(expected_line) = expected_line {
+            let position = DiagnosticRenderContext::for_report(report)
+                .site_position(diagnostic.primary_site())
+                .expect("the package's retained source ID should resolve");
+            assert_eq!(position.host_path, Some(module_source.as_path()), "{case}");
+            assert_eq!(position.line, expected_line, "{case}");
+        }
+    };
 
-    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
-    let result = build_project(
-        &HtmlProjectBuilder::new(),
-        root.to_str().expect("UTF-8 test path"),
-        &[],
-        &BuildConfigInputSet::new(),
-        &mut discovery_stops,
+    let reachable = "project_context_escape.reachable_executable";
+    let static_body = "    if name is \"renderer\" { return \"yes\" }\n    return \"no\"";
+    for (case, body, sibling) in [
+        ("direct read", "    return name", ""),
+        ("static-only selection", static_body, ""),
+        (
+            "selected value branch reads project context",
+            "    return if true then name else \"no\"",
+            "",
+        ),
+        (
+            "static selection with an uncalled block-backed sibling",
+            static_body,
+            "other { -> String: return name }\n",
+        ),
+        (
+            "value selection with an uncalled block-backed sibling",
+            "    return if name is \"renderer\" then \"yes\" else \"no\"",
+            "other { -> String: return name }\n",
+        ),
+    ] {
+        let source = format!("@project name\n$export\n{declaration}\n{body}\n}}\n{sibling}");
+        assert_escape(build(&source), case, Some(declaration), reachable);
+    }
+
+    let inactive = format!(
+        r#"@project name
+$export
+{declaration}
+    if false {{
+        if name is "renderer" {{ return "yes" }}
+    }}
+    return "no"
+}}
+"#,
+    );
+    successful_compilation_value(build(&inactive));
+    let inactive_value = format!(
+        "@project name\n$export\n{declaration}\n    return if false then name else \"no\"\n}}\n",
+    );
+    successful_compilation_value(build(&inactive_value));
+
+    // A skipped loop body lowers no block, so its erased conditions publish nothing.
+    for selection in [
+        "if name is \"renderer\" { return \"yes\" }",
+        "chosen = if name is \"renderer\" then \"yes\" else \"no\"\n        return chosen",
+    ] {
+        for (arm, live) in [("false", false), ("true", true)] {
+            let source = format!(
+                "@project name\n$export\n{declaration}\n    loop {arm} {{\n        {selection}\n        break\n    }}\n    return \"no\"\n}}\n"
+            );
+            let result = build(&source);
+            if live {
+                assert_escape(result, selection, Some(declaration), reachable);
+            } else {
+                successful_compilation_value(result);
+            }
+        }
+    }
+
+    for arm in ["false", "true"] {
+        let source = format!(
+            r#"@project name
+$export
+{declaration}
+    if {arm} {{
+        return invoke({{:
+            if name is "renderer" {{ return "yes" }}
+            return "no"
+        }}) catch then "failed"
+    }}
+    return "no"
+}}
+T = {{}}
+invoke {{read {{-> T}} -> T: return read() }}
+"#,
+        );
+        let result = build(&source);
+        if arm == "true" {
+            assert_escape(result, "formed generic callback", None, reachable);
+        } else {
+            successful_compilation_value(result);
+        }
+    }
+
+    // The outer catch stays live while the nested route is settled by either an ordinary local
+    // call or a generated call. Only the live inner route may keep the condition's provenance.
+    let input = "    reading I32 = 2_147_483_647\n";
+    for (protected, calm_body, setup, live) in [
+        ("calm(1) < calm(2)", "value", "", false),
+        ("calm(2_147_483_647) < calm(2)", "value + 1", "", true),
+        (
+            "pass_through(reading) is pass_through(reading)",
+            "value",
+            input,
+            false,
+        ),
+        (
+            "increment(reading) is increment(reading)",
+            "value",
+            input,
+            true,
+        ),
+    ] {
+        let source = format!(
+            r#"@project name
+$export
+{declaration}
+{setup}    flag = fail() catch {{
+        recovered = {protected} catch {{
+            if name is "renderer" {{ then true }}
+            then false
+        }}
+        then recovered
+    }}
+    if flag {{ return "yes" }}
+    return "no"
+}}
+fail {{ -> Bool, Error!: return! Error("test", 1) }}
+calm {{value I32 -> I32: return {calm_body} }}
+Item = {{}}
+Whole = INTEGER
+pass_through {{value Item -> Item: return value }}
+increment {{value Whole -> Whole: return value + 1 }}
+"#,
+        );
+        let result = build(&source);
+        if live {
+            assert_escape(result, protected, Some(declaration), reachable);
+        } else {
+            successful_compilation_value(result);
+        }
+    }
+
+    // These declarations have no runtime HIR at the facade boundary. A static decision is
+    // still a project dependency even when both surviving returns are the parameter.
+    fs::write(
+        installation.join("@package.moth"),
+        "$export\n@view read_name\n",
     )
-    .unwrap_or_else(|never| match never {});
-    let (report, diagnostic) = diagnosed_reports(&result)
-        .iter()
-        .find(|(_, view)| view.family_view::<ProjectContextEscapeView>().is_some())
-        .expect("selected package facade must not export executable project context");
-    let position = DiagnosticRenderContext::for_report(report)
-        .site_position(diagnostic.primary_site())
-        .expect("the package's retained source ID should resolve");
-    assert_eq!(position.host_path, Some(module.join("@mod.moth").as_path()));
-    assert_eq!(position.line, declaration);
+    .expect("re-export uninstantiated declaration");
+    for (prefix, signature) in [
+        ("Item = {}\n", "read_name {x Item -> Item:"),
+        ("", "read_name #{x String -> String:"),
+    ] {
+        for condition in ["true", "name is \"renderer\""] {
+            let source = format!(
+                "@project name\n{prefix}$export\n{signature}\n    if {condition} {{ return x }}\n    return x\n}}\n"
+            );
+            let result = build(&source);
+            if condition == "true" {
+                successful_compilation_value(result);
+            } else {
+                assert_escape(
+                    result,
+                    signature,
+                    Some(signature),
+                    "project_context_escape.exported_declaration",
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -2067,16 +2243,16 @@ fn publish_directory_build(build: BuildResult) -> WrittenBuildOutputs {
 #[cfg(unix)]
 #[test]
 fn selected_package_resource_output_rejection_uses_the_package_source() {
-    assert_package_resource_diagnostic_source("draw {  -> String", "draw()");
+    assert_package_resource_diagnostic_source("$export\ndraw {  -> String", "draw()");
     // The project graph owns this instantiation, but the invalid path is in its package donor.
     assert_package_resource_diagnostic_source(
-        "draw type T {name T  -> String",
+        "T = {}\n$export\ndraw {name T  -> String",
         "draw(\"preview\")",
     );
 }
 
 #[cfg(unix)]
-fn assert_package_resource_diagnostic_source(signature: &str, call: &str) {
+fn assert_package_resource_diagnostic_source(declaration: &str, call: &str) {
     let directory = tempfile::tempdir().expect("project directory");
     let root = directory
         .path()
@@ -2102,11 +2278,7 @@ fn assert_package_resource_diagnostic_source(signature: &str, call: &str) {
     let facade = installation.join("@package.moth");
     // A quoted folder may end in a space, which reaches output planning.
     let resource_line = "    return [: [@\"theme \"/main.css]]";
-    fs::write(
-        &facade,
-        format!("$export\n{signature}:\n{resource_line}\n}}\n"),
-    )
-    .expect("package facade");
+    fs::write(&facade, format!("{declaration}:\n{resource_line}\n}}\n")).expect("package facade");
     fs::create_dir(installation.join("theme ")).expect("package CSS folder");
     fs::write(installation.join("theme /main.css"), "main {}").expect("package CSS");
 

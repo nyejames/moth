@@ -17,6 +17,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
@@ -95,7 +96,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
     const_values: &mut ConstValueStore,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
-    expected_result_evidence_allowed: bool,
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
     construction_receiver: Option<TypeId>,
     stored_template_use: StoredTemplateUse,
     string_table: &mut StringTable,
@@ -149,7 +150,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
                 const_values,
                 expression,
                 allow_boundary_catch,
-                expected_result_evidence_allowed,
+                generic_call_expected_context,
                 construction_receiver,
                 stored_template_use,
                 string_table,
@@ -159,6 +160,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
         ResolvedQualifiedTarget::External { symbol_id } => {
             lower_external_qualified_target(
                 *symbol_id,
+                generic_call_expected_context,
                 selected_name,
                 token_stream,
                 context,
@@ -188,6 +190,7 @@ pub(crate) fn try_parse_qualified_reference_primary(
 )]
 fn lower_external_qualified_target(
     symbol_id: ExternalSymbolId,
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
     selected_name: StringId,
     token_stream: &mut AstCursor<'_>,
     context: &ScopeContext,
@@ -227,6 +230,7 @@ fn lower_external_qualified_target(
             lower_external_function_expression(
                 function_id,
                 definition,
+                generic_call_expected_context,
                 token_stream,
                 context,
                 type_interner,

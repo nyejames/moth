@@ -324,7 +324,7 @@ fn header_parsing_rejects_wrong_case_in_each_declaration_category() {
         ("run {Wrong I32:}\n", "Wrong"),
         ("DISPLAY = {Wrong {This}}\n", "Wrong"),
         ("Display = { text String }\n", "Display"),
-        ("run type wrong {:}\n", "wrong"),
+        ("wrong = {}\n", "wrong"),
         ("wrong as I32\n", "wrong"),
     ] {
         let result =
@@ -365,12 +365,9 @@ fn header_parsing_rejects_keyword_shadow_constant_name() {
 }
 
 #[test]
-fn generic_type_aliases_are_rejected_during_header_parsing() {
-    let result = parse_single_file_headers_with_entry(
-        "Response type T as ResultShape of T, Error\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
+fn parameterised_type_aliases_are_rejected_during_header_parsing() {
+    let source = "Response of Item as ResultShape of Item, Error\n";
+    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
 
     assert!(
         matches!(&result, HeaderTestOutcome::Diagnostics(_)),
@@ -378,13 +375,14 @@ fn generic_type_aliases_are_rejected_during_header_parsing() {
     );
     let errors = expect_header_error(result, "expected parse errors");
 
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key()
-                == Some("invalid_declaration.parameterized_generic_type_alias")
-    }));
+    let diagnostic = errors.diagnostics.first().expect("syntax diagnostic");
+    assert!(diagnostic_has_family::<token_lexical::UnexpectedTokenView>(
+        &diagnostic
+    ));
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "as", 0))
+    );
 }
 
 /// The enclosing parentheses allow inline and multiline variants.

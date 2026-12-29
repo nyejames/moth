@@ -184,9 +184,13 @@ project-structure references. Root file roles are fixed at `@mod.moth`,
 - `docs/docs/generics/generic-instances.mtf`
 - `docs/docs/generics/generic-limits.mtf`
 
-The generic references own file-private names, empty limits (`Item = {}`),
-direct trait input slots, parameter identity and application. Traits owns
-structural matching, forwarding and conversion conflicts.
+The generic references own file-private declarations, owner-local parameters,
+ordered `of` lists and complete applied constructor receivers. Use
+`generic-inference.mtf` for immediate receivers, sibling evidence and the
+separate numeric-origin rule. Use `generic-limits.mtf` for `{}`, closed numeric
+families and universal operator and literal checks. Traits owns direct trait
+inputs, structural matching, forwarding and conversion conflicts. Execution
+constraints belong to Directives, not to generic limit inference.
 
 ### Traits
 
@@ -307,6 +311,12 @@ Builder packages have paired Advanced and Basic pages:
 ## Compiler ownership
 
 `docs/compiler-design-overview.md` defines the compiler stages, semantic owners and cross-stage handoff for the language surface.
+
+For generics, read Stage 2 `Interface binding`, Stage 4 `Generics` and
+`Generated concrete functions`. `Trusted scalar-parametric bindings` describes
+the separate internal binding mechanism. Use the external binding reference
+for source annotation rules, the memory overview for alias and ABI contracts
+and the packages-and-builders progress matrix for implemented target support.
 
 For MON work, read `language-overview/mon-syntax.mtf`, `functions/calls-and-access.mtf`,
 `constants/constant-custom-values.mtf` and `custom-types/anonymous-custom-types.mtf` under `docs/docs/`

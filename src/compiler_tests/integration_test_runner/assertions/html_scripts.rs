@@ -170,6 +170,36 @@ fn push_non_empty(scripts: &mut Vec<String>, body: &str) {
     }
 }
 
+/// Additional external scripts before the emitted Wasm bootstrap. The page runner
+/// resolves their sources against the document, so alternate spellings and `defer`
+/// cannot hide a second load of the same classic script.
+pub(super) fn external_script_sources(markup: &str) -> Result<Vec<String>, RenderHarnessError> {
+    let mut sources = Vec::new();
+    let mut offset = 0;
+    while let Some(start) = find_script_tag_start(markup, offset) {
+        let tag = parse_open_tag(markup, start)?;
+        offset = tag.body_start;
+        if tag.attribute("type").is_some_and(|kind| {
+            DATA_SCRIPT_TYPES
+                .iter()
+                .any(|data| data.eq_ignore_ascii_case(kind.trim()))
+        }) {
+            continue;
+        }
+        if let Some(src) = tag.attribute("src") {
+            // The generated shell has literal sibling URLs. Do not compare a raw HTML
+            // character reference to a browser URL as though it had already been decoded.
+            if src.contains('&') {
+                return Err(RenderHarnessError::script_shape(
+                    "Cannot verify the Wasm bootstrap occurs exactly once with an encoded script source.".into(),
+                ));
+            }
+            sources.push(src.to_owned());
+        }
+    }
+    Ok(sources)
+}
+
 /// One parsed `<script ...>` opening tag.
 struct ScriptOpenTag {
     /// Byte offset immediately after the opening tag's `>`.

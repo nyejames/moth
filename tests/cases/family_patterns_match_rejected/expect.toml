@@ -1,0 +1,37 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0099", "MOTH-RULE-0099", "MOTH-TYPE-0001", "MOTH-RULE-0049", "MOTH-RULE-0050"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 1
+reason = "numeric_family.invalid_literal"
+path = "input/literal_range/@mod.moth"
+line = 7
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0099"
+occurrence = 2
+reason = "numeric_family.invalid_literal"
+path = "input/relational_range/@mod.moth"
+line = 7
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0001"
+path = "input/unrestricted_literal/@mod.moth"
+line = 7
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0049"
+reason = "invalid_match_pattern.scrutinee_type_unsupported_for_relational"
+path = "input/unrestricted_relational/@mod.moth"
+line = 7
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0050"
+reason = "non_exhaustive_match.missing_else_arm"
+path = "input/without_else/@mod.moth"
+line = 6

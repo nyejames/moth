@@ -1,0 +1,7 @@
+@core/scalars second
+
+narrow I32 = 29
+wide I64 = 43
+if false {
+    result = second(narrow, wide)
+}

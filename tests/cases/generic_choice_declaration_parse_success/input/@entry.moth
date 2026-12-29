@@ -1,4 +1,7 @@
-Result type T, E = (:
+T = {}
+E = {}
+
+Result of T, E = (:
     Ok = ( value T ),
     Err = ( error E ),
 )

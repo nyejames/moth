@@ -1,12 +1,14 @@
-Box type T = (
+T = {}
+
+Box of T = (
     value T,
 )
 
-single type T {value T  -> [T]:
+single {value T  -> [T]:
     return [value]
 }
 
-wrap_collection type T {value T  -> Box of [T]:
+wrap_collection {value T  -> Box of [T]:
     return Box(single(value))
 }
 

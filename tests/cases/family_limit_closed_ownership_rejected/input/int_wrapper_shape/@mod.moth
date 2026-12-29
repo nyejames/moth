@@ -1,0 +1,22 @@
+Whole = INTEGER
+
+Meter = (units I32)
+
+meter_value {
+    this Meter -> I32
+:
+    return this.units
+}
+
+accept {
+    value Whole -> Whole
+:
+    return value
+}
+
+probe {
+    value Meter -> Bool
+:
+    kept = accept(value)
+    return true
+}

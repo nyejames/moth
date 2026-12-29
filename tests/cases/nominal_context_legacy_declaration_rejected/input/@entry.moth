@@ -1,0 +1,4 @@
+First = {}
+Second = {}
+
+Pair type First, Second = (first First, second Second)

@@ -2,6 +2,8 @@ Card = (
     title String,
 )
 
-identity type T is RENDERABLE {value T -> T:
+T = {}
+
+identity {value T, other RENDERABLE -> T:
     return value
 }

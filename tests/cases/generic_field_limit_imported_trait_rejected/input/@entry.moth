@@ -1,0 +1,3 @@
+@provider SOURCE_TEXT as READABLE
+
+Box = (size I32, Item = READABLE)

@@ -324,9 +324,10 @@ impl<'a> HirBuilder<'a> {
                 node.span,
             ),
 
-            NodeKind::LexicalScope { body } => {
-                self.lower_lexical_scope(expressions, body, &node.span)
-            }
+            NodeKind::LexicalScope {
+                body,
+                condition_provenance,
+            } => self.lower_lexical_scope(expressions, body, condition_provenance, &node.span),
 
             NodeKind::StructDefinition(_, _) => Ok(()),
 

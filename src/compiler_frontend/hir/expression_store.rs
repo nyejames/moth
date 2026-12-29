@@ -5,13 +5,14 @@
 //!      valid across growth and before immutable HIR publication.
 
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::HirCapacityResource;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::compiler_capacity_exceeded;
 use crate::compiler_frontend::hir::expressions::{
-    HirExpression, HirExpressionKind, HirMapEntry, HirVariantField,
+    HirExpression, HirExpressionKind, HirMapEntry, HirVariantField, ValueKind,
 };
 use crate::compiler_frontend::hir::ids::{ChoiceId, FieldId, HirValueId, RegionId};
 use crate::compiler_frontend::hir::places::HirPlace;
@@ -464,26 +465,46 @@ impl HirExpressionStore {
         value: HirValueId,
         visit: &mut impl FnMut(&HirPlace, HirValueId) -> Result<(), E>,
     ) -> Result<(), E> {
-        use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
-        use crate::compiler_frontend::hir::expressions::ValueKind;
-        let expression = self.expression(value);
-        match &expression.kind {
-            HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
-                visit(place, value)
+        let mut next = Some(value);
+        // Keep one sibling cursor inline so flat aggregates do not allocate. Only nested
+        // branch points need the heap stack, regardless of the total number of siblings.
+        let mut siblings = None::<std::iter::Peekable<_>>;
+        let mut outer_siblings = Vec::new();
+        while let Some(value) = next.or_else(|| {
+            let remaining = siblings.as_mut()?;
+            let child = remaining.next();
+            if remaining.peek().is_none() {
+                siblings = outer_siblings.pop();
             }
-            HirExpressionKind::OptionPayloadGet { source, .. }
-            | HirExpressionKind::Cast {
-                source,
-                policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
-            } => self.try_visit_retained_places(*source, visit),
-            kind if kind.is_aggregate_construction()
-                || matches!(kind, HirExpressionKind::Closure { .. }) =>
-            {
-                self.child_values(value)
-                    .try_for_each(|child| self.try_visit_retained_places(child, visit))
-            }
-            _ => Ok(()),
+            child
+        }) {
+            let expression = self.expression(value);
+            next = match &expression.kind {
+                HirExpressionKind::Load(place) if expression.value_kind != ValueKind::Const => {
+                    visit(place, value)?;
+                    None
+                }
+                HirExpressionKind::OptionPayloadGet { source, .. }
+                | HirExpressionKind::Cast {
+                    source,
+                    policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
+                } => Some(*source),
+                kind if kind.is_aggregate_construction()
+                    || matches!(kind, HirExpressionKind::Closure { .. }) =>
+                {
+                    let mut children = self.child_values(value).peekable();
+                    let first = children.next();
+                    if children.peek().is_some()
+                        && let Some(outer) = siblings.replace(children)
+                    {
+                        outer_siblings.push(outer);
+                    }
+                    first
+                }
+                _ => None,
+            };
         }
+        Ok(())
     }
 
     /// Defers the later children of `id` onto `stack`, reversed so that popping visits them in

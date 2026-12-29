@@ -1,3 +1,5 @@
-Box type T, T = (
+T = {}
+
+Box of T, T = (
     value T,
 )

@@ -1,12 +1,20 @@
 @types 活 as 動
 
-Slot type T = (value T?)
+T = {}
+
+Slot of T = (value T?)
+
+make_slot {
+    value T -> Slot of T
+:
+    return Slot(value)
+}
 
 read_u64 {value U64  -> U64:
     return value
 }
 
 capture_binding {  -> U64:
-    slot = Slot(1)
+    slot = make_slot(1)
     return if slot.value is |動| then read_u64(動) else 0
 }

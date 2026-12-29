@@ -56,7 +56,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
     InvalidChoiceVariantView, invalid_choice_variant_available_variants,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
-    InvalidGenericApplicationView, InvalidGenericParameterView,
+    GenericNumericShape, InvalidGenericApplicationView, InvalidGenericParameterView,
+    NumericFamilyView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::DeferredFeatureView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
@@ -387,11 +388,8 @@ pub(crate) fn invalid_generic_parameter_message(
     string_table: &dyn StringTableResolver,
 ) -> String {
     match reason {
-        InvalidGenericParameterReason::EmptyParameterList
-        | InvalidGenericParameterReason::BoundsMustUseIs
-        | InvalidGenericParameterReason::ListMustStayWithHeader
-        | InvalidGenericParameterReason::DuplicateTraitBound => {
-            invalid_generic_parameter_static_message(reason).to_owned()
+        InvalidGenericParameterReason::EmptyParameterList => {
+            "Expected at least one reusable generic name after `of`.".to_owned()
         }
         InvalidGenericParameterReason::InvalidToken { found } => {
             format!(
@@ -399,25 +397,6 @@ pub(crate) fn invalid_generic_parameter_message(
                 token_kind_name(found, string_table)
             )
         }
-    }
-}
-fn invalid_generic_parameter_static_message(
-    reason: &InvalidGenericParameterReason,
-) -> &'static str {
-    match reason {
-        InvalidGenericParameterReason::EmptyParameterList => {
-            "Expected at least one generic parameter after `type`."
-        }
-        InvalidGenericParameterReason::BoundsMustUseIs => {
-            "Generic parameter bounds use `is`. Write `type T is TRAIT`."
-        }
-        InvalidGenericParameterReason::ListMustStayWithHeader => {
-            "Generic parameter lists must stay with the declaration header."
-        }
-        InvalidGenericParameterReason::DuplicateTraitBound => {
-            "A generic parameter cannot declare the same trait bound more than once."
-        }
-        InvalidGenericParameterReason::InvalidToken { .. } => "Invalid generic parameter token.",
     }
 }
 
@@ -921,6 +900,133 @@ fn implicitly_mixed_numeric_pair(
     }
 }
 
+pub(crate) fn render_numeric_family_diagnostic(
+    diagnostic: &DiagnosticView<'_>,
+    facts: &NumericFamilyView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let types = diagnostic.types();
+    match facts.shape {
+        GenericNumericShape::FamilyMismatch {
+            required,
+            actual,
+            witness,
+        } => {
+            let required_name = required.name();
+            let actual_name = diagnostic_type_display_name(types, actual, context);
+            let message = match witness {
+                Some(counterexample) => format!(
+                    "Expected numeric family `{required_name}`, but `{actual_name}` also admits `{counterexample}`, which is outside `{required_name}`."
+                ),
+                None => {
+                    format!(
+                        "Type `{actual_name}` does not belong to numeric family `{required_name}`."
+                    )
+                }
+            };
+            RenderedPayload {
+                message,
+                guidance: vec![format!(
+                    "Pass a value whose declared type or numeric family limit implies `{required_name}`. Declared numeric limits validate arguments and never convert their types."
+                )],
+            }
+        }
+        GenericNumericShape::UnsupportedOperator {
+            operator,
+            left,
+            right,
+            family,
+            left_witness,
+            right_witness,
+        } => {
+            let spelling = operator.source_spelling();
+            let family_name = family.name();
+            let left_name = diagnostic_type_display_name(types, left, context);
+            let message = match (right, right_witness) {
+                (Some(right_type), Some(right_witness)) => {
+                    let subject = generic_numeric_operand_subject(types, left, right_type, context);
+                    format!(
+                        "Operator `{spelling}` is not supported for {subject}. The declared limits include `{family_name}`: counterexample operands `{left_witness}` and `{right_witness}` cannot be combined with `{spelling}`."
+                    )
+                }
+                _ => format!(
+                    "Operator `{spelling}` is not supported for `{left_name}` over numeric family `{family_name}`: counterexample operand `{left_witness}` does not support `{spelling}`."
+                ),
+            };
+            RenderedPayload {
+                message,
+                guidance: vec![format!(
+                    "Restrict the operand's limit to a numeric family that supports `{spelling}` for every member, or use a concrete numeric type at this operation. Generic bodies never narrow their declared limit implicitly."
+                )],
+            }
+        }
+        GenericNumericShape::VaryingResult {
+            operator,
+            left,
+            right,
+            family,
+            first_result,
+            second_result,
+            alternate,
+        } => {
+            let subject = match right {
+                Some(right_type) => {
+                    generic_numeric_operand_subject(types, left, right_type, context)
+                }
+                None => format!("`{}`", diagnostic_type_display_name(types, left, context)),
+            };
+            RenderedPayload {
+                message: {
+                    let spelling = operator.source_spelling();
+                    let [a,b,c] = first_result;
+                    let [x,y,z] = second_result;
+                    let mut message = format!("Operator `{spelling}` on {subject} has no uniform result type. The declared limits include `{}`: `{a} {spelling} {b}` produces `{c}`, while `{x} {spelling} {y}` produces `{z}`.", family.name());
+                    if let Some(other) = alternate {
+                        message.push_str(&format!(" Another substitution produces `{other}`."));
+                    }
+                    message.push_str(" The result follows neither operand for every substitution.");
+                    message
+                },
+                guidance: vec![
+                    "Use one shared generic parameter for linked operands, an explicitly typed concrete numeric operand, or a narrower numeric limit with a uniform result relationship. Implicit casts and computed promotion types are not inferred in generic bodies.".to_string(),
+                ],
+            }
+        }
+        GenericNumericShape::InvalidLiteral {
+            text,
+            family,
+            witness,
+        } => {
+            let literal_text = context.string_table.resolve(text);
+            let family_name = family.name();
+            RenderedPayload {
+                message: format!(
+                    "Literal `{literal_text}` is not valid for every member of numeric family `{family_name}`: `{witness}` cannot receive it."
+                ),
+                guidance: vec![format!(
+                    "Choose a literal that every `{family_name}` member can materialise, or declare a narrower numeric limit that admits this literal. Literal validity is checked against the whole declared family."
+                )],
+            }
+        }
+    }
+}
+
+fn generic_numeric_operand_subject(
+    types: &TypeDisplaySnapshot,
+    left: TypeDisplayId,
+    right: TypeDisplayId,
+    context: DiagnosticRenderContext<'_>,
+) -> String {
+    if left == right {
+        return format!("`{}`", diagnostic_type_display_name(types, left, context));
+    }
+    format!(
+        "`{}` and `{}`",
+        diagnostic_type_display_name(types, left, context),
+        diagnostic_type_display_name(types, right, context),
+    )
+}
+
 fn generic_parameter_operator_message(
     operator: DiagnosticOperator,
     lhs: TypeDisplayId,
@@ -937,8 +1043,17 @@ fn generic_parameter_operator_message(
         (Some(name), None) | (None, Some(name)) => format!("generic parameter `{name}`"),
         (Some(lhs), Some(rhs)) => format!("generic parameters `{lhs}` and `{rhs}`"),
     };
+    if matches!(
+        operator,
+        DiagnosticOperator::Not | DiagnosticOperator::And | DiagnosticOperator::Or
+    ) {
+        return Some(format!(
+            "Operator `{}` requires `Bool` operands, not {subject}. Compare numeric values first to obtain a `Bool`.",
+            operator.source_spelling()
+        ));
+    }
     Some(format!(
-        "Operator `{}` is not available for {subject}. Moth operators are compiler-owned and generic bounds do not provide operator support. Use a concrete type or a receiver method provided by an explicit bound.",
+        "Operator `{}` is not available for {subject}. Unrestricted parameters have no numeric guarantees, ordinary trait limits supply only their declared methods, and numeric family limits admit only operators valid for every member. Use a concrete type, declare a suitable numeric family limit such as `Number = NUMERIC`, or call a method provided by an explicit trait bound.",
         operator.source_spelling()
     ))
 }

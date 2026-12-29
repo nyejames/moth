@@ -3,8 +3,10 @@ LOOKUP = {
     get {This, label String -> String, Error!},
 }
 
+Store = LOOKUP
+
 $export
-read_stored type Store is LOOKUP {
+read_stored {
     target Store, label String -> String, Error!
 :
     return target.get(label)!

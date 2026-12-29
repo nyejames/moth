@@ -7,14 +7,18 @@ PRIVATE_READER = {
     read {This -> I32},
 }
 
-read_item type T is PRIVATE_READER {
+T = PRIVATE_READER
+A = {}
+B = READER
+
+read_item {
     item T -> I32
 :
     return item.read()
 }
 
 $export
-read_second type A, B is READER {
+read_second {
     first A, second B -> I32
 :
     return 1 + 2 catch then read_item(second)

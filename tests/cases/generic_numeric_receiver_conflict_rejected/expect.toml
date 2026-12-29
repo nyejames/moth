@@ -8,11 +8,11 @@ diagnostic_codes = ["MOTH-TYPE-0001"]
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-TYPE-0001"
 path = "input/@entry.moth"
-line = 18
+line = 20
 column = 19
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 17
+line = 19
 column = 18

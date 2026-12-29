@@ -1,0 +1,10 @@
+Number = NUMERIC
+
+bad_mix {
+    value Number -> Number
+:
+    a I64 = 1
+    b U64 = 2
+    mixed = a + b
+    return value
+}

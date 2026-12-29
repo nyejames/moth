@@ -5,7 +5,9 @@ VISIBLE = {
 
 Card = (title String, rank I32, shown Bool)
 
-listing type Item is VISIBLE {items [Item] -> String:
+Item = VISIBLE
+
+listing {items [Item] -> String:
     names #String = [loop from [Item] |item|:[if item.shown:[item.title];]]
     return [names:[items]]
 }

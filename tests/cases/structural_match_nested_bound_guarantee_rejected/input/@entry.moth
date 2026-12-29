@@ -1,5 +1,5 @@
-@containers Box
-@use_boxes consume
+@containers READS, make_box
+@use_boxes for_inspection
 
 Number = (value I32)
 
@@ -9,4 +9,8 @@ read {this Number -> I32:
 }
 
 $runtime
-[:[consume(Box(Number(0)))]]
+[:[inspect_safely(for_inspection(make_box(Number(0))))]]
+
+inspect_safely {item READS -> I32:
+    return item.read()
+}

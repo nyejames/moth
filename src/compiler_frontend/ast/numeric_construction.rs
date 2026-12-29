@@ -36,7 +36,6 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::TypedErrorProducer;
-use crate::compiler_frontend::ast::expressions::generic_nominal_retention::DeferredGenericNominalCall;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionTemplate, GenericRequestTicket,
@@ -44,7 +43,7 @@ use crate::compiler_frontend::ast::generic_functions::{
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeFrameId;
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeBinding, KnownShapeBindingRange, KnownShapeId,
-    numeric_classes_join_refused, register_ordered_shape_witness, union_shape_classes,
+    register_ordered_shape_witness, union_shape_classes,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, RelationalPatternOp,
@@ -71,8 +70,11 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
 use moth_lexical::numeric::grammar::NumericLiteralKind;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Identity of one independent body-owned numeric construction domain.
@@ -360,6 +362,8 @@ pub(crate) struct NumericPolicy {
     pub(crate) fast_math: bool,
     pub(crate) discarded: bool,
     pub(crate) staging_operands: bool,
+    /// Resolve bindings in this handler only after its protected expression selects the producer.
+    pub(crate) pending_catch: bool,
 }
 
 /// One construction-only pending numeric binding.
@@ -429,8 +433,10 @@ struct ClassRow {
     parent: u32,
     rank: u8,
     /// Earliest exact receiver and earliest receiver with a different type, by authored key.
+    /// An open class with no exact receiver may instead hold a provisional symbolic peer.
     first_receiver: Option<ReceiverWitness>,
     differing_receiver: Option<ReceiverWitness>,
+    first_receiver_is_symbolic_peer: bool,
     /// Authored literal family merged from the leaves of this origin; `None` until a literal leaf
     /// or bound declaration notes one.
     family: Option<NumericFamily>,
@@ -447,9 +453,14 @@ struct ClassRow {
 }
 
 impl ClassRow {
-    /// If insertion changes the first type, the old first becomes the earliest differing
-    /// witness: it preceded every old witness, including those omitted from the summary.
+    /// Exact evidence replaces a provisional peer. Among exact witnesses, if insertion changes
+    /// the first type, the old first becomes the earliest differing witness.
     fn insert_receiver(&mut self, witness: ReceiverWitness) {
+        if self.first_receiver_is_symbolic_peer {
+            self.first_receiver_is_symbolic_peer = false;
+            self.first_receiver = Some(witness);
+            return;
+        }
         let Some(first) = self.first_receiver else {
             self.first_receiver = Some(witness);
             return;
@@ -465,6 +476,36 @@ impl ClassRow {
             self.differing_receiver = Some(first);
         } else {
             retain_earliest_receiver(&mut self.differing_receiver, witness);
+        }
+    }
+
+    fn insert_symbolic_peer(&mut self, witness: ReceiverWitness) {
+        if self.first_receiver.is_none() || self.first_receiver_is_symbolic_peer {
+            retain_earliest_receiver(&mut self.first_receiver, witness);
+            self.first_receiver_is_symbolic_peer = true;
+        }
+    }
+
+    fn symbolic_peer_type(&self) -> Option<TypeId> {
+        if self.first_receiver_is_symbolic_peer {
+            self.first_receiver.map(|witness| witness.type_id)
+        } else {
+            None
+        }
+    }
+
+    fn refuses_symbolic_peer(&self, peer: TypeId) -> bool {
+        match self.first_receiver {
+            Some(existing) => existing.type_id != peer,
+            None => self.pin != NumericPin::Unpinned || self.forward,
+        }
+    }
+
+    fn pinned_family(&self) -> Option<NumericFamily> {
+        match self.pin {
+            NumericPin::Unpinned => None,
+            NumericPin::Bound => self.family,
+            NumericPin::LoopItem => Some(NumericFamily::Whole),
         }
     }
 }
@@ -538,9 +579,12 @@ pub(crate) struct DeferredCallArgumentShape {
     pub(crate) target_span: Option<SourceSpan>,
     pub(crate) parameter_slot: Option<ParameterSlot>,
     pub(crate) following_separator_span: Option<SourceSpan>,
-    /// The numeric origin of a retained argument routed to a declared generic parameter. `None`
-    /// for arguments that are complete or carry no generic-linked origin.
+    /// Incomplete calls and empty literals have no numeric origin.
     pub(crate) origin_shape: Option<KnownShapeId>,
+    /// The receiving use, not the shared origin, determines witness order.
+    pub(crate) order: u64,
+    /// Only this argument's forward producers can receive its literal destination.
+    pub(crate) producers: std::ops::Range<usize>,
 }
 
 /// A typed-error producer as a fragment summary records it before its numeric origins settle.
@@ -569,11 +613,13 @@ pub(crate) enum RetainedPostfix {
     Pending,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct RetainedFailures {
     pub(crate) first: Option<TypedErrorFact>,
     pub(crate) conflicting: Option<TypedErrorFact>,
     pub(crate) postfix: Option<RetainedPostfix>,
+    /// Unresolved members cannot be counted as typed producers until their contracts are selected.
+    pub(crate) members: Option<Rc<Vec<PendingCaptureMemberRef>>>,
 }
 
 impl RetainedFailures {
@@ -680,7 +726,7 @@ pub(crate) struct DeferredSourceCall {
 ///      and the request publishes at completion through its ticket in source order.
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredGenericCall {
-    pub(crate) template: GenericFunctionTemplate,
+    pub(crate) template: Arc<GenericFunctionTemplate>,
     /// Intake expectations stay valid through numeric completion; retaining them avoids projecting
     /// the same template parameter view again before inference.
     pub(crate) parameter_expectations: Vec<ParameterExpectation>,
@@ -688,7 +734,11 @@ pub(crate) struct DeferredGenericCall {
     pub(crate) call_span: Option<SourceSpan>,
     /// The authored handling consumed at the call's receiving site.
     pub(crate) authored_handling: DeferredCallHandling,
-    /// One known shape per declared success slot, linked to the numeric origins it carries.
+    /// Exists only inside an unfinished argument list. A waiting call contributes
+    /// no shape and cannot enter body completion before the parent supplies one.
+    pub(crate) waiting:
+        Option<Box<crate::compiler_frontend::ast::generic_functions::waiting::WaitingArgument>>,
+    /// One known shape per declared success slot once the signature is linked.
     pub(crate) result_shapes: Vec<KnownShapeId>,
     /// The owned immediate expected-result types; completion runs after the receiving site.
     pub(crate) expected_result_type_ids: Option<Box<[TypeId]>>,
@@ -699,8 +749,8 @@ pub(crate) struct DeferredGenericCall {
     /// WHY: a pending error is never collapsed into `None`, so the parse-time link can be checked
     ///      exactly against the completed signature.
     pub(crate) error_return: Option<GenericErrorReturn>,
-    /// The source-order slot this call publishes its instantiation request into. `None` marks the
-    /// template-validation lane, which instantiates nothing.
+    /// Only executable source calls reserve a source-order instantiation slot.
+    /// Template validation and external binding completion publish no source instance.
     pub(crate) ticket: Option<GenericRequestTicket>,
 }
 
@@ -769,12 +819,6 @@ pub(crate) enum DeferredCall {
     ///      keeps the template, argument routing and reserved ticket, and completion runs the
     ///      shared generic resolver exactly once.
     Generic(Box<DeferredGenericCall>),
-    /// A generic Custom Type constructor retained for numeric or inherited receiver resolution.
-    ///
-    /// WHY: the producer keeps the declared self shape, seeded bindings and selected fields.
-    ///      Completion binds inherited receiver and instance edges before resolving arguments,
-    ///      then infers and finishes the instance exactly once.
-    GenericNominal(Box<DeferredGenericNominalCall>),
 }
 
 impl DeferredCall {
@@ -797,7 +841,7 @@ impl DeferredCall {
                     CallCompletion::Value
                 }
             }
-            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => CallCompletion::Value,
+            DeferredCall::Custom(_) => CallCompletion::Value,
         }
     }
 
@@ -826,7 +870,7 @@ impl DeferredCall {
             DeferredCall::Receiver(deferred) => Some(deferred.method_name),
             DeferredCall::External(deferred) => Some(deferred.callee_name),
             DeferredCall::Generic(deferred) => path_fork.component(deferred.template.function_path),
-            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => None,
+            DeferredCall::Custom(_) => None,
         }
         .unwrap_or_else(|| {
             crate::compiler_bug!(
@@ -863,8 +907,8 @@ impl DeferredCall {
                 .ordinary()
                 .map(CallableReturnShape::success)?,
             DeferredCall::External(deferred) => &deferred.result_type_ids,
-            DeferredCall::Custom(deferred) => std::slice::from_ref(&deferred.type_id),
-            DeferredCall::Generic(_) | DeferredCall::GenericNominal(_) => return None,
+            DeferredCall::Custom(deferred) => std::slice::from_ref(deferred.type_id.as_ref()?),
+            DeferredCall::Generic(_) => return None,
         })
     }
 
@@ -883,7 +927,7 @@ impl DeferredCall {
                 .ordinary()
                 .map_or(0, |shape| shape.success().len()),
             DeferredCall::External(deferred) => deferred.result_type_ids.len(),
-            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => 1,
+            DeferredCall::Custom(_) => 1,
             DeferredCall::Generic(deferred) => deferred
                 .template
                 .signature
@@ -933,8 +977,8 @@ impl DeferredCall {
                 [type_id] => Some(*type_id),
                 _ => None,
             },
-            DeferredCall::Custom(deferred) => Some(deferred.type_id),
-            DeferredCall::Generic(_) | DeferredCall::GenericNominal(_) => None,
+            DeferredCall::Custom(deferred) => deferred.type_id,
+            DeferredCall::Generic(_) => None,
         }
     }
 
@@ -950,7 +994,6 @@ impl DeferredCall {
                 _ => None,
             },
             DeferredCall::Receiver(deferred) => deferred.single_success_result_shape(),
-            DeferredCall::GenericNominal(deferred) => Some(deferred.result_shape),
             _ => None,
         }
     }
@@ -963,7 +1006,10 @@ impl DeferredCall {
     ///      targets join the call's numeric origins before completion.
     pub(crate) fn generic_result_shapes(&self) -> Option<&[KnownShapeId]> {
         match self {
-            DeferredCall::Generic(deferred) => Some(deferred.result_shapes.as_slice()),
+            DeferredCall::Generic(deferred) => deferred
+                .waiting
+                .is_none()
+                .then_some(deferred.result_shapes.as_slice()),
             DeferredCall::Receiver(deferred) => deferred.generic_result_shapes(),
             _ => None,
         }
@@ -986,7 +1032,7 @@ impl DeferredCall {
                 .map(GenericErrorReturn::Concrete),
             // A constructor's own construction is infallible; a retained argument's typed error
             // still reaches the fragment's handler contract through its own failure facts.
-            DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => None,
+            DeferredCall::Custom(_) => None,
             DeferredCall::Generic(deferred) => deferred.error_return,
         }
     }
@@ -999,19 +1045,14 @@ impl DeferredCall {
             DeferredCall::External(deferred) => deferred.call_span,
             DeferredCall::Custom(deferred) => deferred.span,
             DeferredCall::Generic(deferred) => deferred.call_span,
-            DeferredCall::GenericNominal(deferred) => deferred.call_span,
         }
     }
 }
 
-/// One expression retained because its nested statement bodies still hold numeric continuations.
+/// An expression whose construction must resume after its dependencies are available.
 ///
-/// WHAT: names the expression-level constructors that own statement bodies and therefore cannot
-///       be built at their receiving site until the body root resumes those bodies.
-/// WHY: a value-producing block and a catch handler are expressions over statement bodies. They
-///      must rebuild through their owning module's existing constructor once the bodies resolve —
-///      never as a call-shaped placeholder and never as an empty typed value. The constructor
-///      inputs live with the owning module (their data), and this vocabulary only names them.
+/// The constructor inputs stay with the owning module. Completion uses the ordinary
+/// constructor once its nested work or exact receiving type is available.
 #[derive(Debug, Clone)]
 pub(crate) enum DeferredExpression {
     /// A retained value-producing block (`if`/`match` at a closed receiving site).
@@ -1030,6 +1071,8 @@ pub(crate) enum DeferredExpression {
     Collection(Box<DeferredCollectionLiteral>),
     /// A retained map literal whose key and value values may still hold numeric fragments.
     Map(Box<DeferredMapLiteral>),
+    /// A whole field literal whose slot must resolve before the literal is typed.
+    WaitingFieldLiteral(crate::compiler_frontend::ast::statements::collections::WaitingFieldLiteral),
     Template(std::rc::Rc<crate::compiler_frontend::ast::templates::create_template_node::DeferredTemplateConstruction>),
 }
 
@@ -1049,6 +1092,12 @@ pub(crate) enum DeferredLiteralValue {
     Incomplete(IncompleteBracketLiteral),
     /// A retained numeric fragment whose shape has not joined its side yet.
     Fragment(DeferredNumericExpression),
+    /// A literal entry whose constructor will supply its exact receiver.
+    WaitingFieldFragment {
+        fragment: DeferredNumericExpression,
+        authored_order: u64,
+        producers: std::ops::Range<usize>,
+    },
     /// A constant element whose result defaults to F64. Only an actual sibling
     /// witness on this shape may supply a destination for the whole operands.
     WholeDivision {
@@ -1074,9 +1123,15 @@ pub(crate) enum DeferredLiteralValue {
 pub(crate) struct IncompleteBracketLiteral {
     pub(crate) span: SourceSpan,
     pub(crate) missing_element_span: SourceSpan,
-    /// A populated side has retained numeric entries, possibly in a descendant.
-    pub(crate) needs_numeric_completion: bool,
+    pub(crate) completion: IncompleteLiteralCompletion,
     pub(crate) entries: IncompleteBracketEntries,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IncompleteLiteralCompletion {
+    Local,
+    Numeric,
+    WaitingField,
 }
 
 #[derive(Debug, Clone)]
@@ -1087,7 +1142,8 @@ pub(crate) enum IncompleteBracketEntries {
         pending_splice: Option<KnownShapeId>,
     },
     Map {
-        key_shape: KnownShapeId,
+        /// Inferred literals may give sibling maps a key shape; waiting fields give no evidence.
+        key_shape: Option<KnownShapeId>,
         entries: Vec<DeferredMapEntry>,
     },
 }
@@ -1909,6 +1965,20 @@ enum TemplateLiteralConstraint {
     },
 }
 
+pub(crate) type PendingCaptureMemberRef =
+    Rc<RefCell<crate::compiler_frontend::ast::field_access::PendingCaptureMember>>;
+
+/// Authored operations that can publish exact capture facts before numeric bindings settle.
+#[derive(Debug)]
+pub(crate) enum CapturePreflight {
+    Member(PendingCaptureMemberRef),
+    Catch {
+        shape: KnownShapeId,
+        members: Rc<Vec<PendingCaptureMemberRef>>,
+        first: Option<TypedErrorFact>,
+    },
+}
+
 /// One independent body-owned numeric construction domain.
 #[derive(Debug)]
 pub(crate) struct NumericConstructionState {
@@ -1935,6 +2005,7 @@ pub(crate) struct NumericConstructionState {
     /// Edges of declared-substitution nodes, addressed by the ranges those nodes hold.
     declared_bindings: Vec<KnownShapeBinding>,
     template_literal_constraints: Vec<TemplateLiteralConstraint>,
+    capture_preflight: Vec<CapturePreflight>,
     /// Constructions waiting for numeric operands or selected calls, in
     /// diagnostic order. A growable root can still contain fixed receivers.
     capacity_proof_order: Vec<TemplateTirReference>,
@@ -1966,10 +2037,19 @@ impl NumericConstructionState {
             forward_producers: Vec::new(),
             declared_bindings: Vec::new(),
             template_literal_constraints: Vec::new(),
+            capture_preflight: Vec::new(),
             capacity_proof_order: Vec::new(),
             pending_capacity_views: None,
             released: false,
         }
+    }
+
+    pub(crate) fn defer_capture_preflight(&mut self, work: CapturePreflight) {
+        self.capture_preflight.push(work);
+    }
+
+    pub(crate) fn take_capture_preflight(&mut self) -> Vec<CapturePreflight> {
+        std::mem::take(&mut self.capture_preflight)
     }
 
     pub(crate) fn defer_capacity_proof(&mut self, view: TemplateTirReference) {
@@ -2229,6 +2309,18 @@ impl NumericConstructionState {
         self.shapes[shape.as_usize()]
     }
 
+    /// Publish the exact capture or member result to earlier retained reads. Ordinary
+    /// shapes are immutable; only the owner of this opaque node can replace it.
+    pub(crate) fn resolve_waiting_error_shape(
+        &mut self,
+        pending: KnownShapeId,
+        resolved: KnownShape,
+    ) {
+        debug_assert!(matches!(self.shape(pending), KnownShape::WaitingError));
+        debug_assert!(!matches!(resolved, KnownShape::WaitingError));
+        self.shapes[pending.as_usize()] = resolved;
+    }
+
     /// Start a pin walk without allocating a visited set for each declaration.
     ///
     /// WHY: shape identities stay dense for the body's lifetime. Epochs invalidate earlier walks
@@ -2265,6 +2357,7 @@ impl NumericConstructionState {
         match self.shape(element) {
             KnownShape::Numeric(class) => Ok(class),
             KnownShape::Concrete { .. }
+            | KnownShape::WaitingError
             | KnownShape::Collection { .. }
             | KnownShape::Map { .. }
             | KnownShape::DeclaredSubstitution { .. }
@@ -2284,6 +2377,7 @@ impl NumericConstructionState {
         match self.shape(collection) {
             KnownShape::Collection { element, .. } => Ok(element),
             KnownShape::Concrete { .. }
+            | KnownShape::WaitingError
             | KnownShape::Numeric(_)
             | KnownShape::Map { .. }
             | KnownShape::DeclaredSubstitution { .. }
@@ -2342,6 +2436,7 @@ impl NumericConstructionState {
             rank: 0,
             first_receiver: None,
             differing_receiver: None,
+            first_receiver_is_symbolic_peer: false,
             family: None,
             pin: NumericPin::Unpinned,
             loop_ineligible_receiver: None,
@@ -2359,7 +2454,8 @@ impl NumericConstructionState {
         self.find_root(left) == self.find_root(right)
     }
 
-    fn find_root(&mut self, class: NumericClassId) -> NumericClassId {
+    /// Canonical class identity until the next equality merge.
+    pub(super) fn find_root(&mut self, class: NumericClassId) -> NumericClassId {
         let mut current = class.0 as usize;
         loop {
             let parent = self.classes[current].parent as usize;
@@ -2370,6 +2466,32 @@ impl NumericConstructionState {
             self.classes[current].parent = grandparent as u32;
             current = grandparent;
         }
+    }
+
+    /// A join must not reclassify a pinned whole origin or transfer a provisional
+    /// symbolic peer into an independently bound, forward or differently typed leaf.
+    pub(crate) fn numeric_classes_join_refused(
+        &mut self,
+        left: NumericClassId,
+        right: NumericClassId,
+    ) -> bool {
+        let left = self.find_root(left).as_usize();
+        let right = self.find_root(right).as_usize();
+        if left == right {
+            return false;
+        }
+        let left = &self.classes[left];
+        let right = &self.classes[right];
+        (left.pinned_family() == Some(NumericFamily::Whole)
+            && right.family == Some(NumericFamily::Decimal))
+            || (right.pinned_family() == Some(NumericFamily::Whole)
+                && left.family == Some(NumericFamily::Decimal))
+            || left
+                .symbolic_peer_type()
+                .is_some_and(|peer| right.refuses_symbolic_peer(peer))
+            || right
+                .symbolic_peer_type()
+                .is_some_and(|peer| left.refuses_symbolic_peer(peer))
     }
 
     /// Merge two classes into one equality class, keeping their receiving witnesses.
@@ -2390,11 +2512,18 @@ impl NumericConstructionState {
         } else {
             (right_root, left_root)
         };
-        let first = self.classes[loser.as_usize()].first_receiver.take();
-        let differing = self.classes[loser.as_usize()].differing_receiver.take();
-        // These two witnesses preserve every merged conflict, even if the merged first changes.
-        for witness in [first, differing].into_iter().flatten() {
-            self.classes[winner.as_usize()].insert_receiver(witness);
+        let loser_row = &mut self.classes[loser.as_usize()];
+        let first = loser_row.first_receiver.take();
+        let differing = loser_row.differing_receiver.take();
+        if loser_row.first_receiver_is_symbolic_peer {
+            if let Some(witness) = first {
+                self.classes[winner.as_usize()].insert_symbolic_peer(witness);
+            }
+        } else {
+            // These two witnesses preserve every merged exact conflict.
+            for witness in [first, differing].into_iter().flatten() {
+                self.classes[winner.as_usize()].insert_receiver(witness);
+            }
         }
         let loser_family = self.classes[loser.as_usize()].family;
         let winner_family = self.classes[winner.as_usize()].family;
@@ -2459,7 +2588,42 @@ impl NumericConstructionState {
         }
     }
 
-    /// The earliest authored exact receiving witness, read through a shared borrow.
+    /// An exact witness, named binding or forward computation keeps its natural type
+    /// even when it shares a root with the receiving raw literal.
+    pub(crate) fn register_symbolic_literal_receiver(
+        &mut self,
+        class: NumericClassId,
+        witness: ReceiverWitness,
+        environment: &TypeEnvironment,
+    ) {
+        let root = self.find_root(class);
+        let row = &self.classes[root.as_usize()];
+        if row.pin == NumericPin::Unpinned && !row.forward && row.first_receiver.is_none() {
+            self.add_ordered_receiver_witness(
+                root,
+                witness.type_id,
+                witness.span,
+                witness.authored_order,
+                environment,
+            );
+        }
+    }
+
+    /// Admit a signature's symbolic peer only to a still-open literal. Retain its
+    /// provenance so a later outer call cannot use a class join to bypass this guard.
+    pub(crate) fn register_symbolic_peer_receiver(
+        &mut self,
+        class: NumericClassId,
+        witness: ReceiverWitness,
+    ) {
+        let root = self.find_root(class);
+        let row = &mut self.classes[root.as_usize()];
+        if row.pin == NumericPin::Unpinned && !row.forward {
+            row.insert_symbolic_peer(witness);
+        }
+    }
+
+    /// The leading exact or provisional symbolic receiver, read through a shared borrow.
     ///
     /// WHAT: follows parent links to the class root without path compression and returns the
     ///       earliest authored witness type registered there.
@@ -2476,7 +2640,7 @@ impl NumericConstructionState {
         })
     }
 
-    /// The earliest authored exact receiver, including its span and parse-time provenance.
+    /// The leading receiver, including its span and parse-time provenance.
     ///
     /// WHY: projected concrete leaves and completion errors share the retained authored witness.
     pub(crate) fn first_receiver_witness(
@@ -2535,12 +2699,7 @@ impl NumericConstructionState {
     ///      decides which receivers a pin admits.
     pub(crate) fn class_pinned_family(&mut self, class: NumericClassId) -> Option<NumericFamily> {
         let root = self.find_root(class);
-        let row = &self.classes[root.as_usize()];
-        match row.pin {
-            NumericPin::Unpinned => None,
-            NumericPin::Bound => row.family,
-            NumericPin::LoopItem => Some(NumericFamily::Whole),
-        }
+        self.classes[root.as_usize()].pinned_family()
     }
 
     /// Record an exact peer that a pin refused at registration, without typing the class.
@@ -2564,12 +2723,6 @@ impl NumericConstructionState {
                 authored_order,
             },
         );
-    }
-
-    /// Whether the merged authored family of a class is decimal.
-    pub(crate) fn class_family_is_decimal(&mut self, class: NumericClassId) -> bool {
-        let root = self.find_root(class);
-        self.classes[root.as_usize()].family == Some(NumericFamily::Decimal)
     }
 
     /// Mark the class created for one named forward fragment.
@@ -2939,6 +3092,7 @@ impl NumericConstructionState {
         self.forward_producers = Vec::new();
         self.declared_bindings = Vec::new();
         self.template_literal_constraints = Vec::new();
+        self.capture_preflight = Vec::new();
         self.capacity_proof_order = Vec::new();
         self.pending_capacity_views = None;
         self.released = true;
@@ -2979,32 +3133,39 @@ impl NumericConstructionState {
         self.forward_producers[producer.as_usize()].authored_order
     }
 
-    /// Give the pending producers `owned` registered the immediate result's literal destination.
-    ///
-    /// WHAT: replaces the expected destination of each pending producer in `owned` whose class shares
-    ///       the root of `class`. A producer a nested statement already settled keeps its natural result.
-    /// WHY: only an immediate result solves its parameter into a literal receiver, so a raw leaf beside
-    ///      a named operand takes that receiver. `owned` is the range registered while the receiving
-    ///      position's own text parsed; an earlier binding's producer stays outside it even when its
-    ///      class shares the root.
+    pub(crate) fn pending_forward_producer_fragment(
+        &self,
+        producer: ForwardProducerId,
+    ) -> Option<&DeferredNumericExpression> {
+        match &self.forward_producers[producer.as_usize()].state {
+            ForwardProducerState::Pending(fragment) => Some(fragment),
+            _ => None,
+        }
+    }
+
+    /// Give live producers in one argument's range the literal context selected for their roots.
+    /// Settled producers and those outside the range keep their natural result.
     pub(crate) fn set_pending_forward_destinations(
         &mut self,
-        class: NumericClassId,
-        destination: ExpectedType,
-        owned: std::ops::Range<usize>,
+        owned: &std::ops::Range<usize>,
+        mut destination_for_root: impl FnMut(&mut Self, NumericClassId) -> Option<TypeId>,
     ) {
-        let root = self.find_root(class);
-        for index in owned {
-            let Some(producer_class) = self.forward_producers.get(index).map(|row| row.class)
+        for index in owned.clone() {
+            increment_ast_counter(AstCounter::NumericForwardDestinationProducersInspected);
+            let Some(ForwardProducer {
+                class,
+                state: ForwardProducerState::Pending(_),
+                ..
+            }) = self.forward_producers.get(index)
             else {
                 continue;
             };
-            if self.find_root(producer_class) != root {
-                continue;
-            }
-            let state = &mut self.forward_producers[index].state;
-            if let ForwardProducerState::Pending(fragment) = state {
-                fragment.expected = destination;
+            let root = self.find_root(*class);
+            if let Some(destination) = destination_for_root(self, root)
+                && let ForwardProducerState::Pending(fragment) =
+                    &mut self.forward_producers[index].state
+            {
+                fragment.expected = ExpectedType::NumericLiteral(destination);
             }
         }
     }
@@ -3032,7 +3193,7 @@ impl NumericConstructionState {
         shape: KnownShapeId,
     ) -> Result<Option<ForwardProducerId>, InfrastructureFailure> {
         match self.shape(shape) {
-            KnownShape::Concrete { .. } => return Ok(None),
+            KnownShape::Concrete { .. } | KnownShape::WaitingError => return Ok(None),
             KnownShape::Numeric(class) => {
                 return Ok(self.pending_forward_producer_for_class(class));
             }
@@ -3070,7 +3231,7 @@ impl NumericConstructionState {
             return Ok(*next);
         }
         let next = match self.shape(shape) {
-            KnownShape::Concrete { .. } => None,
+            KnownShape::Concrete { .. } | KnownShape::WaitingError => None,
             KnownShape::Numeric(class) => self.pending_forward_producer_for_class(class),
             KnownShape::Collection { element, .. } => {
                 self.next_pending_forward_producer_inner(element, memo)?
@@ -3325,7 +3486,7 @@ pub(crate) fn family_receives_recipe(
 ///      resumes, so no second error envelope exists.
 pub(crate) type ConstructionResult<T> = Result<T, ExpressionParseError>;
 
-/// Merge the exact receiving witnesses of a class into one selected type.
+/// Resolve a class from its exact witnesses or, if none, its provisional symbolic peer.
 ///
 /// WHAT: a loop-item pinned class admits only exact integer receivers, recorded or refused.
 ///       Two differing exact receivers are a deterministic two-site conflict, regardless of the
@@ -3420,16 +3581,35 @@ pub(crate) fn register_direct_reference_witness(
     reference: &DirectPendingReference,
     type_id: TypeId,
 ) {
-    if !direct_reference_eligible(state, reference.binding) {
-        return;
+    if direct_reference_eligible(state, reference.binding) {
+        register_binding_witness(
+            state,
+            environment,
+            reference.binding,
+            type_id,
+            reference.span,
+        );
     }
-    register_binding_witness(
-        state,
-        environment,
-        reference.binding,
-        type_id,
-        reference.span,
-    );
+}
+
+/// Apply the same direct-reference policy when its field receiver arrives after intake.
+pub(crate) fn register_ordered_direct_reference_witness(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    reference: &DirectPendingReference,
+    type_id: TypeId,
+    authored_order: u64,
+) {
+    if direct_reference_eligible(state, reference.binding) {
+        register_ordered_binding_witness(
+            state,
+            environment,
+            reference.binding,
+            type_id,
+            reference.span,
+            authored_order,
+        );
+    }
 }
 
 /// An annotation fixes the binding; a forward result is determined by its recipe.
@@ -3497,7 +3677,7 @@ pub(crate) fn union_pending_binding_with_generic_slot(
     match state.shape(slot_shape) {
         KnownShape::Numeric(slot_class) => {
             let target_class = binding_class(state, binding);
-            if !numeric_classes_join_refused(state, target_class, slot_class) {
+            if !state.numeric_classes_join_refused(target_class, slot_class) {
                 state.union_classes(target_class, slot_class);
             }
         }
@@ -3535,21 +3715,18 @@ pub(crate) fn join_protected_catch_class(
     let KnownShape::Numeric(protected_class) = state.shape(protected_shape) else {
         return;
     };
-    if !numeric_classes_join_refused(state, class, protected_class) {
+    if !state.numeric_classes_join_refused(class, protected_class) {
         state.union_classes(class, protected_class);
     }
 }
 
 /// Register one declaration annotation on a pending binding.
 ///
-/// WHAT: the annotation contributes its numeric witness to the binding's class. An optional
-///       annotation contributes its payload, because the wrapper is storage and never a witness.
-///       Every concrete annotation is then recorded as the exact reference shape reads see.
-///       Registration finishes this declaration's birth before a later alias can inherit its facts.
-/// WHY: an annotation names a declared type, not a receiver to join against the recipe's open
-///      origin, so reads must neither pin nor widen that origin. A shape-bearing binding peels its
-///      option layer through its own shape projection, so it receives the full annotation. A
-///      generic parameter type stays open because its concrete form is known only at instantiation.
+/// WHAT: an exact concrete numeric witness constrains the binding's class. The annotation also
+///       records the type exposed by reference reads. A numeric parameter remains an exact
+///       receiving boundary for its own initializer, even though it supplies no concrete witness.
+/// WHY: reads must neither pin nor widen the recipe's origin. Shape-bearing bindings project
+///      their own optional layer; shapeless bindings take a witness from the payload.
 pub(crate) fn register_binding_annotation(
     state: &mut NumericConstructionState,
     environment: &TypeEnvironment,
@@ -3559,7 +3736,10 @@ pub(crate) fn register_binding_annotation(
 ) -> ConstructionResult<()> {
     let witness_type = annotation_witness_type(state, environment, binding, type_id);
     register_binding_witness(state, environment, binding, witness_type, span);
-    if environment.contains_generic_parameter(type_id) {
+    let payload = environment.option_inner_type(type_id).unwrap_or(type_id);
+    if environment.contains_generic_parameter(type_id)
+        && environment.numeric_parameter_family(payload).is_none()
+    {
         return Ok(());
     }
     let annotation = state.intern_shape(KnownShape::Concrete { type_id, span })?;
@@ -3598,7 +3778,7 @@ pub(crate) fn binding_known_shape(
 
 /// The exact annotation a pending binding's reference reads carry, when one is recorded.
 ///
-/// WHAT: a concrete declaration annotation is recorded at birth; an alias inherits that boundary
+/// WHAT: a recorded declaration annotation is installed at birth; an alias inherits that boundary
 ///       unless its own declaration records another annotation.
 /// WHY: an annotated value is exact, so reads through its name must see the annotated type, not the
 ///      open origin shape its recipe still completes against.
@@ -3611,7 +3791,7 @@ fn binding_annotation(
 
 /// The exact annotated type a pending binding's completed value must have, when one is recorded.
 ///
-/// WHAT: the binding's recorded concrete annotation, including an inherited alias boundary.
+/// WHAT: the binding's recorded annotation, including an inherited alias boundary.
 /// WHY: completion coerces the initializer to the type that reads already present, and a cyclic
 ///      demand seeds the same storage type, so both agree on one annotated type.
 pub(crate) fn binding_annotation_type(
@@ -3628,17 +3808,21 @@ pub(crate) fn binding_annotation_type(
 
 /// The numeric destination a directed initializer's raw leaves take from its own annotation.
 ///
-/// WHAT: the numeric witness of the binding's annotation, peeled by `annotation_witness_type`.
-/// WHY: an initializer's own annotation is its only immediate receiver. Later class witnesses
-///      validate the completed value and never retype its raw leaves.
+/// WHY: an initializer's own annotation is its only immediate receiver. Its symbolic type can
+///      materialise the raw leaves even though it cannot constrain a concrete inference class.
+///      Later class witnesses only validate the completed value.
 pub(crate) fn directed_annotation_destination(
     state: &NumericConstructionState,
     environment: &TypeEnvironment,
     binding: NumericBindingId,
 ) -> Option<TypeId> {
     let annotated = binding_annotation_type(state, binding)?;
-    let witness_type = annotation_witness_type(state, environment, binding, annotated);
-    numeric_witness_type(witness_type, environment)
+    let destination = annotation_witness_type(state, environment, binding, annotated);
+    numeric_witness_type(destination, environment).or_else(|| {
+        environment
+            .numeric_parameter_family(destination)
+            .map(|_| destination)
+    })
 }
 
 /// The type a declaration annotation contributes as a witness to its pending binding.
@@ -3709,9 +3893,9 @@ pub(crate) fn retained_known_shape(items: &[ExpressionRpnItem]) -> Option<KnownS
                 DeferredExpression::Map(literal) => Some(literal.shape),
                 DeferredExpression::Template(template) => Some(template.shape),
                 DeferredExpression::CatchHandler(payload) => payload.protected_shape,
-                DeferredExpression::ValueBlock(_) | DeferredExpression::OperandContinuation(_) => {
-                    None
-                }
+                DeferredExpression::ValueBlock(_)
+                | DeferredExpression::OperandContinuation(_)
+                | DeferredExpression::WaitingFieldLiteral(_) => None,
             }
         }
         ExpressionRpnItem::PendingNumericCall { call, .. } => call.single_success_result_shape(),

@@ -1,8 +1,14 @@
 @helpers Box, identity, unbox
 
-int_box = Box(identity(42))
-string_box = Box(identity("hello"))
-float_box = Box(identity(3.14))
+Item = {}
+
+make_box {value Item -> Box of Item:
+    return Box(value)
+}
+
+int_box = make_box(identity(42))
+string_box = make_box(identity("hello"))
+float_box = make_box(identity(3.14))
 
 int_value = unbox(int_box)
 string_value = unbox(string_box)

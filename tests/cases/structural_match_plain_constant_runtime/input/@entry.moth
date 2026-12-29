@@ -1,6 +1,8 @@
 LABELED = { label {This -> String} }
 Label = (text String)
-Box type Item is LABELED = (item Item)
+Item = LABELED
+
+Box of Item = (item Item)
 
 boxed #Box of Label = Box(Label("inventory"))
 

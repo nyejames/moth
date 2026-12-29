@@ -1,0 +1,15 @@
+Whole = SIGNED_INTEGER
+pin {sample I8: assert(sample is 0)}
+$fast_math
+classify {sample Whole -> I32:
+    offset = 0
+    pin(offset)
+    if sample + offset {
+        case 1: return 1
+        case 1: return 2
+        else: return 3
+    }
+}
+
+$runtime
+[:deferred]

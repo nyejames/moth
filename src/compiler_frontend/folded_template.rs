@@ -17,7 +17,7 @@ use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
-use crate::compiler_frontend::ast::templates::template_control_flow::BindingTest;
+use crate::compiler_frontend::ast::templates::template_control_flow::{BindingTest, ChoiceTag};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::{
@@ -35,7 +35,14 @@ pub(crate) trait TemplateLeaves: Clone + Debug + PartialEq + Eq + Hash {
     type Text: Clone + Debug + PartialEq + Eq + Hash;
     type Key: Clone + Debug + PartialEq + Eq + Hash;
     type Field: Clone + Debug + PartialEq + Eq + Hash;
+    type Variant: Clone + Debug + PartialEq + Eq + Hash;
 }
+
+pub(crate) type StoredBindingTest<L> = BindingTest<
+    <L as TemplateLeaves>::Type,
+    SlotValue<L>,
+    ChoiceTag<<L as TemplateLeaves>::Type, <L as TemplateLeaves>::Variant>,
+>;
 
 /// Leaves owned by the module whose constant store holds the pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -47,6 +54,7 @@ impl TemplateLeaves for LocalLeaves {
     type Text = ConstStringValue;
     type Key = SlotKey;
     type Field = LocalBindingField;
+    type Variant = usize;
 }
 
 /// Owned leaves that cross a module boundary.
@@ -59,6 +67,7 @@ impl TemplateLeaves for PublicLeaves {
     type Text = OwnedFoldedString;
     type Key = PublicTemplateSlotKey;
     type Field = u32;
+    type Variant = String;
 }
 
 /// What one construction produces: text, bounded characters or an ordered collection.
@@ -321,7 +330,7 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
     /// level deeper than every enclosing binding.
     BindingTest {
         read: BindingRead<L>,
-        test: BindingTest<L::Type, SlotValue<L>>,
+        test: StoredBindingTest<L>,
         body: Vec<TemplatePiece<L>>,
     },
     /// Item read of an enclosing slot loop, whole or through its common fields.
@@ -488,7 +497,9 @@ fn visit_piece_types(
                 if let Some(type_id) = &read.coerced {
                     type_id.visit(visitor);
                 }
-                if let BindingTest::Present(type_id) = test {
+                if let BindingTest::Present(type_id)
+                | BindingTest::ChoiceTag(ChoiceTag { type_id, .. }) = test
+                {
                     type_id.visit(visitor);
                 }
                 if let Some(constant) = test.constant() {

@@ -202,12 +202,26 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Type mismatch",
         facts: [expected: TypeFact, found: TypeFact, context: UnitFact<TypeMismatchContext>],
-        labels: [LabelMessageCode::EXPECTED_TYPE_ORIGIN, LabelMessageCode::FOUND_TYPE_ORIGIN],
+        labels: [
+            LabelMessageCode::EXPECTED_TYPE_ORIGIN,
+            LabelMessageCode::FOUND_TYPE_ORIGIN,
+            LabelMessageCode::CONSTRUCTOR_FIELD_DECLARATION,
+        ],
         extra: None,
         ctor: generated type_mismatch,
         view: TypeMismatchView,
         render: render_type_mismatch,
     }
+}
+
+pub(crate) fn with_constructor_field_declaration(
+    draft: DiagnosticDraft,
+    span: SourceSpan,
+) -> DiagnosticDraft {
+    draft.with_label(
+        Some(span),
+        Some(LabelDraftMessage::ConstructorFieldDeclaration),
+    )
 }
 
 /// Attach local anonymous origins while the semantic environment is still alive.

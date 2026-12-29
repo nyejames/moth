@@ -1,0 +1,12 @@
+Item = {}
+
+reject_relational {
+    sample Item -> Bool
+:
+    if sample {
+        case > 1:
+            return true
+        else:
+            return false
+    }
+}

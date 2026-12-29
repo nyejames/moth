@@ -169,7 +169,7 @@ impl HirValidator<'_> {
             }
             let function = self
                 .external_packages
-                .get_function_by_id(*function_id)
+                .resolved_function(*function_id, self.type_environment)
                 .ok_or_else(|| self.error_with_hir("Call references missing external function"))?;
             // A Never binding is invoked through a dedicated terminating terminator, never an
             // ordinary call with result channels.
@@ -672,6 +672,10 @@ impl HirValidator<'_> {
                 ty == crate::compiler_frontend::datatypes::ids::builtin_type_ids::fixed_scalar(
                     *scalar,
                 )
+            }
+            ExternalSignatureType::NumericParameter(_) => false,
+            ExternalSignatureType::Decimal(scale) => {
+                self.type_environment.number_scale(ty) == Some(*scale)
             }
             ExternalSignatureType::Abi(ExternalAbiType::Bool) => ty == builtins.bool,
             ExternalSignatureType::Abi(ExternalAbiType::Utf8Str)

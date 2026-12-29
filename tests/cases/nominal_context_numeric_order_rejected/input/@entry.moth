@@ -1,0 +1,15 @@
+Item = {}
+Selected = {}
+Box of Item = (value Item)
+Wide as Box of I64
+
+pick {first Selected, second Selected -> Selected:
+    return first
+}
+
+read_narrow {value I32 -> Wide:
+    return Box(2)
+}
+
+n = 1
+result Wide = pick(Box(n), read_narrow(n))

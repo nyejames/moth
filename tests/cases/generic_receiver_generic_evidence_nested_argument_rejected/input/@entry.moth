@@ -4,7 +4,7 @@ Plain = (
     text String,
 )
 
-bad = Box(Plain("no display"))
+bad Box of Plain = Box(Plain("no display"))
 
 $runtime
 [: [bad.value.text]]

@@ -95,6 +95,8 @@ pub(crate) enum CastDestination {
     },
     /// The cast fills an ordered entry whose element type is still pending.
     PendingOrderedEntry(KnownShapeId),
+    /// The surrounding retained member call has not selected its parameter slot yet.
+    PendingArgument,
 }
 
 /// Returns the expected type that should be passed into expression parsing
@@ -137,7 +139,7 @@ pub(crate) fn parse_expectation_for_type_id(
 
 /// Returns whether a receiving type can directly materialise a numeric literal.
 ///
-/// WHAT: accepts every fixed scalar (including `Byte`), `Dec`, and their optional forms.
+/// WHAT: accepts fixed scalars, `Dec`, numeric parameters and their optional forms.
 /// WHY: assignments and call arguments share one semantic eligibility rule, while each
 ///      boundary retains its own handling for `none`.
 pub(crate) fn is_numeric_literal_destination_type_id(
@@ -150,6 +152,9 @@ pub(crate) fn is_numeric_literal_destination_type_id(
 
     type_environment.fixed_scalar(inner_type_id).is_some()
         || type_environment.number_scale(inner_type_id).is_some()
+        || type_environment
+            .numeric_parameter_family(inner_type_id)
+            .is_some()
 }
 
 /// Builds a `CastTargetContext` from a receiving type.

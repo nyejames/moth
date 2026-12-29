@@ -375,8 +375,7 @@ impl HirModuleLinkFacts {
                 // A pending edge can expose a block missing from the retained graph. Use the
                 // same collector so its closure operands create the same edges as after install.
                 latent_local_calls.clear();
-                latent_facts =
-                    HirBlockLinkCollector::collect(hir, owner, block, &mut latent_local_calls);
+                latent_facts = collect_block_link_facts(hir, owner, block, &mut latent_local_calls);
                 for_each_terminator_target(&block.terminator, |id| worklist.push((owner, id)));
                 &latent_facts
             } else {
@@ -521,36 +520,25 @@ impl HirBackendSelection {
                     )));
                 }
 
-                let block = index.block_by_id[block_id];
-                for statement in &block.statements {
-                    if let HirStatementKind::Call {
-                        target: CallTarget::Local(callee),
-                        ..
-                    } = &statement.kind
-                        && !self.contains_function(*callee)
-                    {
-                        return Err(hir_reachability_error(format!(
-                            "Backend selection omits callee {callee:?} reached from function {:?}",
-                            function.id
-                        )));
-                    }
-                }
-                if let HirTerminator::Invoke {
-                    operation:
-                        HirFallibleOperation::Call {
-                            target: CallTarget::Local(callee),
-                            ..
-                        },
-                    ..
-                }
-                | HirTerminator::NeverCall {
-                    target: CallTarget::Local(callee),
-                    ..
-                } = &block.terminator
-                    && !self.contains_function(*callee)
-                {
+                let mut omitted = None;
+                HirBlockLinkCollector::visit(
+                    hir,
+                    function.id,
+                    index.block_by_id[block_id],
+                    None,
+                    |dependency| {
+                        let (target, description) = match dependency {
+                            HirLocalDependency::Call(target) => (target, "callee"),
+                            HirLocalDependency::ClosureBody(target) => (target, "closure body"),
+                        };
+                        if omitted.is_none() && !self.contains_function(target) {
+                            omitted = Some((target, description));
+                        }
+                    },
+                );
+                if let Some((target, description)) = omitted {
                     return Err(hir_reachability_error(format!(
-                        "Backend selection omits callee {callee:?} reached from function {:?}",
+                        "Backend selection omits {description} {target:?} reached from function {:?}",
                         function.id
                     )));
                 }
@@ -725,11 +713,16 @@ struct HirReachabilityContext<'index, 'hir> {
     block_facts: Vec<HirBlockLinkFacts>,
 }
 
-struct HirBlockLinkCollector<'hir, 'scratch> {
+enum HirLocalDependency {
+    Call(FunctionId),
+    ClosureBody(FunctionId),
+}
+
+struct HirBlockLinkCollector<'hir, 'facts, VisitLocal> {
     hir: &'hir HirModule,
     owner_function: FunctionId,
-    seen_user_calls: &'scratch mut FxHashSet<FunctionId>,
-    direct_facts: HirBlockRuntimeFacts,
+    runtime_facts: Option<&'facts mut HirBlockRuntimeFacts>,
+    visit_local: VisitLocal,
 }
 
 /// Record direct CFG and call facts for every function without selecting an entry root.
@@ -999,7 +992,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             )));
         };
 
-        let direct_facts = HirBlockLinkCollector::collect(
+        let direct_facts = collect_block_link_facts(
             self.index.hir,
             self.owner_function,
             block,
@@ -1022,165 +1015,156 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
     }
 }
 
-impl<'hir, 'scratch> HirBlockLinkCollector<'hir, 'scratch> {
-    fn collect(
+fn collect_block_link_facts(
+    hir: &HirModule,
+    owner_function: FunctionId,
+    block: &HirBlock,
+    seen_user_calls: &mut FxHashSet<FunctionId>,
+) -> HirBlockRuntimeFacts {
+    let mut direct_facts = HirBlockRuntimeFacts::default();
+    let mut direct_user_calls = Vec::new();
+    HirBlockLinkCollector::visit(
+        hir,
+        owner_function,
+        block,
+        Some(&mut direct_facts),
+        |dependency| match dependency {
+            HirLocalDependency::Call(function) if seen_user_calls.insert(function) => {
+                direct_user_calls.push(function);
+            }
+            HirLocalDependency::ClosureBody(function) if !direct_user_calls.contains(&function) => {
+                direct_user_calls.push(function);
+            }
+            _ => {}
+        },
+    );
+    direct_facts.direct_user_calls = direct_user_calls;
+    direct_facts
+}
+
+impl<'hir, 'facts, VisitLocal: FnMut(HirLocalDependency)>
+    HirBlockLinkCollector<'hir, 'facts, VisitLocal>
+{
+    /// Walk each executable site once. Validation checks the local edges of the supplied HIR
+    /// without collecting runtime requirements or dependencies handled by link planning.
+    fn visit(
         hir: &'hir HirModule,
         owner_function: FunctionId,
         block: &HirBlock,
-        seen_user_calls: &'scratch mut FxHashSet<FunctionId>,
-    ) -> HirBlockRuntimeFacts {
+        runtime_facts: Option<&'facts mut HirBlockRuntimeFacts>,
+        visit_local: VisitLocal,
+    ) {
         let mut collector = Self {
             hir,
             owner_function,
-            seen_user_calls,
-            direct_facts: HirBlockRuntimeFacts::default(),
+            runtime_facts,
+            visit_local,
         };
-        collector.visit_block_statements(block);
-        collector.collect_runtime_feature_uses_from_terminator(block);
-        collector.direct_facts
-    }
-
-    fn visit_block_statements(&mut self, block: &HirBlock) {
-        // Both statement calls and Invoke calls contribute the same stable call facts.
         for statement in &block.statements {
-            self.collect_runtime_feature_uses_from_statement(statement);
-
-            if let Some(target) = statement_call_target(&statement.kind) {
-                let first_operand_type = match &statement.kind {
-                    HirStatementKind::Call { args, .. } => {
-                        let expressions = &self.hir.expressions;
-                        expressions
-                            .values(*args)
-                            .first()
-                            .map(|id| expressions.expression(*id).ty)
-                    }
-                    _ => None,
-                };
-                let generated_collection_call = self
-                    .hir
-                    .side_table
-                    .is_generated_collection_call(statement.id);
-                self.collect_call_target(
-                    target,
-                    statement.span,
-                    first_operand_type,
-                    generated_collection_call,
-                );
+            collector.visit_statement(statement);
+            if let HirStatementKind::Call { target, args, .. } = &statement.kind {
+                collector.visit_call_target(target, statement.span, || {
+                    let first_operand_type = hir
+                        .expressions
+                        .values(*args)
+                        .first()
+                        .map(|id| hir.expressions.expression(*id).ty);
+                    let generated_collection_call =
+                        hir.side_table.is_generated_collection_call(statement.id);
+                    (first_operand_type, generated_collection_call)
+                });
             }
         }
+        collector.visit_terminator(block);
     }
 
-    fn collect_call_target(
+    fn visit_call_target(
         &mut self,
         target: &CallTarget,
         span: Option<SourceSpan>,
-        first_operand_type: Option<TypeId>,
-        generated_collection_call: bool,
+        external_metadata: impl FnOnce() -> (Option<TypeId>, bool),
     ) {
+        if let CallTarget::Local(function_id) = target {
+            (self.visit_local)(HirLocalDependency::Call(*function_id));
+            return;
+        }
+
+        let Some(facts) = self.runtime_facts.as_deref_mut() else {
+            return;
+        };
         match target {
-            CallTarget::Local(function_id) => {
-                if self.seen_user_calls.insert(*function_id) {
-                    self.direct_facts.direct_user_calls.push(*function_id);
-                }
-            }
             CallTarget::CrossModule(origin) => {
-                if !self.direct_facts.direct_cross_module_calls.contains(origin) {
-                    self.direct_facts
-                        .direct_cross_module_calls
-                        .push(origin.clone());
+                if !facts.direct_cross_module_calls.contains(origin) {
+                    facts.direct_cross_module_calls.push(origin.clone());
                 }
             }
             CallTarget::ModulePrivate(identity) => {
-                if !self
-                    .direct_facts
-                    .direct_module_private_calls
-                    .contains(identity)
-                {
-                    self.direct_facts
-                        .direct_module_private_calls
-                        .push(identity.clone());
+                if !facts.direct_module_private_calls.contains(identity) {
+                    facts.direct_module_private_calls.push(identity.clone());
                 }
             }
             CallTarget::Generated(identity) => {
-                if !self
-                    .direct_facts
-                    .direct_generated_calls
-                    .contains(identity.as_ref())
-                {
-                    self.direct_facts
-                        .direct_generated_calls
-                        .push(identity.as_ref().clone());
+                if !facts.direct_generated_calls.contains(identity.as_ref()) {
+                    facts.direct_generated_calls.push(identity.as_ref().clone());
                 }
             }
-            // The closure expression that formed the callback keeps its body reachable.
-            CallTarget::Callback(_) => {}
             CallTarget::External(function_id) => {
-                self.direct_facts
-                    .reachable_external_functions
-                    .insert(*function_id);
-                self.direct_facts
-                    .reachable_external_calls
-                    .push(ReachableExternalCall {
-                        function_id: *function_id,
-                        first_operand_type,
-                        generated_collection_call,
-                        span,
-                    });
+                let (first_operand_type, generated_collection_call) = external_metadata();
+                facts.reachable_external_functions.insert(*function_id);
+                facts.reachable_external_calls.push(ReachableExternalCall {
+                    function_id: *function_id,
+                    first_operand_type,
+                    generated_collection_call,
+                    span,
+                });
             }
+            // Callback contracts are not functions; formation keeps the body reachable.
+            CallTarget::Callback(_) | CallTarget::Local(_) => {}
         }
     }
 
-    fn collect_runtime_feature_uses_from_statement(&mut self, statement: &HirStatement) {
+    fn visit_statement(&mut self, statement: &HirStatement) {
         let span = statement.span;
-        let expression_collector = RuntimeFeatureUseCollector::new(self.hir, self.owner_function);
 
         match &statement.kind {
             HirStatementKind::ReserveCallOperand { .. } => {}
-            // Expressions and calls: recurse into sub-expressions only.
             HirStatementKind::Write { target, value } => {
                 if let HirWriteTarget::AssignPlace(place) = target {
-                    expression_collector.collect_place_indexes(
-                        &mut self.direct_facts,
-                        *place,
-                        span,
-                    );
+                    self.visit_place_indexes(*place, span);
                 }
-                expression_collector.collect(&mut self.direct_facts, *value, span);
+                self.visit_expression(*value, span);
             }
-            HirStatementKind::Expr(value) => {
-                expression_collector.collect(&mut self.direct_facts, *value, span);
+            HirStatementKind::Expr(value) | HirStatementKind::PushRuntimeFragment { value, .. } => {
+                self.visit_expression(*value, span);
             }
 
             HirStatementKind::Call { args, .. } => {
                 for arg in self.hir.expressions.values(*args) {
-                    expression_collector.collect(&mut self.direct_facts, *arg, span);
+                    self.visit_expression(*arg, span);
                 }
             }
 
-            HirStatementKind::PushRuntimeFragment { value, .. } => {
-                expression_collector.collect(&mut self.direct_facts, *value, span);
-            }
-
-            // Map operations: record the use, then recurse into receiver and args.
             HirStatementKind::MapOp {
                 op, receiver, args, ..
             } => {
-                self.direct_facts.reachable_map_uses.push(ReachableMapUse {
-                    kind: ReachableMapUseKind::Operation(*op),
-                    span,
-                });
-                expression_collector.collect(&mut self.direct_facts, *receiver, span);
+                if let Some(facts) = self.runtime_facts.as_deref_mut() {
+                    facts.reachable_map_uses.push(ReachableMapUse {
+                        kind: ReachableMapUseKind::Operation(*op),
+                        span,
+                    });
+                }
+                self.visit_expression(*receiver, span);
                 for arg in self.hir.expressions.values(*args) {
-                    expression_collector.collect(&mut self.direct_facts, *arg, span);
+                    self.visit_expression(*arg, span);
                 }
             }
 
             HirStatementKind::RangeCandidate {
                 current, step, end, ..
             } => {
-                expression_collector.collect(&mut self.direct_facts, *current, span);
-                expression_collector.collect(&mut self.direct_facts, *step, span);
-                expression_collector.collect(&mut self.direct_facts, *end, span);
+                self.visit_expression(*current, span);
+                self.visit_expression(*step, span);
+                self.visit_expression(*end, span);
             }
 
             HirStatementKind::NumericOp {
@@ -1189,21 +1173,21 @@ impl<'hir, 'scratch> HirBlockLinkCollector<'hir, 'scratch> {
                 operands,
                 ..
             } => {
-                self.direct_facts
-                    .reachable_numeric_ops
-                    .push(ReachableNumericOpUse {
+                if let Some(facts) = self.runtime_facts.as_deref_mut() {
+                    facts.reachable_numeric_ops.push(ReachableNumericOpUse {
                         op: *op,
                         delivery: ReachableNumericDelivery::Statement(*failure_mode),
                         span,
                     });
+                }
 
                 match operands {
                     HirNumericOperands::Unary { operand } => {
-                        expression_collector.collect(&mut self.direct_facts, *operand, span);
+                        self.visit_expression(*operand, span);
                     }
                     HirNumericOperands::Binary { left, right } => {
-                        expression_collector.collect(&mut self.direct_facts, *left, span);
-                        expression_collector.collect(&mut self.direct_facts, *right, span);
+                        self.visit_expression(*left, span);
+                        self.visit_expression(*right, span);
                     }
                 }
             }
@@ -1211,171 +1195,157 @@ impl<'hir, 'scratch> HirBlockLinkCollector<'hir, 'scratch> {
             HirStatementKind::FastStoreConversion {
                 conversion, source, ..
             } => {
-                self.direct_facts.reachable_fast_store_conversions.push(
-                    ReachableFastStoreConversionUse {
-                        conversion: *conversion,
-                        span,
-                    },
-                );
-                expression_collector.collect(&mut self.direct_facts, *source, span);
+                if let Some(facts) = self.runtime_facts.as_deref_mut() {
+                    facts
+                        .reachable_fast_store_conversions
+                        .push(ReachableFastStoreConversionUse {
+                            conversion: *conversion,
+                            span,
+                        });
+                }
+                self.visit_expression(*source, span);
             }
 
             HirStatementKind::LoopStepFailure {
                 cause, semantics, ..
             } => {
-                self.direct_facts
-                    .reachable_loop_step_failures
-                    .push(ReachableLoopStepFailureUse {
-                        cause: *cause,
-                        delivery: ReachableNumericDelivery::Statement(
-                            NumericFailureMode::range_guard(*semantics),
-                        ),
-                        span,
-                    });
+                if let Some(facts) = self.runtime_facts.as_deref_mut() {
+                    facts
+                        .reachable_loop_step_failures
+                        .push(ReachableLoopStepFailureUse {
+                            cause: *cause,
+                            delivery: ReachableNumericDelivery::Statement(
+                                NumericFailureMode::range_guard(*semantics),
+                            ),
+                            span,
+                        });
+                }
             }
 
             HirStatementKind::FormatFloat {
                 source,
                 failure_mode,
                 ..
-            } => {
-                self.direct_facts
-                    .reachable_float_statements
-                    .push(ReachableFloatStatementUse {
-                        kind: ReachableFloatStatementKind::FormatFloat,
-                        delivery: ReachableNumericDelivery::Statement(*failure_mode),
-                        span,
-                    });
-                expression_collector.collect(&mut self.direct_facts, *source, span);
             }
-
-            HirStatementKind::ValidateFloat {
+            | HirStatementKind::ValidateFloat {
                 source,
                 failure_mode,
                 ..
             } => {
-                self.direct_facts
-                    .reachable_float_statements
-                    .push(ReachableFloatStatementUse {
-                        kind: ReachableFloatStatementKind::ValidateFloat,
-                        delivery: ReachableNumericDelivery::Statement(*failure_mode),
-                        span,
-                    });
-                expression_collector.collect(&mut self.direct_facts, *source, span);
+                if let Some(facts) = self.runtime_facts.as_deref_mut() {
+                    let kind = if matches!(statement.kind, HirStatementKind::FormatFloat { .. }) {
+                        ReachableFloatStatementKind::FormatFloat
+                    } else {
+                        ReachableFloatStatementKind::ValidateFloat
+                    };
+                    facts
+                        .reachable_float_statements
+                        .push(ReachableFloatStatementUse {
+                            kind,
+                            delivery: ReachableNumericDelivery::Statement(*failure_mode),
+                            span,
+                        });
+                }
+                self.visit_expression(*source, span);
             }
         }
     }
 
-    fn collect_runtime_feature_uses_from_invoke(
-        &mut self,
-        operation: &HirFallibleOperation,
-        span: Option<SourceSpan>,
-    ) {
-        match operation {
-            HirFallibleOperation::Call { .. } => {}
-            HirFallibleOperation::MapOp { op, .. } => {
-                self.direct_facts.reachable_map_uses.push(ReachableMapUse {
-                    kind: ReachableMapUseKind::Operation(*op),
-                    span,
-                });
-            }
-            HirFallibleOperation::NumericOp { op, .. } => {
-                self.direct_facts
-                    .reachable_numeric_ops
-                    .push(ReachableNumericOpUse {
+    fn visit_invoke(&mut self, operation: &HirFallibleOperation, span: Option<SourceSpan>) {
+        if let Some(facts) = self.runtime_facts.as_deref_mut() {
+            match operation {
+                HirFallibleOperation::Call { .. } => {}
+                HirFallibleOperation::MapOp { op, .. } => {
+                    facts.reachable_map_uses.push(ReachableMapUse {
+                        kind: ReachableMapUseKind::Operation(*op),
+                        span,
+                    });
+                }
+                HirFallibleOperation::NumericOp { op, .. } => {
+                    facts.reachable_numeric_ops.push(ReachableNumericOpUse {
                         op: *op,
                         delivery: ReachableNumericDelivery::Invoke,
                         span,
                     });
-            }
-            HirFallibleOperation::CastOp { policy, .. } => {
-                self.direct_facts
-                    .reachable_runtime_casts
-                    .push(ReachableRuntimeCastUse {
+                }
+                HirFallibleOperation::CastOp { policy, .. } => {
+                    facts.reachable_runtime_casts.push(ReachableRuntimeCastUse {
                         span,
                         policy: *policy,
                         form: ReachableRuntimeCastForm::Invoke,
                     });
-            }
-            HirFallibleOperation::LoopStepFailure { cause } => {
-                self.direct_facts
-                    .reachable_loop_step_failures
-                    .push(ReachableLoopStepFailureUse {
-                        cause: *cause,
-                        delivery: ReachableNumericDelivery::Invoke,
-                        span,
-                    });
-            }
-            HirFallibleOperation::FormatFloat { .. }
-            | HirFallibleOperation::ValidateFloat { .. } => {
-                let kind = match operation {
-                    HirFallibleOperation::FormatFloat { .. } => {
+                }
+                HirFallibleOperation::LoopStepFailure { cause } => {
+                    facts
+                        .reachable_loop_step_failures
+                        .push(ReachableLoopStepFailureUse {
+                            cause: *cause,
+                            delivery: ReachableNumericDelivery::Invoke,
+                            span,
+                        });
+                }
+                HirFallibleOperation::FormatFloat { .. }
+                | HirFallibleOperation::ValidateFloat { .. } => {
+                    let kind = if matches!(operation, HirFallibleOperation::FormatFloat { .. }) {
                         ReachableFloatStatementKind::FormatFloat
-                    }
-                    _ => ReachableFloatStatementKind::ValidateFloat,
-                };
-                self.direct_facts
-                    .reachable_float_statements
-                    .push(ReachableFloatStatementUse {
-                        kind,
-                        delivery: ReachableNumericDelivery::Invoke,
-                        span,
-                    });
+                    } else {
+                        ReachableFloatStatementKind::ValidateFloat
+                    };
+                    facts
+                        .reachable_float_statements
+                        .push(ReachableFloatStatementUse {
+                            kind,
+                            delivery: ReachableNumericDelivery::Invoke,
+                            span,
+                        });
+                }
             }
         }
-        let collector = RuntimeFeatureUseCollector::new(self.hir, self.owner_function);
         for operand in operation.operands(&self.hir.expressions) {
-            collector.collect(&mut self.direct_facts, operand, span);
+            self.visit_expression(operand, span);
         }
     }
 
-    fn collect_runtime_feature_uses_from_terminator(&mut self, block: &HirBlock) {
-        let fallback_span = self.hir.side_table.terminator_span(block.id).copied();
+    fn visit_terminator(&mut self, block: &HirBlock) {
+        let fallback_span = self
+            .runtime_facts
+            .as_ref()
+            .and_then(|_| self.hir.side_table.terminator_span(block.id).copied());
         if let Some(target) = terminator_call_target(&block.terminator) {
             let span = match &block.terminator {
                 HirTerminator::Invoke { span, .. } => span.or(fallback_span),
                 _ => fallback_span,
             };
-            self.collect_call_target(target, span, None, false);
+            self.visit_call_target(target, span, || (None, false));
         }
-        let expression_collector = RuntimeFeatureUseCollector::new(self.hir, self.owner_function);
 
         match &block.terminator {
-            // Terminators that carry a sub-expression to inspect.
             HirTerminator::If { condition, .. } => {
-                expression_collector.collect(&mut self.direct_facts, *condition, fallback_span);
+                self.visit_expression(*condition, fallback_span);
             }
 
             HirTerminator::Invoke {
                 operation, span, ..
             } => {
-                let span = span.or(fallback_span);
-                self.collect_runtime_feature_uses_from_invoke(operation, span);
+                self.visit_invoke(operation, span.or(fallback_span));
             }
 
             HirTerminator::Match { scrutinee, arms } => {
-                expression_collector.collect(&mut self.direct_facts, *scrutinee, fallback_span);
+                self.visit_expression(*scrutinee, fallback_span);
                 for arm in arms {
                     if let Some(value) = arm.pattern.value() {
-                        expression_collector.collect(&mut self.direct_facts, value, fallback_span);
+                        self.visit_expression(value, fallback_span);
                     }
                 }
             }
 
-            HirTerminator::Return(values) => {
+            HirTerminator::Return(values) | HirTerminator::NeverCall { args: values, .. } => {
                 for value in self.hir.expressions.values(*values) {
-                    expression_collector.collect(&mut self.direct_facts, *value, fallback_span);
+                    self.visit_expression(*value, fallback_span);
                 }
             }
             HirTerminator::ReturnError(value) => {
-                expression_collector.collect(&mut self.direct_facts, *value, fallback_span);
-            }
-
-            HirTerminator::NeverCall { args, .. } => {
-                // The terminal site still evaluates its inputs, without a receiving value.
-                for value in self.hir.expressions.values(*args) {
-                    expression_collector.collect(&mut self.direct_facts, *value, fallback_span);
-                }
+                self.visit_expression(*value, fallback_span);
             }
 
             // Jump operands transfer locals, not new expression graphs.
@@ -1389,144 +1359,115 @@ impl<'hir, 'scratch> HirBlockLinkCollector<'hir, 'scratch> {
                 message,
                 message_evaluation,
             } => {
-                let span = self
-                    .hir
-                    .expressions
-                    .expression(*message)
-                    .span
-                    .or(fallback_span);
-                self.direct_facts
-                    .reachable_assertion_messages
-                    .push(ReachableAssertionMessageUse {
-                        evaluation: *message_evaluation,
-                        span,
-                    });
-                expression_collector.collect(&mut self.direct_facts, *message, fallback_span);
+                if let Some(facts) = self.runtime_facts.as_deref_mut() {
+                    let span = self
+                        .hir
+                        .expressions
+                        .expression(*message)
+                        .span
+                        .or(fallback_span);
+                    facts
+                        .reachable_assertion_messages
+                        .push(ReachableAssertionMessageUse {
+                            evaluation: *message_evaluation,
+                            span,
+                        });
+                }
+                self.visit_expression(*message, fallback_span);
             }
         }
     }
-}
 
-/// One expression still to record, with the span it inherits when it has none of its own.
-#[derive(Clone, Copy)]
-struct PendingExpression {
-    expression_id: HirValueId,
-    fallback_span: Option<SourceSpan>,
-}
-
-struct RuntimeFeatureUseCollector<'hir> {
-    hir: &'hir HirModule,
-    owner_function: FunctionId,
-}
-
-impl<'hir> RuntimeFeatureUseCollector<'hir> {
-    fn new(hir: &'hir HirModule, owner_function: FunctionId) -> Self {
-        Self {
-            hir,
-            owner_function,
-        }
-    }
-
-    /// Records the runtime facts of `expression_id` and of every expression it evaluates.
+    /// Visits `expression_id` and all of the expressions it evaluates.
     ///
     /// WHY: nested expressions are walked from an explicit work list instead of native recursion,
     /// so expression depth cannot consume the compiler's main-thread stack.
-    fn collect(
-        &self,
-        direct_facts: &mut HirBlockRuntimeFacts,
-        expression_id: HirValueId,
-        fallback_span: Option<SourceSpan>,
-    ) {
+    fn visit_expression(&mut self, expression_id: HirValueId, fallback_span: Option<SourceSpan>) {
         let mut pending = Vec::new();
         let mut next = Some(PendingExpression {
             expression_id,
             fallback_span,
         });
         while let Some(entry) = next.take().or_else(|| pending.pop()) {
-            next = self.collect_expression(direct_facts, entry, &mut pending);
+            next = self.visit_expression_row(entry, &mut pending);
         }
     }
 
-    /// Records the facts owned by one expression row and returns its first child to visit next.
-    ///
-    /// WHY: the other children are queued last-first so `pop` visits them in source order after
-    /// the first child's subtree. A chain of single-operand expressions never touches the queue.
-    fn collect_expression(
-        &self,
-        direct_facts: &mut HirBlockRuntimeFacts,
+    /// Returns the first child to visit next. The other children are queued last-first so `pop`
+    /// visits them in source order after its subtree, without queuing single-operand chains.
+    fn visit_expression_row(
+        &mut self,
         entry: PendingExpression,
         pending: &mut Vec<PendingExpression>,
     ) -> Option<PendingExpression> {
         let expression = self.hir.expressions.expression(entry.expression_id);
-        let expression_span = expression.span.or(entry.fallback_span);
+        let span = expression.span.or(entry.fallback_span);
 
-        match &expression.kind {
+        match (&expression.kind, self.runtime_facts.as_deref_mut()) {
             // A callback may run wherever it flows, so forming one keeps its body reachable.
-            HirExpressionKind::Closure { body, .. } => {
-                if !direct_facts.direct_user_calls.contains(body) {
-                    direct_facts.direct_user_calls.push(*body);
-                }
+            (HirExpressionKind::Closure { body, .. }, _) => {
+                (self.visit_local)(HirLocalDependency::ClosureBody(*body));
             }
-            HirExpressionKind::MapLiteral(_) => {
-                direct_facts.reachable_map_uses.push(ReachableMapUse {
+            (_, None) => {}
+            (HirExpressionKind::MapLiteral(_), Some(facts)) => {
+                facts.reachable_map_uses.push(ReachableMapUse {
                     kind: ReachableMapUseKind::Literal,
-                    span: expression_span,
+                    span,
                 });
             }
-            HirExpressionKind::Cast { policy, .. } => {
-                direct_facts
-                    .reachable_runtime_casts
-                    .push(ReachableRuntimeCastUse {
-                        span: expression_span,
-                        policy: *policy,
-                        form: ReachableRuntimeCastForm::Expression,
-                    });
+            (HirExpressionKind::Cast { policy, .. }, Some(facts)) => {
+                facts.reachable_runtime_casts.push(ReachableRuntimeCastUse {
+                    span,
+                    policy: *policy,
+                    form: ReachableRuntimeCastForm::Expression,
+                });
             }
-            HirExpressionKind::StructuralString { pieces } => {
+            (HirExpressionKind::StructuralString { pieces }, Some(facts)) => {
                 for piece in self.hir.expressions.string_pieces(*pieces) {
                     match piece {
                         ConstStringPiece::Text(_) => {}
                         ConstStringPiece::Resource(resource_id, _) => {
-                            direct_facts
-                                .reachable_resource_uses
-                                .push(ReachableResourceUse {
-                                    resource_id: *resource_id,
-                                    owner: self.owner_function,
-                                    span: expression_span,
-                                });
+                            facts.reachable_resource_uses.push(ReachableResourceUse {
+                                resource_id: *resource_id,
+                                owner: self.owner_function,
+                                span,
+                            });
                         }
                         ConstStringPiece::SiteRoot(_) => {
-                            direct_facts
-                                .reachable_site_root_uses
-                                .push(ReachableSiteRootUse {
-                                    owner: self.owner_function,
-                                    span: expression_span,
+                            facts.reachable_site_root_uses.push(ReachableSiteRootUse {
+                                owner: self.owner_function,
+                                span,
+                            });
+                        }
+                        ConstStringPiece::GeneratedLink(target, _) => {
+                            facts
+                                .reachable_generated_links
+                                .push(ReachableGeneratedLink {
+                                    target: *target,
+                                    span,
                                 });
                         }
-                        ConstStringPiece::GeneratedLink(target, _) => direct_facts
-                            .reachable_generated_links
-                            .push(ReachableGeneratedLink {
-                                target: *target,
-                                span: expression_span,
-                            }),
                     }
                 }
             }
             // These kinds record no facts of their own; their children are visited below.
-            HirExpressionKind::FixedScalar(_)
-            | HirExpressionKind::Bool(_)
-            | HirExpressionKind::Char(_)
-            | HirExpressionKind::StringLiteral(_)
-            | HirExpressionKind::Number(_)
-            | HirExpressionKind::Load(_)
-            | HirExpressionKind::Copy(_)
-            | HirExpressionKind::BinOp { .. }
-            | HirExpressionKind::UnaryOp { .. }
-            | HirExpressionKind::StructConstruct { .. }
-            | HirExpressionKind::Collection(_)
-            | HirExpressionKind::Range { .. }
-            | HirExpressionKind::VariantConstruct { .. }
-            | HirExpressionKind::OptionPayloadGet { .. } => {}
+            (
+                HirExpressionKind::FixedScalar(_)
+                | HirExpressionKind::Bool(_)
+                | HirExpressionKind::Char(_)
+                | HirExpressionKind::StringLiteral(_)
+                | HirExpressionKind::Number(_)
+                | HirExpressionKind::Load(_)
+                | HirExpressionKind::Copy(_)
+                | HirExpressionKind::BinOp { .. }
+                | HirExpressionKind::UnaryOp { .. }
+                | HirExpressionKind::StructConstruct { .. }
+                | HirExpressionKind::Collection(_)
+                | HirExpressionKind::Range { .. }
+                | HirExpressionKind::VariantConstruct { .. }
+                | HirExpressionKind::OptionPayloadGet { .. },
+                Some(_),
+            ) => {}
         }
 
         self.hir.expressions.push_child_values_in_source_order(
@@ -1534,24 +1475,24 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
             pending,
             |child| PendingExpression {
                 expression_id: child,
-                fallback_span: expression_span,
+                fallback_span: span,
             },
         )
     }
 
-    /// Visits the index expressions a place evaluates.
-    ///
-    /// WHY: a write target has no value row of its own, but `a[i] = v` still evaluates `i`.
-    fn collect_place_indexes(
-        &self,
-        direct_facts: &mut HirBlockRuntimeFacts,
-        place: HirPlace,
-        fallback_span: Option<SourceSpan>,
-    ) {
+    /// A write target has no value row of its own, but `a[i] = v` still evaluates `i`.
+    fn visit_place_indexes(&mut self, place: HirPlace, fallback_span: Option<SourceSpan>) {
         for index in self.hir.expressions.place_index_values(place) {
-            self.collect(direct_facts, index, fallback_span);
+            self.visit_expression(index, fallback_span);
         }
     }
+}
+
+/// One expression still to visit, with the span it inherits when it has none of its own.
+#[derive(Clone, Copy)]
+struct PendingExpression {
+    expression_id: HirValueId,
+    fallback_span: Option<SourceSpan>,
 }
 
 fn terminator_successors(

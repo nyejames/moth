@@ -1,4 +1,6 @@
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 reject_unresolved_generic_slot {  -> String:

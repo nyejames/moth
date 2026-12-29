@@ -11,6 +11,8 @@
 //! `Byte` is outside `NumericScalar` and never reaches this policy.
 
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass};
@@ -49,6 +51,11 @@ impl NumericOperator {
             NumericOperator::Power => "power",
             NumericOperator::Negate => "negate",
         }
+    }
+
+    /// Whether a zero right operand is a division failure.
+    pub(crate) fn has_divisor(self) -> bool {
+        matches!(self, Self::Divide | Self::IntegerDivide | Self::Remainder)
     }
 
     /// Whether the operator takes one operand.
@@ -433,10 +440,7 @@ pub(crate) fn numeric_failure_codes(
     operator: NumericOperator,
     domain: NumericScalar,
 ) -> &'static [BuiltinErrorCode] {
-    let divides = matches!(
-        operator,
-        NumericOperator::Divide | NumericOperator::IntegerDivide | NumericOperator::Remainder
-    );
+    let divides = operator.has_divisor();
     if domain.is_binary_float() {
         if divides {
             return &[
@@ -528,5 +532,178 @@ pub(crate) fn fast_numeric_trap_codes(
         NumericOperator::IntegerDivide => &[BuiltinErrorCode::DivideByZero],
         NumericOperator::Power if signed => &[BuiltinErrorCode::InvalidExponent],
         NumericOperator::Power => &[],
+    }
+}
+
+// -----------------------------------------------------------
+//  Universal generic numeric operations
+// -----------------------------------------------------------
+
+/// One operand of an operation checked against a generic declaration's family promise.
+///
+/// `Parameter` carries the canonical parameter `TypeId` and its declared closed family;
+/// `Concrete` is an already typed operand (never a raw literal recipe).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GenericOperand {
+    Parameter(TypeId, NumericFamily),
+    Concrete(NumericScalar),
+}
+
+/// Universal result relationship of a generic numeric operation, or ordinary `Bool` comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GenericNumericResult {
+    Parameter(TypeId),
+    Concrete(NumericScalar),
+    Bool,
+}
+
+/// Template-time failure of a generic numeric operation.
+///
+/// `Unsupported` names concrete operand scalar witnesses for a substitution on which the
+/// operator itself is invalid. `VaryingResult` carries two `[lhs, rhs, domain]` substitutions
+/// when no parameter or concrete result relationship holds uniformly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GenericNumericError {
+    Unsupported {
+        left: NumericScalar,
+        right: Option<NumericScalar>,
+    },
+    VaryingResult {
+        left: [NumericScalar; 3],
+        right: [NumericScalar; 3],
+        alternate: Option<NumericScalar>,
+    },
+}
+
+/// Checks one numeric operation for every substitution admitted by its operand families.
+///
+/// `operator` is `None` for numeric comparisons (`right` required). Arithmetic reuses the
+/// concrete domain tables (`binary_operation_domain`, `negation_domain`) and failure
+/// discharge (`numeric_operation_cannot_fail`, `numeric_failure_codes`, `numeric_semantics`),
+/// so concrete replay reaches the identical rules. Two uses of the same parameter `TypeId`
+/// share one substituted type (diagonal witness pairs only); distinct parameters or concrete
+/// operands range over all cross pairs. `Dec0` and `Dec1` represent all canonical `Dec` scales
+/// without enumerating scales or instantiating templates.
+pub(crate) fn generic_operation(
+    operator: Option<NumericOperator>,
+    left: GenericOperand,
+    right: Option<GenericOperand>,
+    fast_math_active: bool,
+) -> Result<(GenericNumericResult, Option<&'static [BuiltinErrorCode]>), GenericNumericError> {
+    let mut first = None;
+    let mut differing = None;
+    let mut misses_left = None;
+    let mut misses_right = None;
+    let mut failures: Option<&'static [BuiltinErrorCode]> = None;
+    let mut mixed = false;
+    let mut check = |lhs, rhs| {
+        let invalid = GenericNumericError::Unsupported {
+            left: lhs,
+            right: rhs,
+        };
+        let domain = match (operator, rhs) {
+            (None, Some(rhs)) if comparison_supported(lhs, rhs) => return Ok(()),
+            (Some(NumericOperator::Negate), None) => negation_domain(lhs),
+            (Some(op), Some(rhs)) => binary_operation_domain(op, lhs, rhs),
+            _ => None,
+        }
+        .ok_or(invalid)?;
+        // A later unsupported pair takes precedence over a varying result.
+        // Keep substitutions which disprove each operand relationship. Prefer
+        // different result domains so the same pair also rules out a fixed result.
+        let example = [lhs, rhs.unwrap_or(lhs), domain];
+        if domain != lhs && misses_left.is_none() {
+            misses_left = Some(example);
+        }
+        if Some(domain) != rhs
+            && (misses_right.is_none() || misses_left.is_some_and(|other| other[2] != domain))
+        {
+            misses_right = Some(example);
+        }
+        if first.get_or_insert(example)[2] != domain {
+            differing.get_or_insert(example);
+        }
+        if let Some(op) = operator
+            && !numeric_semantics(domain, fast_math_active).is_fast()
+            && !numeric_operation_cannot_fail(op, lhs, rhs, domain)
+        {
+            let codes = numeric_failure_codes(op, domain);
+            if !codes.is_empty() {
+                match failures {
+                    Some(previous) if codes.iter().all(|code| previous.contains(code)) => {}
+                    Some(previous) if !previous.iter().all(|code| codes.contains(code)) => {
+                        mixed = true
+                    }
+                    _ => failures = Some(codes),
+                }
+            }
+        }
+        Ok(())
+    };
+    for lhs in left.witnesses() {
+        match right {
+            None => check(lhs, None)?,
+            Some(other) if other == left => check(lhs, Some(lhs))?,
+            Some(other) => {
+                for rhs in other.witnesses() {
+                    check(lhs, Some(rhs))?;
+                }
+            }
+        }
+    }
+    let result = match (left, right) {
+        _ if operator.is_none() => GenericNumericResult::Bool,
+        (GenericOperand::Parameter(id, _), _) if misses_left.is_none() => {
+            GenericNumericResult::Parameter(id)
+        }
+        (_, Some(GenericOperand::Parameter(id, _))) if misses_right.is_none() => {
+            GenericNumericResult::Parameter(id)
+        }
+        _ => {
+            let first = first.expect("arithmetic families have at least one witness");
+            if let Some(second) = differing {
+                let left = misses_left.expect("non-uniform result cannot follow the left operand");
+                let right =
+                    misses_right.expect("non-uniform result cannot follow the right operand");
+                // With only two widths, both counterexamples can produce the
+                // wider type. Retain a different domain to refute a fixed result.
+                let alternate = (left[2] == right[2]).then_some(if first[2] != left[2] {
+                    first[2]
+                } else {
+                    second[2]
+                });
+                return Err(GenericNumericError::VaryingResult {
+                    left,
+                    right,
+                    alternate,
+                });
+            }
+            GenericNumericResult::Concrete(first[2])
+        }
+    };
+    // Only valid mixed-domain +, - and * have incomparable sets. For % the
+    // floating checks already include the integer and decimal zero check.
+    if mixed {
+        debug_assert!(matches!(
+            operator,
+            Some(NumericOperator::Add | NumericOperator::Subtract | NumericOperator::Multiply)
+        ));
+        failures = Some(&[
+            BuiltinErrorCode::IntOverflow,
+            BuiltinErrorCode::FloatNonFinite,
+        ]);
+    }
+    Ok((result, failures))
+}
+
+impl GenericOperand {
+    fn witnesses(self) -> impl Iterator<Item = NumericScalar> {
+        let (concrete, family) = match self {
+            Self::Concrete(value) => (Some(value), None),
+            Self::Parameter(_, family) => (None, Some(family)),
+        };
+        concrete
+            .into_iter()
+            .chain(family.into_iter().flat_map(NumericFamily::witnesses))
     }
 }

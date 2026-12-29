@@ -1,6 +1,8 @@
-$export
-Box type T = (value T)
+Textual = CASTABLE_TO_STRING and CASTABLE_TO_STRING
 
-duplicate_bound type T is CASTABLE_TO_STRING and CASTABLE_TO_STRING {this Box of T  -> String:
+$export
+Box of Textual = (value Textual)
+
+duplicate_bound {this Box of Textual -> String:
     return "duplicate bound"
 }

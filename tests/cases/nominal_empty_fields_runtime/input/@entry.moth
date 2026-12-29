@@ -1,0 +1,81 @@
+Item = {}
+Selected = {}
+
+Box of Item = (value Item)
+Inner of Item = (data Item)
+OptionalMap as [String -> I32]?
+OptionalMapBox as Box of OptionalMap
+FixedBox as Box of [4 I32]
+Rows as Box of [[I32]]
+Lookup as Box of [Char -> [I32]]
+FixedRows as Box of [2 [4 I32]]
+WideRows as Box of [U64?]
+WideLookup as Box of [U64 -> [I32]]
+OptionalField of Item = (value Item?)
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+known_map OptionalMapBox = Box(["seed" -> 3])
+empty_map = pick(Box(([->])), known_map)
+missing_map = pick(Box((none)), known_map)
+known_fixed FixedBox = Box([4])
+empty_fixed = pick(Box([]), known_fixed)
+typed_fixed_item I32 = 9
+populated_fixed = pick(Box([typed_fixed_item]), known_fixed)
+
+known_rows Rows = Box([[3]])
+empty_row = pick(Box(([[]])), known_rows)
+row = empty_row.value.get(0) catch then [0]
+
+known_lookup Lookup = Box(['k' -> [3]])
+empty_lookup = pick(Box(['k' -> []]), known_lookup)
+empty_lookup_value = empty_lookup.value.get('k') catch then [0]
+
+known_fixed_rows FixedRows = Box([[3]])
+empty_fixed_row = pick(Box([[]]), known_fixed_rows)
+fixed_row [4 I32] = empty_fixed_row.value.get(0) catch then [0]
+fixed_value = populated_fixed.value.get(0) catch then -1
+
+known_wide_rows WideRows = Box([3])
+wide_rows = pick(Box([4294967319, none]), known_wide_rows)
+wide_item U64? = wide_rows.value.get(0) catch {
+    then 0
+}
+wide_value U64 = if wide_item is |value| then value else 0
+missing_item U64? = wide_rows.value.get(1) catch {
+    then 1
+}
+item_absent = missing_item is none
+
+known_wide_lookup WideLookup = Box([4294967320 -> [3]])
+wide_lookup = pick(Box([4294967321 -> []]), known_wide_lookup)
+wide_key U64 = 4294967321
+wide_lookup_value = wide_lookup.value.get(wide_key) catch then [0]
+
+known_optional OptionalField of I32 = OptionalField(1)
+missing_optional = pick(OptionalField(none), known_optional)
+
+known_inners Box of [Inner of I32] = Box([Inner(1)])
+inners = pick(Box([Inner(7)]), known_inners)
+fallback Inner of I32 = Inner(0)
+inner = inners.value.get(0) catch then fallback
+known_index Box of [String -> Inner of I32] = Box(["k" -> Inner(1)])
+index = pick(Box(["k" -> Inner(9)]), known_index)
+indexed = index.value.get("k") catch then fallback
+known_text Box of [[4 Char]] = Box(["ok"])
+texts = pick(Box(["hey"]), known_text)
+short [4 Char] = "x"
+first_text [4 Char] = texts.value.get(0) catch then short
+known_word Box of [4 Char] = Box("ok")
+word = pick(Box("here"), known_word)
+
+map_size = if empty_map.value is |entries| then entries.length() else -1
+absent = missing_map.value is none
+optional_absent = missing_optional.value is none
+
+$runtime
+[:map=[map_size] absent=[absent] fixed=[empty_fixed.value.length()] fixed_item=[fixed_value] row=[row.length()] lookup=[empty_lookup_value.length()] fixed_row=[fixed_row.length()] wide=[wide_value] item_absent=[item_absent] wide_lookup=[wide_lookup_value.length()] optional_absent=[optional_absent] inner=[inner.data] indexed=[indexed.data] lengths=[first_text.length()],[word.value.length()]]

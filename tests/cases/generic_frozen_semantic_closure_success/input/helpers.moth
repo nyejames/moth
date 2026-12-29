@@ -3,7 +3,9 @@
 default_size #= 10
 Size as I32
 
-Frozen type T = (
+T = {}
+
+Frozen of T = (
     value T,
     size I32 = default_size,
 )
@@ -12,10 +14,11 @@ private_helper {value Size = default_size  -> Size:
     return value
 }
 
-identity type T {value T  -> T:
+identity {value T  -> T:
     fallback Size = default_size
-    frozen = Frozen(value)
+    frozen Frozen of T = Frozen(value)
     configured_size = frozen.size
-    ignored = private_helper()
+    helper_size = private_helper()
+    assert(fallback is 10 and configured_size is 10 and helper_size is 10)
     return support.identity(value)
 }

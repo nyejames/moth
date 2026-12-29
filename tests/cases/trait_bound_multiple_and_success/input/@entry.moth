@@ -1,27 +1,36 @@
-DISPLAY_TEXT = {
-    display {This -> String}
-}
-
-HAS_NAME = {
-    name {This -> String}
+NAMED_DISPLAY = {
+    display {This -> String},
+    name {This -> String},
 }
 
 Label = (
     text String,
+    title String,
 )
 
 display {this Label  -> String:
     return this.text
 }
 
-name {this Label  -> String:
-    return this.text
+name {this Label -> String:
+    return this.title
 }
 
-identity type T is DISPLAY_TEXT and HAS_NAME {value T  -> T:
+Item = NAMED_DISPLAY
+
+identity {
+    value Item -> Item
+:
     return value
 }
 
-label = identity(Label("both"))
+read_label {value Item -> String, String:
+    return value.display(), value.name()
+}
+
+label = identity(Label("both", "both"))
+displayed, named = read_label(Label("display", "name"))
+assert(displayed is "display")
+assert(named is "name")
 $runtime
 [:trait_bound_multiple_and_success [label.display()] [label.name()]]

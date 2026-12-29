@@ -5,12 +5,18 @@ mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0074"]
 message_contains = [
-    "Public generic receiver method 'render' exposes private trait bound 'LOCAL_DISPLAY'. Make the trait public in the module that declares it, or keep the receiver type private.",
+    "Public generic Custom Type 'RenderBox' exposes private trait bound 'LOCAL_DISPLAY'. Make the trait public in the module that declares it, or keep the Custom Type private.",
 ]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0074"
 path = "input/utils/internal.moth"
-line = 9
-column = 18
+line = 8
+column = 14
 count = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/utils/internal.moth"
+line = 6
+column = 13

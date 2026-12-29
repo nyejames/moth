@@ -41,7 +41,8 @@ pub(crate) fn concrete_shape_type(
         | KnownShape::Collection { .. }
         | KnownShape::Map { .. }
         | KnownShape::Optional { .. }
-        | KnownShape::DeclaredSubstitution { .. } => None,
+        | KnownShape::DeclaredSubstitution { .. }
+        | KnownShape::WaitingError => None,
     }
 }
 

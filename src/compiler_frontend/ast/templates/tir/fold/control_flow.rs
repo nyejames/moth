@@ -37,9 +37,10 @@ use crate::compiler_frontend::ast::templates::tir::node::{
 };
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, InvalidTemplateStructureReason, SlotLoopOperation,
+};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 
 use crate::compiler_frontend::folded_template::{BindingRead, LocalLeaves};
@@ -409,9 +410,32 @@ fn project_binding_test(
     let test = match test {
         BindingTest::Is(value) => BindingTest::Is(value),
         BindingTest::Present(capture) => BindingTest::Present(capture),
+        BindingTest::ChoiceTag(tag) => {
+            let variant = fold_context
+                .eager_ordered_types
+                .and_then(|types| types.variants_for(tag.type_id))
+                .and_then(|variants| variants.get(tag.variant))
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::ConstantEvaluation,
+                        "A choice test lost the choice its pattern names.",
+                    )
+                })?;
+            // Slot-capture predicates support only tags of variants without a payload.
+            if !variant.payload.is_empty() {
+                return Err(TemplateError::from(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::SlotCaptureUnsupportedOperation {
+                        operation: SlotLoopOperation::Condition,
+                    },
+                    node_span,
+                ))
+                .into());
+            }
+            BindingTest::ChoiceTag(tag)
+        }
         BindingTest::Equals { value, negated } => {
             let Some(value) =
-                complete_test_constant(value, node_span, output_state, fold_context, fold_input)?
+                complete_test_constant(value, output_state, fold_context, fold_input)?
             else {
                 return Ok(());
             };

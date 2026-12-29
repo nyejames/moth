@@ -8,8 +8,4 @@ rendered_output_contains = ["qualified default", ".mtf default"]
 [backends.html_wasm]
 mode = "success"
 warnings = "forbid"
-
-[[backends.html_wasm.artifact_assertions]]
-path = "page.js"
-kind = "js"
-must_contain = ["qualified default", ".mtf default"]
+rendered_output_contains = ["qualified default", ".mtf default"]

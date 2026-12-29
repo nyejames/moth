@@ -3,8 +3,11 @@ READER = {
     read {This -> I32},
 }
 
+A = {}
+B = READER
+
 $export
-read_second type A, B is READER {
+read_second {
     first A, second B -> I32
 :
     return second.read()

@@ -47,3 +47,6 @@ constructors. An alias preserves an existing identity.
 ]
 
 `UserId` is `I32`. `User` is a separate type.
+
+You can alias a fully applied type such as `Box of String`, but not a
+@../generics/#generic-declarations (reusable generic) such as `Item = {}`.

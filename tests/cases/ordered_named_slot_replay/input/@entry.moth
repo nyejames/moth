@@ -535,7 +535,9 @@ $runtime
 
 -- A fresh named slot argument evaluates once, then replays through each slot read.
 forward_pair #[I32] = [:[from pair][from pair]]
-forward_identity type T {value T -> T: return value}
+T = {}
+
+forward_identity {value T -> T: return value}
 forward_pair_trace {-> String:
     trace ~[I32] = []
     other ~= 3

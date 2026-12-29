@@ -13,10 +13,13 @@ PRIVATE_TWO = {
 
 Label = (text String)
 
-first type Value is PRIVATE_ONE {value Value -> String:
+Value = PRIVATE_ONE
+ValuePrivateTwo = PRIVATE_TWO
+
+first {value Value -> String:
     return value.text
 }
 
-second type Value is PRIVATE_TWO {value Value -> String:
+second {value ValuePrivateTwo -> String:
     return value.text
 }

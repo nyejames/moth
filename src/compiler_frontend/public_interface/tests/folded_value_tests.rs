@@ -209,7 +209,19 @@ fn build_constant_records(
         trait_source_facts: FxHashMap::default(),
         ..Default::default()
     };
-    let export_seed = DirectExportSeed::new(module_origin(), bindings, FxHashMap::default());
+    // A root can be orphaned: supply its identity independently of the bindings under test.
+    let local_origins = root_table
+        .roots
+        .iter()
+        .map(|root| {
+            let name = string_table.resolve(path_fork.component(root.path).unwrap());
+            (
+                root.path,
+                OriginDeclarationId::Constant(constant_origin(name)),
+            )
+        })
+        .collect();
+    let export_seed = DirectExportSeed::new(module_origin(), bindings, local_origins);
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],

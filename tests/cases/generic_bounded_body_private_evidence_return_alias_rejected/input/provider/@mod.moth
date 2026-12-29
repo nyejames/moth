@@ -2,8 +2,11 @@ PRIVATE_VIEW = {
     view {This -> Point}
 }
 
+T = {}
+U = PRIVATE_VIEW
+
 $export
-outer type T {value T  -> I32:
+outer {value T  -> I32:
     holder ~= Holder(Point(1))
     seen = helper(holder)
     ~holder.point.x = 2
@@ -22,6 +25,6 @@ view {this Holder  -> Point:
     return this.point
 }
 
-helper type U is PRIVATE_VIEW {value U  -> Point:
+helper {value U  -> Point:
     return value.view()
 }

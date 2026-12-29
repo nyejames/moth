@@ -8,7 +8,7 @@ message_contains = ["Label does not conform", "Required member: 'display'."]
 code = "MOTH-RULE-0057"
 reason = "invalid_generic_instantiation.missing_trait_evidence"
 path = "input/@entry.moth"
-line = 20
+line = 22
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1

@@ -479,7 +479,23 @@ impl fmt::Display for HtmlShellViolation {
 /// `<script>` carries the page bundle and any import map; `<style>` carries the core CSS. Their
 /// text is a payload, so `"</body>"` inside a JavaScript string literal is a string, not a second
 /// closing-body element.
-const OPAQUE_ELEMENTS: [&str; 2] = ["script", "style"];
+const OPAQUE_ELEMENTS: [(&str, &str); 5] = [
+    ("script", "</script>"),
+    ("style", "</style>"),
+    ("title", "</title>"),
+    ("textarea", "</textarea>"),
+    ("noscript", "</noscript>"),
+];
+
+fn starts_tag(tail: &str, name: &str) -> bool {
+    tail.as_bytes()
+        .get(1..=name.len())
+        .is_some_and(|tag| tag.eq_ignore_ascii_case(name.as_bytes()))
+        && tail
+            .as_bytes()
+            .get(1 + name.len())
+            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'))
+}
 
 /// Checks one emitted document against the ordered, bounded HTML shell contract.
 ///
@@ -493,26 +509,26 @@ const OPAQUE_ELEMENTS: [&str; 2] = ["script", "style"];
 ///      would be rejected for a structure it does not have. Script and style content is therefore
 ///      removed before the markers are located. This is the one owner of that claim: the
 ///      integration HTML baselines and the HTML builder's own shell tests both consume it.
-pub(crate) fn html_shell_violation(html: &str) -> Option<HtmlShellViolation> {
+pub(super) fn validated_html_shell(html: &str) -> Result<String, HtmlShellViolation> {
     let structural = structural_shell_markup(html);
 
     if !structural.starts_with(HTML_SHELL_MARKERS[0]) {
-        return Some(HtmlShellViolation::MissingDoctypePrefix);
+        return Err(HtmlShellViolation::MissingDoctypePrefix);
     }
 
     if !structural.trim_end().ends_with("</html>") {
-        return Some(HtmlShellViolation::MissingClosingHtml);
+        return Err(HtmlShellViolation::MissingClosingHtml);
     }
 
     let mut previous: Option<(&'static str, usize)> = None;
     for marker in HTML_SHELL_MARKERS {
         let Some(position) = structural.find(marker) else {
-            return Some(HtmlShellViolation::MissingMarker { marker });
+            return Err(HtmlShellViolation::MissingMarker { marker });
         };
 
         let occurrences = count_occurrences(&structural, marker);
         if occurrences > 1 {
-            return Some(HtmlShellViolation::RepeatedMarker {
+            return Err(HtmlShellViolation::RepeatedMarker {
                 marker,
                 occurrences,
             });
@@ -521,7 +537,7 @@ pub(crate) fn html_shell_violation(html: &str) -> Option<HtmlShellViolation> {
         if let Some((previous_marker, previous_position)) = previous
             && position < previous_position
         {
-            return Some(HtmlShellViolation::OutOfOrderMarker {
+            return Err(HtmlShellViolation::OutOfOrderMarker {
                 marker,
                 must_follow: previous_marker,
             });
@@ -529,65 +545,100 @@ pub(crate) fn html_shell_violation(html: &str) -> Option<HtmlShellViolation> {
         previous = Some((marker, position));
     }
 
-    None
+    Ok(structural)
 }
 
-/// Returns the document with every opaque element's content removed.
-///
-/// The element's own tags are kept so the shell's ordering and the elements' own positions stay
-/// intact; only the bytes between them are dropped, because those bytes are a payload the shell
-/// inserted rather than markup it emitted. An unterminated opaque element leaves the remainder of
-/// the document untouched: the script-shape owner rejects such a document anyway, and guessing
-/// where the element ends would drop real markup.
+#[cfg(test)]
+pub(crate) fn html_shell_violation(html: &str) -> Option<HtmlShellViolation> {
+    validated_html_shell(html).err()
+}
+
+/// Strip opaque payloads once, before either shell or script assertions run. Keep
+/// comment boundaries: a comment before the doctype is still a misplaced prefix.
 fn structural_shell_markup(html: &str) -> String {
-    let mut structural = html.to_owned();
-    for element in OPAQUE_ELEMENTS {
-        structural = strip_element_content(&structural, element);
-    }
-
-    structural
-}
-
-fn strip_element_content(html: &str, element: &str) -> String {
-    let open_needle = format!("<{element}");
-    let close_needle = format!("</{element}");
-
     let mut structural = String::with_capacity(html.len());
-    let mut offset = 0usize;
-
-    while let Some(tag_start) =
-        super::html_scripts::find_ascii_case_insensitive(html, &open_needle, offset)
-    {
-        let after_name = tag_start + open_needle.len();
-
-        // `<styles>` and `<scriptish>` are different elements, so the name must end here.
-        let ends_name = matches!(
-            html.as_bytes().get(after_name).copied(),
-            Some(byte) if byte.is_ascii_whitespace() || byte == b'>' || byte == b'/'
-        );
-        if !ends_name {
-            structural.push_str(&html[offset..after_name]);
-            offset = after_name;
+    let mut template_depth = 0usize;
+    let mut template_start = 0;
+    let mut offset = 0;
+    let mut search = 0;
+    while let Some(relative) = html[search..].find('<') {
+        let start = search + relative;
+        let tail = &html[start..];
+        // Template contents live in a separate document fragment. Keep scanning their
+        // tags so that nested templates, comments and raw text cannot close the outer one.
+        if starts_tag(tail, "template") {
+            if template_depth == 0 {
+                structural.push_str(&html[offset..start]);
+                template_start = structural.len();
+                offset = start;
+            }
+            template_depth += 1;
+        } else if template_depth != 0 && starts_tag(tail, "/template") {
+            template_depth -= 1;
+            if template_depth == 0 {
+                structural.truncate(template_start);
+                structural.push_str("<template>");
+                offset = start;
+            }
+        }
+        if let Some(comment) = tail.strip_prefix("<!--") {
+            let Some(end) = comment.find("-->") else {
+                break;
+            };
+            structural.push_str(&html[offset..start]);
+            structural.push_str("<!---->");
+            offset = start + 4 + end + 3;
+            search = offset;
             continue;
         }
-
-        let (Some(open_tag_end), Some(close_start)) = (
-            html[after_name..].find('>').map(|end| after_name + end),
-            super::html_scripts::find_ascii_case_insensitive(html, &close_needle, after_name),
-        ) else {
+        // A quoted attribute may contain literal markup. Keep the shell attributes,
+        // but not a second tag or comment opener inside their values.
+        search = start + 1;
+        if !html
+            .as_bytes()
+            .get(search)
+            .is_some_and(u8::is_ascii_alphabetic)
+        {
+            continue;
+        }
+        let mut quote = None;
+        while let Some(&byte) = html.as_bytes().get(search) {
+            match (quote, byte) {
+                (None, b'>') => {
+                    search += 1;
+                    break;
+                }
+                (None, b'\'' | b'"') => quote = Some(byte),
+                (Some(end), _) if end == byte => quote = None,
+                (Some(_), b'<') => {
+                    structural.push_str(&html[offset..search]);
+                    structural.push_str("&lt;");
+                    offset = search + 1;
+                }
+                _ => {}
+            }
+            search += 1;
+        }
+        let Some((_, closing)) = OPAQUE_ELEMENTS
+            .iter()
+            .find(|(name, _)| starts_tag(tail, name))
+        else {
+            continue;
+        };
+        let content = search;
+        let Some(end) = super::html_scripts::find_ascii_case_insensitive(html, closing, content)
+        else {
             break;
         };
-
-        let content_start = open_tag_end + 1;
-        if close_start < content_start {
-            break;
-        }
-
-        structural.push_str(&html[offset..content_start]);
-        offset = close_start;
+        structural.push_str(&html[offset..content]);
+        offset = end;
+        search = end + closing.len();
     }
-
-    structural.push_str(&html[offset..]);
+    if template_depth == 0 {
+        structural.push_str(&html[offset..]);
+    } else {
+        structural.truncate(template_start);
+    }
     structural
 }
 
@@ -606,12 +657,12 @@ pub(super) fn validate_html_baseline_contract(index: &BuiltArtifactIndex<'_>) ->
 /// so a sole HTML artifact is accepted and validated instead. Only an output set with no HTML
 /// document fails the baseline.
 ///
-/// Returns the produced HTML path and document text so the HTML-Wasm baseline can locate the
+/// Returns the produced HTML path and validated structural markup so the HTML-Wasm baseline can locate the
 /// page script and Wasm module written beside it.
 pub(crate) fn validate_html_baseline_document<'index>(
     index: &'index BuiltArtifactIndex<'index>,
     baseline_name: &str,
-) -> Result<(&'index str, &'index str), String> {
+) -> Result<(&'index str, String), String> {
     let (path, html) = if let Some(index_html) = index.get("index.html") {
         let Some(html) = output_text_content(index_html, ArtifactKind::Html) else {
             return Err(format!(
@@ -644,11 +695,11 @@ pub(crate) fn validate_html_baseline_document<'index>(
         }
     };
 
-    match html_shell_violation(html) {
-        Some(violation) => Err(format!(
+    match validated_html_shell(html) {
+        Err(violation) => Err(format!(
             "{baseline_name} baseline contract expected '{path}' to follow the document shell: {violation}."
         )),
-        None => Ok((path, html)),
+        Ok(shell) => Ok((path, shell)),
     }
 }
 

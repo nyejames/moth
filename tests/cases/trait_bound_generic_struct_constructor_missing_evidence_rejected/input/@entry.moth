@@ -6,11 +6,13 @@ Plain = (
     text String,
 )
 
-Box type T is DISPLAY_TEXT = (
+T = DISPLAY_TEXT
+Box of T = (
     value T,
 )
 
-bad = Box(Plain("no evidence"))
+Holder = (boxed Box of Plain)
+bad = Holder(Box(Plain("no evidence")))
 
 $runtime
-[:unreachable [bad.value.text]]
+[:unreachable [bad.boxed.value.text]]

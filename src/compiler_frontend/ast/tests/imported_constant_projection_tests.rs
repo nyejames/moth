@@ -256,18 +256,19 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
         }],
         ..Default::default()
     };
+    let origin = OriginDeclarationId::Constant(OriginConstantId::new(
+        producer_module_origin.clone(),
+        "logo".to_owned(),
+    ));
     let export_seed = DirectExportSeed::new(
         producer_module_origin.clone(),
         vec![ExportBinding::new(
             producer_module_origin.clone(),
             PublicExportRoute::ROOT,
             "logo".to_owned(),
-            OriginDeclarationId::Constant(OriginConstantId::new(
-                producer_module_origin.clone(),
-                "logo".to_owned(),
-            )),
+            origin.clone(),
         )],
-        FxHashMap::default(),
+        FxHashMap::from_iter([(constant_path, origin)]),
     );
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
@@ -537,18 +538,19 @@ fn anonymous_const_record_round_trips_through_public_projection_and_import_mater
         }],
         ..Default::default()
     };
+    let origin = OriginDeclarationId::Constant(OriginConstantId::new(
+        producer_module_origin.clone(),
+        "meta".to_owned(),
+    ));
     let export_seed = DirectExportSeed::new(
         producer_module_origin.clone(),
         vec![ExportBinding::new(
             producer_module_origin.clone(),
             PublicExportRoute::ROOT,
             "meta".to_owned(),
-            OriginDeclarationId::Constant(OriginConstantId::new(
-                producer_module_origin.clone(),
-                "meta".to_owned(),
-            )),
+            origin.clone(),
         )],
-        FxHashMap::default(),
+        FxHashMap::from_iter([(constant_path, origin)]),
     );
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,

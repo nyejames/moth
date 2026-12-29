@@ -147,13 +147,19 @@ const declarationRules = {
     generic_parameters: $ => seq(typeWord("of"), $._inline_gap, typeList($, $.generic_parameter)),
     generic_parameter: $ => field("name", $._nonreceiver_name),
 
-    // Unrestricted reusable generic: `Item = {}`.
+    // Empty requirements and closed numeric families need no name lookup.
+    // A bare non-family name still parses as a binding; it might refer to a value.
     generic_declaration: $ => seq(
         field("name", $.identifier),
         assign($),
-        alias($._block_open, "{"),
-        repeat($._statement_break),
-        "}",
+        choice(
+            seq(alias($._block_open, "{"), repeat($._statement_break), "}"),
+            field("limit", $.numeric_family),
+        ),
+    ),
+    numeric_family: _ => choice(
+        "NUMERIC", "INTEGER", "SIGNED_INTEGER", "FLOAT", "DEC",
+        "INT_16_PLUS", "INT_32_PLUS", "FLOAT_32_PLUS",
     ),
 
     // Structural trait: `DISPLAY_TEXT = { [must C, ...] requirement, ... }`.
@@ -170,7 +176,6 @@ const declarationRules = {
             "}",
         );
     },
-    trait_reference: $ => $.identifier,
     trait_requirement: $ => seq(
         field("name", $.identifier),
         choice(

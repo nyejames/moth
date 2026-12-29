@@ -21,7 +21,9 @@ halve {this Pair -> I32:
     return this.left // this.right
 }
 
-Holder type Item is RATIO = (value Item)
+Item = RATIO
+
+Holder of Item = (value Item)
 
 use_ratio {value Holder of Pair -> I32: return value.value.left}
 

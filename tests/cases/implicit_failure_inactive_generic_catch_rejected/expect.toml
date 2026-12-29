@@ -9,7 +9,7 @@ diagnostic_codes = ["MOTH-RULE-0051"]
 code = "MOTH-RULE-0051"
 reason = "invalid_fallible_handling.catch_on_non_fallible"
 path = "input/@entry.moth"
-line = 9
+line = 11
 column = 16
 
 [backends.html_wasm]
@@ -22,5 +22,5 @@ diagnostic_codes = ["MOTH-RULE-0051"]
 code = "MOTH-RULE-0051"
 reason = "invalid_fallible_handling.catch_on_non_fallible"
 path = "input/@entry.moth"
-line = 9
+line = 11
 column = 16

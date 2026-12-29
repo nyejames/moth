@@ -12,6 +12,7 @@ use crate::compiler_frontend::builtins::casts::traits::{
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
 };
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
 use crate::compiler_frontend::public_interface::{
     PublicChoiceVariantSurface, PublicCustomSemantics, PublicFieldTypeSlot,
     PublicGenericParameterSurface,
@@ -317,45 +318,50 @@ impl<'project> SchemaParameter<'project> {
     }
 
     pub fn bounds(self) -> impl ExactSizeIterator<Item = SchemaBound<'project>> {
-        self.parameter
-            .bounds
-            .iter()
-            .map(move |identity| SchemaBound {
+        let limit = &self.parameter.limit;
+        (!matches!(limit, GenericLimit::Unrestricted))
+            .then_some(SchemaBound {
                 project: self.project,
-                identity,
+                limit,
             })
+            .into_iter()
     }
 }
 
-/// A compiler-owned or public source trait. Display spellings alone do not identify a bound.
+/// A numeric family, compiler-owned trait or public source trait. Display spellings alone do not identify a bound.
 #[derive(Clone, Copy)]
 pub struct SchemaBound<'project> {
     project: &'project CompiledProject,
-    identity: &'project CanonicalTraitIdentity,
+    limit: &'project GenericLimit<CanonicalTraitIdentity>,
 }
 
 impl<'project> SchemaBound<'project> {
     pub fn same_bound(self, other: Self) -> Result<bool, Error> {
         self.project.require_owner(other.project)?;
-        Ok(self.identity == other.identity)
+        Ok(self.limit == other.limit)
     }
 
     pub fn package_name(self) -> Option<&'project str> {
-        let CanonicalTraitIdentity::Source(origin) = self.identity else {
+        let [CanonicalTraitIdentity::Source(origin)] = self.limit.traits() else {
             return None;
         };
         Some(origin.module_origin().package().name())
     }
 
     pub fn module_path(self) -> Option<&'project str> {
-        let CanonicalTraitIdentity::Source(origin) = self.identity else {
+        let [CanonicalTraitIdentity::Source(origin)] = self.limit.traits() else {
             return None;
         };
         Some(origin.module_origin().logical_module_path())
     }
 
     pub fn name(self) -> Option<&'project str> {
-        match self.identity {
+        let identity = match self.limit {
+            GenericLimit::Unrestricted => return None,
+            GenericLimit::Numeric(family) => return Some(family.name()),
+            GenericLimit::Trait { identity, .. } => identity,
+        };
+        match identity {
             CanonicalTraitIdentity::Source(origin) => Some(origin.defining_name()),
             CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable) => {
                 Some("DISPLAYABLE")

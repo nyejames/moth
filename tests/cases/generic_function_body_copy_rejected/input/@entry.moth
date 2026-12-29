@@ -1,3 +1,5 @@
-duplicate type T {value T -> T:
+T = {}
+
+duplicate {value T -> T:
     return copy value
 }

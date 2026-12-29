@@ -1,13 +1,17 @@
-Box type T = (
+T = {}
+L = {}
+R = {}
+
+Box of T = (
     value T,
 )
 
-Pair type L, R = (
+Pair of L, R = (
     numeric_value L,
     label R,
 )
 
-Maybe type T = (:
+Maybe of T = (:
     Some = ( value T ),
 )
 

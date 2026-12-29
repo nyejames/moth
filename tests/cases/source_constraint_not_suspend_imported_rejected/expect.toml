@@ -32,4 +32,4 @@ line = 8
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 path = "input/facade/helper/@mod.moth"
-line = 15
+line = 17

@@ -1,0 +1,7 @@
+Item = {}
+
+combine {
+    left Item, right Item -> Item
+:
+    return left + right
+}

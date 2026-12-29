@@ -1383,7 +1383,8 @@ update_boxes {this ~Holder, b ~Holder :
     ~this.g = OtherBox(3)
     ~b.f = Box(4)
 }
-relay type T {value T, a ~Holder, b ~Holder, decoy OtherHolder :
+T = {}
+relay {value T, a ~Holder, b ~Holder, decoy OtherHolder :
     ~a.update_boxes(~b)
 }
 "#

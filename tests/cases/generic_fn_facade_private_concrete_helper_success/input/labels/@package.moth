@@ -1,6 +1,8 @@
 @internal label_impl
 
+T = {}
+
 $export
-label type T {value T  -> String:
+label {value T  -> String:
     return label_impl(value)
 }

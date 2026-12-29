@@ -2,13 +2,16 @@ GET_TEXT = {
     get {This -> [String]},
 }
 
-Box type Item = (values [Item])
+Item = {}
+Reader = GET_TEXT
 
-get type Item {this Box of Item -> [Item]:
+Box of Item = (values [Item])
+
+get {this Box of Item -> [Item]:
     return this.values
 }
 
-TextSource type Reader is GET_TEXT = (reader Reader)
+TextSource of Reader = (reader Reader)
 
 IntBox as Box of I32
 

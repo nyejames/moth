@@ -563,10 +563,10 @@ fn pending_runtime_receiver_keeps_runtime_classification_in_const_body() {
             4,
         ),
         (
-            "Box type A = (value A)\n\
+            "A = {}\nBox of A = (value A)\n\
              warmup #{base Box of I32 -> I32: return base.combine()}\n\
              width #I32 = 2\n\
-             combine type A {this Box of A\n\
+             combine {this Box of A\n\
              , n I32 = width -> I32: return n\n\
              }\n\
              size #{items [width I32] -> I32: return items.length()}\n",

@@ -132,6 +132,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 self.generic_function_templates_by_path.insert(
                     local_path,
                     GenericFunctionTemplate {
+                        external_binding: None,
                         function_path: local_path,
                         source_file: PathId::ROOT,
                         declaration_identity: Some(
@@ -376,27 +377,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             else {
                 continue;
             };
-            let receiver = match receiver_origin.category() {
-                crate::compiler_frontend::semantic_identity::OriginTypeCategory::Custom => {
-                    let path = self
-                        .type_environment
-                        .custom_type_for(receiver_type_id)
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                CompilerStage::AstConstruction,
-                                "Imported receiver nominal has no registered custom definition",
-                            )
-                        })?
-                        .path;
-                    crate::compiler_frontend::datatypes::ReceiverKey::Custom(path)
-                }
-                crate::compiler_frontend::semantic_identity::OriginTypeCategory::TransparentAlias => {
-                    continue;
-                }
-            };
-
-            let receiver_generic_parameter_list_id = self
-                .register_imported_generic_parameters(generic_parameter_surfaces, string_table)?;
+            let receiver_definition = self
+                .type_environment
+                .custom_type_for(receiver_type_id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Imported receiver nominal has no registered custom definition",
+                    )
+                })?;
+            let receiver =
+                crate::compiler_frontend::datatypes::ReceiverKey::Custom(receiver_definition.path);
+            let receiver_generic_parameter_list_id = receiver_definition.generic_parameters;
 
             let receiver_span = self
                 .binding_environment
@@ -452,42 +444,56 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
                 if let PublicReceiverMethodCategory::GenericTemplate(descriptor) = &method.category
                 {
+                    let generic_parameter_list_id =
+                        receiver_generic_parameter_list_id.ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "Imported generic receiver method has no receiver generic parameter list",
+                            )
+                        })?;
+                    if descriptor.generic_parameters.as_slice()
+                        != generic_parameter_surfaces.as_slice()
+                        || descriptor
+                            .generic_parameters
+                            .iter()
+                            .any(|slot| slot.limit.is_direct())
+                    {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Imported method contract disagrees with its owner parameter list.",
+                        )
+                        .into());
+                    }
+
                     self.register_projected_receiver_method(
                         &method.method_origin,
                         method_path,
                         string_table,
                     )?;
-                    let owner_list_id = receiver_generic_parameter_list_id.ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "Imported generic receiver method has no receiver generic parameter list",
-                        )
-                    })?;
+                    // Replay resolves body spellings in the donor, not through this consumer list.
                     let generic_parameter_owner =
                         GenericDeclarationOrigin::nominal_type(receiver_origin.clone())?;
-                    let parameter_names = descriptor
-                        .generic_parameters
-                        .iter()
-                        .enumerate()
-                        .map(|(index, parameter)| {
-                            let name = string_table.intern(parameter.identity.authored_name());
-                            (TypeParameterId(index as u32), name)
-                        })
-                        .collect();
-                    let pending_method = PendingImportedGenericMethod {
+                    self.generic_function_templates_by_path.insert(
                         method_path,
-                        declaration_identity: GeneratedDeclarationIdentity::Public(
-                            method.method_origin.clone(),
-                        ),
-                        generic_parameter_owner,
-                        signature,
-                        owner_list_id,
-                        parameter_names,
-                        surfaces: descriptor.generic_parameters.clone(),
-                        symbolic_guarantee_dependencies: descriptor
-                            .symbolic_guarantee_dependencies
-                            .clone(),
-                    };
-                    self.pending_imported_generic_methods.push(pending_method);
+                        GenericFunctionTemplate {
+                            external_binding: None,
+                            function_path: method_path,
+                            source_file: PathId::ROOT,
+                            declaration_identity: Some(GeneratedDeclarationIdentity::Public(
+                                method.method_origin.clone(),
+                            )),
+                            generic_parameter_owner: Some(generic_parameter_owner),
+                            generic_parameter_list_id,
+                            signature,
+                            fast_math: false,
+                            required_constraints: ConstraintObligations::default(),
+                            symbolic_guarantee_dependencies: descriptor
+                                .symbolic_guarantee_dependencies
+                                .clone(),
+                            body_tokens: None,
+                            declaration_span: None,
+                        },
+                    );
                     continue;
                 }
 

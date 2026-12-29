@@ -40,6 +40,9 @@
       "include": "#keywords"
     },
     {
+      "include": "#numeric-limit"
+    },
+    {
       "include": "#types"
     },
     {
@@ -1315,6 +1318,9 @@
           "include": "#keywords"
         },
         {
+          "include": "#numeric-limit"
+        },
+        {
           "include": "#types"
         },
         {
@@ -1452,8 +1458,27 @@
         }
       ]
     },
+    "numeric-limit": {
+      "comment": "A bare numeric limit at the start of a source line or Moth listing body.",
+      "match": "(?:^|\\G)[^\\S\\r\\n]*([\\p{Alphabetic}_][\\p{Alphabetic}\\p{N}_]*)[^\\S\\r\\n]*(=)[^\\S\\r\\n]*(NUMERIC|INTEGER|SIGNED_INTEGER|FLOAT|DEC|INT_16_PLUS|INT_32_PLUS|FLOAT_32_PLUS)(?=[^\\S\\r\\n]*(?:--|\\]|$))",
+      "captures": {
+        "1": {
+          "patterns": [
+            { "include": "#constants" },
+            { "include": "#type-identifiers" },
+            { "include": "#identifiers" }
+          ]
+        },
+        "2": { "name": "keyword.operator.symbol.moth" },
+        "3": { "name": "constant.language.numeric-family.moth" }
+      }
+    },
     "types": {
       "patterns": [
+        {
+          "name": "keyword.other.moth",
+          "match": "\\bof\\b"
+        },
         {
           "name": "support.type.option.moth",
           "match": "(?:(?<=^(?:[\\p{Lu}][\\p{L}\\p{Nd}_]*[\\p{Ll}][\\p{L}\\p{Nd}_]*|[\\p{Lu}]|I(?:8|16|32|64)|U(?:8|16|32|64)|F(?:16|32|64)))|(?<=[^\\p{L}\\p{Nd}_](?:[\\p{Lu}][\\p{L}\\p{Nd}_]*[\\p{Ll}][\\p{L}\\p{Nd}_]*|[\\p{Lu}]|I(?:8|16|32|64)|U(?:8|16|32|64)|F(?:16|32|64)))|(?<=\\]))\\?"
@@ -1485,10 +1510,6 @@
         {
           "name": "variable.language.trait-this.moth",
           "match": "\\bThis\\b"
-        },
-        {
-          "name": "variable.language.generics.moth",
-          "match": "\\bof\\b"
         }
       ]
     },

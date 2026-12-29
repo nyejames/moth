@@ -1,7 +1,14 @@
--- Bound floating precision stays deferred inside direct generic constructors
--- until an exact F32 or F64 receiver selects the instance type.
+-- The factory's declared result carries each floating origin independently
+-- until an exact F32 or F64 receiver selects its instance.
 
-Packet type T = (value T)
+T = {}
+Packet of T = (value T)
+
+make_packet {
+    value T -> Packet of T
+:
+    return Packet(value)
+}
 
 read_f32 {value F32  -> String:
     return cast value
@@ -10,8 +17,8 @@ read_f64 {value F64  -> String:
     return cast value
 }
 
-narrow = Packet(1.00000001)
-wide = Packet(1.00000001)
+narrow = make_packet(1.00000001)
+wide = make_packet(1.00000001)
 narrow_text = read_f32(narrow.value)
 wide_text = read_f64(wide.value)
 

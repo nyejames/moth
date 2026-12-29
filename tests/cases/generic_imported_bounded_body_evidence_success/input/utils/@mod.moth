@@ -1,2 +1,2 @@
 $export
-@internal DISPLAY_TEXT, Label, Box, wrap
+@internal DISPLAY_TEXT, Label, Box, DisplayBox, wrap

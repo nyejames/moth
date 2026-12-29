@@ -1,3 +1,5 @@
-Box type Item = (value Item)
+Item = {}
+
+Box of Item = (value Item)
 
 Box of I32 must DISPLAY_TEXT

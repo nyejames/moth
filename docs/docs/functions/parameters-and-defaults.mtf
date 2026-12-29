@@ -40,7 +40,9 @@ argument list.
 
 ### Defaults
 
-A default belongs to the declaration.
+A default belongs to the declaration. A bare trait name can introduce a
+parameter only in a required input, not on a defaulted parameter.
+See @../traits/#trait-design-scope (Trait design scope).
 
 [codeblock, $code "moth":
     describe {

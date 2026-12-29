@@ -80,8 +80,10 @@ a concrete type.
 
 A body can use its signature's parameters in local annotations, as in
 `result Item = value`. Writing `result Other = value` in `identity` would
-fail because `Other` is absent from that signature. A body or ordinary
-top-level value declaration cannot introduce a type parameter.
+fail because `Other` is absent from that signature. A third generic used
+only in the signature's result would introduce a separate parameter, not
+compute a common type. A body or ordinary top-level value declaration
+cannot introduce a type parameter.
 
 A generic function can declare `-> !`. Its contract stays exact after
 specialisation. Exported callables without an error slot must discharge
@@ -141,28 +143,5 @@ A reusable generic cannot be imported, exported, re-exported or selected
 through a namespace, even within one module. A public declaration exposes
 its own parameters and resolved limits. Each ordinary trait limit must be
 public at its owner. See @../traits/#generic-trait-bounds (Generic trait limits).
-
-For example, the facade `helpers/@mod.moth` publishes `identity`.
-
-[codeblock, $code "moth":
-    Item = {}
-
-    $export
-    identity {
-        value Item -> Item
-    :
-        return value
-    }
-]
-
-A caller in the parent directory can use the function directly.
-
-[codeblock, $code "moth":
-    @helpers identity
-
-    title = identity("Moth")
-    -- Rejected: @helpers Item
-]
-
-See @#generic-inference (Generic inference) for how the caller selects the
-concrete type.
+For the source package example, open @#generic-inference (Generic inference)
+and select Advanced.

@@ -1,0 +1,24 @@
+Whole = INTEGER
+First = {}
+Second = {}
+Item = {}
+Pair of First, Second = (first First, second Second)
+
+make_pair {
+    first First, second Second -> Pair of First, Second
+:
+    return Pair(first, second)
+}
+
+pick {
+    left Item, middle Item, right Item -> Item
+:
+    return left
+}
+
+choose {
+    seed Whole -> Pair of Whole, I32
+:
+    base = 1
+    return pick(make_pair(2, 1), make_pair(seed, 1), make_pair(base + base, 1))
+}

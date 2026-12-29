@@ -1,4 +1,6 @@
-apply type T {value T, change {input T -> T} -> T:
+T = {}
+
+apply {value T, change {input T -> T} -> T:
     return change(value)
 }
 io.line([:[apply(4, {input: return "a"})]])

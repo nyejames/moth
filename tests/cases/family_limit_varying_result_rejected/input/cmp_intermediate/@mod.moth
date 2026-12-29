@@ -1,0 +1,8 @@
+Left = SIGNED_INTEGER
+Right = SIGNED_INTEGER
+
+add_then_compare {
+    left Left, right Right -> Bool
+:
+    return left + right > left
+}

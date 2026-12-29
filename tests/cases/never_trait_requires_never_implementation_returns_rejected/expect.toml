@@ -7,8 +7,8 @@ diagnostic_codes = ["MOTH-RULE-0073"]
 code = "MOTH-RULE-0073"
 reason = "invalid_trait_conformance.return_contract_mismatch"
 path = "input/@entry.moth"
-line = 19
-column = 1
+line = 21
+column = 11
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1

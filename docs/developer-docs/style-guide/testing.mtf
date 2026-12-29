@@ -397,6 +397,17 @@ Choose the narrowest field that owns the behaviour:
   duplication.
 - `rendered_output_contains` and `rendered_output_not_contains` protect required and forbidden
   fragments when complete output isn't the contract.
+- For a nested HTML-Wasm page, add a `rendered_wasm_pages` array of tables under `backends.html_wasm` with the output
+  `directory` and `rendered_output_exact`. The runner requires that directory's `index.html`
+  to load its sibling `page.js` exactly once in the body. It checks the script address against
+  the public document URL, including for a sole descendant page. The bootstrap must call the
+  sibling module's `moth_start` exactly once. Each runtime mount it uses must exist in the
+  emitted body. Duplicate mounts and extra loads of the bootstrap fail the check. The harness
+  supports the emitted final body script, not a custom `<base>` override.
+  Set `wasm_fetch_path` to the public path from the site origin if it differs from the emitted
+  path. For a slashless public address, set `document_path` too. For example, `site/blog` as the
+  document and `site/blog/page.wasm` as the fetch path check that `./blog/page.wasm` resolves
+  correctly. A wrong fetch fails the harness and cannot satisfy a runtime error assertion.
 - `runtime_error_contains` protects the message of an uncaught Moth runtime Error that ends page
   execution. Only values thrown as `new Error(...)` count. This field does not observe recovered
   `Error!` results, which need ordinary output assertions.

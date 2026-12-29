@@ -320,6 +320,7 @@ struct CallArgumentPolicyContext<'a> {
     type_validation: CallTypeValidation<'a>,
     path_fork: &'a PathInternerFork,
     missing_name: Option<&'a mut MissingFieldName<'a>>,
+    expected_field_span: Option<&'a dyn Fn(usize) -> Option<SourceSpan>>,
 }
 
 /// Builds one expectation per user-defined parameter declaration.
@@ -490,11 +491,12 @@ pub(crate) fn resolve_call_arguments(
             type_validation: CallTypeValidation::Validate(context.compatibility_cache),
             path_fork: context.path_fork,
             missing_name: None,
+            expected_field_span: None,
         },
     )
 }
 
-/// Constructor-specific omission names are derived only when validation reaches a missing slot.
+/// Constructor-specific omission names and field labels are resolved only on error.
 pub(crate) fn resolve_constructor_arguments<'a>(
     diagnostics: CallDiagnosticContext<'_>,
     arguments: Vec<CallArgument<OwnedExpr>>,
@@ -502,6 +504,7 @@ pub(crate) fn resolve_constructor_arguments<'a>(
     span: Option<SourceSpan>,
     context: CallArgumentResolutionContext<'a>,
     missing_name: &'a mut MissingFieldName<'a>,
+    expected_field_span: &'a dyn Fn(usize) -> Option<SourceSpan>,
 ) -> Result<Vec<CallArgument<OwnedExpr>>, CallValidationError> {
     resolve_call_arguments_with_type_policy(
         diagnostics,
@@ -516,6 +519,7 @@ pub(crate) fn resolve_constructor_arguments<'a>(
             type_validation: CallTypeValidation::Validate(context.compatibility_cache),
             path_fork: context.path_fork,
             missing_name: Some(missing_name),
+            expected_field_span: Some(expected_field_span),
         },
     )
 }
@@ -558,6 +562,7 @@ pub(crate) fn resolve_call_arguments_shape_and_access(
             type_validation: CallTypeValidation::Skip,
             path_fork,
             missing_name: None,
+            expected_field_span: None,
         },
     )
 }
@@ -597,6 +602,7 @@ fn resolve_call_arguments_with_type_policy(
         mut type_validation,
         path_fork,
         mut missing_name,
+        expected_field_span,
     } = context;
 
     // Validation flow order is intentionally fixed:
@@ -793,13 +799,21 @@ fn resolve_call_arguments_with_type_policy(
                 CallSurfaceKind::Assertion => TypeMismatchContext::AssertionArgument,
                 _ => TypeMismatchContext::FunctionArgument,
             };
-            return Err(types_borrows_targets::type_mismatch(
+            let mut diagnostic = types_borrows_targets::type_mismatch(
                 expected_type_id,
                 actual_type_id,
                 mismatch_context,
                 normalized_argument.span,
-            )
-            .into());
+            );
+            if let Some(field_span) = expected_field_span
+                .and_then(|span_for_slot| span_for_slot(slot))
+                .filter(|&field_span| Some(field_span) != normalized_argument.span)
+            {
+                diagnostic = types_borrows_targets::with_constructor_field_declaration(
+                    diagnostic, field_span,
+                );
+            }
+            return Err(diagnostic.into());
         }
 
         normalized_argument.value = coerce_expression_to_declared_type(

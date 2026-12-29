@@ -15,7 +15,9 @@ read {
     return this.left // this.right
 }
 
-select_pair type Item is READS {item Item -> I32: return 42}
+Item = READS
+
+select_pair {item Item -> I32: return 42}
 
 result = select_pair(Pair(1, 2))
 

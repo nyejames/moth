@@ -1,4 +1,6 @@
-draw type T {name T  -> String:
+T = {}
+
+draw {name T  -> String:
     return [: generic body file value [@vendor/drawing.js] ]
 }
 

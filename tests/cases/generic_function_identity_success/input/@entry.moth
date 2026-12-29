@@ -1,8 +1,10 @@
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 
-first type T {value T, fallback T  -> T:
+first {value T, fallback T  -> T:
     return value
 }
 

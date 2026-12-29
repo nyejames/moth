@@ -86,7 +86,7 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_line("}");
         self.emit_line("");
         // Only extra identity-carrying bindings and retained places need a shared text cell.
-        if !self.config.shared_text_cell_set {
+        if !self.config.shared_runtime_prelude {
             self.emit_javascript_source(super::super::JS_TEXT_CELL_SET);
         }
         self.emit_javascript_source(

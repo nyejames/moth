@@ -2,3 +2,11 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0015"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0015"
+reason = "invalid_generic_application.nested_application"
+path = "input/@entry.moth"
+line = 14
+column = 17
+count = 1

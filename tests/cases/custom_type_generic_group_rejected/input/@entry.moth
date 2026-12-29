@@ -1,1 +1,2 @@
-Item type T = (1)
+T = {}
+Item of T = (1)

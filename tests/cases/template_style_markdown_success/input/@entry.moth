@@ -16,7 +16,9 @@ count {n I32 -> I32:
     return n
 }
 
-show_generic type T {values [T] -> String:
+T = {}
+
+show_generic {values [T] -> String:
     return [:generic=[values.length()]]
 }
 

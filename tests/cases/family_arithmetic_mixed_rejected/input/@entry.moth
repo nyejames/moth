@@ -1,0 +1,3 @@
+T = INTEGER
+U = FLOAT
+cmp {x T, y U -> Bool: return x > y}

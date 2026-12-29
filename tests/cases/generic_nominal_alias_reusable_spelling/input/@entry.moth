@@ -1,0 +1,25 @@
+@models Box as Parcel
+
+Box = {}
+Receipt = (label String)
+
+pack {
+    value Box -> Parcel of Box
+:
+    return Parcel(value)
+}
+
+identity {
+    value Box -> Box
+:
+    return value
+}
+
+receipt Receipt = Receipt(identity("tea"))
+number I32 = 7
+packed = pack(number)
+parcel Parcel of I32 = packed
+status Error = Error(receipt.label)
+
+$runtime
+[: Packed [parcel.value]: [status.message]]

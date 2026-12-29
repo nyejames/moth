@@ -1164,7 +1164,9 @@ fn is_string_cast_target(cast_target: CastTargetContext, environment: &TypeEnvir
         CastTargetContext::Target(CastDestination::Concrete { target_type_id, .. })
         | CastTargetContext::TargetNotBuiltin { target_type_id }
         | CastTargetContext::TargetIsGenericParameter { target_type_id } => target_type_id,
-        CastTargetContext::Target(CastDestination::PendingOrderedEntry(_))
+        CastTargetContext::Target(
+            CastDestination::PendingOrderedEntry(_) | CastDestination::PendingArgument,
+        )
         | CastTargetContext::None => return false,
     };
     unwrap_option_layers(type_id, environment) == environment.builtins().string

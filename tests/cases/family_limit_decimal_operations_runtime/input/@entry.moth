@@ -1,0 +1,53 @@
+Decimal = DEC
+
+remainder {
+    left Decimal, right Decimal -> Decimal, Error!
+:
+    return left % right
+}
+
+power {
+    base Decimal, exponent I32 -> Decimal, Error!
+:
+    return base ^ exponent
+}
+
+-- DEC % keeps the shared parameter scale for Dec0 and positive scales.
+d0_a Dec = 7
+d0_b Dec = 4
+rem0 Dec = remainder(d0_a, d0_b) catch then 0
+rem0_as_dec0 Dec0 = rem0
+assert(rem0_as_dec0 is 3)
+
+d2_a Dec2 = 5.25
+d2_b Dec2 = 2.00
+rem2 Dec2 = remainder(d2_a, d2_b) catch then 0
+exp_rem2 Dec2 = 1.25
+assert(rem2 is exp_rem2)
+
+d4_a Dec4 = 5.4321
+d4_b Dec4 = 2
+rem4 Dec4 = remainder(d4_a, d4_b) catch then 0
+exp_rem4 Dec4 = 1.4321
+assert(rem4 is exp_rem4)
+
+-- DecN ^ I32 returns DecN and rounds half-even once to the result scale.
+base2 Dec2 = 1.07
+cube Dec2 = power(base2, 3) catch then 0
+exp_cube Dec2 = 1.23
+assert(cube is exp_cube)
+
+base0 Dec0 = 2
+pow0 Dec0 = power(base0, 10) catch then 0
+exp_pow0 Dec0 = 1024
+assert(pow0 is exp_pow0)
+
+-- Negative exponents keep their recoverable failure across scales.
+exp_neg I32 = -1
+fallback2 Dec2 = 7.77
+bad_power Dec2 = power(base2, exp_neg) catch then fallback2
+neg_exp_caught = bad_power is fallback2
+assert(neg_exp_caught)
+
+$runtime
+[:dec rem=[rem0]/[rem2]/[rem4] pow=[cube]/[pow0] neg_exp_caught=[neg_exp_caught]]

@@ -98,9 +98,15 @@ A diagnosed provider cannot expose "half of `greet`" for experimental linking. P
 
 ## Generated sidecars
 
-To **monomorphise** a call is to stamp out a concrete version of a generic function for one set of types, so a `greet` written once against a type parameter becomes real code for each type that actually calls it.
+To **monomorphise** a source function is to compile its generic body for
+one ordered set of concrete types. Aliases and re-exports of the same
+declaration share a request identity for the same canonical types and
+evidence. A file-private reusable generic name is not part of that identity.
 
-That stamping has to put the new code somewhere, and the declaring module is sealed. So concrete generic functions live in **generated sidecars** owned by the consuming project or package compilation. New code grows beside the base. The base stays put.
+The declaring module remains immutable. Concrete source functions live in
+**generated sidecars** owned by the consuming project or package compilation.
+A trusted scalar binding instead uses a concrete registry-backed call target.
+No source body or sidecar is needed for the binding itself.
 
 Each sidecar carries its request identity, generated-local type context, concrete HIR, borrow facts, lifetime facts and summaries, link facts and fingerprints. The executable carries numeric proofs keyed by operation identity, including `Invoke` checks. Analysis runs on the final HIR after convergence installs the private failure lane. A generated function may itself request further instances.
 
@@ -119,6 +125,12 @@ The **build system**, across the boundary:
 - stores completed sidecars and publishes them transactionally
 
 The build system never drives a semantic stage and never schedules a second pass to converge generated work. The fixed point happens inside one module's compiler transaction, so the boundary only ever sees one finished delta per module.
+
+A request needed only to validate a method guarantee or a handler later
+proved unreachable may be checked without becoming link work. The compiler
+prunes dead demand after summaries settle and refreshes the affected HIR
+side tables and link facts. A diagnosed transaction publishes neither the
+module result nor its partially completed sidecars.
 
 ## Parallelism and reuse
 

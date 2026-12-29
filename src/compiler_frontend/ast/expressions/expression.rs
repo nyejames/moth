@@ -139,8 +139,12 @@ impl AstExpressionBuilder {
         value_mode: ValueMode,
     ) -> Result<CompletedExpressionInput, ExpressionConstructionFailure> {
         let raw_operation = self.check_operation_owned(operation)?;
-        let failure =
-            ExpressionFailureFacts::from_operation(self.operation_view(raw_operation)?, span);
+        let operation_view = self.operation_view(raw_operation)?;
+        let value_block = match &operation_view {
+            ExpressionOperationView::ValueBlock(block) => Some(*block),
+            _ => None,
+        };
+        let failure = ExpressionFailureFacts::from_operation(operation_view, span);
         let mut classification = ExpressionClassification {
             contains_regular_division: false,
         };
@@ -148,8 +152,20 @@ impl AstExpressionBuilder {
         self.visit_operation_children(raw_operation, |child| {
             classification.contains_regular_division |=
                 child.classification().contains_regular_division;
-            if let Some(occurrence) = child.occurrence_facts() {
-                provenance = provenance.union(&occurrence.provenance);
+            let Some(occurrence) = child.occurrence_facts() else {
+                return;
+            };
+            // Branch and catch bodies retain their own occurrences. Hoisting them onto the
+            // enclosing value would keep their dependencies even when the body is dropped.
+            let inherit_provenance = match value_block {
+                Some(ValueBlock::If(block)) => child.id() == block.condition,
+                Some(ValueBlock::Match(block)) => child.id() == block.scrutinee,
+                Some(ValueBlock::Catch(block)) => child.id() == block.handled_value,
+                Some(ValueBlock::LexicalScope(_)) => false,
+                None => true,
+            };
+            if inherit_provenance {
+                provenance.merge(&occurrence.provenance);
             }
         })?;
         let occurrence = (!provenance.is_empty()).then_some(OccurrenceFacts {
@@ -897,7 +913,7 @@ impl AstExpressionBuilder {
         let span = facts.span;
         let result = facts.result_type;
         let operation = match facts.kind {
-            ResolvedOperationKind::Numeric(_) => {
+            ResolvedOperationKind::Numeric(_) | ResolvedOperationKind::GenericNumeric { .. } => {
                 let operation = self.append_numeric_operation(facts, span)?;
                 match right {
                     Some(right) => ExpressionOp::NumericBinary {

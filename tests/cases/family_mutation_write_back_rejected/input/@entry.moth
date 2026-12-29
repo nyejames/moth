@@ -1,0 +1,8 @@
+Whole = INTEGER
+Failure = (message String)
+
+add_fee {
+    balance ~Whole, fee Dec2 -> Failure!
+:
+    ~balance += fee
+}

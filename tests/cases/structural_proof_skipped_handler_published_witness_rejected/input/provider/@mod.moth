@@ -1,5 +1,7 @@
+Item = {}
+
 $export
-fast_generic type Item {
+fast_generic {
     value Item -> I32
 :
     $fast_math

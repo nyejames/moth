@@ -463,8 +463,9 @@ fn declaration_order_does_not_change_the_summary_bits() {
 #[test]
 fn a_materialised_generic_sidecar_gets_its_own_final_bits() {
     let frontend = compile_success(
-        "$fast_math\n\
-         probe type T {marker T  -> I32:\n\
+        "T = {}\n\
+         $fast_math\n\
+         probe {marker T  -> I32:\n\
              divisor ~I32 = 2\n\
              return 100 // divisor\n\
          }\n\

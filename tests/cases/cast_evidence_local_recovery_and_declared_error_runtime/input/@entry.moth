@@ -12,9 +12,11 @@ to_u8 {
     return double(this.value) catch then 0
 }
 
-GenericCount type T = (value U16, tag T)
+T = {}
 
-to_u16 type T {
+GenericCount of T = (value U16, tag T)
+
+to_u16 {
     this GenericCount of T -> U16
 :
     return this.value + this.value catch then 0
@@ -29,7 +31,8 @@ try_to_u8 {
 }
 
 handled U8 = cast HandledCount(200)
-generic_handled U16 = cast GenericCount(40000, true)
+generic_count GenericCount of Bool = GenericCount(40000, true)
+generic_handled U16 = cast generic_count
 valid U8 = cast FallibleCount(21) catch then 99
 code ~U32 = 0
 recovered U8 = cast FallibleCount(200) catch |err| {

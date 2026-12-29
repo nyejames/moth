@@ -184,7 +184,7 @@ fn retained_never_call_rejects_unhandled_fallible_argument() {
 #[test]
 fn deferred_generic_never_call_rejects_unhandled_fallible_argument() {
     let source = format!(
-        "{CAN_ERROR}abort type A {{value A, other I32  -> !:\n    assert(false, \"abort\")\n}}\n\nrun {{  -> I32, Error!:\n    count = 1\n    abort(count, can_error())\n}}\n"
+        "{CAN_ERROR}A = {{}}\nabort {{value A, other I32  -> !:\n    assert(false, \"abort\")\n}}\n\nrun {{  -> I32, Error!:\n    count = 1\n    abort(count, can_error())\n}}\n"
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     assert_unhandled_error_points_at_argument(
@@ -342,7 +342,7 @@ fn retained_never_method_call_keeps_mutable_receiver_access() {
 
 #[test]
 fn generic_never_call_is_accepted_as_a_standalone_statement() {
-    let source = "abort type A {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
+    let source = "A = {}\nabort {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
                   stop {value I32  -> !:\n    abort(value)\n}\n";
     assert_single_never_statement(source, "stop", "a generic Never call");
 }
@@ -392,7 +392,7 @@ fn deferred_external_never_call_rejects_unhandled_fallible_argument() {
 
 #[test]
 fn generic_never_statement_records_a_concrete_instantiation_request() {
-    let source = "abort type A {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
+    let source = "A = {}\nabort {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
                   stop {value I32  -> !:\n    abort(value)\n}\n";
     let (build_result, path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic Never statement should build");
@@ -416,7 +416,7 @@ fn generic_never_statement_records_a_concrete_instantiation_request() {
 #[test]
 fn generic_never_statement_in_inactive_static_branch_is_discarded() {
     let source = "disabled #= false\n\
-                  abort type A {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
+                  A = {}\nabort {value A  -> !:\n    assert(false, \"abort\")\n}\n\n\
                   stop {value I32  -> !:\n    if disabled {\n        abort(value)\n    }\n    assert(false, \"stop\")\n}\n";
     let (build_result, _, _) = parse_single_file_ast_build_result(source)
         .expect("an inactive generic Never call must not fail the active body");

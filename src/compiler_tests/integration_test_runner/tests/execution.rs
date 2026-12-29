@@ -1335,7 +1335,7 @@ fn imported_choice_patterns_compare_nominal_identity_and_render_authored_names()
             .expect("write re-export");
         fs::create_dir(root.join("provider")).expect("create direct provider");
         fs::write(root.join("provider/@mod.moth"),
-        "$export\nStatus = (: Empty, Ready = (count I32))\n$export\nBox type T = (: Full = (value T))\n").expect("write direct provider");
+        "$export\nStatus = (: Empty, Ready = (count I32))\nT = {}\n$export\nBox of T = (: Full = (value T))\n").expect("write direct provider");
         fixture
     };
     let fixture = project(
@@ -1345,7 +1345,7 @@ fn imported_choice_patterns_compare_nominal_identity_and_render_authored_names()
          if renamed is Renamed::Empty { assert(true) }\n\
          if direct {\n    case Direct::Ready |count|: assert(count is 7)\n    else: assert(false)\n}\n\
          if renamed {\n    case Renamed::Empty: assert(true)\n    else: assert(false)\n}\n\
-         generic = Crate::Full(7)\n\
+         generic Crate of I32 = Crate::Full(7)\n\
          if generic is Crate::Full |value| { assert(value is 7) }\n\
          if generic {\n    case Crate::Full |value|: assert(value is 7)\n}\n",
     );
@@ -1424,7 +1424,7 @@ fn exported_provider_alias_names_only_its_exact_generic_specialisation() {
         fs::create_dir(root.join("provider")).expect("should create provider");
         fs::write(
             root.join("provider/@mod.moth"),
-            "$export\nBox type T = (value T)\n$export\nStringBox as Box of String\n",
+            "T = {}\n$export\nBox of T = (value T)\n$export\nStringBox as Box of String\n",
         )
         .expect("should write provider");
         fs::write(

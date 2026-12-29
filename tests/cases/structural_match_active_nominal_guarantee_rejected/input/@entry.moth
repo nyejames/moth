@@ -6,13 +6,16 @@ read {this Number -> I32:
     return this.value
 }
 
-consume type T is READS {value T -> I32:
+T = READS
+Count = {}
+
+consume {value T -> I32:
     return value.read()
 }
 
-Box type T is READS, Count = (value T, copies Count)
+Box of T, Count = (value T, copies Count)
 
-held = Box(Number(0), 1 + 2)
+held Box of Number, I32 = Box(Number(0), 1 + 2)
 
 $runtime
 [:[held.copies]]

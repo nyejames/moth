@@ -9,6 +9,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::declaration_syntax::signature_members::PendingSignatureDefault;
+use crate::compiler_frontend::headers::reusable_generics::PreparedReusableGenerics;
 use crate::compiler_frontend::headers::types::{
     DependencySelection, FileFrontendPrepareError, FileFrontendPrepareOutput, FileRole, Header,
     HeaderKind, PreparedFilePathSyntax, RetainedDependencyClause, RetainedDocument,
@@ -55,8 +56,8 @@ pub(super) struct HeaderFileParseState {
     pub(super) documents: Vec<RetainedDocument>,
     /// The `--` of the documentation that describes this file, for a repeat to cite.
     pub(super) file_documentation_marker: Option<SourceSpan>,
-    has_non_trivial_start_body: bool,
-    first_executable_start_body_span: Option<SourceSpan>,
+    pub(super) first_runtime_token: Option<(TokenIndex, SourceSpan)>,
+    pub(super) reusable_generic_syntax: PreparedReusableGenerics,
     pub(super) file_dependency_clauses: Vec<RetainedDependencyClause>,
     pub(super) dependency_selections: Vec<DependencySelection>,
     /// Ordinal of the next authored dependency clause in this file.
@@ -84,8 +85,8 @@ impl HeaderFileParseState {
             entry_runs: Vec::new(),
             documents: Vec::new(),
             file_documentation_marker: None,
-            has_non_trivial_start_body: false,
-            first_executable_start_body_span: None,
+            first_runtime_token: None,
+            reusable_generic_syntax: PreparedReusableGenerics::default(),
             file_dependency_clauses: Vec::new(),
             dependency_selections: Vec::new(),
             dependency_clause_count: 0,
@@ -164,19 +165,9 @@ impl HeaderFileParseState {
     pub(super) fn observe_start_body_token_ref(&mut self, token: TokenRef<'_>) {
         let tag = token.tag();
         if tag != TokenTag::EOF && tag != TokenTag::NEWLINE && tag != TokenTag::MODULE_START {
-            self.has_non_trivial_start_body = true;
-            if self.first_executable_start_body_span.is_none() {
-                self.first_executable_start_body_span = Some(token.source_span());
-            }
+            self.first_runtime_token
+                .get_or_insert((token.index(), token.source_span()));
         }
-    }
-
-    pub(super) fn has_non_trivial_start_body(&self) -> bool {
-        self.has_non_trivial_start_body
-    }
-
-    pub(super) fn first_executable_start_body_span(&self) -> Option<SourceSpan> {
-        self.first_executable_start_body_span
     }
 
     /// Records one top-level executable statement head.
@@ -234,6 +225,7 @@ impl HeaderFileParseState {
             const_template_count: self.const_template_count,
             runtime_fragment_count: self.runtime_fragment_count,
             start_body_binding_spans: self.start_body_binding_spans,
+            reusable_generic_syntax: self.reusable_generic_syntax,
         }
     }
 
@@ -248,10 +240,19 @@ impl HeaderFileParseState {
         let file_id = owner.source_id();
         use crate::compiler_frontend::headers::types::HeaderExportMode;
 
-        // The start-bearing root publishes its source-owned start sequence for later AST body
-        // parsing. `start` is never a dependency-graph participant, so this header keeps no
-        // graph edges.
-        let token_sequence = owner.register_token_sequence(&self.start_body_ranges)?;
+        // Retain the entry runs directly only when binding must first decide which belong to
+        // runtime syntax. A source with no such candidates can publish its sequence immediately.
+        let token_sequence = if self
+            .reusable_generic_syntax
+            .candidates
+            .iter()
+            .any(|candidate| candidate.statement.is_some())
+        {
+            self.reusable_generic_syntax.entry_ranges = Some(self.start_body_ranges);
+            None
+        } else {
+            Some(owner.register_token_sequence(&self.start_body_ranges)?)
+        };
         let start_range = TokenRange::new(file_id, end_index, end_index)
             .expect("equal token indexes always form a valid empty range");
 
@@ -267,7 +268,7 @@ impl HeaderFileParseState {
             synthetic_content_payload: None,
             tokens: start_range,
             declaration_path: source_file,
-            token_sequence: Some(token_sequence),
+            token_sequence,
             capacity_references: Vec::new(),
         });
 
@@ -292,6 +293,7 @@ impl HeaderFileParseState {
             const_template_count: self.const_template_count,
             runtime_fragment_count: self.runtime_fragment_count,
             start_body_binding_spans: self.start_body_binding_spans,
+            reusable_generic_syntax: self.reusable_generic_syntax,
         })
     }
 

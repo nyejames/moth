@@ -1,0 +1,8 @@
+Whole = INTEGER
+
+add_const {
+    value Whole -> Whole, Error!
+:
+    limit #I32 = 40
+    return value + limit
+}

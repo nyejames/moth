@@ -470,6 +470,14 @@ fn omitted_assign_rejects_at_each_boundary_and_binding_mode() {
     let cases = [
         ("value\n", "inferred declaration at newline boundary"),
         ("value I32", "explicit type at EOF boundary"),
+        (
+            "Item Type",
+            "a named type cannot supply a generic limit without `=`",
+        ),
+        (
+            "Item #Type",
+            "a compile-time type annotation still requires `=`",
+        ),
     ];
 
     for (source, case) in cases {

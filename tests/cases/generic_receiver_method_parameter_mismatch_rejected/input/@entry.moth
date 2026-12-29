@@ -1,8 +1,10 @@
-Pair type A, B = (
+A = {}
+B = NUMERIC
+Pair of A, B = (
     first A,
     second B,
 )
 
-first type A, B {this Pair of B, A  -> A:
+first {this Pair of B, A  -> A:
     return this.second
 }

@@ -1,6 +1,8 @@
 @provider DISPLAY_TEXT as PRINTABLE, Label
 
-show type Item is PRINTABLE {item Item  -> String:
+Item = PRINTABLE
+
+show {item Item  -> String:
     return item.display()
 }
 

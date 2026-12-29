@@ -232,6 +232,17 @@ These examples show why decimal operations round at their own result scale:
 interpolation. See @../language-overview/#strings-and-characters (Strings and
 characters).
 
+### Operators in generic bodies
+
+The same operator rules apply to a generic body. Every substitution
+allowed by the declared limits must support the operation. Its result
+must always follow one existing parameter or one concrete type, even
+for an intermediate expression. With `Whole = INTEGER`, two `Whole`
+operands give `F64` for `/` and `Whole` for `//`. Two independent
+integer parameters do not necessarily have any common arithmetic
+type, but can still compare exactly and produce `Bool`.
+See @../generics/#generic-limits (Generic limits).
+
 ### Compound assignment
 
 `+=`, `-=`, `*=`, `/=`, `//=`, `%=` and `^=` use the ordinary operator

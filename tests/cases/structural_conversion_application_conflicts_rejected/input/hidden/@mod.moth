@@ -1,6 +1,7 @@
 @model/typing Box
 
-Envelope type Item = (
+Item = {}
+Envelope of Item = (
     payload = (
         boxes [Box of Item],
     ),

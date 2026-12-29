@@ -3,8 +3,10 @@ REVIEWABLE = {
     reviewer String,
 }
 
+T = REVIEWABLE
+
 $export
-assign_reviewer type T is REVIEWABLE {
+assign_reviewer {
     roster ~T, reviewer String
 :
     ~roster.reviewer = reviewer

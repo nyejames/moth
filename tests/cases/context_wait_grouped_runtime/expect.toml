@@ -1,0 +1,19 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+grouped
+items=0
+sibling
+items=1
+inside propagation
+items=1
+outside propagation
+items=1
+first slot
+second slot
+items=0
+flags=0
+pair
+items=0
+ready=true"""

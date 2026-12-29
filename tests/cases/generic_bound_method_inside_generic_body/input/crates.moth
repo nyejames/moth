@@ -2,20 +2,22 @@ LABELLED = {
     label {This -> String},
 }
 
-Crate type T = (value T)
+Item = {}
+Labelled = LABELLED
+Crate of Item = (value Item)
 
-label type T {this Crate of T -> String:
+label {this Crate of Item -> String:
     return [:crate of [describe(this.value)]]
 }
 
-describe type T {value T -> String:
+describe {value Item -> String:
     return "goods"
 }
 
-pack type T {value T -> Crate of T:
+pack {value Item -> Crate of Item:
     return Crate(value)
 }
 
-labelled type T is LABELLED {item T -> String:
+labelled {item Labelled -> String:
     return [:<[item.label()]>]
 }

@@ -13,7 +13,9 @@ mod instances;
 mod materialisation;
 pub(crate) mod numeric_origins;
 mod receiver_method_instantiation;
+pub(crate) mod scalar_binding;
 mod templates;
+pub(crate) mod waiting;
 
 pub(crate) use body_rules::{
     GenericFunctionBodyValidationInput, TemplateGuaranteeValidationInput,
@@ -21,10 +23,12 @@ pub(crate) use body_rules::{
     validate_template_call_guarantees,
 };
 pub(crate) use calls::{
-    GenericCallExpectedContext, GenericFunctionCallParseInput, GenericFunctionInferenceInput,
+    CallSignatureArguments, GenericCallExpectedContext, GenericCallTemplate,
+    GenericFunctionCallParseInput, GenericFunctionInferenceInput, WaitingElementContext,
     choose_retained_argument_destination, complete_deferred_generic_call,
-    infer_generic_function_call, parse_generic_function_call_expression,
-    substitute_function_signature, substitute_signature_types,
+    generic_call_result_receiver, infer_generic_function_call,
+    parse_generic_function_call_expression, parse_waiting_generic_propagation,
+    shared_call_signature, substitute_function_signature, substitute_signature_types,
     validate_generic_function_bound_evidence, validate_generic_function_template_call_expression,
     verify_completed_error_return, verify_retained_propagation_error,
 };

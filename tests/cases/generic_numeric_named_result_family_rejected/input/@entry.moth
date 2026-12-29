@@ -1,7 +1,9 @@
+T = {}
+
 -- An unannotated named generic result keeps its whole-number origin in the integer family.
 -- Its width can remain unresolved, but the later F32 receiver cannot reclassify it.
 
-identity type T {value T  -> T:
+identity {value T  -> T:
     return value
 }
 

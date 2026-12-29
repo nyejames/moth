@@ -414,12 +414,11 @@ impl ClosureWork {
         trait_semantics.visit_concrete_type_identities(&mut |identity| self.enqueue_type(identity));
     }
 
-    // A signature makes the bounded trait's requirements reachable even when this facade has
-    // no public binding for its name.
+    // A trait limit brings its requirements even when the facade does not bind its name.
     fn enqueue_generic_parameters(&mut self, parameters: &[PublicGenericParameterSurface]) {
         for parameter in parameters {
-            for bound in &parameter.bounds {
-                self.enqueue_trait(bound);
+            for identity in parameter.limit.traits() {
+                self.enqueue_trait(identity);
             }
         }
     }

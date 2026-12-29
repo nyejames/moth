@@ -131,12 +131,13 @@ fn assert_boundary_constraints(boundary: &AstConstraintBoundary, expected: &[Exe
 #[test]
 fn authored_bindings_reject_reserved_names_at_the_name() {
     for (source, name) in [
+        ("DISPLAYABLE = {}\nAlias = DISPLAYABLE\n", "DISPLAYABLE"),
         (
-            "identity type Into {value Into -> Into: return value}\n",
+            "Into = {}\nidentity {value Into -> Into: return value}\n",
             "Into",
         ),
         (
-            "identity type When {value When -> When: return value}\n",
+            "When = {}\nidentity {value When -> When: return value}\n",
             "When",
         ),
         (
@@ -166,8 +167,68 @@ fn authored_bindings_reject_reserved_names_at_the_name() {
 }
 
 #[test]
+fn bare_value_references_need_an_existing_rhs_before_naming() {
+    for source in [
+        "Item = Missing\n",
+        "other = count\ncount = 1\n",
+        "other = other\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0034", None);
+        let rhs = source.lines().next().unwrap().split_once(" = ").unwrap().1;
+        let start = source.find('=').unwrap() + 2;
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(SourceSpan::new(
+                SourceId::COMPILATION_ROOT,
+                LocalSpan::exact(
+                    start as u32,
+                    rhs.len() as u32,
+                    &mut ExtendedSpanBuilder::new()
+                )
+                .unwrap(),
+            ))
+        );
+    }
+}
+
+#[test]
+fn reusable_declarations_have_no_runtime_assignment_target() {
+    let failure = parse_single_file_ast_diagnostic("Number = NUMERIC\n~Number = 2\n");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0044",
+        Some("invalid_assignment_target.mutable_marker_requires_existing_place"),
+    );
+}
+
+#[test]
+fn local_limit_declarations_report_placement_before_value_naming() {
+    for source in [
+        "run {:\n    Item = { -- no members\n    }\n}\n",
+        "run {:\n    if true {\n        Count = INTEGER\n    }\n}\n",
+        "run {:\n    loop {\n        Item = {}\n        break\n    }\n}\n",
+        "SHOW = {show {This}}\n{\n    Textual = SHOW\n}\n",
+        "take {action {}: action()}\ntake({:\n    Item = {}\n})\n",
+        "[:[Item = {}]]\n",
+        "[:[Count = INTEGER]]\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0043",
+            Some("invalid_declaration.generic_requires_file_scope"),
+        );
+    }
+}
+
+#[test]
 fn authored_value_bindings_reject_wrong_case_at_the_name() {
     for (source, name) in [
+        ("Item = I32\n", "Item"),
+        ("Item = none\n", "Item"),
+        ("Item = io.line(\"no\")\n", "Item"),
+        ("Item = [:text]\n", "Item"),
         ("run {:\n    BadLocal = 1\n}\n", "BadLocal"),
         ("run {:\n    BAD_CONST #= 1\n}\n", "BAD_CONST"),
         (
@@ -468,7 +529,7 @@ fn body_local_redeclaration_shapes_use_duplicate_declaration() {
             "duplicated",
         ),
         (
-            "Box type T = (\n    value T,\n)\n\nholder {  -> I32:\n    duplicated = Box(value = 1)\n    duplicated Box of I32 = Box(value = 2)\n    return 1\n}\n",
+            "T = {}\nBox of T = (\n    value T,\n)\n\nholder {  -> I32:\n    duplicated Box of I32 = Box(value = 1)\n    duplicated Box of I32 = Box(value = 2)\n    return 1\n}\n",
             "duplicated",
         ),
         (
@@ -1086,7 +1147,8 @@ fn immutable_fixed_collection_from_function_call_is_allowed() {
 fn generic_identity_preserves_fixed_collection_shape() {
     let (ast, _, string_table) = parse_single_file_ast(
         r#"
-    identity type Item {value Item  -> Item:
+    Item = {}
+    identity {value Item  -> Item:
         return value
     }
     
@@ -1540,7 +1602,7 @@ fn local_multiline_duplicate_directives_are_rejected() {
 #[test]
 fn generic_body_local_docs_publish_one_authored_fragment() {
     let (ast, _path_fork, string_table) = parse_single_file_ast(
-        "draw type T {name T  -> String:\n    --[:Local docs.]\n    text #String = \"x\"\n    return text\n}\nfirst = draw(1)\nsecond = draw(\"a\")\n",
+        "T = {}\ndraw {name T  -> String:\n    --[:Local docs.]\n    text #String = \"x\"\n    return text\n}\nfirst = draw(1)\nsecond = draw(\"a\")\n",
     );
     assert_eq!(
         ast.doc_fragments.len(),

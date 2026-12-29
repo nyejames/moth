@@ -16,7 +16,7 @@ Each call chooses a concrete type for `Item`.
 
 The argument and result use the same name, so each call returns a value
 of the type it received. The first call uses `I32` and the second uses
-`String`.
+`String`. Neither call changes what `Item` can accept next time.
 
 ### Reusing the name
 
@@ -37,6 +37,8 @@ that works for every member of the numeric family. `Item = {}` promises
 no such operations. Use `#=` for a constant value such as `width #= 80`.
 Writing `Item #= {}` cannot declare a generic.
 
-The generic declaration stays private to the file. You can export
-`identity` from a facade. A caller imports the function without importing
-`Item`.
+The generic declaration stays private to the file, even from other files
+in the same module. A caller can import `identity` if you export it, but
+can't import `Item`. When only one function or type uses a generic, put
+the declaration just above it so readers see the limit first. This is
+a matter of style: the generic is visible throughout the file.

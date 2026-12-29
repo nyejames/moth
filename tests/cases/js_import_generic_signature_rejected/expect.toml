@@ -2,4 +2,4 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-IMPORT-0022"]
-message_contains = ["External package functions cannot be generic"]
+message_contains = ["Signature head must open with `{`."]

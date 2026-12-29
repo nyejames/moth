@@ -7,6 +7,7 @@
 use super::environment::TypeEnvironment;
 use super::ids::{GenericParameterId, GenericParameterListId, TypeId};
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 
 // -----------------------------------------------------------
 //  Binding Conflicts
@@ -29,16 +30,17 @@ pub(crate) struct BindingConflict {
 // -----------------------------------------------------------
 
 /// TypeId-native generic parameter bindings.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct GenericTypeBindings {
     replacements: FxHashMap<GenericParameterId, TypeId>,
+    // Only first insertions are logged. The same suffix identifies evidence to publish on
+    // success and bindings to remove if a structural match fails.
+    binding_order: Vec<GenericParameterId>,
 }
 
 impl GenericTypeBindings {
     pub(crate) fn new() -> Self {
-        Self {
-            replacements: FxHashMap::default(),
-        }
+        Self::default()
     }
 
     pub(crate) fn insert_consistent(
@@ -46,20 +48,33 @@ impl GenericTypeBindings {
         parameter_id: GenericParameterId,
         concrete_type_id: TypeId,
     ) -> Result<(), BindingConflict> {
-        if let Some(existing_type_id) = self.replacements.get(&parameter_id).copied() {
-            if existing_type_id == concrete_type_id {
-                return Ok(());
-            }
-
-            return Err(BindingConflict {
+        match self.replacements.entry(parameter_id) {
+            Entry::Occupied(entry) if *entry.get() != concrete_type_id => Err(BindingConflict {
                 parameter_id,
-                existing_type_id,
+                existing_type_id: *entry.get(),
                 replacement_type_id: concrete_type_id,
-            });
+            }),
+            Entry::Occupied(_) => Ok(()),
+            Entry::Vacant(entry) => {
+                entry.insert(concrete_type_id);
+                self.binding_order.push(parameter_id);
+                Ok(())
+            }
         }
+    }
 
-        self.replacements.insert(parameter_id, concrete_type_id);
-        Ok(())
+    pub(crate) fn binding_count(&self) -> usize {
+        self.binding_order.len()
+    }
+
+    pub(crate) fn parameters_bound_since(&self, binding_count: usize) -> &[GenericParameterId] {
+        &self.binding_order[binding_count..]
+    }
+
+    pub(super) fn rollback_to(&mut self, binding_count: usize) {
+        for parameter in self.binding_order.drain(binding_count..) {
+            self.replacements.remove(&parameter);
+        }
     }
 
     pub(crate) fn get(&self, parameter_id: GenericParameterId) -> Option<TypeId> {

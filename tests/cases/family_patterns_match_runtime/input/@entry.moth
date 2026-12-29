@@ -1,0 +1,37 @@
+Whole = INTEGER
+
+classify {
+    sample Whole -> I32
+:
+    if sample {
+        case 1:
+            return 1
+        case > 1:
+            return 2
+        else:
+            return 0
+    }
+}
+
+is_concrete_limit {
+    sample U8 -> Bool
+:
+    return if sample {
+        case 128:
+            then true
+        else:
+            then false
+    }
+}
+
+one I8 = 1
+large U64 = 18_446_744_073_709_551_615
+negative I8 = -1
+limit U8 = 128
+exact = classify(one)
+greater = classify(large)
+fallback = classify(negative)
+concrete = is_concrete_limit(limit)
+
+$runtime
+[:[exact]/[greater]/[fallback]/[concrete]]

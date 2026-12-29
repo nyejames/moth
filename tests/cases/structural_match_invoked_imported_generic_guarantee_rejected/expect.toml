@@ -14,7 +14,7 @@ count = 1
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/provider/@mod.moth"
-line = 5
+line = 7
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
@@ -24,4 +24,4 @@ line = 3
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 3
 path = "input/provider/@mod.moth"
-line = 4
+line = 6

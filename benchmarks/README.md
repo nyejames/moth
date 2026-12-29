@@ -741,8 +741,9 @@ allocation, lookup, folding, import, and lowering pressure.
 - `constant-scaling/constant-chain-{32,128,512}.moth`: the `constant_chain` scaling series, a
   dependency chain of compile-time constants at three lengths.
 - `generic-scaling/generic-scaling-{20,40,80,160}.moth`: the `generic_instantiation` scaling
-  series. Each size adds distinct concrete types driven through the same seven generic call sites
-  with fixed driver bodies, so instantiation count grows while function body size stays constant.
+  series. Each driver passes a distinct concrete type through five generic function calls and
+  two generic constructors with explicit receiving types. Adding drivers grows the instance
+  count without growing individual function bodies.
 - `numeric-scaling/` and `parallelism/`: see Numeric inference workloads and Frontend parallelism
   matrix above.
 - `data-layout/diagnosed/` and `data-layout/warning-heavy.moth`: the diagnostic data-layout suite

@@ -1,0 +1,19 @@
+Item = {}
+
+Setting of Item = (value Item, name String)
+
+load_setting #{
+    use_primary Bool -> Setting of I64
+:
+    return if use_primary then Setting(5_000_000_000, "primary") else Setting(6_000_000_000, "backup")
+}
+
+label {
+    setting Setting of I64 = load_setting(false) -> String
+:
+    return [:[setting.name]=[setting.value]]
+}
+
+saved #Setting of I64 = if true then Setting(5_000_000_000, "primary") else Setting(6_000_000_000, "backup")
+$runtime
+[:[label()]; [label(saved)]]

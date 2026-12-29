@@ -8,13 +8,13 @@ message_contains = ["read"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.trap_assertion"
 path = "input/@entry.moth"
-line = 16
+line = 20
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 8
+line = 11
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2

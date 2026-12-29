@@ -1,4 +1,4 @@
-//! Semantic choices retained beside a checked generic body's source tokens.
+//! Semantic choices and reported warning sites retained beside a checked generic body's tokens.
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::receiver_methods::TemplateCall;
@@ -11,7 +11,7 @@ use crate::compiler_frontend::datatypes::ids::{
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -57,13 +57,18 @@ pub(crate) struct GenericConstructionFacts {
     inferred_elements: FxHashMap<LocalSpan, usize>,
     contribution_roles: FxHashMap<LocalSpan, OrderedContributionRole>,
     bound_methods: FxHashMap<LocalSpan, BoundMethodSlot>,
+    warned_unreachable_match_arms: FxHashSet<LocalSpan>,
 }
 
 impl GenericConstructionFacts {
     pub(crate) fn is_empty(&self) -> bool {
-        self.inferred_elements.is_empty()
-            && self.contribution_roles.is_empty()
-            && self.bound_methods.is_empty()
+        !self.has_construction_choices() && self.warned_unreachable_match_arms.is_empty()
+    }
+
+    fn has_construction_choices(&self) -> bool {
+        !self.inferred_elements.is_empty()
+            || !self.contribution_roles.is_empty()
+            || !self.bound_methods.is_empty()
     }
 }
 
@@ -75,11 +80,18 @@ pub(crate) enum GenericConstructionContext {
     },
     Replay {
         facts: Arc<GenericConstructionFacts>,
-        arguments: Rc<[TypeId]>,
+        arguments: Option<Rc<[TypeId]>>,
     },
 }
 
 impl GenericConstructionContext {
+    pub(crate) fn replay(facts: &Arc<GenericConstructionFacts>, arguments: &[TypeId]) -> Self {
+        Self::Replay {
+            facts: Arc::clone(facts),
+            arguments: (!facts.inferred_elements.is_empty()).then(|| Rc::from(arguments)),
+        }
+    }
+
     pub(crate) fn record_inferred_element(
         &self,
         span: SourceSpan,
@@ -118,14 +130,35 @@ impl GenericConstructionContext {
         let Some(&index) = facts.inferred_elements.get(&span.local()) else {
             return Ok(None);
         };
-        arguments.get(index).copied().map(Some).ok_or_else(|| {
-            invalid_generic_construction("inferred element slot is missing from substitutions")
-        })
+        arguments
+            .as_deref()
+            .and_then(|arguments| arguments.get(index))
+            .copied()
+            .map(Some)
+            .ok_or_else(|| {
+                invalid_generic_construction("inferred element slot is missing from substitutions")
+            })
     }
 
-    /// Whether the generic definition already accepted this body for every type argument.
+    /// Whether replay carries checked construction choices, rather than just warning sites.
     pub(crate) fn replays_checked_body(&self) -> bool {
-        matches!(self, Self::Replay { .. })
+        matches!(self, Self::Replay { facts, .. } if facts.has_construction_choices())
+    }
+
+    /// Validation reports authored unreachable arms even when the body is never instantiated.
+    /// Replay can report newly unreachable arms, such as literals that round to the same value.
+    pub(crate) fn should_report_unreachable_match_arm(&self, span: SourceSpan) -> bool {
+        let site = span.local();
+        match self {
+            Self::Record { facts, .. } => {
+                facts
+                    .borrow_mut()
+                    .warned_unreachable_match_arms
+                    .insert(site);
+                true
+            }
+            Self::Replay { facts, .. } => !facts.warned_unreachable_match_arms.contains(&site),
+        }
     }
 
     pub(crate) fn retained_role(

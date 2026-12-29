@@ -34,12 +34,12 @@ code = "MOTH-RULE-0098"
 occurrence = 1
 reason = "unavailable_conversion.access"
 path = "input/access/@entry.moth"
-line = 9
+line = 12
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/access/@entry.moth"
-line = 3
+line = 5
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0098"
@@ -77,16 +77,16 @@ code = "MOTH-RULE-0098"
 occurrence = 5
 reason = "unavailable_conversion.missing"
 path = "input/missing_generic/@entry.moth"
-line = 4
+line = 6
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0098"
 occurrence = 6
 reason = "unavailable_conversion.opposite"
 path = "input/opposite/@entry.moth"
-line = 23
+line = 26
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/opposite/@entry.moth"
-line = 9
+line = 12

@@ -110,7 +110,7 @@ compiler_pipeline #= [diagram:
             [in href: ./ast-semantics-and-types/]
             [in eyebrow: Stage 4]
             [in title: AST semantics]
-            Resolve types, fold constants and templates, specialise ordinary "if" control flow on a known Bool and commit generated requests.
+            Resolve exact call targets, fold constants and templates and select executable branches for a known Bool.
         ]
 
         [in details:
@@ -124,6 +124,10 @@ compiler_pipeline #= [diagram:
                 [detail:
                     [in href: ./compile-time-semantics/]
                     Constant folding
+                ]
+                [detail:
+                    [in href: ./compile-time-semantics/]
+                    Concrete source requests and binding targets
                 ]
                 [detail:
                     [in href: ./templates-and-tir/]

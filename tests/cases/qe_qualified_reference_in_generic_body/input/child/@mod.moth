@@ -1,4 +1,6 @@
+T = {}
+
 $export
-show type T {value T  -> String:
+show {value T  -> String:
     return [: [@settings site_name] ]
 }

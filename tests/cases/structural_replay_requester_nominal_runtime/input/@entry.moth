@@ -5,7 +5,9 @@ Meter = (amount I32)
 read {this Meter -> I32:
     return this.amount
 }
-Inspection type Subject is READS = (subject Subject)
+Subject = READS
+
+Inspection of Subject = (subject Subject)
 
 inspected Inspection of Meter = Inspection(Meter(31))
 wrapped = wrap(inspected)

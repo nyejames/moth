@@ -27,11 +27,20 @@ use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnCon
 use crate::compiler_frontend::hir::ids::{BlockId, HirNodeId, LocalId, RegionId};
 use crate::compiler_frontend::hir::numeric::{HirNumericOp, HirNumericOperands};
 use crate::compiler_frontend::hir::places::HirPlace;
+use crate::compiler_frontend::hir::reachability::collect_module_function_link_facts;
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
+use crate::compiler_frontend::module_compilation::generated::convergence::{
+    MethodConstraintSelections, PendingFailureLanes, infer_builtin_failure_summaries,
+};
 use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
-use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
+use crate::compiler_frontend::module_compilation::generated::requests::{
+    GeneratedRequestProjectionFailure, bind_selected_method_consumers,
+};
+use crate::compiler_frontend::module_compilation::generated::transaction::{
+    GeneratedFunctionTransaction, GeneratedSpecializationWork,
+};
 use crate::compiler_frontend::public_call_summary::typed::{
     TypedCallAllocationFacts,
     lane::{Lane, Product},
@@ -49,7 +58,9 @@ use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
 use crate::compiler_frontend::tests::hir_fixture_support::lower_hir;
-use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
+use crate::compiler_frontend::tests::parse_support::{
+    parse_single_file_ast, parse_single_file_ast_build_result,
+};
 use crate::projects::settings::Config;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use rustc_hash::FxHashMap;
@@ -354,21 +365,30 @@ fn erased_nominal_constructors_and_dead_annotations_do_not_require_proofs() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let source = r#"
 READS = { read {must NOT_FAIL, This -> I32}, }
-Box type Item = (item Item, number I32)
-Inspection type Subject is READS = (subject Subject)
+Item = {}
+Subject = READS
+T = {}
+Box of Item = (item Item, number I32)
+Inspection of Subject = (subject Subject)
 BadBox as Box of String
-read type Item {this Box of Item -> I32:
+read {this Box of Item -> I32:
     assert(this.number > 0)
     return this.number
 }
-keep type T {value T -> Bool:
+keep {value T -> Bool:
     return true
+}
+test_predicate {predicate {-> Bool} -> Bool:
+    return predicate()
 }
 always_false #{-> Bool:
     return false
 }
 check {boxed BadBox -> Bool:
-    skipped = always_false() and keep(Inspection(boxed))
+    skipped = always_false() and test_predicate({:
+        inspection Inspection of BadBox = Inspection(boxed)
+        return keep(inspection)
+    })
     return skipped
     later Inspection of BadBox = Inspection(boxed)
 }
@@ -401,26 +421,41 @@ answer = check(Box("bad", 0))
 #[test]
 fn variant_and_assertion_constructor_proofs_follow_selected_expressions() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    const MESSAGE: &str = r"render_message({:
+        inspection Inspection of BadBox = Inspection(boxed)
+        return inspection.subject.item
+    })";
     for (body, live) in [
-        ("variant = Maybe::Some(boxed)", true),
-        ("assert(false, Inspection(boxed).subject.item)", true),
-        ("assert(flag, Inspection(boxed).subject.item)", true),
-        ("assert(true, Inspection(boxed).subject.item)", false),
-        ("live Inspection of BadBox = Inspection(boxed)", true),
+        (
+            "variant Maybe of BadBox = Maybe::Some(boxed)".to_owned(),
+            true,
+        ),
+        (format!("assert(false, {MESSAGE})"), true),
+        (format!("assert(flag, {MESSAGE})"), true),
+        (format!("assert(true, {MESSAGE})"), false),
+        (
+            "live Inspection of BadBox = Inspection(boxed)".to_owned(),
+            true,
+        ),
     ] {
         let source = format!(
             r#"
 READS = {{ read {{must NOT_FAIL, This -> I32}}, }}
-Box type Item = (item Item, number I32)
-Inspection type Subject is READS = (subject Subject)
-Maybe type Subject is READS = (:
+Item = {{}}
+Subject = READS
+Box of Item = (item Item, number I32)
+Inspection of Subject = (subject Subject)
+Maybe of Subject = (:
     Some = (subject Subject),
     Missing,
 )
 BadBox as Box of String
-read type Item {{this Box of Item -> I32:
+read {{this Box of Item -> I32:
     assert(this.number > 0)
     return this.number
+}}
+render_message {{render {{must NOT_FAIL, -> String}} -> String:
+    return render()
 }}
 check {{boxed BadBox, flag Bool -> Bool:
     {body}
@@ -436,7 +471,8 @@ answer = check(Box("bad", 0), false)
             }
             CompilationOutcome::Diagnosed(reports) => {
                 assert!(live, "{body}: {reports:?}");
-                let (_, diagnostic) = reports
+                assert_eq!(reports.counts().errors, 1, "{body}: {reports:?}");
+                let (report, diagnostic) = reports
                     .iter_severity(DiagnosticSeverity::Error)
                     .next()
                     .unwrap();
@@ -444,6 +480,17 @@ answer = check(Box("bad", 0), false)
                     diagnostic.reason_key(),
                     Some("invalid_source_constraint.trap_assertion"),
                     "{body}: {reports:?}"
+                );
+                let expected_site = if body.starts_with("assert") {
+                    "inspection Inspection of BadBox = Inspection(boxed)"
+                } else {
+                    &body
+                };
+                assert_eq!(
+                    DiagnosticRenderContext::for_report(report)
+                        .site_position(diagnostic.primary_site())
+                        .map(|position| position.line.trim()),
+                    Some(expected_site)
                 );
             }
         }
@@ -493,30 +540,46 @@ accept {value Inspection of BadBox -> I32:
     ] {
         let source = format!(
             r#"
-READS = {{ read {{must NOT_FAIL, This -> I32}}, }}
-Box type Item = (label Item, number I32)
+READS = {{
+    read {{must NOT_FAIL, This -> I32}},
+}}
+Item = {{}}
+Subject = READS
+Value = {{}}
+Marker = {{}}
+Box of Item = (label Item, number I32)
 BadBox as Box of String
-Inspection type Subject is READS = (subject Subject)
+Inspection of Subject = (subject Subject)
 
-read type Item {{this Box of Item -> I32:
+read {{
+    this Box of Item -> I32
+:
     assert(this.number > 0)
     return this.number
 }}
 
-calm type Value {{value Value, factor I32 -> Value:
+calm {{
+    value Value, factor I32 -> Value
+:
     {operation}
     return value
 }}
 
-closed type Value {{value Value -> Value:
+closed {{
+    value Value -> Value
+:
     return value
 }}
 
-read_match {{predicate {{-> Bool}} -> Bool:
+read_match {{
+    predicate {{-> Bool}} -> Bool
+:
     return predicate()
 }}
 
-compare type Marker {{marker Marker, boxed BadBox, left I32, right I32 -> Bool:
+compare {{
+    marker Marker, boxed BadBox, left I32, right I32 -> Bool
+:
     ignored = closed(left) < closed(right) catch {{
         dead Inspection of BadBox = Inspection(boxed)
         then dead.subject.number is 1
@@ -527,7 +590,8 @@ compare type Marker {{marker Marker, boxed BadBox, left I32, right I32 -> Bool:
 }}
 
 {signature}
-ordered = compare(true, Box("label", 1), 1, 2)
+boxed_value BadBox = Box("label", 1)
+ordered = compare(true, boxed_value, 1, 2)
 "#
         );
         match (expected_site, compile_handler_proof_fixture(&source)) {
@@ -569,38 +633,175 @@ ordered = compare(true, Box("label", 1), 1, 2)
 }
 
 #[test]
+fn selected_method_projection_charges_only_live_late_handler_proofs() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for (body, live) in [("return value", false), ("return value * 2", true)] {
+        let source = format!(
+            r#"
+First = {{}}
+Second = {{}}
+Item = {{}}
+Pair of First, Second = (first First, second Second)
+LayerOne as Pair of Bool, Bool
+LayerTwo as Pair of LayerOne, LayerOne
+LayerThree as Pair of LayerTwo, LayerTwo
+
+READS = {{
+    read {{must NOT_FAIL, This -> I32}},
+}}
+Subject = READS
+Box of Item = (item Item, number I32)
+LargeBox as Box of LayerThree
+Inspection of Subject = (subject Subject)
+
+read {{
+    this Box of Item -> I32
+:
+    return this.number
+}}
+
+Marker = {{}}
+settle {{
+    marker Marker, value I32 -> I32
+:
+    {body}
+}}
+
+inspect {{
+    boxed LargeBox, left I32, right I32 -> Bool
+:
+    return settle(true, left) < settle(false, right) catch {{
+        inspection Inspection of LargeBox = Inspection(boxed)
+        then inspection.subject.number is 1
+    }}
+}}
+"#
+        );
+        let (mut build, mut paths, mut strings) = parse_single_file_ast_build_result(&source)
+            .expect("the source and its late handler should type-check");
+        let mut capture = build.materialisation_context.take().expect("method owner");
+        capture
+            .install_concrete_executable_contracts(
+                &build.ast.const_values,
+                provider_origin().module_origin(),
+                &FxHashMap::default(),
+                &FxHashMap::default(),
+                &build.module_resources.as_ref().unwrap().borrow(),
+                &paths,
+            )
+            .expect("the selected method needs a stable declaration");
+        let owner = capture.context();
+        let requests = crate::compiler_frontend::module_compilation::generated::requests::install_generated_request_contracts(
+            &build.deferred_generic_requests, owner, owner.generic_function_templates(),
+            &owner.external_package_registry, &paths, &mut build.ast, &mut Default::default(),
+        ).expect("the private generated call must install before lowering");
+        assert!(!requests.is_empty());
+        let requester = capture
+            .finish_preparation(
+                &build.ast.const_values,
+                &build.module_resources.unwrap().borrow(),
+                &paths,
+            )
+            .expect("the method requester must survive AST release");
+        let mut checks = MethodConstraintSelections::Pending(
+            bind_selected_method_consumers(build.selected_method_constraints, &build.ast)
+                .expect("the AST must supply the selected proof consumer"),
+        );
+        let MethodConstraintSelections::Pending(pending) = &checks else {
+            unreachable!("the proof is initially pending");
+        };
+        let [check] = pending.as_slice() else {
+            panic!(
+                "expected one selected proof from the handler: {}",
+                pending.len()
+            );
+        };
+        let demand_span = check.site.span;
+        let mut hir = lower_hir(
+            build.ast,
+            &mut strings,
+            &mut paths,
+            &requester.external_package_registry,
+        )
+        .hir_module;
+        assert!(
+            !hir.catch_protected_calls.is_empty(),
+            "the private calls must leave handler reachability to convergence"
+        );
+        // Supply the settled failure bit for the only generated callee. Its
+        // actual body is checked end to end by the adjacent handler fixture.
+        assert_eq!(hir.generated_call_summaries.len(), 1);
+        for summary in hir.generated_call_summaries.values_mut() {
+            summary.escapes_builtin_failure = live;
+        }
+        let links = collect_module_function_link_facts(&hir).expect("valid handler link facts");
+        let mut report = BorrowCheckReport::default();
+        for function in &hir.functions {
+            report
+                .analysis
+                .public_call_summaries
+                .insert(function.id, summary_with_bits(false, false, false));
+        }
+        infer_builtin_failure_summaries(&hir, &mut report);
+
+        // Three shared Pair layers expand to fifteen nodes, excluding the callable itself.
+        let mut work = GeneratedSpecializationWork::new(15);
+        let lanes = PendingFailureLanes {
+            links: &links,
+            hir: &hir,
+            report: &report,
+        };
+        checks.retain_active(lanes);
+        let result = checks.project(Some(&requester), &mut work);
+        if live {
+            assert!(
+                matches!(result, Err(GeneratedRequestProjectionFailure::Capacity(Some(span))) if span == demand_span),
+                "the live proof must report capacity at its nominal demand"
+            );
+        } else {
+            result.expect("a closed handler cannot spend specialisation work");
+            assert!(checks.resolved().is_empty());
+        }
+    }
+}
+
+#[test]
 fn fallible_builtin_proofs_follow_live_late_handler_consumers() {
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const REPEATED_CALL: &str = "then inspect(items) is true";
     for fallback in [
         REPEATED_CALL,
         "checked Inspection of [I32], I32 = Inspection(items, 3)\n        then checked.subject.length() > 0",
-        "checked = Inspection(items, 1 + 2)\n        then checked.copies is 3",
+        "checked Inspection of [I32], I32 = Inspection(items, 1 + 2)\n        then checked.copies is 3",
     ] {
         for (operation, live) in [("", false), ("if factor * 2 is 0 { return value }", true)] {
             let source = format!(
                 r#"
 READS = {{ get {{must NOT_FAIL, This, index I32 -> I32, Error!}}, }}
-Inspection type Subject is READS, Count = (subject Subject, copies Count)
+Subject = READS
+Count = {{}}
+Value = {{}}
+Marker = {{}}
+Inspection of Subject, Count = (subject Subject, copies Count)
 
 always_false #{{-> Bool:
     return false
 }}
 
-inspect type Values is READS {{items Values -> Bool:
+inspect {{items Subject -> Bool:
     return true
 }}
 
-calm type Value {{value Value, factor I32 -> Value:
+calm {{value Value, factor I32 -> Value:
     {operation}
     return value
 }}
 
-closed type Value {{value Value -> Value:
+closed {{value Value -> Value:
     return value
 }}
 
-compare type Marker {{marker Marker, items [I32], left I32, right I32 -> Bool:
+compare {{marker Marker, items [I32], left I32, right I32 -> Bool:
     ignored = closed(left) < closed(right) catch {{
         then inspect(items)
     }}

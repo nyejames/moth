@@ -1,6 +1,8 @@
 @internal identity_impl
 
+T = {}
+
 $export
-identity type T {value T  -> T:
+identity {value T  -> T:
     return identity_impl(value)
 }

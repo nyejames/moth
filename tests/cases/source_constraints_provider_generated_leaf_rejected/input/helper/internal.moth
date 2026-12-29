@@ -1,4 +1,6 @@
-identity type T {value T  -> I32:
+T = {}
+
+identity {value T  -> I32:
     $fast_math
     doubled I32 = 1 + 1
     return doubled

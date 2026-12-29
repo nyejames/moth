@@ -57,7 +57,7 @@ use crate::compiler_frontend::module_compilation::generated::materialisation::{
 };
 use crate::compiler_frontend::module_compilation::generated::never_proofs::GeneratedNeverProofs;
 use crate::compiler_frontend::module_compilation::generated::requests::{
-    canonicalize_selected_method_constraints, install_generated_request_contracts,
+    bind_selected_method_consumers, install_generated_request_contracts,
     register_generated_requests,
 };
 use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
@@ -729,20 +729,19 @@ fn run_semantic_stages(
             .share_nominal_identities(&mut module_ast.type_environment)?;
     }
 
-    // Resolve validation-only descriptors against the original AST type and identity owner.
-    // They never enter the executable contract table or the generated transaction.
+    let requester_capture = materialisation_context_builder.context();
+
+    // Retain the typed rows; only a later inactive failure demand projects a concrete key.
     let authored_failure_validation = if request == SemanticStageRequest::Complete {
-        authored_failure_validation
-            .map(|authored| {
-                ModuleFailureValidation::new(
-                    module_origin.clone(),
-                    authored,
-                    materialisation_context_builder.context(),
-                    &public_origins_by_path,
-                    &private_function_origin_seeds,
-                )
-            })
-            .transpose()?
+        authored_failure_validation.map(|authored| {
+            ModuleFailureValidation::new(
+                module_origin.clone(),
+                authored,
+                requester_capture.frozen_identity_handle.clone(),
+                &public_origins_by_path,
+                &private_function_origin_seeds,
+            )
+        })
     } else {
         None
     };
@@ -755,25 +754,22 @@ fn run_semantic_stages(
         deferred_generic_requests
             .iter()
             .chain(assertion_validation_generic_requests.iter()),
-        materialisation_context_builder.context(),
-        materialisation_context_builder
-            .context()
-            .generic_function_templates(),
+        requester_capture,
+        requester_capture.generic_function_templates(),
         compiler.external_package_registry.as_ref(),
         &compiler.path_fork,
         &mut module_ast,
-    )?;
-    let mut selected_method_constraints = canonicalize_selected_method_constraints(
-        selected_method_constraints,
-        Some(materialisation_context_builder.context()),
-        &module_ast,
-        compiler.external_package_registry.as_ref(),
-    )?;
+        &mut generated_transaction.specialization_work,
+    )
+    .map_err(|failure| failure.prepare(&requester_capture.frozen_identity_handle, compiler))?;
+    let selected_method_constraints =
+        bind_selected_method_consumers(selected_method_constraints, &module_ast)?;
     let mut selected_generated_failure_facts = SelectedGeneratedFailureFacts::new();
-    let generated_request_ids = register_generated_requests(
+    let generated_request_visits = register_generated_requests(
         &mut generated_transaction,
         &generated_requests,
         &compiler.string_table,
+        &requester_capture.frozen_identity_handle,
     );
     // The Never proof union starts with this module's exact-target nodes translated through its
     // own registered spellings. Each sidecar adds its nodes under its own domain's spellings, so
@@ -974,7 +970,7 @@ fn run_semantic_stages(
         timing_context,
         materialise_generated_request_roots(
             context,
-            &generated_request_ids,
+            &generated_request_visits,
             &mut generated_transaction,
             &mut selected_generated_failure_facts,
             materialisation_context_builder.context(),
@@ -1008,7 +1004,7 @@ fn run_semantic_stages(
                         requester: materialisation_context_builder.context(),
                         never_proofs: generated_never_proofs,
                     },
-                    &mut selected_method_constraints,
+                    selected_method_constraints,
                     #[cfg(feature = "timers")]
                     timing_context,
                 )

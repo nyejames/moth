@@ -1,5 +1,7 @@
+Content = {}
+
 $export
-Parcel type Content = (
+Parcel of Content = (
     shelf I32 = 4,
     value Content,
 )

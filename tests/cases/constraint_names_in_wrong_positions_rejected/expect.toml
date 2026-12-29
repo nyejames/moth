@@ -34,9 +34,9 @@ column = 9
 code = "MOTH-RULE-0093"
 occurrence = 4
 reason = "invalid_constraint_use.name_used_as_trait"
-path = "input/conformance/@entry.moth"
+path = "input/conformance/definitions.moth"
 line = 2
-column = 20
+column = 8
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0093"
@@ -50,17 +50,17 @@ column = 14
 code = "MOTH-RULE-0093"
 occurrence = 6
 reason = "invalid_constraint_use.name_used_as_trait"
-path = "input/generic_limit/@entry.moth"
+path = "input/generic_limit/definitions.moth"
 line = 1
-column = 16
+column = 8
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0093"
 occurrence = 7
 reason = "invalid_constraint_use.name_used_as_trait"
-path = "input/incompatibility/@entry.moth"
-line = 4
-column = 29
+path = "input/incompatibility/definitions.moth"
+line = 7
+column = 8
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0093"

@@ -1,10 +1,12 @@
+T = {}
+
 $fast_math
-identity type T {value T  -> T:
+identity {value T  -> T:
     must NOT_FAIL
     return value
 }
 
-wrap type T {
+wrap {
     must NOT_USE_FAST_MATH,
     value T -> T
 :

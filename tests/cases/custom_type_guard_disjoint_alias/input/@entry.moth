@@ -16,7 +16,8 @@ run { -> I32:
     return seen + event.tries
 }
 
-GenericEvent type T = (tries I32 : Open = (saved T), Closed)
+T = {}
+GenericEvent of T = (tries I32 : Open = (saved T), Closed)
 run_generic { -> I32:
     event ~GenericEvent of Cell = GenericEvent::Open(0, Cell(4))
     count ~= event.tries

@@ -4,6 +4,8 @@
 
 Prepare a `Schema` once and reuse its immutable `PreparedSchema` for decoding and encoding. Preparation validates field names, defaults, numeric destinations and receiver limits. Successful values outlive the input. Failures publish no partial result. `MonError` implements `Display` and `std::error::Error` and retains its structured code, path, original-input byte span and detail without holding the input.
 
+`type` and `ANY` can name schema fields. Both are ordinary, case-sensitive identifiers, with no special decoding rule.
+
 Fixed-width integers (`I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`), `F16`, `F32`, `F64` and `Byte` each name one exact scalar identity. `SchemaType::U64` and `Value::U64(u64)` carry the full `u64` payload with whole-number spelling. `SchemaType::Integer` retains arbitrary-precision whole-number text and `SchemaType::Decimal { scale }` retains exact decimal text at a declared scale from 0 through 256. These Rust data families add no Moth source types or arithmetic runtime.
 
 Numeric schemas require no profile selection or source inference. Fixed integer and `Byte` schemas require whole-number spelling and check their exact ranges. Unsigned schemas reject negative spelling, including `-0`. Decimal schemas reject inexact scale fitting rather than rounding. Binary-float literals round directly to the declared precision using nearest, ties-to-even and reject non-finite results, while preserving subnormals and signed zero.

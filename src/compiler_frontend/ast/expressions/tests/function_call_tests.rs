@@ -842,8 +842,9 @@ fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
 #[test]
 fn generic_call_diagnostic_retains_exact_multibyte_callee_span() {
     let function_name = "f".repeat(1024);
+    let declarations = "T = {}\n";
     let source = format!(
-        "{function_name} type T {{  -> [T]:\n    return []\n}}\n\nprefix = \"é\"\nvalue = {function_name}()\n"
+        "{declarations}{function_name} {{  -> [T]:\n    return []\n}}\n\nprefix = \"é\"\nvalue = {function_name}()\n"
     );
     let failure = parse_single_file_ast_diagnostic(&source);
     let call_start = source
@@ -851,8 +852,12 @@ fn generic_call_diagnostic_retains_exact_multibyte_callee_span() {
         .expect("the generic call should be present") as u32;
     let mut span_builder = ExtendedSpanBuilder::new();
     // The declaration's long name occupies the first extended row in the tokenizer.
-    let _declaration_span =
-        LocalSpan::exact(0, function_name.len() as u32, &mut span_builder).unwrap();
+    let _declaration_span = LocalSpan::exact(
+        declarations.len() as u32,
+        function_name.len() as u32,
+        &mut span_builder,
+    )
+    .unwrap();
     let call_span = LocalSpan::exact(call_start, function_name.len() as u32, &mut span_builder)
         .expect("the callee should fit the extended span table");
 
@@ -993,7 +998,7 @@ mutate(~x)
 
 #[test]
 fn explicit_generic_call_type_arguments_reject_text_alias_at_its_name() {
-    let source = "duplicate type T {item T -> T: return item}\n\
+    let source = "T = {}\nduplicate {item T -> T: return item}\n\
                   value = duplicate(\"Moth\" String)\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(

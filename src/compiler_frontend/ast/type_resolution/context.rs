@@ -50,6 +50,8 @@ pub(crate) struct TypeResolutionContext<'a> {
     pub declaration_table: &'a Rc<TopLevelDeclarationTable>,
     pub visible_declaration_ids: Option<&'a Arc<FxHashSet<PathId>>>,
     pub visible_external_symbols: Option<&'a FxHashMap<StringId, ExternalSymbolId>>,
+    /// When present, this map owns source spellings. Path visibility grants access to a
+    /// declaration by identity but does not expose its defining name.
     pub visible_source_bindings: Option<&'a FxHashMap<StringId, SourceDeclarationTarget>>,
     pub visible_type_aliases: Option<&'a FxHashMap<StringId, SourceDeclarationTarget>>,
     /// Completed type alias metadata. Every entry has a canonical target `TypeId`.

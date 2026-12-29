@@ -1,3 +1,4 @@
-add type T {left T, right T  -> T:
+T = {}
+add {left T, right T -> T:
     return left + right
 }

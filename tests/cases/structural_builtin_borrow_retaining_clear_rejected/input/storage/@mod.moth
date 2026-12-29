@@ -3,8 +3,10 @@ RESET = {
     clear {~This},
 }
 
+Store = RESET
+
 $export
-reset type Store is RESET {
+reset {
     target ~Store
 :
     ~target.clear()

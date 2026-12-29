@@ -301,6 +301,12 @@ pub(crate) struct FileVisibility {
     /// making `TRAIT` usable as a normal type annotation.
     pub(crate) visible_trait_names: FxHashMap<StringId, SourceDeclarationTarget>,
 
+    /// Compile-time limit metadata visible only in the file that authored it.
+    pub(crate) reusable_generics: FxHashMap<
+        StringId,
+        crate::compiler_frontend::headers::reusable_generics::ReusableGenericDeclaration,
+    >,
+
     /// External package functions/types/constants visible from this file.
     /// Populated by explicit virtual-package dependencies and prelude symbols.
     pub(crate) visible_external_symbols: FxHashMap<StringId, ExternalSymbolId>,

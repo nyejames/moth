@@ -1,3 +1,5 @@
-duplicate type T is CASTABLE_TO_STRING {value T -> T:
+T = CASTABLE_TO_STRING
+
+duplicate {value T -> T:
     return copy value
 }

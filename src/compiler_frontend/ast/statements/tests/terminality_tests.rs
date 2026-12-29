@@ -348,12 +348,14 @@ fn lexical_scope_terminates_when_body_terminates() {
     let mut expressions = TestExpressions::new();
     let terminal_block = node(
         NodeKind::LexicalScope {
+            condition_provenance: Default::default(),
             body: vec![int_return(&mut expressions, 2)],
         },
         None,
     );
     let fallthrough_block = node(
         NodeKind::LexicalScope {
+            condition_provenance: Default::default(),
             body: vec![expression_statement(&mut expressions, 2)],
         },
         None,
@@ -884,7 +886,7 @@ fn never_self_recursion_is_rejected_after_specialisation() {
 #[test]
 fn never_proof_rejects_cycle_through_generic_instance() {
     let failure = parse_single_file_ast_diagnostic(
-        "a {  -> !:\n    g(1)\n}\n\ng type T {x T  -> !:\n    a()\n}\n",
+        "a {  -> !:\n    g(1)\n}\n\nT = {}\ng {x T  -> !:\n    a()\n}\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -897,7 +899,7 @@ fn never_proof_rejects_cycle_through_generic_instance() {
 fn uncalled_generic_never_template_is_proven_at_its_declaration() {
     // No call materialises an instance, so only the declaring module's template proof can fail.
     let failure = parse_single_file_ast_diagnostic(
-        "abort type T {value T  -> !:\n    io.line(\"falls through\")\n}\n",
+        "T = {}\nabort {value T  -> !:\n    io.line(\"falls through\")\n}\n",
     );
     assert_ast_diagnostic(
         &failure,

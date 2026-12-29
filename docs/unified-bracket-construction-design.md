@@ -20,7 +20,7 @@ Read sections 1-5 for construction and inference, 6-9 for evaluation and collect
 [Moth Final Surface Syntax](moth-surface-syntax-design.md) covers the surrounding grammar and points to its canonical references. These boundaries matter when parsing brackets.
 
 - Named functions use `name {parameters -> results: body}`. Callback receiving signatures are head-only braces and contextual closures use `{names: body}`. Closure execution has separate capture, retention and runtime requirements.
-- Traits use `TRAIT = {method {This -> Result},}` and empty markers use `MARKER = {}`. Calls and constructors retain parentheses. Custom Types use `Name = (common fields : variants)` with the mandatory variant separator, nominal anonymous children and declaration-owned defaults.
+- Traits use a nonempty requirement list, as in `DISPLAY_TEXT = {display {This -> String},}`. An empty list in `Item = {}` declares a file-private unrestricted generic, not a marker trait. Calls and constructors retain parentheses. Custom Types use `Name = (common fields : variants)` with the mandatory variant separator, nominal anonymous children and declaration-owned defaults.
 - Statement controls put their headers before their body braces, as in `if condition { ... }`, `loop source |names| { ... }` and `catch |err| { ... }`. Matches have logical-line `case` arms, and binary `else:` stays inside the same brace pair. Subjectless `if { ... }` uses `case` for ordered predicates or `when` for fair channel offers. Only the latter is statement-only and permits an omitted fallback. Channels owns readiness and execution. Plain `{ ... }` scopes have no head separator. `$region name` labels each directly owned body of an eligible runtime statement under the declared-region contract.
 - Pipes bind contextual pattern, loop and catch captures. Exclusive ranges use `to` and inclusive ranges use `through`, leaving `&` unassigned. Hard naming follows structural classification. Ordinary constants use snake_case. Every runtime anonymous literal node requires an established receiving type recursively. Const anonymous literals can still create identities that later materialise at runtime.
 - Bracket template controls retain their own heads. The headerless statement form `loop { ... }` does not enable `[loop: ...]`. Braces in raw text and embedded languages retain their literal meaning.
@@ -186,7 +186,7 @@ Preserve ordinary source errors, `Error!` propagation, assertion behaviour and a
 
 ### 7. Generic construction
 
-Resolve each contribution under the declared generic contract before specialising it.
+Resolve each contribution under the declared generic contract before specialising it. Here `T` denotes an owner-local parameter established by a reusable declaration such as `T = {}`. A concrete receiving type or independently typed sibling may complete a nested generic call through its signature. It cannot reinterpret an already resolved contribution or infer a generic nominal application from that constructor's field arguments. See [Generic inference](docs/generics/generic-inference.mtf) and [Type application](docs/generics/type-application.mtf).
 
 | Operand types | Result | Construction | Meaning |
 |---|---|---|---|
@@ -501,11 +501,11 @@ Retained bracket syntax + receiving context
 
 The completed expression has one authoritative result type and operation. TIR remains AST-local. HIR, public interfaces and builders never reconstruct bracket interpretation from source. Preserve stage-owned dense storage and the existing canonical value/type owners. The compiler and build design documents define the stage boundaries.
 
-Before source cutover, close the retained type-use binding work and confirm hard removal of `Wire` and `Route`. Verify profile-independent const semantics, graph publication and production access and provenance on the integrated tree. Research models and branch snapshots cannot establish these prerequisites. Make the verified syntax branch the primary development branch before changing executable source.
+The cutover gates below record the historical migration. The current [compiler design](compiler-design-overview.md) owns declaration readiness, typed expression completion and the validated HIR handoff.
 
 Required const evaluation runs in Stage 4 over typed expressions. Keep speculative ordinary-function execution, its candidate notes and budgets and a second HIR interpreter out of the frontend. Any separate optimiser must preserve runtime checks on refusal. It cannot affect type selection, capacity proof, borrow legality, constraint evidence or authored static selection.
 
-Resume shared readiness, selected-signature and default work immediately after the coordinated cutover. Both whole-body fragments and the narrower collection-item/map-key handoff experiment belong to that preparation work.
+A bracket's receiving type and contribution roles must be settled at the AST handoff. Neither a pending call nor a provisional collection shape is HIR input.
 
 ### 16. Tokenization and source preparation
 
@@ -527,13 +527,9 @@ Audit the shared lexical word/token inventory, tokenizer snapshots, editor-facin
 
 Use the canonical growable collection of `Char` as the sole semantic identity of text. Quotes, templates and lists of characters must intern, compare and cross module boundaries as the same type. Replace the separate text type and its lexical reservation with the predefined `String` alias. Resolve both spellings before computing generic instances, semantic fingerprints, host contracts and MON schemas. Use `String` in rendered types, explaining `[Char]` when it helps identify the expected element. Keep specialised representation choices local to their owners. Fixed capacity remains part of type identity.
 
-Trace dispatch through `ast/expressions/parse_expression_dispatch.rs` (separate curly-literal and template dispatch), `builtins/expression_parsing.rs` (`parse_curly_literal_expression`, `CurlyLiteral::Ready/Retained`) and `ast/expressions/parse_expression_templates.rs` (text template construction). `type_coercion/parse_context.rs` contains `ExpectedType`, `ExpectedCollectionContext`, `ExpectedMapContext` and `ExpectedCurlyLiteralContext`. Its `parse_expectation_for_type_id` keeps collection/map/optional and numeric context, but otherwise returns `Infer`, including for the separate builtin text type. At cutover, pass character collection evidence through the ordinary collection owner.
+In `src/compiler_frontend/ast/expressions/parse_expression_dispatch.rs`, bracket head classification routes ordinary literals to `ast/statements/collections.rs` and structural construction to `ast/expressions/parse_expression_templates.rs`. Ordinary entry parsing, shape joining and deferred collection/map completion stay with the collection owner. TIR needs no second literal parser.
 
-Replace delimiter-specific dispatch with one bracket classification and receiving operation. Reuse the owners in `ast/statements/collections.rs`.
-
-- Trace `new_curly_literal`, `parse_inferred_curly_literal` and entry parsing. Share inferred and explicitly typed entry handling where equivalent. Replace delimiter-specific entry endings and context adapters. Retire `CurlyLiteral` naming and obsolete paths as callers migrate.
-- Keep `LiteralSide`, `CollectionEntries`/`MapEntries`, `complete_deferred_collection`/`complete_deferred_map` and `build_collection_expression`/`build_map_expression` for local shape joining, numeric completion and keyed validation. TIR needs no second literal parser.
-- Pass the receiving type once and keep cast targets separate. Borrow map or collection shape from the canonical type where useful. Preserve construction evidence without making unrelated expressions context-directed or introducing a universal state object.
+`type_coercion/parse_context.rs` supplies the expected type for context-sensitive literals. Cast targets remain separate. The ordinary collection owner receives character collection evidence through the same canonical identity as `String`. Only the applicable receiver guides construction. An expected type does not make an unrelated expression generally context-directed.
 
 Resolve in this order:
 
@@ -563,18 +559,15 @@ The parser writes text, expressions, child templates, slots, inserts, wrappers a
 
 The typed extension must preserve this ownership. Investigate the smallest construction-output contract sufficient to let existing structural composition work with text and other collections. A specialised text accumulation path is still appropriate, including formatters and structural resource pieces. A sequence-specialised path can consume typed element/splice contributions. Maps use their keyed path.
 
-Relevant inspection routes (verify paths against the implementation branch):
+Implementation routes under `src/compiler_frontend/ast/templates/`:
 
-- `src/compiler_frontend/ast/templates/template_head_parser/` and template node creation: head parsing, declaration lookup, directive compatibility and expression intake.
-- `src/compiler_frontend/ast/templates/tir/` including `node.rs`, `store.rs`, `view.rs`, `preparation.rs` and the numeric intake owner: structural identity and exact-view classification.
-- `tir/slot_composition/`, `tir/slot_layout.rs` and `tir/fold/wrappers.rs`: receiving schema, contributions, application replay and overlays.
-- `tir/fold/` and the ordinary template folding owner: selected branch/loop reduction, no-output state and constant projection.
-- Runtime handoff/materialisation owners: neutral owned payloads for lazy runtime output.
-- Public const template rebuilding and projection: imported wrapper contracts and stable type identities.
+- `template_head_parser/` and `create_template_node.rs`: head parsing, declaration lookup, directive compatibility and expression intake.
+- `tir/`: structural identity, exact-view classification and retained numeric intake.
+- `tir/slot_layout.rs`, `tir/slot_composition/` and `tir/fold/wrappers.rs`: receiving schema, argument contributions, application replay and overlays.
+- `tir/fold/` and `runtime_handoff.rs`: selected branch/loop reduction, constant projection and neutral owned payloads for lazy runtime output.
 
-Resolve element and spread roles once in AST. Keep them distinct from argument routing and aggregate application. Before adding a shape or output classification, inspect `tir/contribution_shape.rs`, `slot_plan.rs`, `slot_layout.rs` and `template_render_units.rs`.
+Resolve element and spread roles once in AST. Keep them distinct from argument routing and aggregate application. `TirSlotSchema` owns keys and value consumers. Preserve child grouping and structural absence without introducing a second child/cardinality classifier, presence table or type walk.
 
-- Audit surviving uses of `ContributionShape` for grouping and structural absence. Retire parent suppression and decorator-only metadata. `TirSlotSchema` owns keys and value consumers. Extend these owners where appropriate. Avoid a second child/cardinality classifier, presence table or type walk.
 - Use one slot schema with stable output and receiving types for specialised text and general collection sinks. Prefer ordinary typed operations emitted from the resolved plan over parallel handoff trees.
 - Keep each fact with its smallest consumer. Use compact typed IDs, ranges and existing view transitions. Measure any wider hot record, extra side store or retained wrapper metadata. Avoid a generic tagged value on every TIR node.
 
@@ -610,7 +603,7 @@ A slot-driven loop in an open pattern needs a stable source key, a resolved coll
 
 Preserve one canonical slot contract through imports, aliases and re-exports. Avoid publishing both a slot schema and a second independently authoritative inferred schema. If the existing portable template data must retain occurrences and defaults as well as the stable receiving schema, document which facts own the contract and validate reconstruction against it. Include slot-type closure dependencies in private-type checks even when the final output type does not mention them. Repeated uses, guard-only slots and defaults must be validated at the declaration owner before publication. A public interface cannot expose a private nominal type or bypass package/project provenance rules merely because that type appears in a slot. A semantic change to an exported slot schema or output contract must invalidate relevant consumers using the existing public-interface fingerprint. An implementation-only change retains the ordinary fingerprint distinctions where applicable.
 
-Generic materialisation retains source-owned syntax and a stable semantic closure separately from executable AST/HIR. Extend its declared-type evidence and retained construction roles so concrete specialisation cannot reinterpret a generic `T` contribution as a splice or a text template. Reuse the canonical generic request and materialisation path. Do not copy provider HIR into consumers or add a second generic cache. Test across source packages and facades, not only local functions.
+Source generic materialisation retains source-owned syntax and a stable semantic closure separately from executable AST/HIR. It preserves the declared contribution roles so concrete specialisation cannot reinterpret a generic `T` element as a splice or a text template. The concrete source request uses the original declaration's canonical identity, not its local alias, and materialises without copying provider HIR. The [compiler design](compiler-design-overview.md#generated-concrete-functions) owns this lifecycle. A scalar binding used inside a construction instead completes to an ordinary concrete external call. Brackets add no generic foreign collection contract.
 
 Header preparation and Stage 3 declaration ordering must continue to account for constant initialisers, capacity expressions, aliases, slot defaults, const functions and structurally visible template controls. Preserve the compiler's const-function dependency and cycle rules. Ordinary function bodies do not become dependency graph nodes simply because they contain a bracket expression. Graph-active references remain distinct from selected output liveness.
 

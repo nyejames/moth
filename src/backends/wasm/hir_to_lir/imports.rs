@@ -32,6 +32,14 @@ pub(crate) fn register_required_host_imports(
                 ..
             } = &statement.kind
             {
+                if context
+                    .request
+                    .external_package_registry
+                    .wasm_scalar_projection(*id)
+                    .is_some()
+                {
+                    continue;
+                }
                 let expressions = &context.hir_module.expressions;
                 let receiver_type = expressions
                     .values(*args)

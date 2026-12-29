@@ -765,6 +765,7 @@ impl BackendBuilder for RegisteredJsPackageBuilder {
             let registry = &module.link_facts.external_package_registry;
             for (logical_path, export_name, _) in &providers {
                 let identity = CanonicalBindingSymbolIdentity {
+                    scalar_contract: None,
                     package: StablePackageIdentity::binding(
                         PackageOrigin::ProjectLocal,
                         &format!("@html-js/{logical_path}"),

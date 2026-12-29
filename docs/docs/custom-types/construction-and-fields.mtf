@@ -105,9 +105,14 @@ Const-inferred literals and named child fields do not gain it.
 
 ### Defaults and generics
 
-A generic constructor needs a receiving type that already supplies all its
-type arguments, as in `box Box of String = Box("Moth")`. Field values alone
-cannot determine the type arguments.
+A generic constructor needs a receiving type that supplies all its type
+arguments independently of its own arguments. An annotation, return slot,
+field, collection element or resolved call parameter can provide it. The
+type can also be symbolic in a generic body if the signature already
+establishes its parameters. A bare construction cannot infer its type
+arguments even from already typed field values. A call to a function that
+returns a determined instance can still initialise an unannotated binding.
+See @../generics/#type-application (Type application).
 
 A default cannot depend on a generic parameter for its type, evaluation or
 value construction. Concrete defaults remain valid inside a generic

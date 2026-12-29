@@ -1,0 +1,3 @@
+@core/scalars second
+
+result #I32 = second(-7, 42)

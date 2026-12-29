@@ -1,5 +1,7 @@
 Box = (items [I32])
-f type T {marker T, right ~Box :
+T = {}
+
+f {marker T, right ~Box :
     ~right.items.push(5)
 }
 audit_items = [0]

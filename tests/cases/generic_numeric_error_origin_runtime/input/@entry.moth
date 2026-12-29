@@ -2,21 +2,24 @@
 -- invented to satisfy catch metadata. Independent error and success parameters
 -- stay distinct, and an unconstrained error still uses the ordinary I32 default.
 
-Packet type T = (value T)
+T = {}
+E = {}
 
-fail_value type T, E {fallback T, err E  -> T, E!:
+Packet of T = (value T)
+
+fail_value {fallback T, err E  -> T, E!:
     return! err
 }
-fail_same type T {fallback T, err T  -> T, T!:
+fail_same {fallback T, err T  -> T, T!:
     return! err
 }
-wrap_error_packet type T {value T  -> Packet of T:
+wrap_error_packet {value T  -> Packet of T:
     return Packet(value)
 }
-fail_receiver type T {this Packet of T  -> String, T!:
+fail_receiver {this Packet of T  -> String, T!:
     return! this.value
 }
-get_values type T {this Packet of T  -> [T]:
+get_values {this Packet of T  -> [T]:
     return [this.value]
 }
 

@@ -1,2 +1,2 @@
 $export
-@provider Box
+@provider Box, make_box

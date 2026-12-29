@@ -10,5 +10,5 @@ code = "MOTH-RULE-0055"
 reason = "invalid_return_shape.function_may_fall_through"
 occurrence = 1
 path = "input/@entry.moth"
-line = 5
+line = 7
 column = 19

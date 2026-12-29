@@ -128,6 +128,13 @@ WIT value-only imports receive independent values and return independent results
 
 Restricted host-binding profiles let ordinary Moth values cross by value, while host code may not retain references into ordinary Moth storage and opaque handles represent foreign identities rather than Moth reference types.
 
+A trusted scalar binding may return a `Dec` backed by one of its arguments.
+A value result doesn't promise fresh storage. The binding's declared provenance
+lets Moth keep the backing value alive under the ordinary retained-edge rules.
+The implementation must honour that contract. A foreign signature can't
+grant itself this access. See @../packages/#external-binding-contracts
+(External binding contracts).
+
 ### Optional inferred transfer
 
 Moth has no move syntax and no ordinary mandatory-consuming value operation. Inferred transfer is optional. When safe transfer isn't proven on every relevant path, the operation remains a borrow.

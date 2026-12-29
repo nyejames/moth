@@ -915,11 +915,14 @@ fn materialise_const_executable(
         .parent(row.function_path)
         .unwrap_or(PathId::ROOT);
     let materialised_body = row.body.materialise(source_file, target.path_fork)?;
+    let qualified_targets = row
+        .body
+        .qualified_targets(target.external_package_registry)?;
     let body_services = target.file_value_resolution.map(|services| {
         Rc::new(FileValueResolutionServices {
             stage0_resolution_facts: Some(Arc::clone(&materialised_body.resolution_facts)),
             module_resources: Rc::clone(&services.module_resources),
-            qualified_reference_targets: Arc::clone(&materialised_body.qualified_reference_targets),
+            qualified_reference_targets: qualified_targets,
             // The retained body belongs to the provider. Resource identity must use the
             // declaring module's stable origin, not the consuming requester's origin.
             module_origin: context

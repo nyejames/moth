@@ -228,7 +228,8 @@ fn rejects_line_break_or_comment_before_choice_separator() {
 #[test]
 fn generic_choice_application_in_value_position_is_a_type_annotation() {
     let source = r#"
-Maybe type T = (:
+T = {}
+Maybe of T = (:
     Some = ( value T ),
     Empty,
 )

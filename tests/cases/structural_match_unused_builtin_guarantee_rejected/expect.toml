@@ -8,7 +8,7 @@ message_contains = ["`get` must prove it"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.escaping_error"
 path = "input/@entry.moth"
-line = 10
+line = 12
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]

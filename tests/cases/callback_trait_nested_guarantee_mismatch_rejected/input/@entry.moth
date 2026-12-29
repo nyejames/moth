@@ -10,7 +10,9 @@ run {this Kid, action {read {-> String} -> String} -> String:
     return "x"
 }
 
-read_title type T is READS {
+T = READS
+
+read_title {
     value T -> String
 :
     return value.run({read: return read()})

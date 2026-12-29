@@ -16,6 +16,7 @@ use crate::compiler_frontend::ast::statements::match_exhaustiveness::MatchArmCov
 use crate::compiler_frontend::ast::statements::match_patterns::{
     MatchPattern, PatternValue, PatternValueKind, RelationalPatternOp,
 };
+use crate::compiler_frontend::compiler_errors::CompilationOutcome;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     calls_data::InvalidValueReceiverView,
     choices_control_flow::{InvalidChoiceVariantView, InvalidMatchPatternView},
@@ -24,7 +25,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     types_borrows_targets::TypeMismatchView,
 };
 use crate::compiler_frontend::compiler_messages::{
-    ChoiceVariantSeparatorGap, TypeMismatchContext, ValueReceiverContext,
+    ChoiceVariantSeparatorGap, DiagnosticSeverity, TypeMismatchContext, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
@@ -194,6 +195,40 @@ fn rejects_missing_if_bodies_and_subjectless_arm_modes() {
             Some(&format!("invalid_control_flow_statement.{reason}")),
         );
     }
+}
+
+#[test]
+fn a_late_case_in_a_binary_if_preserves_independent_body_errors() {
+    let source = concat!(
+        "f {:\n    if true {\n        {}\n        case false: {}\n    }\n}\n",
+        "g {:\n    if 1 {\n        case 1\n        else:\n    }\n}\n",
+    );
+    let failure = parse_single_file_ast_diagnostic(source);
+    let Ok(CompilationOutcome::Diagnosed(reports)) = &failure else {
+        panic!("both malformed bodies must produce source diagnostics");
+    };
+
+    let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+    for (case_index, reason) in [
+        "invalid_match_arm.case_in_binary_if",
+        "invalid_match_arm.expected_arm_colon",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_, diagnostic) = errors.next().expect("one primary per failed body");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0028");
+        assert_eq!(diagnostic.reason_key(), Some(reason));
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("case", case_index).span_in(source))
+        );
+    }
+    assert!(errors.next().is_none());
+
+    let message = ast_first_error_rendered_message(&failure);
+    assert!(message.contains("binary `if`"), "{message}");
+    assert!(message.contains("begins its body with `case`"), "{message}");
 }
 
 #[test]
@@ -703,7 +738,7 @@ fn rejects_extra_tokens_inside_predicate_prefix_suffix_and_guards() {
             0,
         ),
         (
-            "identity type T {value T -> T: return value }\n\
+            "T = {}\nidentity {value T -> T: return value }\n\
              inferred = identity(1)\n\
              peer I32 = 1\n\
              if {\n\
@@ -763,24 +798,24 @@ fn guarded_literal_coverage_only_tracks_unguarded_duplicates() {
     let mut guarded_then_unguarded = MatchArmCoverageTracker::default();
     assert!(
         !guarded_then_unguarded
-            .record_arm(&literal, true, None, &constants)
+            .record_arm(&literal, true, None, &expressions, &constants)
             .unreachable
     );
     assert!(
         !guarded_then_unguarded
-            .record_arm(&literal, false, None, &constants)
+            .record_arm(&literal, false, None, &expressions, &constants)
             .unreachable
     );
 
     let mut unguarded_then_duplicate = MatchArmCoverageTracker::default();
     assert!(
         !unguarded_then_duplicate
-            .record_arm(&literal, false, None, &constants)
+            .record_arm(&literal, false, None, &expressions, &constants)
             .unreachable
     );
     assert!(
         unguarded_then_duplicate
-            .record_arm(&literal, true, None, &constants)
+            .record_arm(&literal, true, None, &expressions, &constants)
             .unreachable
     );
 }
@@ -896,6 +931,7 @@ fn pending_choice_coverage_only_tracks_unguarded_variants() {
         span: None,
     });
     let variant = Some(StringId::from_index(0));
+    let expressions = AstExpressionBuilder::new().unwrap();
     let constants = ConstValueStore::default();
     for (guards, expected) in [
         ([true, false], [false, false]),
@@ -906,7 +942,7 @@ fn pending_choice_coverage_only_tracks_unguarded_variants() {
         let mut tracker = MatchArmCoverageTracker::default();
         let actual = guards.map(|guard| {
             tracker
-                .record_deferred_arm(&pattern, guard, variant, &constants)
+                .record_deferred_arm(&pattern, guard, variant, &expressions, &constants)
                 .unreachable
         });
         assert_eq!(actual, expected);

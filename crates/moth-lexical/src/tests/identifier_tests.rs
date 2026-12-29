@@ -31,7 +31,7 @@ fn reserved_user_names_ignore_case_and_leading_underscores() {
     for reserved in [
         "_true", "FALSE", "__LoOp", "CONFIG", "_Config", "u8", "_U8", "Byte", "F64", "this",
         "THIS", "from", "FROM", "_From", "in", "IN", "__in", "into", "_INTO", "dec", "Dec0",
-        "Dec2", "Dec256", "dec01", "DEC257", "_Dec9", "__dEc2",
+        "Dec2", "Dec256", "dec01", "DEC257", "_Dec9", "__dEc2", "DEC", "Dec", "__DEC",
     ] {
         assert!(
             is_reserved_user_name(reserved),
@@ -83,6 +83,26 @@ fn removed_builtin_spellings_are_ordinary_names() {
         assert!(
             !is_reserved_user_name(ordinary),
             "{ordinary:?} should be an ordinary name"
+        );
+    }
+}
+
+#[test]
+fn compiler_generic_family_names_do_not_extend_shared_reservations() {
+    for ordinary in [
+        "NUMERIC",
+        "INTEGER",
+        "SIGNED_INTEGER",
+        "FLOAT",
+        "INT_16_PLUS",
+        "INT_32_PLUS",
+        "FLOAT_32_PLUS",
+        "DECIMAL",
+        "Decimal",
+    ] {
+        assert!(
+            !is_reserved_user_name(ordinary),
+            "{ordinary:?} should not be reserved by the shared lexical policy"
         );
     }
 }

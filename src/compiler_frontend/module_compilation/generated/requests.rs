@@ -7,58 +7,80 @@
 //!       type and evidence identities rather than donor-local handles. This is compiler semantics
 //!       over compiler state; the build system only ever sees the finished identity.
 
+use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::ast::generic_bounds::BoundEvidenceSelection;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionInstantiationRequest, GenericFunctionTemplate, ModuleMaterialisationCapture,
-    bootstrap_call_summary_from_signature, registered_type_projection,
-    substitute_function_signature,
+    ModuleMaterialisationPreparation, bootstrap_call_summary_from_signature,
+    registered_type_projection, substitute_function_signature,
 };
 use crate::compiler_frontend::ast::type_resolution::intern_resolved_function_signature;
 use crate::compiler_frontend::ast::{Ast, AstImportedFunctionContract, can_root_ordered_formal};
 use crate::compiler_frontend::builtins::casts::evidence::builtin_cast_proves_core_trait;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalEvidenceIdentity, CanonicalTypeIdentity, CanonicalTypeProjectionContext,
-    ExportedGenericParameterIdentity, GenericParameterOriginResolver, NominalOriginResolver,
-    project_type_id_to_canonical_identity,
+    CanonicalEvidenceIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalTypeProjectionContext, CanonicalTypeProjectionSizes, ExportedGenericParameterIdentity,
+    GenericParameterOriginResolver, NominalOriginResolver,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::{
+    CapacityResource, CompilerStage, DiagnosticBag, PreparedFailure,
+};
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::{GenericParameterId, NominalTypeId};
+use crate::compiler_frontend::datatypes::ids::{GenericParameterId, NominalTypeId, TypeId};
 use crate::compiler_frontend::execution_constraints::{
     AstGenericMethodSelection, SelectedMethod, SelectedMethodConstraint, SelectedMethodConsumer,
 };
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
-use crate::compiler_frontend::semantic_identity::{GeneratedFunctionIdentity, OriginTypeId};
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::semantic_identity::{
+    GeneratedDeclarationIdentity, GeneratedFunctionIdentity, OriginTypeId,
+};
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::traits::environment::TraitEnvironment;
+use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 
-use super::transaction::{GeneratedFunctionTransaction, GeneratedRequestFacts, GeneratedRequestId};
+use super::failure_validation::capture_failure;
+use super::transaction::{
+    GeneratedFunctionTransaction, GeneratedRequestFacts, GeneratedRequestVisit,
+    GeneratedSpecializationWork,
+};
 use rustc_hash::FxHashMap;
 
-struct GeneratedRequestNominalOrigins<'a> {
-    type_environment: &'a TypeEnvironment,
+struct GeneratedRequestOrigins<'a> {
+    capture: &'a ModuleMaterialisationCapture,
+    templates: &'a FxHashMap<PathId, GenericFunctionTemplate>,
 }
 
-impl NominalOriginResolver for GeneratedRequestNominalOrigins<'_> {
+impl GeneratedRequestOrigins<'_> {
+    fn projection_sizes<'a>(
+        &'a self,
+        external_registry: &'a ExternalPackageRegistry,
+    ) -> CanonicalTypeProjectionSizes<'a> {
+        CanonicalTypeProjectionSizes::new(
+            &self.capture.type_environment,
+            CanonicalTypeProjectionContext::new(self, self, external_registry),
+        )
+    }
+}
+
+impl NominalOriginResolver for GeneratedRequestOrigins<'_> {
     fn resolve_nominal_origin(
         &self,
         nominal_id: NominalTypeId,
     ) -> Result<OriginTypeId, InfrastructureFailure> {
-        let type_id = self
-            .type_environment
-            .type_id_for_nominal_id(nominal_id)
-            .unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::ProjectBuildAssembly,
-                    "Generated request references a nominal type without a local type identity"
-                )
-            });
-        let canonical_identity = self
-            .type_environment
+        let types = &self.capture.type_environment;
+        let type_id = types.type_id_for_nominal_id(nominal_id).unwrap_or_else(|| {
+            crate::compiler_bug!(
+                CompilerStage::ProjectBuildAssembly,
+                "Generated request references a nominal type without a local type identity"
+            )
+        });
+        let canonical_identity = types
             .canonical_identity_for_type_id(type_id)
             .unwrap_or_else(|| {
                 crate::compiler_bug!(
@@ -77,19 +99,13 @@ impl NominalOriginResolver for GeneratedRequestNominalOrigins<'_> {
     }
 }
 
-struct GeneratedRequestGenericParameters<'a> {
-    type_environment: &'a TypeEnvironment,
-    templates: &'a FxHashMap<PathId, GenericFunctionTemplate>,
-    string_table: &'a StringTable,
-}
-
-impl GenericParameterOriginResolver for GeneratedRequestGenericParameters<'_> {
+impl GenericParameterOriginResolver for GeneratedRequestOrigins<'_> {
     fn resolve_generic_parameter_origin(
         &self,
         parameter_id: GenericParameterId,
     ) -> Result<ExportedGenericParameterIdentity, InfrastructureFailure> {
-        let type_id = self
-            .type_environment
+        let types = &self.capture.type_environment;
+        let type_id = types
             .type_id_for_generic_parameter(parameter_id)
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
@@ -97,16 +113,13 @@ impl GenericParameterOriginResolver for GeneratedRequestGenericParameters<'_> {
                     "Generated request references a generic parameter without a local type handle",
                 )
             })?;
-        if let Some(CanonicalTypeIdentity::GenericParameter(identity)) = self
-            .type_environment
-            .canonical_identity_for_type_id(type_id)
+        if let Some(CanonicalTypeIdentity::GenericParameter(identity)) =
+            types.canonical_identity_for_type_id(type_id)
         {
             return Ok(identity.clone());
         }
         for template in self.templates.values() {
-            let Some(parameter_list) = self
-                .type_environment
-                .generic_parameters(template.generic_parameter_list_id)
+            let Some(parameter_list) = types.generic_parameters(template.generic_parameter_list_id)
             else {
                 continue;
             };
@@ -126,7 +139,7 @@ impl GenericParameterOriginResolver for GeneratedRequestGenericParameters<'_> {
             return Ok(ExportedGenericParameterIdentity::new(
                 owner,
                 position as u32,
-                self.string_table.resolve(parameter.name).to_owned(),
+                self.capture.string_table.resolve(parameter.name).to_owned(),
             ));
         }
         Err(InfrastructureFailure::internal(
@@ -152,6 +165,40 @@ pub(crate) struct CanonicalGeneratedRequest {
     pub(crate) call_span: Option<SourceSpan>,
 }
 
+#[derive(Debug)]
+pub(crate) enum GeneratedRequestProjectionFailure {
+    Infrastructure(InfrastructureFailure),
+    Capacity(Option<SourceSpan>),
+}
+
+impl From<InfrastructureFailure> for GeneratedRequestProjectionFailure {
+    fn from(error: InfrastructureFailure) -> Self {
+        Self::Infrastructure(error)
+    }
+}
+
+impl GeneratedRequestProjectionFailure {
+    pub(in crate::compiler_frontend::module_compilation) fn prepare(
+        self,
+        owner: &FrozenIdentityHandle,
+        compiler: &mut CompilerFrontend<'_>,
+    ) -> PreparedFailure {
+        match self {
+            Self::Infrastructure(error) => error.into(),
+            Self::Capacity(span) => capture_failure(
+                token_lexical::compiler_capacity_exceeded(
+                    CapacityResource::GeneratedSpecialization,
+                    span,
+                ),
+                &mut DiagnosticBag::new(),
+                None,
+                Some(owner),
+                compiler,
+            ),
+        }
+    }
+}
+
 pub(crate) fn install_generated_request_contracts<'a>(
     requests: impl IntoIterator<Item = &'a GenericFunctionInstantiationRequest>,
     materialisation_context: &ModuleMaterialisationCapture,
@@ -159,7 +206,13 @@ pub(crate) fn install_generated_request_contracts<'a>(
     external_registry: &ExternalPackageRegistry,
     path_fork: &PathInternerFork,
     module_ast: &mut Ast,
-) -> Result<Vec<CanonicalGeneratedRequest>, InfrastructureFailure> {
+    work: &mut GeneratedSpecializationWork,
+) -> Result<Vec<CanonicalGeneratedRequest>, GeneratedRequestProjectionFailure> {
+    let origins = GeneratedRequestOrigins {
+        capture: materialisation_context,
+        templates,
+    };
+    let mut sizes = origins.projection_sizes(external_registry);
     let requests = requests.into_iter();
     let mut identities = Vec::with_capacity(requests.size_hint().0);
     for request in requests {
@@ -167,7 +220,8 @@ pub(crate) fn install_generated_request_contracts<'a>(
             request,
             materialisation_context,
             templates,
-            external_registry,
+            &mut sizes,
+            work,
         )?;
 
         // Active occurrences arrive before assertion-only validation occurrences. Shared
@@ -189,7 +243,8 @@ pub(crate) fn install_generated_request_contracts<'a>(
             return Err(InfrastructureFailure::internal(
                 CompilerStage::ProjectBuildAssembly,
                 "Generated request path collides with another imported or generated callable",
-            ));
+            )
+            .into());
         }
 
         let mapping = module_ast
@@ -242,73 +297,18 @@ pub(crate) fn install_generated_request_contracts<'a>(
     Ok(identities)
 }
 
-/// A selected guarantee names the same full instance as an ordinary receiver call.
-/// The receiver determines every method parameter. Its bounds were solved when
-/// selecting the method; carry those pairs in declared order, just as at a call.
-pub(crate) fn canonicalize_selected_method_constraints(
+pub(in crate::compiler_frontend::module_compilation) type PendingMethodConstraint =
+    SelectedMethodConstraint<AstGenericMethodSelection>;
+
+/// Only the consumer's target needs the AST contract table. The selected generic method
+/// keeps its owner-local receiver and path until convergence determines it needs a proof.
+pub(in crate::compiler_frontend::module_compilation) fn bind_selected_method_consumers(
     checks: Vec<SelectedMethodConstraint<AstGenericMethodSelection, PathId>>,
-    capture: Option<&ModuleMaterialisationCapture>,
     ast: &Ast,
-    external_registry: &ExternalPackageRegistry,
-) -> Result<Vec<SelectedMethodConstraint>, InfrastructureFailure> {
+) -> Result<Vec<PendingMethodConstraint>, InfrastructureFailure> {
     checks
         .into_iter()
         .map(|check| {
-            let method = match check.method {
-                SelectedMethod::Source(target) => SelectedMethod::Source(target),
-                SelectedMethod::FallibleBuiltin(name) => SelectedMethod::FallibleBuiltin(name),
-                SelectedMethod::Generic(selection) => {
-                    let missing = || {
-                        InfrastructureFailure::internal(
-                            CompilerStage::GenericMaterialisation,
-                            "A selected method lost its receiver, declaration or bound identity",
-                        )
-                    };
-                    let capture = capture.ok_or_else(missing)?;
-                    let template = capture
-                        .generic_function_templates()
-                        .get(&selection.path)
-                        .ok_or_else(missing)?;
-                    let declaration = template.declaration_identity.clone().ok_or_else(missing)?;
-                    let types = &capture.type_environment;
-                    let Some(TypeDefinition::GenericInstance(receiver)) =
-                        types.get(selection.receiver)
-                    else {
-                        return Err(missing());
-                    };
-                    let parameters = types
-                        .generic_parameters(template.generic_parameter_list_id)
-                        .ok_or_else(missing)?;
-                    if parameters.parameters.len() != receiver.arguments.len() {
-                        return Err(missing());
-                    }
-                    let projection = registered_type_projection(types, external_registry);
-                    let mut arguments = Vec::with_capacity(receiver.arguments.len());
-                    let mut evidence = Vec::new();
-                    for (parameter, &argument) in
-                        parameters.parameters.iter().zip(&receiver.arguments)
-                    {
-                        let applied =
-                            project_type_id_to_canonical_identity(argument, types, &projection)?;
-                        for &bound in &parameter.trait_bounds {
-                            let identity = capture
-                                .trait_environment
-                                .canonical_identity_for_id(bound)
-                                .ok_or_else(missing)?;
-                            evidence.push(CanonicalEvidenceIdentity::new(
-                                applied.clone(),
-                                identity.clone(),
-                            ));
-                        }
-                        arguments.push(applied);
-                    }
-                    SelectedMethod::Generic(GeneratedFunctionIdentity::new(
-                        declaration,
-                        arguments.into_boxed_slice(),
-                        evidence.into_boxed_slice(),
-                    ))
-                }
-            };
             let consumer = match check.consumer {
                 Some(SelectedMethodConsumer::Generated(path)) => {
                     let Some(AstImportedFunctionContract {
@@ -329,8 +329,76 @@ pub(crate) fn canonicalize_selected_method_constraints(
                 None => None,
             };
             Ok(SelectedMethodConstraint {
-                method,
+                method: check.method,
                 consumer,
+                constraint: check.constraint,
+                site: check.site,
+                trait_source_owner: check.trait_source_owner,
+                imported_method_site: check.imported_method_site,
+            })
+        })
+        .collect()
+}
+
+/// A live guarantee names the same full instance as an ordinary receiver call.
+/// The requester owns the receiver and the ordered, already resolved parameter limits.
+pub(super) fn canonicalize_selected_method_constraints(
+    checks: Vec<PendingMethodConstraint>,
+    requester: Option<&ModuleMaterialisationPreparation>,
+    work: &mut GeneratedSpecializationWork,
+) -> Result<Vec<SelectedMethodConstraint>, GeneratedRequestProjectionFailure> {
+    let mut sizes = None;
+    checks
+        .into_iter()
+        .map(|check| {
+            let method = match check.method {
+                SelectedMethod::Source(target) => SelectedMethod::Source(target),
+                SelectedMethod::FallibleBuiltin(name) => SelectedMethod::FallibleBuiltin(name),
+                SelectedMethod::Generic(selection) => {
+                    let missing = || {
+                        InfrastructureFailure::internal(
+                            CompilerStage::GenericMaterialisation,
+                            "A selected method lost its receiver, declaration or bound identity",
+                        )
+                    };
+                    let requester = requester.ok_or_else(missing)?;
+                    let (declaration, limits) = requester
+                        .generic_declaration_and_limits(selection.path)
+                        .ok_or_else(missing)?;
+                    let Some(TypeDefinition::GenericInstance(receiver)) =
+                        requester.type_environment.get(selection.receiver)
+                    else {
+                        return Err(missing().into());
+                    };
+                    if limits.len() != receiver.arguments.len() {
+                        return Err(missing().into());
+                    }
+                    let evidence = limits
+                        .zip(receiver.arguments.iter().copied())
+                        .flat_map(|(traits, argument)| {
+                            traits.iter().map(move |bound| (argument, bound))
+                        })
+                        .collect();
+                    let sizes = sizes.get_or_insert_with(|| {
+                        let types = &requester.type_environment;
+                        CanonicalTypeProjectionSizes::new(
+                            types,
+                            registered_type_projection(types, &requester.external_package_registry),
+                        )
+                    });
+                    SelectedMethod::Generic(project_generated_identity(
+                        declaration.clone(),
+                        &receiver.arguments,
+                        evidence,
+                        sizes,
+                        work,
+                        Some(check.site.span),
+                    )?)
+                }
+            };
+            Ok(SelectedMethodConstraint {
+                method,
+                consumer: check.consumer,
                 constraint: check.constraint,
                 site: check.site,
                 trait_source_owner: check.trait_source_owner,
@@ -343,107 +411,194 @@ pub(crate) fn canonicalize_selected_method_constraints(
 pub(in crate::compiler_frontend::module_compilation) fn register_generated_requests(
     transaction: &mut GeneratedFunctionTransaction<'_>,
     requests: &[CanonicalGeneratedRequest],
-
     strings: &StringTable,
-) -> Vec<GeneratedRequestId> {
+    source_owner: &FrozenIdentityHandle,
+) -> Vec<GeneratedRequestVisit> {
     let calls = requests.iter().map(|request| GeneratedRequestFacts {
         identity: request.identity.clone(),
         display_name: request
             .function_name
             .map(|name| strings.resolve(name).to_owned())
             .unwrap_or_else(|| "<generated>".to_owned()),
-        call_span: request.call_span,
+        call_span: request.call_span.map(|span| (span, source_owner)),
     });
-    transaction.register_requests(calls)
+    transaction.register_requests_with(calls, |id, call_span| GeneratedRequestVisit {
+        id,
+        call_span,
+    })
 }
 
 /// Resolve the stable request identity without installing a callable contract.
-pub(super) fn canonicalize_generated_request<'a>(
+fn canonicalize_generated_request<'a>(
     request: &GenericFunctionInstantiationRequest,
     materialisation_context: &ModuleMaterialisationCapture,
     templates: &'a FxHashMap<PathId, GenericFunctionTemplate>,
-    external_registry: &ExternalPackageRegistry,
-) -> Result<(GeneratedFunctionIdentity, &'a GenericFunctionTemplate), InfrastructureFailure> {
+    sizes: &mut CanonicalTypeProjectionSizes<'_>,
+    work: &mut GeneratedSpecializationWork,
+) -> Result<
+    (GeneratedFunctionIdentity, &'a GenericFunctionTemplate),
+    GeneratedRequestProjectionFailure,
+> {
     let template = templates.get(&request.key.function_path).ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::ProjectBuildAssembly,
             "Deferred generic request has no requester-local generic contract",
         )
     })?;
-    let declaration_identity = template.declaration_identity.clone().ok_or_else(|| {
+    let declaration_identity = template.declaration_identity.as_ref().ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::ProjectBuildAssembly,
             "Deferred generic request template has no stable declaration identity",
         )
     })?;
+    let evidence = generated_request_evidence(
+        request,
+        &materialisation_context.type_environment,
+        &materialisation_context.trait_environment,
+        &materialisation_context.trait_evidence_environment,
+    )?;
+    let identity =
+        project_generated_request_key(request, declaration_identity, evidence, sizes, work)?;
+    Ok((identity, template))
+}
+
+fn project_generated_request_key(
+    request: &GenericFunctionInstantiationRequest,
+    declaration_identity: &GeneratedDeclarationIdentity,
+    evidence: Vec<(TypeId, &CanonicalTraitIdentity)>,
+    sizes: &mut CanonicalTypeProjectionSizes<'_>,
+    work: &mut GeneratedSpecializationWork,
+) -> Result<GeneratedFunctionIdentity, GeneratedRequestProjectionFailure> {
     if let Some(request_identity) = request.declaration_identity.as_ref()
-        && request_identity != &declaration_identity
+        && request_identity != declaration_identity
     {
         return Err(InfrastructureFailure::internal(
             CompilerStage::ProjectBuildAssembly,
             "Deferred generic request declaration identity disagrees with its template",
-        ));
+        )
+        .into());
     }
 
-    let canonical_type_arguments = {
-        let nominal_origins = GeneratedRequestNominalOrigins {
-            type_environment: &materialisation_context.type_environment,
-        };
-        let generic_parameter_origins = GeneratedRequestGenericParameters {
-            type_environment: &materialisation_context.type_environment,
-            templates,
-            string_table: &materialisation_context.string_table,
-        };
-        let projection_context = CanonicalTypeProjectionContext::new(
-            &nominal_origins,
-            &generic_parameter_origins,
-            external_registry,
-        );
-        let mut canonical_type_arguments = Vec::with_capacity(request.key.type_arguments.len());
-        for type_id in request.key.type_arguments.iter().copied() {
-            canonical_type_arguments.push(project_type_id_to_canonical_identity(
-                type_id,
-                &materialisation_context.type_environment,
-                &projection_context,
-            )?);
-        }
-        canonical_type_arguments
-    };
-    let identity = GeneratedFunctionIdentity::new(
-        declaration_identity,
-        canonical_type_arguments.into_boxed_slice(),
-        canonicalize_generated_request_evidence(
-            request,
-            materialisation_context,
-            external_registry,
-        )?,
-    );
-
-    Ok((identity, template))
+    project_generated_identity(
+        declaration_identity.clone(),
+        &request.key.type_arguments,
+        evidence,
+        sizes,
+        work,
+        request.call_span,
+    )
 }
 
-fn canonicalize_generated_request_evidence(
-    request: &GenericFunctionInstantiationRequest,
-    materialisation_context: &ModuleMaterialisationCapture,
-    external_registry: &ExternalPackageRegistry,
-) -> Result<Box<[CanonicalEvidenceIdentity]>, InfrastructureFailure> {
-    if request.evidence.is_empty() {
-        return Ok(Box::new([]));
+/// Resolve every occurrence of a demanded failure path in its issuing preparation.
+pub(super) fn canonicalize_failure_requests(
+    rows: &[GenericFunctionInstantiationRequest],
+    requester: &ModuleMaterialisationPreparation,
+    work: &mut GeneratedSpecializationWork,
+) -> Result<GeneratedFunctionIdentity, GeneratedRequestProjectionFailure> {
+    let (first, remaining) = rows.split_first().ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::GenericMaterialisation,
+            "Generated failure demand has no checked request occurrence",
+        )
+    })?;
+    let types = &requester.type_environment;
+    let projection = registered_type_projection(types, &requester.external_package_registry);
+    let mut sizes = CanonicalTypeProjectionSizes::new(types, projection);
+    let mut canonical_identity = |request: &GenericFunctionInstantiationRequest| {
+        let (declaration, _) = requester
+            .generic_declaration_and_limits(request.key.function_path)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    "Generated failure demand has no requester-local callable contract",
+                )
+            })?;
+        let evidence = generated_request_evidence(
+            request,
+            types,
+            &requester.trait_environment,
+            &requester.trait_evidence_environment,
+        )?;
+        project_generated_request_key(request, declaration, evidence, &mut sizes, work)
+    };
+    let identity = canonical_identity(first)?;
+    for row in remaining {
+        if row.key == first.key
+            && row.declaration_identity == first.declaration_identity
+            && row.evidence == first.evidence
+        {
+            continue;
+        }
+        if canonical_identity(row)? != identity {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Generated failure demand maps one local path to different concrete identities",
+            )
+            .into());
+        }
+    }
+    Ok(identity)
+}
+
+fn project_generated_identity(
+    declaration: GeneratedDeclarationIdentity,
+    arguments: &[TypeId],
+    evidence: Vec<(TypeId, &CanonicalTraitIdentity)>,
+    sizes: &mut CanonicalTypeProjectionSizes<'_>,
+    work: &mut GeneratedSpecializationWork,
+    span: Option<SourceSpan>,
+) -> Result<GeneratedFunctionIdentity, GeneratedRequestProjectionFailure> {
+    let exhausted = || GeneratedRequestProjectionFailure::Capacity(span);
+    let allowance = work.projection_allowance();
+    // Reserve one unit for the body and at least one node for each slot before allocating
+    // even the size vector. Structural DAG measurement never builds the expanded trees.
+    if arguments.len().saturating_add(evidence.len()) >= allowance {
+        return Err(exhausted());
+    }
+    let mut remaining = allowance - 1;
+    let mut measure = |id| -> Result<usize, GeneratedRequestProjectionFailure> {
+        let nodes = sizes.measure(id, remaining)?.ok_or_else(exhausted)?;
+        remaining -= nodes;
+        Ok(nodes)
+    };
+    let type_argument_sizes = arguments
+        .iter()
+        .copied()
+        .map(&mut measure)
+        .collect::<Result<_, _>>()?;
+    for &(type_id, _) in &evidence {
+        measure(type_id)?;
     }
 
-    let nominal_origins = GeneratedRequestNominalOrigins {
-        type_environment: &materialisation_context.type_environment,
-    };
-    let generic_parameter_origins = GeneratedRequestGenericParameters {
-        type_environment: &materialisation_context.type_environment,
-        templates: materialisation_context.generic_function_templates(),
-        string_table: &materialisation_context.string_table,
-    };
-    let projection_context = CanonicalTypeProjectionContext::new(
-        &nominal_origins,
-        &generic_parameter_origins,
-        external_registry,
+    let type_arguments = arguments
+        .iter()
+        .map(|&type_id| sizes.project(type_id))
+        .collect::<Result<_, _>>()?;
+    let evidence = evidence
+        .into_iter()
+        .map(|(type_id, trait_identity)| {
+            Ok::<_, InfrastructureFailure>(CanonicalEvidenceIdentity::new(
+                sizes.project(type_id)?,
+                trait_identity.clone(),
+            ))
+        })
+        .collect::<Result<_, _>>()?;
+    let identity = GeneratedFunctionIdentity::from_projection(
+        declaration,
+        type_arguments,
+        evidence,
+        type_argument_sizes,
     );
+    work.retain(identity, allowance - remaining)
+        .ok_or_else(exhausted)
+}
+
+fn generated_request_evidence<'a>(
+    request: &GenericFunctionInstantiationRequest,
+    types: &TypeEnvironment,
+    traits: &'a TraitEnvironment,
+    selected_members: &TraitEvidenceEnvironment,
+) -> Result<Vec<(TypeId, &'a CanonicalTraitIdentity)>, InfrastructureFailure> {
     let mut canonical_evidence = Vec::with_capacity(request.evidence.len());
     for selection in request.evidence.iter().copied() {
         let (target_type_id, trait_id) = match selection {
@@ -451,11 +606,7 @@ fn canonicalize_generated_request_evidence(
                 target_type_id,
                 trait_id,
             } => {
-                if materialisation_context
-                    .trait_evidence_environment
-                    .lookup(target_type_id, trait_id)
-                    .is_none()
-                {
+                if selected_members.lookup(target_type_id, trait_id).is_none() {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
                         "Generated request lost its selected structural members",
@@ -464,27 +615,19 @@ fn canonicalize_generated_request_evidence(
                 (target_type_id, trait_id)
             }
             BoundEvidenceSelection::Registered(evidence_id) => {
-                let evidence = materialisation_context
-                    .trait_evidence_environment
-                    .get(evidence_id)
-                    .unwrap_or_else(|| {
-                        crate::compiler_bug!(
-                            CompilerStage::ProjectBuildAssembly,
-                            "Generated request retained a missing requester-local evidence selection"
-                        )
-                    });
+                let evidence = selected_members.get(evidence_id).unwrap_or_else(|| {
+                    crate::compiler_bug!(
+                        CompilerStage::ProjectBuildAssembly,
+                        "Generated request retained a missing requester-local evidence selection"
+                    )
+                });
                 (evidence.target_type_id, evidence.trait_id)
             }
             BoundEvidenceSelection::BuiltinCastProof {
                 source_type_id,
                 trait_id,
             } => {
-                if !builtin_cast_proves_core_trait(
-                    source_type_id,
-                    trait_id,
-                    &materialisation_context.type_environment,
-                    &materialisation_context.trait_environment,
-                ) {
+                if !builtin_cast_proves_core_trait(source_type_id, trait_id, types, traits) {
                     crate::compiler_bug!(
                         CompilerStage::ProjectBuildAssembly,
                         "Generated request retained an invalid on-demand builtin cast proof"
@@ -493,26 +636,16 @@ fn canonicalize_generated_request_evidence(
                 (source_type_id, trait_id)
             }
         };
-        let target_type_identity = project_type_id_to_canonical_identity(
-            target_type_id,
-            &materialisation_context.type_environment,
-            &projection_context,
-        )?;
-        let trait_identity = materialisation_context
-            .trait_environment
+        let trait_identity = traits
             .canonical_identity_for_id(trait_id)
-            .cloned()
             .unwrap_or_else(|| {
                 crate::compiler_bug!(
                     CompilerStage::ProjectBuildAssembly,
                     "Generated request evidence has no stable canonical trait identity"
                 )
             });
-        canonical_evidence.push(CanonicalEvidenceIdentity::new(
-            target_type_identity,
-            trait_identity,
-        ));
+        canonical_evidence.push((target_type_id, trait_identity));
     }
 
-    Ok(canonical_evidence.into_boxed_slice())
+    Ok(canonical_evidence)
 }

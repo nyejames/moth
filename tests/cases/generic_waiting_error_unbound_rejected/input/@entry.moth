@@ -1,0 +1,19 @@
+Item = {}
+Failure = {}
+Box of Item = (value Item)
+Lookup as Box of [Char -> [I32]]
+
+probe { -> [Item], Failure!:
+    return []
+}
+
+as_count {value I32 -> I32:
+    return value
+}
+
+pick {left Item, right Item -> Item:
+    return left
+}
+
+known Lookup = Box(['k' -> [1]])
+result = pick(Box(['k' -> probe() catch |err| then [as_count(err)]]), known)

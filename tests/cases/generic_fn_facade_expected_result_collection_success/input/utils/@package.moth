@@ -1,6 +1,8 @@
 @internal empty_values
 
+T = {}
+
 $export
-exported_empty_values type T {  -> [T]:
+exported_empty_values {  -> [T]:
     return empty_values()
 }

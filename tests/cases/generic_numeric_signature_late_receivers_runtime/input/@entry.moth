@@ -4,72 +4,78 @@
 -- Immediate I64, [I64] or [String -> I64] results solve the generic, so raw leaves beside I32 `base` take I64.
 -- An immediate `Packet of [I64]` result reaches the same leaves directly and through `identity`.
 
-identity type T {value T  -> T:
+T = {}
+A = {}
+B = {}
+U = {}
+Convertible = CASTABLE_TO_F16
+
+identity {value T  -> T:
     return value
 }
-pair type A, B {first A, second B  -> A, B:
+pair {first A, second B  -> A, B:
     return first, second
 }
-identity_map type T {values [String -> T]  -> [String -> T]:
+identity_map {values [String -> T]  -> [String -> T]:
     return values
 }
 
-wrap_optional type T {value T  -> T?:
+wrap_optional {value T  -> T?:
     return value
 }
 
-first_element type T {values [T]  -> T, Error!:
+first_element {values [T]  -> T, Error!:
     return values.get(0)!
 }
 
-bounded_identity type T is CASTABLE_TO_F16 {value T  -> T:
+bounded_identity {value Convertible -> Convertible:
     return value
 }
 
-Packet type T = (value T)
-Outcome type T = (:
+Packet of T = (value T)
+Outcome of T = (:
     Some = (value T),
     Empty,
 )
 
-wrap_packet type T {value T  -> Packet of T:
+wrap_packet {value T  -> Packet of T:
     return Packet(value)
 }
-wrap_outcome type T {value T  -> Outcome of T:
+wrap_outcome {value T  -> Outcome of T:
     return Outcome::Some(value)
 }
-relay_packet type T {value Packet of T  -> Packet of T:
+relay_packet {value Packet of T  -> Packet of T:
     return value
 }
-wrap_collection type T {values [T]  -> Packet of [T]:
+wrap_collection {values [T]  -> Packet of [T]:
     return Packet(values)
 }
 
-split type T {value T  -> T, [T]:
+split {value T  -> T, [T]:
     return value, [value]
 }
-split_reverse type T {value T  -> [T], T:
+split_reverse {value T  -> [T], T:
     return [value], value
 }
 
-Duo type T, U = (floating T, whole U)
-mixed type T, U {floating T, whole U  -> T, [Duo of T, U]:
+Duo of T, U = (floating T, whole U)
+mixed {floating T, whole U  -> T, [Duo of T, U]:
     return floating, [Duo(floating, whole)]
 }
 
-choose_same type T {left T, right T  -> T:
+choose_same {left T, right T  -> T:
     return left
 }
 
-same_pair type T {first T, second T  -> T, T:
+same_pair {first T, second T  -> T, T:
     return first, second
 }
 
-get_value type T {this Packet of T  -> T:
+get_value {this Packet of T  -> T:
     return this.value
 }
 
-choose_value type T {this Packet of T, replacement T  -> T:
+choose_value {this Packet of T, replacement T  -> T:
     return replacement
 }
 

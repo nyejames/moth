@@ -18,7 +18,9 @@ guarded_tone_local #String = [$html:[if from show:[loop from [String] |cell|:<i 
 default_cells_local #String = [$html:<section style="[from style = "base;"]">[loop from [String] |cell, index|:<td style="[from style]">[index]=[cell]</td>]</section>]
 resource_local #String = [$html:[loop from [String] |cell|:<li>[@logo.svg]=[cell]</li>]]
 stored_local #String = [cells_local:[:stored][:value]]
-make_captured_local type T {unused T -> String: return [cells_local:[:cap][:tured]]}
+T = {}
+
+make_captured_local {unused T -> String: return [cells_local:[:cap][:tured]]}
 
 -- Runtime logging helper returning its value.
 note {log ~String, value String -> String:

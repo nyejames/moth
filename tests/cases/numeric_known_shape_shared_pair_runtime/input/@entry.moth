@@ -1,30 +1,81 @@
-Pair type A, B = (first A, second B)
+A = {}
+B = {}
 
--- Duplicate children share one shape at every level, rather than forming a tree.
--- Keep runtime depth at 16: concrete type materialisation still expands outside
--- numeric inference. The depth-40 no-producer unit case owns deeper DAG coverage.
-read_leaf {  -> U64:
+-- Each layer takes the two open leaf types, not the previous layer as a type argument.
+Pair of A, B = (first A, second B)
+Layer2 of A, B = (first Pair of A, B, second Pair of A, B)
+Layer3 of A, B = (first Layer2 of A, B, second Layer2 of A, B)
+Layer4 of A, B = (first Layer3 of A, B, second Layer3 of A, B)
+Layer5 of A, B = (first Layer4 of A, B, second Layer4 of A, B)
+Layer6 of A, B = (first Layer5 of A, B, second Layer5 of A, B)
+Layer7 of A, B = (first Layer6 of A, B, second Layer6 of A, B)
+Layer8 of A, B = (first Layer7 of A, B, second Layer7 of A, B)
+Layer9 of A, B = (first Layer8 of A, B, second Layer8 of A, B)
+Layer10 of A, B = (first Layer9 of A, B, second Layer9 of A, B)
+Layer11 of A, B = (first Layer10 of A, B, second Layer10 of A, B)
+Layer12 of A, B = (first Layer11 of A, B, second Layer11 of A, B)
+Layer13 of A, B = (first Layer12 of A, B, second Layer12 of A, B)
+Layer14 of A, B = (first Layer13 of A, B, second Layer13 of A, B)
+Layer15 of A, B = (first Layer14 of A, B, second Layer14 of A, B)
+Layer16 of A, B = (first Layer15 of A, B, second Layer15 of A, B)
+
+make_pair {
+    first A, second B -> Pair of A, B
+:
+    return Pair(first, second)
+}
+
+make_layer2 {
+    first Pair of A, B,
+    second Pair of A, B,
+    -> Layer2 of A, B
+:
+    return Layer2(first, second)
+}
+
+-- Build the remaining shared levels without generating a separate factory per level.
+make_upper_layers {
+    first Layer2 of A, B,
+    second Layer2 of A, B,
+    -> Layer16 of A, B
+:
+    value_3 Layer3 of A, B = Layer3(first, second)
+    value_4 Layer4 of A, B = Layer4(value_3, value_3)
+    value_5 Layer5 of A, B = Layer5(value_4, value_4)
+    value_6 Layer6 of A, B = Layer6(value_5, value_5)
+    value_7 Layer7 of A, B = Layer7(value_6, value_6)
+    value_8 Layer8 of A, B = Layer8(value_7, value_7)
+    value_9 Layer9 of A, B = Layer9(value_8, value_8)
+    value_10 Layer10 of A, B = Layer10(value_9, value_9)
+    value_11 Layer11 of A, B = Layer11(value_10, value_10)
+    value_12 Layer12 of A, B = Layer12(value_11, value_11)
+    value_13 Layer13 of A, B = Layer13(value_12, value_12)
+    value_14 Layer14 of A, B = Layer14(value_13, value_13)
+    value_15 Layer15 of A, B = Layer15(value_14, value_14)
+    return Layer16(value_15, value_15)
+}
+
+read_leaf {
+    -> U64
+:
     value_0 = 4_294_967_296
-    value_1 = Pair(value_0, value_0)
-    value_2 = Pair(value_1, value_1)
-    value_3 = Pair(value_2, value_2)
-    value_4 = Pair(value_3, value_3)
-    value_5 = Pair(value_4, value_4)
-    value_6 = Pair(value_5, value_5)
-    value_7 = Pair(value_6, value_6)
-    value_8 = Pair(value_7, value_7)
-    value_9 = Pair(value_8, value_8)
-    value_10 = Pair(value_9, value_9)
-    value_11 = Pair(value_10, value_10)
-    value_12 = Pair(value_11, value_11)
-    value_13 = Pair(value_12, value_12)
-    value_14 = Pair(value_13, value_13)
-    value_15 = Pair(value_14, value_14)
-    value_16 = Pair(value_15, value_15)
+    value_1 = make_pair(value_0, value_0)
+    value_2 = make_layer2(value_1, value_1)
+    value_16 = make_upper_layers(value_2, value_2)
 
     return value_16.first.first.first.first.first.first.first.first.first.first.first.first.first.first.first.first
 }
 
+-- Here both outer type arguments are the same still-open Pair, rather
+-- than two leaf slots projected through the fixed-depth field layout.
+read_nested { -> U64:
+    value = 4_294_967_297
+    inner = make_pair(value, value)
+    outer = make_pair(inner, inner)
+    return outer.second.first
+}
+
 leaf = read_leaf()
+assert(read_nested() is 4_294_967_297)
 $runtime
 [:shared_pair=[leaf]]

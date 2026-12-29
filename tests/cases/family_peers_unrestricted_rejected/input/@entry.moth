@@ -1,0 +1,13 @@
+Item = {}
+
+pick {
+    left Item, right Item -> Item
+:
+    return left
+}
+
+unused {
+    value Item -> Item
+:
+    return pick(1, value)
+}

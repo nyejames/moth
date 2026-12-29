@@ -1,0 +1,8 @@
+SHOW = {
+    show {This -> String},
+}
+Shown = SHOW
+Cards of Shown = (item Shown)
+
+Item = NOT_FAIL
+RestrictedCards of Item = (item Item)

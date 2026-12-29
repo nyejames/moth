@@ -1,8 +1,11 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0020"]
-message_contains = [
-    "Generic parameter bounds use `is`.",
-    "type T is TRAIT",
-]
+diagnostic_codes = ["MOTH-RULE-0076"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0076"
+reason = "invalid_trait_keyword_usage.must_outside_trait_syntax"
+path = "input/@entry.moth"
+line = 5
+column = 5

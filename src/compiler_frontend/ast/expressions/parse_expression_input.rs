@@ -9,6 +9,7 @@ use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeId};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
@@ -31,10 +32,8 @@ pub(crate) struct ExpressionTrailingPolicy {
     /// function arguments, collection items, and parenthesized subexpressions
     /// from silently becoming recovery boundaries.
     pub(crate) allow_boundary_catch: bool,
-    /// Generic expected-result inference is also boundary-sensitive, but it is
-    /// not identical to `catch`: parenthesized grouping should preserve evidence
-    /// from a receiving declaration/return, while function arguments must not
-    /// inherit an outer expected result type.
+    /// Whether the expression root can use the scope's receiving result types.
+    /// A more immediate receiver can replace this policy with its own evidence.
     pub(crate) allow_expected_result_evidence: bool,
 }
 
@@ -87,6 +86,9 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
     )>,
     pub(crate) value_mode: &'a ValueMode,
     pub(crate) trailing_policy: ExpressionTrailingPolicy,
+    /// An explicit receiving decision, including `Some(None)` for a position that must not
+    /// inherit result evidence from its enclosing scope.
+    pub(super) generic_call_receiver: Option<GenericCallExpectedContext<'a>>,
     /// Stop a named-only value before an adjacent `name = value` entry so the shared list owner
     /// can report its missing comma.
     pub(crate) stop_at_named_entry: bool,
@@ -223,6 +225,7 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
             structural_insert: None,
             value_mode: resources.value_mode,
             trailing_policy,
+            generic_call_receiver: None,
             stop_at_named_entry: false,
             stop_at_adjacent_operand: false,
             numeric_deferral_owner: false,
@@ -266,6 +269,15 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
         self
     }
 
+    /// Use the position's own receiving contract instead of the enclosing scope's results.
+    pub(crate) fn with_generic_call_receiver(
+        mut self,
+        receiver: GenericCallExpectedContext<'a>,
+    ) -> Self {
+        self.generic_call_receiver = Some(receiver);
+        self
+    }
+
     /// Ordinary expression input: boundary catch and expected-result evidence
     /// are allowed only when the caller is not consuming a closing parenthesis.
     ///
@@ -306,17 +318,19 @@ impl<'a, 'env, 'tokens> ExpressionParseInput<'a, 'env, 'tokens> {
 
     /// Call-argument value input.
     ///
-    /// WHAT: boundary catch and expected-result evidence stay with the enclosing call;
+    /// WHAT: only the argument's own parameter can supply expected-result evidence;
     ///       `owns_numeric_deferral` marks the argument as the owner of its own complete fragment
     ///       exactly when its receiving list can retain a numeric deferral per argument.
     /// WHY: a retaining source-call argument list resumes each retained argument at the body root;
     ///      a nested parse inside the argument keeps raising a non-owning deferral, so a
     ///      sub-fragment is never mistaken for the whole argument value.
-    pub(crate) fn call_argument(
+    pub(super) fn call_argument(
         resources: ExpressionParseResources<'a, 'env, 'tokens>,
         owns_numeric_deferral: bool,
+        receiver: GenericCallExpectedContext<'a>,
     ) -> Self {
-        let input = Self::without_boundary_catch(resources, false);
+        let input =
+            Self::without_boundary_catch(resources, false).with_generic_call_receiver(receiver);
         if owns_numeric_deferral {
             input.with_numeric_deferral_owner()
         } else {

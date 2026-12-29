@@ -27,7 +27,7 @@ use crate::compiler_frontend::declaration_syntax::custom_type::parse_custom_type
 use crate::compiler_frontend::declaration_syntax::declaration_shell::{
     DeclarationSyntax, parse_declaration_syntax,
 };
-use crate::compiler_frontend::declaration_syntax::generic_parameters::parse_generic_parameter_list_after_type_keyword;
+use crate::compiler_frontend::declaration_syntax::parse_nominal_generic_names;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     SignatureDependency, SignatureMemberSyntax, parse_function_signature_syntax_with_evaluation,
 };
@@ -38,11 +38,12 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
     parse_type_annotation_cursor,
 };
 
-use super::trait_headers::parse_trait_declaration;
+use super::trait_headers::{parse_trait_declaration, skip_cursor_newlines};
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::headers::ordering_hints::{
     collect_constant_type_hints, collect_named_type_ordering_hint, collect_slot_source_type_hints,
 };
+use crate::compiler_frontend::headers::reusable_generics::CandidateLimit;
 use crate::compiler_frontend::headers::types::{
     Header, HeaderBuildContext, HeaderExportMode, HeaderKind, LocalDeclarationOrderingHint,
 };
@@ -60,7 +61,6 @@ use crate::compiler_frontend::utilities::token_scan::{
     InitializerReference, RetainedDelimiters, TokenFactView, collect_scanned_symbol_references,
     skip_balanced_bracket,
 };
-use rustc_hash::FxHashSet;
 use std::collections::HashSet;
 
 /// Two-lane result for header dispatch.
@@ -172,16 +172,29 @@ fn cursor_span(cursor: &TokenCursor<'_>, fallback: SourceSpan) -> SourceSpan {
         .current()
         .map_or(fallback, |token| token.source_span())
 }
-// Dispatches on the marker or syntax following the declaration name and delegates to kind-specific
-// helpers where they exist, or captures body source ranges directly for simpler cases.
-//
+#[allow(
+    clippy::large_enum_variant,
+    reason = "ordinary header dispatch must not allocate a separate declaration shell"
+)]
+pub(super) enum HeaderDispatch {
+    Declaration {
+        header: Header,
+        modified_limit: Option<CandidateLimit>,
+    },
+    Unrestricted {
+        opener: SourceSpan,
+    },
+}
+
+/// Dispatches on the marker or syntax following the declaration name and delegates to the
+/// corresponding shell parser.
 pub(super) fn create_header(
     full_name: PathId,
     cursor: &mut TokenCursor<'_>,
     file_id: SourceId,
     metadata: HeaderDeclarationMetadata,
     context: &mut HeaderBuildContext<'_>,
-) -> HeaderDispatchResult<Header> {
+) -> HeaderDispatchResult<HeaderDispatch> {
     let HeaderDeclarationMetadata {
         declaration_span,
         export_mode,
@@ -198,41 +211,61 @@ pub(super) fn create_header(
     // Conservative local declaration-ordering hints; binding and Stage 3 resolve them.
     let mut kind: HeaderKind = HeaderKind::StartFunction { runs: Vec::new() };
     let mut capacity_references: Vec<InitializerReference> = Vec::new();
+    let mut modified_limit = None;
     let mut local_ordering_hints: HashSet<LocalDeclarationOrderingHint> = HashSet::new();
-    let generic_parameters = parse_optional_generic_parameters(cursor, file_id, context)?;
+    let has_nominal_parameters = source_tag_at_cursor(cursor, file_id)? == TokenTag::OF;
+    let generic_parameters = if has_nominal_parameters {
+        let mut declaration_cursor = DeclarationCursor::new(*cursor);
+        let parameters =
+            parse_nominal_generic_names(&mut declaration_cursor, context.string_table)?;
+        *cursor = declaration_cursor.canonical_cursor();
+        parameters
+    } else {
+        GenericParameterList::default()
+    };
     let mut current_tag = source_tag_at_cursor(cursor, file_id)?;
-    let next_tag = source_next_tag(cursor, file_id)?;
+    let assignment = (current_tag == TokenTag::ASSIGN && !has_nominal_parameters).then(|| {
+        classify_symbol_statement_start_at_source(
+            cursor.source_tokens(),
+            cursor.position().index(),
+            context.string_table,
+        )
+    });
     let mut body_range = empty_token_range(cursor, file_id)?;
 
     // The independent `#` marker changes evaluation, not the braced callable grammar.
     let mut evaluation = CallableEvaluation::Runtime;
-    if current_tag == TokenTag::HASH && next_tag == Some(TokenTag::OPEN_CURLY) {
+    if current_tag == TokenTag::HASH
+        && source_next_tag(cursor, file_id)? == Some(TokenTag::OPEN_CURLY)
+    {
         cursor.advance();
         current_tag = TokenTag::OPEN_CURLY;
         evaluation = CallableEvaluation::Const;
     }
 
     match current_tag {
-        TokenTag::ASSIGN if next_tag == Some(TokenTag::OPEN_CURLY) => {
-            if !generic_parameters.is_empty() {
-                return Err(names_declarations::invalid_declaration(
-                    InvalidDeclarationReason::GenericTraitsUnsupported,
-                    Some(declaration_name),
-                    Some(name_span),
-                )
-                .into());
-            }
-
+        TokenTag::ASSIGN if assignment == Some(SymbolStatementStart::Requirements) => {
             cursor.advance(); // `=`
+            skip_cursor_newlines(cursor);
+            let opener = cursor_span(cursor, name_span);
             let declaration =
                 parse_trait_declaration(cursor, full_name, name_span, declaration_name, context)?;
+            if declaration.requirements.is_empty() {
+                return Ok(HeaderDispatch::Unrestricted { opener });
+            }
+            ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
+            validate_identifier_naming(
+                declaration_name,
+                Some(name_span),
+                IdentifierNamingKind::Trait,
+                context.string_table,
+            )?;
 
             for requirement in &declaration.requirements {
                 match &requirement.kind {
                     TraitRequirementSyntaxKind::Field(annotation) => {
                         collect_type_ordering_hints(
                             annotation,
-                            &generic_parameters,
                             full_name,
                             context,
                             &mut local_ordering_hints,
@@ -243,7 +276,6 @@ pub(super) fn create_header(
                         for param in &signature.parameters {
                             collect_member_type_ordering_hints(
                                 param,
-                                &generic_parameters,
                                 full_name,
                                 context,
                                 &mut local_ordering_hints,
@@ -253,7 +285,6 @@ pub(super) fn create_header(
                         for ret in signature.ordinary_return_slots() {
                             collect_type_ordering_hints(
                                 &ret.value.type_annotation,
-                                &generic_parameters,
                                 full_name,
                                 context,
                                 &mut local_ordering_hints,
@@ -303,7 +334,6 @@ pub(super) fn create_header(
             for param in &signature.parameters {
                 collect_member_type_ordering_hints(
                     param,
-                    &generic_parameters,
                     full_name,
                     context,
                     &mut local_ordering_hints,
@@ -314,7 +344,6 @@ pub(super) fn create_header(
             for ret in signature.ordinary_return_slots() {
                 collect_type_ordering_hints(
                     &ret.value.type_annotation,
-                    &generic_parameters,
                     full_name,
                     context,
                     &mut local_ordering_hints,
@@ -340,7 +369,8 @@ pub(super) fn create_header(
             }
 
             kind = HeaderKind::Function {
-                generic_parameters,
+                // Unlike nominal `of` lists, callable slots are established only during binding.
+                generic_parameters: GenericParameterList::default(),
                 signature,
             };
         }
@@ -353,11 +383,7 @@ pub(super) fn create_header(
         }
 
         TokenTag::ASSIGN
-            if !generic_parameters.is_empty()
-                || classify_symbol_statement_start_at_source(
-                    cursor.source_tokens(),
-                    cursor.position().index(),
-                ) == SymbolStatementStart::Custom =>
+            if has_nominal_parameters || assignment == Some(SymbolStatementStart::Custom) =>
         {
             ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
             validate_identifier_naming(
@@ -368,6 +394,7 @@ pub(super) fn create_header(
             )?;
             cursor.advance();
             let mut shell = DeclarationCursor::new(*cursor);
+            shell.skip_newlines();
             let members = parse_custom_type_shell(
                 &mut shell,
                 context.string_table,
@@ -382,7 +409,6 @@ pub(super) fn create_header(
             for field in members.all_fields() {
                 collect_member_type_ordering_hints(
                     field,
-                    &generic_parameters,
                     full_name,
                     context,
                     &mut local_ordering_hints,
@@ -397,13 +423,21 @@ pub(super) fn create_header(
         TokenTag::ASSIGN => {}
         // `#` (Hash): compile-time constant declaration `name #= value` or `name #Type = value`.
         TokenTag::HASH => {
+            let mut assignment = *cursor;
+            let marker = assignment.advance().map(TokenRef::source_span);
+            if assignment
+                .advance()
+                .is_some_and(|token| token.tag() == TokenTag::ASSIGN)
+                && CandidateLimit::empty_braces(assignment).is_some()
+            {
+                return Err(names_declarations::invalid_declaration(
+                    InvalidDeclarationReason::GenericRequiresEquals,
+                    Some(declaration_name),
+                    marker,
+                )
+                .into());
+            }
             ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
-            validate_identifier_naming(
-                declaration_name,
-                Some(name_span),
-                IdentifierNamingKind::ValueLike,
-                context.string_table,
-            )?;
 
             let constant_header = create_constant_header_payload(
                 &full_name,
@@ -414,6 +448,19 @@ pub(super) fn create_header(
                 &mut capacity_references,
                 config_input_span,
             )?;
+            // A bare RHS may be a trait introduced by a later or imported declaration. Bound
+            // classification checks its marker before applying the ordinary constant naming rule.
+            modified_limit = constant_header
+                .initializer_range
+                .and_then(|range| CandidateLimit::from_single_token(cursor.source_tokens(), range));
+            if modified_limit.is_none() {
+                validate_identifier_naming(
+                    declaration_name,
+                    Some(name_span),
+                    IdentifierNamingKind::ValueLike,
+                    context.string_table,
+                )?;
+            }
 
             kind = HeaderKind::Constant {
                 declaration: constant_header,
@@ -422,16 +469,6 @@ pub(super) fn create_header(
 
         // `as`: type alias declaration `Name as Type`
         TokenTag::AS => {
-            if !generic_parameters.is_empty() {
-                return Err(HeaderParseFailure::Diagnostic(
-                    names_declarations::invalid_declaration(
-                        InvalidDeclarationReason::ParameterizedGenericTypeAlias,
-                        Some(declaration_name),
-                        Some(name_span),
-                    ),
-                ));
-            }
-
             ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
             validate_identifier_naming(
                 declaration_name,
@@ -485,55 +522,26 @@ pub(super) fn create_header(
         _ => {}
     }
 
-    Ok(Header {
-        kind,
-        file_role: context.file_role,
-        export_mode,
-        local_ordering_hints,
-        name_span: Some(name_span),
-        source_directives: Vec::new(),
-        synthetic_content_payload: None,
-        tokens: body_range,
-        declaration_path: full_name,
-        token_sequence: None,
-        capacity_references,
+    Ok(HeaderDispatch::Declaration {
+        header: Header {
+            kind,
+            file_role: context.file_role,
+            export_mode,
+            local_ordering_hints,
+            name_span: Some(name_span),
+            source_directives: Vec::new(),
+            synthetic_content_payload: None,
+            tokens: body_range,
+            declaration_path: full_name,
+            token_sequence: None,
+            capacity_references,
+        },
+        modified_limit,
     })
-}
-
-fn parse_optional_generic_parameters(
-    cursor: &mut TokenCursor<'_>,
-    file_id: SourceId,
-    context: &mut HeaderBuildContext<'_>,
-) -> HeaderDispatchResult<GenericParameterList> {
-    if source_tag_at_cursor(cursor, file_id)? != TokenTag::TYPE {
-        return Ok(GenericParameterList::default());
-    }
-
-    // Dependency visibility is file-wide, so the complete retained clause set is not available
-    // until the header parser has finished walking this file. File-level preparation validates
-    // dependency-name collisions after all clauses and declaration shells are retained.
-    let forbidden_names = FxHashSet::default();
-    let (result, cursor_position) = {
-        let mut declaration_cursor = DeclarationCursor::new(*cursor);
-        let result = parse_generic_parameter_list_after_type_keyword(
-            &mut declaration_cursor,
-            &forbidden_names,
-            context.string_table,
-        )?;
-        let cursor_position = declaration_cursor.canonical_cursor().position();
-        (result, cursor_position)
-    };
-    set_cursor_position(
-        cursor,
-        cursor_position,
-        "generic parameter cursor handoff exceeded its source owner",
-    )?;
-    Ok(result)
 }
 
 fn collect_member_type_ordering_hints(
     member: &SignatureMemberSyntax,
-    generic_parameters: &GenericParameterList,
     current_header_path: PathId,
     context: &mut HeaderBuildContext<'_>,
     local_ordering_hints: &mut HashSet<LocalDeclarationOrderingHint>,
@@ -542,7 +550,6 @@ fn collect_member_type_ordering_hints(
     member.visit_dependencies(&mut |dependency| match dependency {
         SignatureDependency::Type(annotation) => collect_type_ordering_hints(
             annotation,
-            generic_parameters,
             current_header_path,
             context,
             local_ordering_hints,
@@ -554,7 +561,6 @@ fn collect_member_type_ordering_hints(
 
 fn collect_type_ordering_hints(
     type_ref: &crate::compiler_frontend::datatypes::parsed::ParsedTypeRef,
-    generic_parameters: &GenericParameterList,
     current_header_path: PathId,
     context: &mut HeaderBuildContext<'_>,
     local_ordering_hints: &mut HashSet<LocalDeclarationOrderingHint>,
@@ -566,19 +572,10 @@ fn collect_type_ordering_hints(
             return;
         }
 
-        match type_reference {
-            // Generic parameters are bare local names. A qualified path must remain intact even
-            // when its terminal component happens to share a generic parameter's spelling.
-            ParsedNamedTypeReference::Bare {
-                name: type_name, ..
-            } => {
-                if generic_parameters.contains_name(type_name)
-                    || context.path_fork.component(current_header_path) == Some(type_name)
-                {
-                    return;
-                }
-            }
-            ParsedNamedTypeReference::Qualified { .. } => {}
+        if let ParsedNamedTypeReference::Bare { name, .. } = type_reference
+            && context.path_fork.component(current_header_path) == Some(name)
+        {
+            return;
         }
 
         selection_error = collect_named_type_ordering_hint(

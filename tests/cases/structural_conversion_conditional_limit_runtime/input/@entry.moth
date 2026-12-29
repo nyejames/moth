@@ -1,25 +1,23 @@
 @provider wrap
 
-SHOUTS = {
-    shout {This -> String},
-}
+Item = {}
+Alternative = {}
+Textual = CASTABLE_TO_STRING
+Box of Item, Alternative = (value Item, alternative Alternative)
 
-Box type Item = (value Item)
-
-to_string type Item {this Box of Item -> Item:
+to_string {this Box of Item, Alternative -> Item:
     return this.value
 }
 
-try_to_string type Item is SHOUTS {this Box of Item -> String, Error!:
-    return this.value.shout()
+try_to_string {this Box of Item, Alternative -> Alternative, Error!:
+    return this.alternative
 }
 
-render type Value is CASTABLE_TO_STRING {value Value -> String:
+render {value Textual -> String:
     return cast value
 }
 
-
-box Box of String = Box("shared")
+box Box of String, Bool = Box("shared", false)
 label String = cast box
 
 Label = (text String)
@@ -30,6 +28,11 @@ shout {
     return this.text
 }
 
-recovered = wrap(Label("near miss"))
+FALLIBLE_SHOUT = { shout {This -> String, Error!} }
+Voice = FALLIBLE_SHOUT
+VoiceBox of Voice = (voice Voice)
+FallibleLabel as VoiceBox of Label
+
+recovered = wrap(Label("near miss"), false)
 $runtime
 [:[label]|[render(box)]|[recovered]]

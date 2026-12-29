@@ -36,8 +36,8 @@ fn header_parsing_rejects_constraint_names_on_every_declaration_surface() {
         "NOT_SUSPEND = {\n    show {This -> String},\n}\n",
         "SHOW = {\n    NOT_USE_FAST_MATH {This -> String},\n}\n",
         "keep {NOT_FAIL I32:\n    return\n}\n",
-        "keep type NOT_SUSPEND {value I32:\n    return\n}\n",
-        "Box type NOT_FAIL = (value I32)\n",
+        "NOT_FAIL = {}\n",
+        "NOT_USE_FAST_MATH = NUMERIC\n",
     ] {
         let result =
             parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");

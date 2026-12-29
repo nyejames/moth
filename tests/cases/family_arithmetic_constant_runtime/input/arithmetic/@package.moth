@@ -1,0 +1,4 @@
+Whole = INTEGER
+
+$export
+safe {value Whole -> Whole: return (125 + 1) + 1}

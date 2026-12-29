@@ -6,7 +6,9 @@ display {
     return [:[this.text] resolved]
 }
 
-show type Item is DISPLAYABLE {
+Item = DISPLAYABLE
+
+show {
     item Item -> String
 :
     return item.display()

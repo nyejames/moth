@@ -2,7 +2,9 @@ LENGTH_FIELD = {
     length I32,
 }
 
-read_count type Item is LENGTH_FIELD {
+Item = LENGTH_FIELD
+
+read_count {
     item Item -> I32
 :
     return item.length

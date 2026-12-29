@@ -2,14 +2,14 @@
 //!
 //! WHAT: looks up user-declared receiver methods (including generic instantiation)
 //!       and parses the resulting call AST node, retaining the call together with its concrete
-//!       receiver and authored handling when a numeric-dependent argument needs body-root
-//!       completion.
+//!       receiver and authored handling when an argument needs retained completion.
 //! WHY: source methods have distinct lookup rules from generic-bound and static
 //!      trait-surface dispatch; keeping them in one file makes the generic-instantiation
 //!      path explicit and local, and a retained call resumes through the same constructor the
 //!      completed path uses instead of a second argument parse or a fabricated receiver.
 
 use std::num::NonZeroU32;
+use std::rc::Rc;
 
 use super::ParsedReceiverMethodCall;
 use super::ReceiverAccessMode;
@@ -26,7 +26,6 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
 };
 use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
-    parse_source_receiver_arguments_ready,
 };
 use crate::compiler_frontend::ast::expressions::call_validation::{
     CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ParameterExpectation,
@@ -35,7 +34,7 @@ use crate::compiler_frontend::ast::expressions::call_validation::{
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, OwnedExpr,
+    AstExpressionBuilder, ExprId, OwnedExpr, ResolvedCallableTarget,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
     FallibleExpressionHandling, FallibleHandling,
@@ -52,10 +51,10 @@ use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
     GenericErrorReturn, GenericNumericSignature,
 };
 use crate::compiler_frontend::ast::generic_functions::{
-    GenericFunctionInstantiationRequest, GenericFunctionTemplate,
+    CallSignatureArguments, GenericFunctionInstantiationRequest, GenericFunctionTemplate,
     GenericReceiverMethodInstantiationInput, GenericReceiverMethodReceiver, GenericRequestTicket,
     choose_retained_argument_destination, instantiate_generic_receiver_method,
-    verify_completed_error_return, verify_retained_propagation_error,
+    shared_call_signature, verify_completed_error_return, verify_retained_propagation_error,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -78,7 +77,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidReceiverCallReason, ValueReceiverContext,
+    CompileTimeEvaluationErrorReason, InvalidReceiverCallReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
@@ -88,6 +87,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use std::sync::Arc;
 
 /// One receiver selection outcome: a ready contract or the exact pending contract fact.
 pub(in crate::compiler_frontend::ast::field_access) enum SelectedReceiverMethod<'a> {
@@ -161,10 +161,41 @@ pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a
         return Ok(None);
     };
     validate_early(&pending.source_file, pending.declaration_span)?;
+    validate_const_receiver_call(context, pending.evaluation, member_name, member_span)?;
+    // A generic runtime contract needs final nominal limits. Ordinary signatures can
+    // wait on capacities and must still diagnose bad arguments before const refusal.
+    if pending.generic
+        && pending.evaluation == CallableEvaluation::Runtime
+        && (context.in_required_declaration() || context.kind.is_constant_context())
+    {
+        return Err(choices_control_flow::compile_time_evaluation_error(
+            CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
+            None,
+            member_span,
+        )
+        .into());
+    }
     Ok(Some(SelectedReceiverMethod::Pending {
         contract: RequiredFact::Contract(pending.path),
         site: member_span,
     }))
+}
+
+fn validate_const_receiver_call(
+    scope_context: &ScopeContext,
+    evaluation: CallableEvaluation,
+    member_name: StringId,
+    member_span: Option<SourceSpan>,
+) -> Result<(), ExpressionParseError> {
+    if scope_context.is_const_body() && evaluation == CallableEvaluation::Runtime {
+        return Err(choices_control_flow::const_body_runtime_operation(
+            Some(member_name),
+            member_span,
+            scope_context.const_declaration_span(),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Converts one pending receiver selection into the exact schedulable wait.
@@ -215,36 +246,118 @@ impl SourceReceiverMethodTarget<'_> {
 
     pub(in crate::compiler_frontend::ast::field_access) fn argument_expectations(
         &self,
+        receiver_type_id: TypeId,
         context: &ScopeContext,
+        type_interner: &mut AstTypeInterner<'_>,
         path_fork: &PathInternerFork,
     ) -> Vec<ParameterExpectation> {
-        let parameters = &self.signature().parameters[1..];
-        // Concrete declaration defaults cannot add an optional slot to a trait requirement.
-        if self.uses_trait_contract() {
-            expectations_from_user_parameters(parameters, path_fork)
-        } else {
-            expectations_from_source_parameters(parameters, path_fork, self.method_path(), context)
+        match self {
+            // An implementation's callback names and defaults cannot change its requirement.
+            Self::TraitSurface(method) => {
+                expectations_from_user_parameters(&method.signature.parameters[1..], path_fork)
+            }
+            Self::Declared(entry) => {
+                let declared = &entry.signature;
+                // The receiver fixes the slot types before argument parsing. Final inference
+                // still reconciles the authored arguments and checks every call's evidence.
+                let substituted = if declared.parameters.len() > 1
+                    && declared.parameters[0].type_id != receiver_type_id
+                {
+                    shared_declared_receiver_signature(
+                        entry,
+                        receiver_type_id,
+                        context,
+                        type_interner,
+                    )
+                } else {
+                    None
+                };
+                let signature = substituted.as_deref().unwrap_or(declared);
+                expectations_from_source_parameters(
+                    &signature.parameters[1..],
+                    path_fork,
+                    entry.function_path,
+                    context,
+                )
+            }
         }
     }
 
-    pub(in crate::compiler_frontend::ast::field_access) fn retained_exact_callee(
-        &self,
-        signature: FunctionSignature,
-        request: Option<ReservedGenericRequest>,
+    /// A known receiver fixes the signature before any retained argument completes. Keep it for
+    /// suffix parsing and subsequent postfix steps, but do not instantiate the method yet.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "retention keeps one resolved receiver and its authored call-site facts"
+    )]
+    pub(in crate::compiler_frontend::ast::field_access) fn retain_known_receiver_call(
+        self,
+        (receiver, receiver_type_id): (DeferredCallReceiver, TypeId),
+        method_name: StringId,
+        authored_marker_span: Option<SourceSpan>,
+        arguments: Vec<DeferredCallArgument>,
+        expectations: Vec<ParameterExpectation>,
+        call_span: Option<SourceSpan>,
         context: &ScopeContext,
-    ) -> DeferredReceiverCallee {
-        if self.uses_trait_contract()
-            && context
-                .lookup_generic_function_template(&self.method_path())
-                .is_some()
-        {
-            DeferredReceiverCallee::TraitSelectedGeneric {
-                signature,
-                ticket: (!context.generic_template_validation)
-                    .then(|| context.reserve_pending_generic_request()),
+        type_interner: &mut AstTypeInterner<'_>,
+    ) -> DeferredReceiverCall {
+        let method_path = self.method_path();
+        let evaluation = self.evaluation();
+        let receiver_mutable = self.receiver_mutable();
+        let private_failure_candidate = self
+            .signature()
+            .return_contract
+            .ordinary()
+            .is_some_and(|returns| returns.error().is_none())
+            && self.has_private_failure_lane(context);
+        let generic = context
+            .lookup_generic_function_template(&method_path)
+            .is_some();
+        let unchanged_expectations =
+            (!generic || self.uses_trait_contract()).then_some(expectations);
+        let callee = match (self, generic) {
+            (Self::Declared(entry), true) => {
+                let signature = shared_declared_receiver_signature(
+                    entry,
+                    receiver_type_id,
+                    context,
+                    type_interner,
+                )
+                .unwrap_or_else(|| {
+                    crate::compiler_bug!(
+                        CompilerStage::AstConstruction,
+                        "selected generic method has no aligned receiver signature"
+                    )
+                });
+                DeferredReceiverCallee::ExactGeneric {
+                    contract: ExactGenericReceiverContract::DeclaredMethod(signature),
+                    ticket: None,
+                }
             }
-        } else {
-            DeferredReceiverCallee::Concrete { signature, request }
+            (Self::TraitSurface(method), true) => DeferredReceiverCallee::ExactGeneric {
+                contract: ExactGenericReceiverContract::TraitRequirement(method.signature),
+                ticket: None,
+            },
+            (Self::Declared(entry), false) => {
+                DeferredReceiverCallee::Concrete(entry.signature.clone())
+            }
+            (Self::TraitSurface(method), false) => {
+                DeferredReceiverCallee::Concrete(method.signature)
+            }
+        };
+
+        DeferredReceiverCall {
+            method_path,
+            evaluation,
+            method_name,
+            callee,
+            receiver,
+            receiver_mutable,
+            authored_marker_span,
+            arguments,
+            unchanged_expectations,
+            call_span,
+            private_failure_candidate: private_failure_candidate.then_some(method_path),
+            authored_handling: DeferredCallHandling::Unhandled,
         }
     }
 
@@ -258,6 +371,21 @@ impl SourceReceiverMethodTarget<'_> {
                 if matches!(method.origin, TraitSurfaceMethodOrigin::DeclaredRequirement)
         ) && context.source_call_has_private_failure_lane(self.method_path())
     }
+}
+
+fn shared_declared_receiver_signature(
+    method: &ReceiverMethodEntry,
+    receiver_type_id: TypeId,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+) -> Option<Rc<FunctionSignature>> {
+    shared_call_signature(
+        context,
+        ResolvedCallableTarget::Function(method.function_path),
+        &method.signature,
+        CallSignatureArguments::AlignedReceiver(receiver_type_id),
+        type_interner.environment_mut_for_derived_types(),
+    )
 }
 
 fn method_receiver_access(receiver_mutable: bool) -> CallAccessMode {
@@ -320,6 +448,7 @@ fn fallible_method_arguments(
 pub(super) struct SourceReceiverMethodCallInput<'a, 'interner, 'tokens> {
     pub(super) token_stream: &'a mut AstCursor<'tokens>,
     pub(super) receiver_node: &'a AstNode,
+    pub(super) receiver_type_id: TypeId,
     pub(super) member_name: StringId,
     pub(super) member_span: Option<SourceSpan>,
     pub(super) receiver_access_mode: ReceiverAccessMode,
@@ -337,8 +466,8 @@ pub(super) struct SourceReceiverMethodCallInput<'a, 'interner, 'tokens> {
 
 /// Parses one already-resolved receiver method call.
 ///
-/// WHAT: returns the built call node, or the pending operand item when a numeric-dependent
-///       argument was retained together with the call's identity, receiver value and handling.
+/// WHAT: returns the built call node, or the pending operand item when an argument was retained
+///       together with the call's identity, receiver value and handling.
 /// WHY: the enclosing operand position owns where a retained call resumes from, while a call whose
 ///      arguments are already concrete stays the ordinary completed node.
 pub(super) fn parse_source_receiver_method_target_call_typed(
@@ -347,6 +476,7 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
     let SourceReceiverMethodCallInput {
         token_stream,
         receiver_node,
+        receiver_type_id,
         member_name,
         member_span,
         receiver_access_mode,
@@ -362,14 +492,7 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
     } = input;
 
     let evaluation = source_method.evaluation();
-    if scope_context.is_const_body() && evaluation == CallableEvaluation::Runtime {
-        return Err(choices_control_flow::const_body_runtime_operation(
-            Some(member_name),
-            member_span,
-            scope_context.const_declaration_span(),
-        )
-        .into());
-    }
+    validate_const_receiver_call(scope_context, evaluation, member_name, member_span)?;
 
     if token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
         return Err(calls_data::invalid_receiver_call(
@@ -401,43 +524,29 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
         },
     )?;
 
-    let initial_expectations = source_method.argument_expectations(scope_context, path_fork);
-    let argument_syntax = CallArgumentSyntax::Supported {
-        callee_name: Some(member_name),
-    };
-    // A replayed trait call has exact receiving slots even when its selected implementation
-    // still needs instantiation. Retain its arguments against those slots, not the template's.
-    let declared_path = source_method.method_path();
-    let generic_template = scope_context.lookup_generic_function_template(&declared_path);
-    let argument_ownership = if generic_template.is_none() || source_method.uses_trait_contract() {
-        parse_call_arguments_typed_with_numeric_retention(
-            token_stream,
-            scope_context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            &initial_expectations,
-            argument_syntax,
-            path_fork,
-        )?
-    } else {
-        ParsedCallArguments::Ready(parse_source_receiver_arguments_ready(
-            token_stream,
-            scope_context,
-            type_interner,
-            expression_builder,
-            const_values,
-            string_table,
-            &initial_expectations,
-            member_name,
-            path_fork,
-        )?)
-    };
+    let initial_expectations = source_method.argument_expectations(
+        receiver_type_id,
+        scope_context,
+        type_interner,
+        path_fork,
+    );
+    let argument_ownership = parse_call_arguments_typed_with_numeric_retention(
+        token_stream,
+        scope_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        &initial_expectations,
+        CallArgumentSyntax::Supported {
+            callee_name: Some(member_name),
+        },
+        path_fork,
+    )?;
     let raw_args = match argument_ownership {
         ParsedCallArguments::Ready(arguments) => arguments,
         ParsedCallArguments::Retained(arguments) => {
-            return retain_numeric_receiver_call(RetainedReceiverCallInput {
+            return retain_receiver_call(RetainedReceiverCallInput {
                 token_stream,
                 scope_context,
                 type_interner,
@@ -446,10 +555,11 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
                 string_table,
                 path_fork,
                 receiver_node,
+                receiver_type_id,
                 member_name,
                 member_span,
                 authored_marker_span,
-                source_method: &source_method,
+                source_method,
                 expectations: initial_expectations,
                 arguments,
                 allow_boundary_catch,
@@ -463,6 +573,9 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
         member_span,
         expression_builder,
     )?;
+    let declared_path = source_method.method_path();
+    let generic_template = scope_context.lookup_generic_function_template(&declared_path);
+    let instance_signature;
     let (method_path, call_signature, generic_request, receiver_argument) =
         if let Some(template) = generic_template {
             // Trait selection already fixed the implementation's type arguments through the
@@ -489,16 +602,17 @@ pub(super) fn parse_source_receiver_method_target_call_typed(
                     "generic receiver instantiation omitted its actual receiver argument",
                 )
             })?;
+            instance_signature = instantiation.signature;
             (
                 instantiation.instance_path,
-                instantiation.signature,
+                instance_signature.as_ref(),
                 Some(instantiation.request),
                 receiver_argument,
             )
         } else {
             (
                 declared_path,
-                source_method.signature().clone(),
+                source_method.signature(),
                 None,
                 receiver_argument,
             )
@@ -651,10 +765,11 @@ struct RetainedReceiverCallInput<'a, 'interner, 'tokens> {
     string_table: &'a mut StringTable,
     path_fork: &'a mut PathInternerFork,
     receiver_node: &'a AstNode,
+    receiver_type_id: TypeId,
     member_name: StringId,
     member_span: Option<SourceSpan>,
     authored_marker_span: Option<SourceSpan>,
-    source_method: &'a SourceReceiverMethodTarget<'a>,
+    source_method: SourceReceiverMethodTarget<'a>,
     expectations: Vec<ParameterExpectation>,
     arguments: Vec<DeferredCallArgument>,
     allow_boundary_catch: bool,
@@ -682,7 +797,7 @@ pub(crate) enum DeferredCallReceiver {
 ///      the template and linked numeric facts while completion resolves the instance.
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredGenericReceiverMethod {
-    pub(crate) template: GenericFunctionTemplate,
+    pub(crate) template: Arc<GenericFunctionTemplate>,
     pub(crate) result_shapes: Vec<KnownShapeId>,
     pub(crate) error_return: Option<GenericErrorReturn>,
     pub(crate) ticket: Option<GenericRequestTicket>,
@@ -690,38 +805,44 @@ pub(crate) struct DeferredGenericReceiverMethod {
 
 /// The callee of one retained receiver method call.
 ///
-/// A selected structural method keeps the requirement's exact signature even when its
-/// implementation needs instantiation. A direct generic method whose receiver shape is not
-/// concrete yet keeps the template and linked numeric facts instead.
-// `Generic` keeps its payload inline: the template is larger than a concrete signature, and
-// `DeferredReceiverCall` is already boxed by both `DeferredCall::Receiver` and
-// `RetainedPostfixStep::Method`, so boxing the payload again would add a second heap allocation
-// to every generic receiver call.
-#[allow(clippy::large_enum_variant)]
+/// A known receiver or selected trait requirement gives the exact signature even when the
+/// implementation needs instantiation. A method on an unresolved receiver shape keeps the
+/// template and linked numeric facts instead.
 #[derive(Debug, Clone)]
-pub(crate) enum DeferredReceiverCallee {
+enum DeferredReceiverCallee {
     /// A method whose signature and executable target resolved at the authored site.
-    Concrete {
-        signature: FunctionSignature,
-        request: Option<ReservedGenericRequest>,
-    },
-    /// A generic implementation selected by origin, with the requirement's receiving signature.
-    TraitSelectedGeneric {
-        signature: FunctionSignature,
+    Concrete(FunctionSignature),
+    /// A generic implementation selected by origin with an exact receiving signature.
+    ExactGeneric {
+        contract: ExactGenericReceiverContract,
         ticket: Option<GenericRequestTicket>,
     },
     /// A declared-owner generic method whose instance completes once its receiver type is known.
     Generic(DeferredGenericReceiverMethod),
 }
 
+#[derive(Clone, Debug)]
+enum ExactGenericReceiverContract {
+    DeclaredMethod(Rc<FunctionSignature>),
+    TraitRequirement(FunctionSignature),
+}
+
+impl ExactGenericReceiverContract {
+    fn signature(&self) -> &FunctionSignature {
+        match self {
+            Self::DeclaredMethod(signature) => signature,
+            Self::TraitRequirement(signature) => signature,
+        }
+    }
+}
+
 /// Pairs an instance request with the ledger ticket reserved at its authored site.
 ///
 /// A retained call may complete after its enclosing static-if ranges have closed. Publishing
 /// into the reserved slot keeps an inactive branch from appending an active request at completion.
-#[derive(Debug, Clone)]
-pub(crate) struct ReservedGenericRequest {
-    pub(crate) ticket: GenericRequestTicket,
-    pub(crate) request: GenericFunctionInstantiationRequest,
+struct ReservedGenericRequest {
+    ticket: GenericRequestTicket,
+    request: GenericFunctionInstantiationRequest,
 }
 
 /// The resolved identity and authored call-site facts of one retained receiver method call.
@@ -729,24 +850,22 @@ pub(crate) struct ReservedGenericRequest {
 /// WHAT: carries the already-resolved method identity and signature, the receiver value source,
 ///       the intake expectation view when its signature is unchanged, ordered arguments and call
 ///       handling plus the resolved failure-lane fact.
-/// WHY: a numeric-dependent argument cannot be validated before its origin's single static type is
-///      selected. Keeping the resolved call facts means the body root resumes the exact authored
-///      receiver call through the ordinary constructor: no member lookup, no argument re-parse and
-///      no generic instance search.
+/// WHY: keeping the resolved call facts lets completion resume the exact authored receiver call
+///      through the ordinary constructor, without new member lookup, parsing or instance search.
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredReceiverCall {
     pub(crate) method_path: PathId,
     pub(crate) evaluation: CallableEvaluation,
     /// Visible member name of the call, kept for the resolved argument diagnostics.
     pub(crate) method_name: StringId,
-    pub(crate) callee: DeferredReceiverCallee,
+    callee: DeferredReceiverCallee,
     pub(crate) receiver: DeferredCallReceiver,
     pub(crate) receiver_mutable: bool,
     pub(crate) authored_marker_span: Option<SourceSpan>,
     pub(crate) arguments: Vec<DeferredCallArgument>,
     /// Intake expectations stay authoritative for trait calls and non-generic methods.
     /// A direct generic method builds final expectations only after substitution.
-    pub(crate) unchanged_expectations: Option<Vec<ParameterExpectation>>,
+    unchanged_expectations: Option<Vec<ParameterExpectation>>,
     pub(crate) call_span: Option<SourceSpan>,
     /// The private-failure-lane candidate of a non-fallible method, resolved at the call site
     /// exactly as the completed plain-call path resolves it.
@@ -766,7 +885,7 @@ impl DeferredReceiverCall {
         reason = "one declared-owner call's resolved facts are passed as separate arguments"
     )]
     pub(crate) fn chained_generic_method(
-        template: GenericFunctionTemplate,
+        template: Arc<GenericFunctionTemplate>,
         linked: GenericNumericSignature,
         ticket: Option<GenericRequestTicket>,
         method_name: StringId,
@@ -808,8 +927,8 @@ impl DeferredReceiverCall {
     /// The exact call signature, if known before the receiver and arguments complete.
     pub(crate) fn concrete_signature(&self) -> Option<&FunctionSignature> {
         match &self.callee {
-            DeferredReceiverCallee::Concrete { signature, .. }
-            | DeferredReceiverCallee::TraitSelectedGeneric { signature, .. } => Some(signature),
+            DeferredReceiverCallee::Concrete(signature) => Some(signature),
+            DeferredReceiverCallee::ExactGeneric { contract, .. } => Some(contract.signature()),
             DeferredReceiverCallee::Generic(_) => None,
         }
     }
@@ -836,8 +955,8 @@ impl DeferredReceiverCall {
     ///      template states it exactly before the instance completes.
     pub(crate) fn declared_signature(&self) -> &FunctionSignature {
         match &self.callee {
-            DeferredReceiverCallee::Concrete { signature, .. }
-            | DeferredReceiverCallee::TraitSelectedGeneric { signature, .. } => signature,
+            DeferredReceiverCallee::Concrete(signature) => signature,
+            DeferredReceiverCallee::ExactGeneric { contract, .. } => contract.signature(),
             DeferredReceiverCallee::Generic(generic) => &generic.template.signature,
         }
     }
@@ -856,8 +975,9 @@ impl DeferredReceiverCall {
     pub(crate) fn generic_result_shapes(&self) -> Option<&[KnownShapeId]> {
         match &self.callee {
             DeferredReceiverCallee::Generic(generic) => Some(generic.result_shapes.as_slice()),
-            DeferredReceiverCallee::Concrete { .. }
-            | DeferredReceiverCallee::TraitSelectedGeneric { .. } => None,
+            DeferredReceiverCallee::Concrete(_) | DeferredReceiverCallee::ExactGeneric { .. } => {
+                None
+            }
         }
     }
 
@@ -865,27 +985,51 @@ impl DeferredReceiverCall {
     pub(crate) fn error_return(&self) -> Option<GenericErrorReturn> {
         match &self.callee {
             DeferredReceiverCallee::Generic(generic) => generic.error_return,
-            DeferredReceiverCallee::Concrete { signature, .. }
-            | DeferredReceiverCallee::TraitSelectedGeneric { signature, .. } => signature
+            _ => self
+                .declared_signature()
                 .return_contract
                 .error_slot()
                 .map(GenericErrorReturn::Concrete),
         }
     }
 
+    /// Reserve only after the authored call and its suffix have passed intake validation.
+    pub(in crate::compiler_frontend::ast::field_access) fn reserve_exact_request(
+        &mut self,
+        context: &ScopeContext,
+    ) {
+        if !context.generic_template_validation
+            && let DeferredReceiverCallee::ExactGeneric { ticket, .. } = &mut self.callee
+        {
+            *ticket = Some(context.reserve_pending_generic_request());
+        }
+    }
+
+    /// Reuse the slot reserved before an opaque receiver exposed its selected method.
+    pub(in crate::compiler_frontend::ast::field_access) fn install_exact_request(
+        &mut self,
+        ticket: Option<GenericRequestTicket>,
+        context: &ScopeContext,
+    ) -> Result<(), InfrastructureFailure> {
+        if let DeferredReceiverCallee::ExactGeneric { ticket: slot, .. } = &mut self.callee {
+            *slot = ticket;
+        } else if let Some(ticket) = ticket {
+            context.abandon_pending_generic_request(ticket)?;
+        }
+        Ok(())
+    }
+
     /// The ledger ticket reserved at this record's authored site, if any.
     fn reserved_ledger_ticket(&self) -> Option<GenericRequestTicket> {
         match &self.callee {
-            DeferredReceiverCallee::Concrete { request, .. } => {
-                request.as_ref().map(|reserved| reserved.ticket)
-            }
-            DeferredReceiverCallee::TraitSelectedGeneric { ticket, .. } => *ticket,
+            DeferredReceiverCallee::Concrete(_) => None,
+            DeferredReceiverCallee::ExactGeneric { ticket, .. } => *ticket,
             DeferredReceiverCallee::Generic(generic) => generic.ticket,
         }
     }
 }
 
-/// Retains one receiver method call whose numeric-dependent arguments need body completion.
+/// Retains one receiver method call until its arguments can complete.
 ///
 /// WHAT: consumes the authored operand postfix `!` (when present) through the shared
 ///       fallible-handling fragment entry and snapshots the resolved identity, signature, receiver
@@ -896,7 +1040,7 @@ impl DeferredReceiverCall {
 ///      whole selected expression (for example `10 + obj.f(pending) catch:`), so the token stays for
 ///      the enclosing fragment owner, which retains the complete fragment together with its
 ///      handler.
-fn retain_numeric_receiver_call(
+fn retain_receiver_call(
     input: RetainedReceiverCallInput<'_, '_, '_>,
 ) -> Result<ParsedReceiverMethodCall, ExpressionParseError> {
     let RetainedReceiverCallInput {
@@ -908,6 +1052,7 @@ fn retain_numeric_receiver_call(
         string_table,
         path_fork,
         receiver_node,
+        receiver_type_id,
         member_name,
         member_span,
         authored_marker_span,
@@ -917,49 +1062,44 @@ fn retain_numeric_receiver_call(
         allow_boundary_catch,
     } = input;
 
-    let signature = source_method.signature();
-    let Some(returns) = signature.return_contract.ordinary() else {
-        // Arguments still depend on numeric completion, but the call has no success or error
-        // channel. The record's declared signature makes completion hand the rebuilt call back
-        // as a terminating statement payload.
+    let receiver_expression = receiver_hidden_call_argument(
+        receiver_node,
+        source_method.receiver_mutable(),
+        member_span,
+        expression_builder,
+    )?
+    .value
+    .id();
+    let private_failure_lane = source_method.has_private_failure_lane(scope_context);
+    let mut call = source_method.retain_known_receiver_call(
+        (
+            DeferredCallReceiver::Ready(receiver_expression),
+            receiver_type_id,
+        ),
+        member_name,
+        authored_marker_span,
+        arguments,
+        expectations,
+        member_span,
+        scope_context,
+        type_interner,
+    );
+
+    let Some(returns) = call.declared_signature().return_contract.ordinary() else {
         reject_never_call_continuation(token_stream, member_name, member_span)?;
-        let receiver_expression = receiver_hidden_call_argument(
-            receiver_node,
-            source_method.receiver_mutable(),
-            member_span,
-            expression_builder,
-        )?
-        .value
-        .id();
-        let call = retained_receiver_call_record(
-            source_method,
-            scope_context,
-            member_name,
-            expectations,
-            receiver_expression,
-            authored_marker_span,
-            arguments,
-            member_span,
-            None,
-            DeferredCallHandling::Unhandled,
-        );
+        call.reserve_exact_request(scope_context);
         return Ok(retained_receiver_call_operand(call, member_span));
     };
 
     let success_result_type_ids = returns.success();
     let value_required = !success_result_type_ids.is_empty();
 
-    // The resolved private-failure-lane fact of this call site: it is the method's own authored
-    // failure eligibility, the same fact the completed plain-call path and the shared suffix entry
-    // consume, and it is the exact candidate the completed plain-call path attaches.
-    let private_failure_lane = source_method.has_private_failure_lane(scope_context);
-
     // The shared fragment entry owns the whole authored operand-suffix decision for a retained
     // call: the `!` legality checks and the non-fallible diagnostics come from the same site facts
     // the completed call path passes. The entry is only consulted when the operand's own `!` is
     // authored: a `catch` belongs to the enclosing expression owner, so a retained call never
     // consumes it and no second parser or protected-call payload exists here.
-    let authored_handling =
+    call.authored_handling =
         match super::super::retained_postfix::authored_propagation_suffix(token_stream) {
             None => DeferredCallHandling::Unhandled,
             Some(propagation_span) => {
@@ -995,81 +1135,17 @@ fn retain_numeric_receiver_call(
             }
         };
 
-    // The receiver value is materialised once, exactly as the completed path materialises it, so
-    // the resumed call passes the one concrete receiver the authored call names.
-    let receiver_expression = receiver_hidden_call_argument(
-        receiver_node,
-        source_method.receiver_mutable(),
-        member_span,
-        expression_builder,
-    )?
-    .value
-    .id();
-
-    // A fallible method owns its error channel: only the plain call carries the private lane.
-    let private_failure_candidate =
-        (private_failure_lane && returns.error().is_none()).then(|| source_method.method_path());
-    Ok(retained_receiver_call_operand(
-        retained_receiver_call_record(
-            source_method,
-            scope_context,
-            member_name,
-            expectations,
-            receiver_expression,
-            authored_marker_span,
-            arguments,
-            member_span,
-            private_failure_candidate,
-            authored_handling,
-        ),
-        member_span,
-    ))
-}
-
-/// Builds the construction-only record of one retained receiver method call.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the record names one call site's resolved facts as separate fields instead of hiding them in a navigation step"
-)]
-fn retained_receiver_call_record(
-    source_method: &SourceReceiverMethodTarget<'_>,
-    scope_context: &ScopeContext,
-    method_name: StringId,
-    expectations: Vec<ParameterExpectation>,
-    receiver_expression: ExprId,
-    authored_marker_span: Option<SourceSpan>,
-    arguments: Vec<DeferredCallArgument>,
-    call_span: Option<SourceSpan>,
-    private_failure_candidate: Option<PathId>,
-    authored_handling: DeferredCallHandling,
-) -> DeferredCall {
-    DeferredCall::Receiver(Box::new(DeferredReceiverCall {
-        method_path: source_method.method_path(),
-        evaluation: source_method.evaluation(),
-        method_name,
-        callee: source_method.retained_exact_callee(
-            source_method.signature().clone(),
-            None,
-            scope_context,
-        ),
-        receiver: DeferredCallReceiver::Ready(receiver_expression),
-        receiver_mutable: source_method.receiver_mutable(),
-        authored_marker_span,
-        unchanged_expectations: Some(expectations),
-        arguments,
-        call_span,
-        private_failure_candidate,
-        authored_handling,
-    }))
+    call.reserve_exact_request(scope_context);
+    Ok(retained_receiver_call_operand(call, member_span))
 }
 
 /// Places one retained receiver call in its authored operand position.
 fn retained_receiver_call_operand(
-    call: DeferredCall,
+    call: DeferredReceiverCall,
     span: Option<SourceSpan>,
 ) -> ParsedReceiverMethodCall {
     ParsedReceiverMethodCall::RetainedOperand(ExpressionRpnItem::PendingNumericCall {
-        call: Box::new(call),
+        call: Box::new(DeferredCall::Receiver(Box::new(call))),
         span,
     })
 }
@@ -1219,7 +1295,8 @@ fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> +
     } = session.session_services();
     let receiver_expression = expression_builder.own(receiver_expression);
 
-    let (method_path, signature, publication, private_failure_candidate) = match callee {
+    let instance_signature;
+    let (method_path, signature, publication) = match callee {
         DeferredReceiverCallee::Generic(generic) => {
             let DeferredGenericReceiverMethod {
                 template,
@@ -1254,51 +1331,53 @@ fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> +
                     type_interner.environment(),
                 )?;
             }
-            let instance_path = instantiation.instance_path;
-            // A validation lane keeps the template path exactly as the concrete path does.
-            let private_failure_candidate = private_failure_candidate.map(|template_path| {
-                if context.generic_template_validation {
-                    template_path
-                } else {
-                    instance_path
-                }
-            });
+            instance_signature = instantiation.signature;
             (
-                instance_path,
-                instantiation.signature,
+                instantiation.instance_path,
+                instance_signature.as_ref(),
                 ticket.map(|ticket| ReservedGenericRequest {
                     ticket,
                     request: instantiation.request,
                 }),
-                private_failure_candidate,
             )
         }
-        DeferredReceiverCallee::TraitSelectedGeneric { signature, ticket } => {
+        DeferredReceiverCallee::ExactGeneric {
+            ref contract,
+            ticket,
+        } => {
             let receiver_type_id = expression_builder
                 .view_owned(receiver_expression)?
                 .require_single(ValueReceiverContext::ReceiverBase)?;
-            if receiver_type_id != signature.parameters[0].type_id {
+            // A trait requirement stays authoritative, even when the implementation has
+            // different parameter names or defaults.
+            let signature = contract.signature();
+            let trait_requirement =
+                matches!(contract, ExactGenericReceiverContract::TraitRequirement(_));
+            if trait_requirement && receiver_type_id != signature.parameters[0].type_id {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
                     "a retained trait call completed with a different receiver type",
                 )
                 .into());
             }
-            // Look up the already selected implementation by its exact path, not the member name.
+            // Recover the already selected implementation by its exact path, not the member name.
             let template = context
                 .lookup_generic_function_template(&method_path)
                 .ok_or_else(|| {
                     InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
-                        "a retained trait call lost its selected generic implementation",
+                        "a retained method call lost its selected generic implementation",
                     )
                 })?;
             let instantiation =
                 instantiate_generic_receiver_method(GenericReceiverMethodInstantiationInput {
                     template,
                     receiver: GenericReceiverMethodReceiver::KnownType(receiver_type_id),
-                    // Requirement validation below can wrap a completed payload into an option.
-                    authored_arguments: &[],
+                    authored_arguments: if trait_requirement {
+                        &[]
+                    } else {
+                        &completed_arguments
+                    },
                     call_span,
                     scope_context: context,
                     type_interner: &mut *type_interner,
@@ -1306,28 +1385,40 @@ fn complete_reserved_receiver_call<'env, S: DeferredExpressionCompletion<'env> +
                     string_table: &mut *string_table,
                     path_fork: &mut *path_fork,
                 })?;
-            if instantiation.signature.return_contract != signature.return_contract {
+            if trait_requirement
+                && instantiation.signature.return_contract != signature.return_contract
+            {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
                     "a retained trait call's instance changed the selected result contract",
                 )
                 .into());
             }
-            let instance_path = instantiation.instance_path;
+            let signature = if trait_requirement {
+                signature
+            } else {
+                instance_signature = instantiation.signature;
+                instance_signature.as_ref()
+            };
             (
-                instance_path,
+                instantiation.instance_path,
                 signature,
                 ticket.map(|ticket| ReservedGenericRequest {
                     ticket,
                     request: instantiation.request,
                 }),
-                private_failure_candidate.map(|_| instance_path),
             )
         }
-        DeferredReceiverCallee::Concrete { signature, request } => {
-            (method_path, signature, request, private_failure_candidate)
-        }
+        DeferredReceiverCallee::Concrete(ref signature) => (method_path, signature, None),
     };
+    // Generic template validation keeps the declared origin instead of a symbolic instance path.
+    let private_failure_candidate = private_failure_candidate.map(|declared_path| {
+        if context.generic_template_validation {
+            declared_path
+        } else {
+            method_path
+        }
+    });
 
     let type_check_context = type_interner.type_check_context();
     let args = resolve_call_arguments(

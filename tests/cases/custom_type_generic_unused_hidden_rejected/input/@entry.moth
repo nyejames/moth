@@ -1,1 +1,2 @@
-Envelope type T = (settings = (limit I32 = 4))
+T = {}
+Envelope of T = (settings = (limit I32 = 4))

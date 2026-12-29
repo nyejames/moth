@@ -2,3 +2,10 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-TYPE-0005"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0005"
+reason = "incompatible_choice_comparison.payload_equality_not_supported"
+path = "input/@entry.moth"
+line = 11
+count = 1

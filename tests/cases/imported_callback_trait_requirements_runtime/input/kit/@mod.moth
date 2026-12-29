@@ -6,13 +6,17 @@ SHOW = {
 }
 
 
+TShow = SHOW
+T = OWN_SHOW
+U = {}
+
 $export
-describe type T is SHOW {value T, suffix String -> String:
+describe {value TShow, suffix String -> String:
     return value.show({kid: return [:[kid.show({other: return "inner"})][suffix]]})
 }
 
 $export
-rename type T is SHOW {value ~T:
+rename {value ~TShow:
     ~value.edit({target, label:
         ~target.edit({inner, text: })
     })
@@ -41,18 +45,18 @@ pick {this Kid, choose {must NOT_FAIL, left Kid, right Kid -> Kid} -> Kid:
     return choose(this, copy this)
 }
 
-inner_describe type T is OWN_SHOW {value T, suffix String -> String:
+inner_describe {value T, suffix String -> String:
     return value.show({kid: return [:[kid.show({other: return "inner"})][suffix]]})
 }
 
-inner_rename type T is OWN_SHOW {value ~T:
+inner_rename {value ~T:
     ~value.edit({target, label:
         ~target.edit({inner, text: })
     })
 }
 
 $export
-wrap type U {seed U, title String -> String:
+wrap {seed U, title String -> String:
     kid ~= Kid(copy title)
     inner_rename(~kid)
     return inner_describe(kid, "?")

@@ -1,6 +1,8 @@
-@provider make_box, Box
+@provider make_box, RenderBox as Box
 
-wrap type T {value T  -> String:
+Item = {}
+
+wrap {value Item -> String:
     return make_box().render()
 }
 

@@ -47,24 +47,77 @@ pub(super) fn validate_wasm_rendered_output(
     index: &BuiltArtifactIndex<'_>,
     expectation: &RenderedOutputExpectation,
 ) -> Option<(String, FailureKind)> {
-    let rendered = match execute_wasm_page_in_node(index) {
-        Ok(output) => output,
-        Err(error) => return Some((error.message, FailureKind::HarnessFailed)),
-    };
+    if expectation.root_assertion_count() != 0 {
+        let rendered =
+            match execute_wasm_page_in_node(index, "page.js", "page.wasm", "page.wasm", None) {
+                Ok(output) => output,
+                Err(error) => return Some((error.message, FailureKind::HarnessFailed)),
+            };
+        if let Some(failure) = validate_rendered_output_result(&rendered, expectation) {
+            return Some(failure);
+        }
+    }
 
-    validate_rendered_output_result(&rendered, expectation)
+    let successful_run = RenderedOutputExpectation::default();
+    for page in &expectation.wasm_pages {
+        let js_path = format!("{}/page.js", page.directory);
+        let wasm_path = format!("{}/page.wasm", page.directory);
+        let encoded;
+        let fetch_path = match page.wasm_fetch_path.as_deref() {
+            Some(path) => path,
+            None => {
+                encoded = crate::build_system::output::percent_encode_url_path(&wasm_path);
+                &encoded
+            }
+        };
+        let rendered = match execute_wasm_page_in_node(
+            index,
+            &js_path,
+            &wasm_path,
+            fetch_path,
+            page.document_path.as_deref(),
+        ) {
+            Ok(output) => output,
+            Err(error) => {
+                return Some((
+                    format!("{js_path}: {}", error.message),
+                    FailureKind::HarnessFailed,
+                ));
+            }
+        };
+        let failure = validate_rendered_output_result(&rendered, &successful_run)
+            .or_else(|| validate_exact_output(&rendered.combined_output(), &page.exact));
+        if let Some((message, kind)) = failure {
+            return Some((format!("{js_path}: {message}"), kind));
+        }
+    }
+
+    None
 }
 
 fn execute_wasm_page_in_node(
     index: &BuiltArtifactIndex<'_>,
+    js_path: &str,
+    wasm_path: &str,
+    fetch_path: &str,
+    document_path: Option<&str>,
 ) -> Result<RenderedOutput, RenderHarnessError> {
-    let page_js = required_text_artifact(index, "page.js", ArtifactKind::Js)?;
-    let page_wasm = required_wasm_artifact(index, "page.wasm")?;
+    let path = js_path
+        .rsplit_once('/')
+        .map(|(directory, _)| format!("{directory}/index.html"));
+    let path = path.as_deref().unwrap_or("index.html");
+    let html = required_text_artifact(index, path, ArtifactKind::Html)?;
+    let shell = super::artifacts::validated_html_shell(html)
+        .map_err(|reason| RenderHarnessError::artifact(format!("{path}: {reason}")))?;
+    let page = super::wasm::wasm_document(&shell).map_err(RenderHarnessError::artifact)?;
+    let page_js = required_text_artifact(index, js_path, ArtifactKind::Js)?;
+    let page_wasm = required_wasm_artifact(index, wasm_path)?;
 
     with_harness_workspace(|workspace| {
         workspace.write("page.js", page_js)?;
-        workspace.write("page.wasm", page_wasm)?;
-        run_wasm_harness_in(workspace.path())
+        // The browser resolves the fetch address separately from the emitted artifact path.
+        workspace.write_relative(Path::new("page.wasm"), page_wasm)?;
+        run_wasm_harness_in(workspace.path(), fetch_path, document_path, Some(&page))
     })
 }
 
@@ -72,10 +125,25 @@ fn execute_wasm_page_in_node(
 ///
 /// The harness resolves `page.js` and `page.wasm` through `__dirname`, so no path ever crosses a
 /// text boundary and a non-UTF-8 workspace path cannot be lossily rewritten.
-fn run_wasm_harness_in(directory: &Path) -> Result<RenderedOutput, RenderHarnessError> {
+fn run_wasm_harness_in(
+    directory: &Path,
+    fetch_path: &str,
+    document_path: Option<&str>,
+    page: Option<&super::wasm::WasmDocument<'_>>,
+) -> Result<RenderedOutput, RenderHarnessError> {
     let harness_path = directory.join("harness.js");
     std::fs::File::create(&harness_path)
         .and_then(|mut harness| {
+            let document = document_path.map(|path| format!("/{path}"));
+            writeln!(
+                harness,
+                "const __moth_expected_wasm = new URL({}, 'https://moth.invalid/');\n\
+                 const __moth_document = new URL({}, __moth_expected_wasm);\n\
+                 const __moth_page = {};",
+                serde_json::Value::from(fetch_path),
+                serde_json::Value::from(document.as_deref().unwrap_or("index.html")),
+                serde_json::to_string(&page)?,
+            )?;
             harness.write_all(NODE_WASM_HARNESS_PREFIX.as_bytes())?;
             harness.write_all(NODE_TERMINAL_PROTOCOL.as_bytes())?;
             harness.write_all(NODE_WASM_HARNESS_SUFFIX.as_bytes())
@@ -98,7 +166,7 @@ fn run_wasm_harness_in(directory: &Path) -> Result<RenderedOutput, RenderHarness
 pub(crate) fn execute_wasm_harness_for_test(
     directory: &Path,
 ) -> Result<RenderedOutput, RenderHarnessError> {
-    run_wasm_harness_in(directory)
+    run_wasm_harness_in(directory, "page.wasm", None, None)
 }
 
 /// Test-only view of the artifact-requirement boundary.
@@ -214,8 +282,9 @@ fn validate_rendered_output_result(
         }
     }
 
-    if let Some(failure) =
-        validate_rendered_output_fragments(&rendered.combined_output(), expectation)
+    if expectation.root_assertion_count() != 0
+        && let Some(failure) =
+            validate_rendered_output_fragments(&rendered.combined_output(), expectation)
     {
         return Some(failure);
     }
@@ -300,26 +369,10 @@ pub(super) fn validate_rendered_output_fragments(
     rendered_output: &str,
     expectation: &RenderedOutputExpectation,
 ) -> Option<(String, FailureKind)> {
-    if let Some(expected) = &expectation.exact {
-        let normalized_expected = normalize_line_endings(expected);
-        let normalized_actual = normalize_line_endings(rendered_output);
-        if normalized_expected != normalized_actual {
-            // Both sides are reported escaped and post-normalization, and the first differing
-            // byte is named. Printing the raw text makes a whitespace-only mismatch — an extra
-            // captured newline, a trailing space — look like two identical lines, which is a
-            // failure report that cannot be acted on. Reporting the authored text instead of the
-            // normalized text would also describe a difference the comparison never made.
-            let difference_offset =
-                first_difference_offset(&normalized_expected, &normalized_actual);
-            return Some((
-                format!(
-                    "Rendered output did not exactly match; first difference at byte \
-                     {difference_offset}.\nExpected output:\n{normalized_expected:?}\nActual \
-                     output:\n{normalized_actual:?}"
-                ),
-                FailureKind::RenderedOutputExactMismatch,
-            ));
-        }
+    if let Some(expected) = &expectation.exact
+        && let Some(failure) = validate_exact_output(rendered_output, expected)
+    {
+        return Some(failure);
     }
 
     if !expectation.contains_in_order.is_empty()
@@ -369,6 +422,25 @@ pub(super) fn validate_rendered_output_fragments(
     }
 
     None
+}
+
+fn validate_exact_output(actual: &str, expected: &str) -> Option<(String, FailureKind)> {
+    let normalized_expected = normalize_line_endings(expected);
+    let normalized_actual = normalize_line_endings(actual);
+    if normalized_expected == normalized_actual {
+        return None;
+    }
+
+    // Escaped, normalized text and a byte offset make whitespace mismatches visible.
+    let difference_offset = first_difference_offset(&normalized_expected, &normalized_actual);
+    Some((
+        format!(
+            "Rendered output did not exactly match; first difference at byte \
+             {difference_offset}.\nExpected output:\n{normalized_expected:?}\nActual \
+             output:\n{normalized_actual:?}"
+        ),
+        FailureKind::RenderedOutputExactMismatch,
+    ))
 }
 
 fn normalize_line_endings(text: &str) -> String {
@@ -763,9 +835,15 @@ const path = require("path");
 const __moth_wasm_dir = __dirname;
 const __moth_events = [];
 const __moth_slot_by_id = new Map();
+const __moth_mounts = new Set(__moth_page?.mounts);
+const __moth_fetched = new WeakSet();
+let __moth_starts = 0;
 
 console.log = (...args) => __moth_events.push({ type: 'console', text: args.map(String).join(' ') });
 function __moth_get_slot(id) {
+    if (__moth_page && !__moth_mounts.has(id)) {
+        throw new TypeError(`Missing runtime mount slot: ${id}`);
+    }
     if (!__moth_slot_by_id.has(id)) {
         const slot = {
             id,
@@ -787,11 +865,18 @@ globalThis.document = {
     createTextNode: (text) => ({ textContent: String(text) })
 };
 globalThis.fetch = async (url) => {
-    const relative_path = String(url).replace(/^\.\//, "");
-    const bytes = fs.readFileSync(path.join(__moth_wasm_dir, relative_path));
-    return {
-        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-    };
+    try {
+        if (new URL(url, __moth_document).href !== __moth_expected_wasm.href) {
+            throw new Error(`Unexpected Wasm fetch ${url}; expected ${__moth_expected_wasm.pathname}`);
+        }
+        const bytes = fs.readFileSync(path.join(__moth_wasm_dir, "page.wasm"));
+        const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        __moth_fetched.add(buffer);
+        return { arrayBuffer: async () => buffer };
+    } catch (error) {
+        __moth_report_harness_failure(error);
+        throw error;
+    }
 };
 "#;
 
@@ -806,8 +891,41 @@ __moth_runtime_trap_message_hook = (error) => {
     return null;
 };
 
+// The fetch adapter supplies bytes, not a streaming Response. Observe the actual
+// sibling instance used by the bootstrap's byte fallback, not the number of fetches.
+if (__moth_page) {
+    const instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = async (bytes, imports) => {
+        const result = await instantiate(bytes, imports);
+        if (__moth_fetched.has(bytes)) {
+            const exports = result.instance.exports;
+            const observed = Object.create(exports);
+            Object.defineProperty(observed, 'moth_start', { value: (...args) => {
+                __moth_starts++;
+                return exports.moth_start(...args);
+            }});
+            Object.defineProperty(result.instance, 'exports', { value: observed });
+        }
+        return result;
+    };
+    __moth_summary_error_hook = () => __moth_starts === 1 ? null :
+        new Error(`Expected sibling Wasm moth_start exactly once, observed ${__moth_starts}`);
+}
+
 (async () => {
     try {
+        if (__moth_page) {
+            const expectedScript = new URL('page.js', __moth_expected_wasm);
+            if (new URL(__moth_page.bootstrap, __moth_document).href !== expectedScript.href) {
+                throw new TypeError(`Unexpected Wasm bootstrap ${__moth_page.bootstrap}; expected ${expectedScript.pathname}`);
+            }
+            if (__moth_page.other_scripts.some(src => new URL(src, __moth_document).href === expectedScript.href)) {
+                throw new TypeError('Expected the Wasm bootstrap exactly once');
+            }
+            if (__moth_mounts.size !== __moth_page.mounts.length) {
+                throw new TypeError('Duplicate runtime mount slot');
+            }
+        }
         const page_js = fs.readFileSync(path.join(__moth_wasm_dir, "page.js"), "utf8");
         const page_completion = (0, eval)(page_js);
         await page_completion;

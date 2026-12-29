@@ -1,0 +1,14 @@
+Number = NUMERIC
+Whole = INTEGER
+
+whole_positive {
+    value Whole -> Bool
+:
+    return value > 0
+}
+
+relay {
+    value Number -> Bool
+:
+    return whole_positive(value)
+}

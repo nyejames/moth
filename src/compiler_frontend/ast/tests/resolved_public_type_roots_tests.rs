@@ -28,7 +28,7 @@ use crate::compiler_frontend::datatypes::definitions::{
     CustomTypeDefinition, CustomVariantDefinition,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
+use crate::compiler_frontend::datatypes::generic_parameters::{GenericLimit, TypeParameterId};
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterListId, NominalTypeId, TypeId, builtin_type_ids,
 };
@@ -933,20 +933,22 @@ fn missing_active_root_function_signature_in_method_pass_is_internal_error() {
 //  Transient trait source fact retention
 // ---------------------------------------------------------------------------
 
-/// Register a generic parameter list with one parameter whose declaration-site
-/// `TraitId` bounds are supplied through `resolved_bounds_by_local`, matching how the real
-/// AST environment builder registers generic parameter lists.
-fn register_param_list_with_bounds(
+fn register_trait_limited_parameter(
     env: &mut TypeEnvironment,
     string_table: &mut StringTable,
     param_name: &str,
-    bound_trait_ids: Vec<TraitId>,
+    trait_id: TraitId,
 ) -> GenericParameterListId {
-    let mut bounds_by_local: FxHashMap<TypeParameterId, Vec<TraitId>> = FxHashMap::default();
-    bounds_by_local.insert(TypeParameterId(0), bound_trait_ids);
+    let parameter = TypeParameterId(0);
     env.register_generic_parameter_list(
-        [(TypeParameterId(0), string_table.intern(param_name))].into_iter(),
-        &bounds_by_local,
+        [(parameter, string_table.intern(param_name))].into_iter(),
+        &FxHashMap::from_iter([(
+            parameter,
+            GenericLimit::Trait {
+                identity: trait_id,
+                direct: false,
+            },
+        )]),
     )
     .list_id
 }
@@ -993,11 +995,11 @@ fn retains_source_trait_fact_for_generic_struct_bound() {
         int_type_id,
     );
 
-    let list_id = register_param_list_with_bounds(
+    let list_id = register_trait_limited_parameter(
         &mut type_environment,
         &mut string_table,
         "T",
-        vec![source_trait_id],
+        source_trait_id,
     );
 
     let struct_path = path("public_struct", &mut string_table, &mut path_fork);
@@ -1059,11 +1061,11 @@ fn retains_core_trait_fact_for_generic_struct_bound() {
     let displayable_trait_id =
         trait_environment.register_core_displayable(&mut type_environment, &mut string_table);
 
-    let list_id = register_param_list_with_bounds(
+    let list_id = register_trait_limited_parameter(
         &mut type_environment,
         &mut string_table,
         "T",
-        vec![displayable_trait_id],
+        displayable_trait_id,
     );
 
     let struct_path = path("public_struct", &mut string_table, &mut path_fork);
@@ -1122,11 +1124,11 @@ fn missing_trait_definition_for_bound_is_infrastructure_failure() {
     // A TraitId that is neither core nor source: no definition and no classification.
     let unknown_trait_id = TraitId(99);
 
-    let list_id = register_param_list_with_bounds(
+    let list_id = register_trait_limited_parameter(
         &mut type_environment,
         &mut string_table,
         "T",
-        vec![unknown_trait_id],
+        unknown_trait_id,
     );
 
     let struct_path = path("public_struct", &mut string_table, &mut path_fork);

@@ -53,9 +53,11 @@ both receiving witnesses in authored order, independent of traversal order.
 A trait requirement, overload, failure effect, proven value range, backend
 capability or optimisation never chooses a numeric type.
 
-This bounded process does not add general type inference. Function signatures,
-fields, public interfaces and named constants remain concrete at their existing
-declaration boundaries. No pending numeric unknown crosses a module boundary.
+This bounded process does not add general type inference. Signatures and
+field declarations in Custom Types state their types explicitly. An anonymous
+constant record can infer a field's type from its initialiser.
+Named constants resolve to concrete types within their declarations. No pending
+numeric unknown crosses a module boundary.
 
 ### Receiving, peer and default priority
 
@@ -217,6 +219,30 @@ changing to satisfy a wider decimal receiver.
 
 `Dec` context reaches a power base but not its exponent. The exponent uses the
 separate `I32` rule below.
+
+### Generic numeric context
+
+A raw literal can take the type of a generic numeric receiver or peer only
+if its spelling is valid for every member of that parameter's limit.
+
+[codeblock, $code "moth":
+    Count = INT_16_PLUS
+
+    next_batch {
+        offset Count -> Count, Error!
+    :
+        return offset + 1_000
+    }
+
+    start I16 = 20
+    offset = next_batch(start) catch then 0
+]
+
+`1_000` fits every `INT_16_PLUS` type, so it materialises here as `I16`.
+The addition can still overflow at the selected width. The same literal
+would not fit an `INTEGER` limit because it exceeds the range of `I8`.
+A named constant retains its declared type and cannot stand in for a raw
+generic literal. See @../generics/#generic-limits (Generic limits).
 
 ### Cast and operator barriers
 

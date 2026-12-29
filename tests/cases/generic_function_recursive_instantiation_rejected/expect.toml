@@ -13,14 +13,14 @@ count = 1
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/helpers.moth"
-line = 2
+line = 4
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 path = "input/helpers.moth"
-line = 1
+line = 3
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 3
 path = "input/helpers.moth"
-line = 1
+line = 3

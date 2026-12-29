@@ -14,7 +14,9 @@ runtime_link {-> String:
     return @::hello-world
 }
 
+T = {}
+
 $export
-wrapped_link type T {value T -> String:
+wrapped_link {value T -> String:
     return [:[@::(second)]]
 }

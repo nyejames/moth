@@ -2,13 +2,16 @@ TEXT_VALUE = {
     value String,
 }
 
-Box type Item = (
+Item = {}
+ItemTextValue = TEXT_VALUE
+
+Box of Item = (
     shelf I32 = 4,
     value Item,
 )
 
-read_value type Item is TEXT_VALUE {
-    item Item -> String
+read_value {
+    item ItemTextValue -> String
 :
     return item.value
 }

@@ -254,15 +254,17 @@ fn selection_substitutes_nested_types_and_the_whole_receiver() {
 #[test]
 fn applied_conversion_selection_reports_both_conflicting_methods() {
     let source = r#"
- Box type Item, Flag = (value Item, enabled Flag)
+ Item = {}
+ Flag = {}
+ Box of Item, Flag = (value Item, enabled Flag)
  
- to_string type Item, Flag {
+ to_string {
      this Box of Item, Flag -> Item
  :
      return this.value
  }
  
- try_to_string type Item, Flag {
+ try_to_string {
      this Box of Item, Flag -> String, Error!
  :
      return "fallback"

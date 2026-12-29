@@ -13,7 +13,9 @@ ratio {this Pair -> I32:
     return this.left // this.right
 }
 
-select_pair type Item is CHECKED {item Item -> I32: return 42}
+Item = CHECKED
+
+select_pair {item Item -> I32: return 42}
 
 result = select_pair(Pair(1, 2))
 

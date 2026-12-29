@@ -1,0 +1,33 @@
+@warehouse Crate, empty_stock as remote_empty
+
+Item = {}
+
+combine_stock {
+    first [Item], second [Item] -> [Item]
+:
+    return [..first, ..second]
+}
+
+replay_stock {
+    incoming [Item] -> [Item]
+:
+    -- Here the sibling supplies an owner-local parameter, not a concrete type.
+    replayed = combine_stock(remote_empty(), incoming)
+    return replayed
+}
+
+flags Crate of Bool = Crate([true, false])
+names Crate of String = Crate(["nuts", "bolts"])
+flag_stock = replay_stock(flags.prepend_stock(prefix = remote_empty()))
+name_stock = replay_stock(names.prepend_stock(prefix = remote_empty()))
+
+known [Bool] = [false]
+other [Bool] = [true, true]
+dependent_stock = flags.prepend_stock(prefix = combine_stock(remote_empty(), known))
+independent_stock = flags.prepend_stock(prefix = combine_stock(
+    combine_stock(known, other),
+    combine_stock(other, known),
+))
+
+$runtime
+[:flags=[loop flag_stock |flag|:([flag])] names=[loop name_stock |name|:([name])] dependent=[loop dependent_stock |flag|:([flag])] independent=[loop independent_stock |flag|:([flag])]]

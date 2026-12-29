@@ -41,9 +41,25 @@ its caller can recover with an ordinary `catch`.
 and the required method signatures. The compiler owns those trait names.
 Use them without an import. A type can meet only one of the two contracts
 for a given target. The traits provide source conversions to those
-targets only. A core limit lets a generic body write `cast`, not call a
-conversion method by name. A named Custom Type can expose that method for
-ordinary dot calls, but a builtin cast doesn't create a receiver method.
+targets only. A core limit lets a generic body write `cast` to the concrete
+target, not call a conversion method by name.
+
+[codeblock, $code "moth":
+    Convertible = TRY_CASTABLE_TO_I32
+
+    read_count {
+        source Convertible -> I32, Error!
+    :
+        return cast source
+    }
+
+    count = read_count("unknown") catch then 0
+]
+
+`Convertible` supplies source evidence. The `I32` return slot supplies the
+target and `Error!` carries a possible conversion failure. A named Custom
+Type can expose its conversion method for ordinary dot calls, but a builtin
+cast doesn't create a receiver method.
 
 ### Outside cast design scope
 

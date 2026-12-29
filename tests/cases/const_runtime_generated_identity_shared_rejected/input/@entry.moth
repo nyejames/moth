@@ -5,7 +5,9 @@ pair #{  -> Box, [I32]:
     return Box(child), child
 }
 
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 

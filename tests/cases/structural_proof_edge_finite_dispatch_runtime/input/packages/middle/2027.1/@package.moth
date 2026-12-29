@@ -1,8 +1,19 @@
 @flow relay, Wrap
-@finish Done
+@finish make_done
+
+Value = {}
 
 $export
-Middle type Value = (value Value)
-step type Value {this Middle of Value -> I32:
-    return relay(Done(Wrap(this.value)))
+Middle of Value = (value Value)
+
+step {this Middle of Value -> I32:
+    wrapped Wrap of Value = Wrap(this.value)
+    return relay(make_done(wrapped))
+}
+
+$export
+make_middle {
+    value Value -> Middle of Value
+:
+    return Middle(value)
 }

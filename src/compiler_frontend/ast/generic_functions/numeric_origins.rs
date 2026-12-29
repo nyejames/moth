@@ -1,58 +1,59 @@
 //! Numeric-origin linking for retained generic signatures.
 //!
-//! WHAT: links one retained generic call's declared signature, or one retained generic nominal
-//!       constructor's declared fields, to the numeric origins of its arguments. A free call also
-//!       links its expected immediate result. Produces the symbolic result shapes and, for free
-//!       calls, the error return, which is concrete only when the signature fixes it.
-//! WHY: generic callables and generic nominal constructors share one signature-linking rule, so a
-//!      declared parameter binds from the same argument evidence and projects through the same
-//!      declared substitution whichever declaration owns it. A numeric literal passed to a generic
-//!      parameter must keep its numeric class open until body completion resolves the whole
-//!      expression. Binding the parameter from a default at call parse time would fix the class
-//!      too early.
+//! Link argument origins through the callable's declared signature. A pending
+//! argument contributes no type: only an independently determined slot can
+//! supply its missing success type or nominal application. Numeric parameters
+//! keep their origin open until the surrounding expression has been linked.
 
 use crate::compiler_frontend::ast::expressions::call_argument::ParameterSlot;
 use crate::compiler_frontend::ast::expressions::call_arguments::expected_type_for_resolved_parameter;
-use crate::compiler_frontend::ast::expressions::call_validation::CallDiagnosticName;
-use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorField;
+use crate::compiler_frontend::ast::expressions::call_validation::{
+    ExpectedParameterType, ParameterExpectation,
+};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExpressionOperationView,
+};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
-use crate::compiler_frontend::ast::generic_functions::calls::GenericCallExpectedContext;
+use crate::compiler_frontend::ast::generic_functions::calls::{
+    GenericBindingEvidenceLocations, GenericCallExpectedContext, receiving_payload,
+};
 use crate::compiler_frontend::ast::generic_functions::diagnostics::cannot_infer_generic_function_arguments;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::numeric_construction::{
-    DeferredCallArgument, NumericConstructionState,
+    DeferredCallArgument, DeferredGenericCall, NumericClassId, NumericConstructionState,
+    ReceiverWitness, item_is_literal_recipe_shape,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeBinding, KnownShapeBindingRange, KnownShapeId, declared_projection,
-    register_shape_witness, union_shape_classes,
+    exact_shape_type, register_shape_witness, register_symbolic_literal_shape_witness,
+    union_signature_shape_classes,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::invalid_generic_instantiation;
-use crate::compiler_frontend::compiler_messages::{
-    InvalidGenericInstantiationReason, ValueReceiverContext,
-};
+use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
+use crate::compiler_frontend::instrumentation::ast_counters::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Borrowed inputs for linking one retained generic call's numeric signature.
 ///
 /// WHAT: the template, the call's retained and ready arguments, the caller's immediate-result
-///       evidence, and the interners needed to build symbolic shapes and diagnostics.
+///       evidence, and the interners needed to build symbolic shapes and diagnostics. Retained raw
+///       arguments record any symbolic literal destination this call establishes.
 /// WHY: one input bundle keeps the link entry point from growing a long positional list.
 pub(crate) struct GenericNumericSignatureInput<'a, 'b> {
     pub(crate) template: &'a GenericFunctionTemplate,
-    pub(crate) arguments: &'a [DeferredCallArgument],
+    pub(crate) arguments: &'a mut [DeferredCallArgument],
+    pub(crate) expectations: &'a mut [ParameterExpectation],
     pub(crate) expected_context: GenericCallExpectedContext<'a>,
     pub(crate) context: &'a ScopeContext,
     pub(crate) type_interner: &'a mut AstTypeInterner<'b>,
@@ -81,6 +82,12 @@ pub(crate) enum GenericErrorReturn {
     Retained(KnownShapeId),
 }
 
+/// An existing error link (or no declaration), or a new node owned by this wait.
+enum PendingErrorReturn {
+    Linked(Option<GenericErrorReturn>),
+    Waiting(KnownShapeId),
+}
+
 /// The symbolic signature of one retained generic call.
 ///
 /// WHAT: one result shape per success return, plus the error return when the signature declares one.
@@ -88,6 +95,36 @@ pub(crate) enum GenericErrorReturn {
 pub(crate) struct GenericNumericSignature {
     pub(crate) result_shapes: Vec<KnownShapeId>,
     pub(crate) error_return: Option<GenericErrorReturn>,
+    pub(super) waiting: Option<Box<super::waiting::WaitingArgument>>,
+    pub(super) has_waiting_arguments: bool,
+}
+
+impl GenericNumericSignature {
+    fn pending(
+        missing: Vec<StringId>,
+        blocking_argument: Option<usize>,
+        owned_producers: std::ops::Range<usize>,
+        has_waiting_arguments: bool,
+        pending_error: PendingErrorReturn,
+    ) -> Self {
+        let (error_return, error_shape) = match pending_error {
+            PendingErrorReturn::Linked(error_return) => (error_return, None),
+            PendingErrorReturn::Waiting(shape) => {
+                (Some(GenericErrorReturn::Retained(shape)), Some(shape))
+            }
+        };
+        Self {
+            result_shapes: Vec::new(),
+            error_return,
+            has_waiting_arguments,
+            waiting: Some(Box::new(super::waiting::WaitingArgument {
+                missing,
+                blocking_argument,
+                owned_producers,
+                error_shape,
+            })),
+        }
+    }
 }
 
 /// Link a retained generic call's numeric origins to its declared signature.
@@ -104,9 +141,35 @@ pub(crate) struct GenericNumericSignature {
 pub(crate) fn link_generic_numeric_signature(
     input: GenericNumericSignatureInput<'_, '_>,
 ) -> Result<GenericNumericSignature, ExpressionParseError> {
+    let signature = link_one(GenericNumericSignatureInput {
+        arguments: &mut *input.arguments,
+        expectations: &mut *input.expectations,
+        type_interner: &mut *input.type_interner,
+        ..input
+    })?;
+    if signature.has_waiting_arguments && signature.waiting.is_none() {
+        super::waiting::resume_arguments(
+            input.arguments,
+            input.expectations,
+            input.context,
+            input.type_interner,
+            input.expression_builder,
+            input.path_fork,
+        )?;
+    }
+    Ok(signature)
+}
+
+/// Link one node without walking its descendants. Each waiting node re-enters
+/// here once, and only after its parent has supplied a success requirement.
+pub(super) fn link_one(
+    input: GenericNumericSignatureInput<'_, '_>,
+) -> Result<GenericNumericSignature, ExpressionParseError> {
+    increment_ast_counter(AstCounter::GenericSignatureLinks);
     let GenericNumericSignatureInput {
         template,
         arguments,
+        expectations,
         expected_context,
         context,
         type_interner,
@@ -137,16 +200,24 @@ pub(crate) fn link_generic_numeric_signature(
         parameters,
         type_bindings: GenericTypeBindings::new(),
         shape_bindings: FxHashMap::default(),
+        symbolic_peer_witnesses: FxHashMap::default(),
         call_span,
     };
+
+    let has_waiting_arguments = arguments.iter().any(|argument| matches!(argument,
+        DeferredCallArgument::Retained {shape,expression} if shape.origin_shape.is_none() && super::waiting::waiting_call(&expression.items).is_some()));
+    let mut evidence = GenericBindingEvidenceLocations::new();
 
     if let Some(receiver_shape) = known_receiver_shape {
         // The receiver is the template's first declared parameter, so it takes no offset.
         let declared = declared_parameter_type(template, ParameterSlot::new(0), 0)?;
         linker.bind_shape(declared, receiver_shape)?;
+        if has_waiting_arguments {
+            evidence
+                .record_first_bindings(linker.type_bindings.parameters_bound_since(0), call_span);
+        }
     }
-
-    for argument in arguments {
+    for argument in &*arguments {
         match argument {
             DeferredCallArgument::Ready(call) => {
                 // An argument with no declared slot carries no generic evidence; ordinary
@@ -156,29 +227,58 @@ pub(crate) fn link_generic_numeric_signature(
                 };
                 let declared = declared_parameter_type(template, slot, receiver_slot_offset)?;
                 let view = expression_builder.view(call.value)?;
-                let type_id = view.require_single(ValueReceiverContext::FunctionArgument)?;
-                linker.bind_type(declared, type_id);
-            }
-            DeferredCallArgument::Retained { shape, .. } => {
-                let Some(slot) = shape.parameter_slot else {
+                if matches!(view.operation(), ExpressionOperationView::Closure(_)) {
                     continue;
-                };
-                if let Some(origin) = shape.origin_shape {
-                    let declared = declared_parameter_type(template, slot, receiver_slot_offset)?;
-                    linker.bind_shape(declared, origin)?;
+                }
+                let type_id = view.require_single(ValueReceiverContext::FunctionArgument)?;
+                if has_waiting_arguments {
+                    evidence.collect(
+                        template,
+                        &mut linker.type_bindings,
+                        linker.environment,
+                        path_fork,
+                        (declared, type_id),
+                        call.span,
+                    )?;
+                } else {
+                    linker.bind_type(declared, type_id);
                 }
             }
-            DeferredCallArgument::Forward { shape, .. } => {
+            DeferredCallArgument::Retained { shape, .. }
+            | DeferredCallArgument::Forward { shape, .. } => {
                 let (Some(slot), Some(origin)) = (shape.parameter_slot, shape.origin_shape) else {
                     continue;
                 };
                 let declared = declared_parameter_type(template, slot, receiver_slot_offset)?;
-                linker.bind_shape(declared, origin)?;
+                if has_waiting_arguments
+                    && let Some(actual) =
+                        crate::compiler_frontend::ast::numeric_known_shape::exact_shape_type(
+                            linker.state,
+                            linker.environment,
+                            origin,
+                        )?
+                {
+                    evidence.collect(
+                        template,
+                        &mut linker.type_bindings,
+                        linker.environment,
+                        path_fork,
+                        (declared, actual),
+                        shape.value_span,
+                    )?;
+                } else {
+                    let before = linker.type_bindings.binding_count();
+                    linker.bind_shape(declared, origin)?;
+                    if has_waiting_arguments {
+                        evidence.record_first_bindings(
+                            linker.type_bindings.parameters_bound_since(before),
+                            shape.value_span,
+                        );
+                    }
+                }
             }
         }
     }
-    linker.reconcile_witnesses();
-
     // A Never template declares no success or error channel; its arguments infer from their own
     // values and evidence only, so no expected-result context or result envelope exists.
     let (returns, error_slot): (&[TypeId], Option<TypeId>) =
@@ -188,12 +288,76 @@ pub(crate) fn link_generic_numeric_signature(
             }
             crate::compiler_frontend::datatypes::FunctionReturnContract::Never => (&[], None),
         };
-    if let GenericCallExpectedContext::ImmediateResult(expected) = expected_context {
-        linker.apply_expected_results(returns, expected, &owned_producers)?;
+    if matches!(
+        expected_context,
+        GenericCallExpectedContext::WaitingArgument
+    ) && let [success] = returns
+        && linker.environment.contains_generic_parameter(*success)
+    {
+        let missing = linker.unbound_parameter_names();
+        if !missing.is_empty() {
+            // An enclosing declaration may supply the missing type. Do not add
+            // receiver witnesses, synthesize a shape or publish a request yet.
+            return Ok(GenericNumericSignature::pending(
+                missing,
+                linker.first_blocking_argument(template, arguments, receiver_slot_offset)?,
+                owned_producers,
+                has_waiting_arguments,
+                linker.pending_error_return(error_slot)?,
+            ));
+        }
+    }
+    linker.reconcile_witnesses();
+    let expected_bindings = match expected_context {
+        GenericCallExpectedContext::ImmediateResult(expected) => {
+            let before = linker.type_bindings.binding_count();
+            let bindings = linker.apply_expected_results(returns, expected, &owned_producers)?;
+            if has_waiting_arguments {
+                evidence.record_first_bindings(
+                    linker.type_bindings.parameters_bound_since(before),
+                    call_span,
+                );
+            }
+            bindings
+        }
+        GenericCallExpectedContext::WaitingArgument
+        | GenericCallExpectedContext::WaitingField(_)
+        | GenericCallExpectedContext::WaitingElement(_)
+        | GenericCallExpectedContext::ArgumentResult(_)
+        | GenericCallExpectedContext::None => GenericTypeBindings::new(),
+    };
+    if context.generic_template_validation {
+        linker.apply_symbolic_shape_receivers(&expected_bindings);
+        let actual_bindings = &linker.type_bindings;
+        apply_symbolic_literal_receivers(
+            linker.state,
+            linker.environment,
+            template,
+            arguments,
+            receiver_slot_offset,
+            |parameter| {
+                actual_bindings
+                    .get(parameter)
+                    .or_else(|| expected_bindings.get(parameter))
+            },
+            call_span,
+        )?;
     }
 
     let missing = linker.unbound_parameter_names();
     if !missing.is_empty() {
+        if has_waiting_arguments
+            && let Some(index) =
+                linker.first_blocking_argument(template, arguments, receiver_slot_offset)?
+        {
+            let call = super::waiting::waiting_argument_call(&arguments[index])
+                .expect("the selected blocker is a waiting argument");
+            return Err(super::waiting::missing_call(
+                call,
+                linker.environment,
+                path_fork,
+            ));
+        }
         return Err(cannot_infer_generic_function_arguments(
             path_fork.component(template.function_path),
             missing,
@@ -202,183 +366,172 @@ pub(crate) fn link_generic_numeric_signature(
         .into());
     }
 
+    if has_waiting_arguments
+        && let GenericCallExpectedContext::ImmediateResult(expected) = expected_context
+        && returns.len() == expected.len()
+    {
+        for (&declared, &receiver) in returns.iter().zip(expected) {
+            if linker.environment.contains_generic_parameter(declared) {
+                let actual = linker.result_evidence_payload(declared, receiver)?;
+                evidence.collect(
+                    template,
+                    &mut linker.type_bindings,
+                    linker.environment,
+                    path_fork,
+                    (declared, actual),
+                    call_span,
+                )?;
+            }
+        }
+    }
     linker.complete_type_parameter_shapes()?;
+    if has_waiting_arguments {
+        for (index, argument) in arguments.iter_mut().enumerate() {
+            let Some((slot, call, _)) = super::waiting::dependent(argument) else {
+                continue;
+            };
+            let Some(slot) = slot else {
+                return Err(super::waiting::missing_call(
+                    call,
+                    linker.environment,
+                    path_fork,
+                ));
+            };
+            let declared = declared_parameter_type(template, slot, receiver_slot_offset)?;
+            let shape = linker.envelope(declared)?;
+            let Some(receiver) =
+                crate::compiler_frontend::ast::numeric_known_shape::exact_shape_type(
+                    linker.state,
+                    linker.environment,
+                    shape,
+                )?
+            else {
+                // A sibling origin can be bound but still open. Let an enclosing
+                // success requirement supply its concrete witness before this
+                // child wakes. Absence of evidence is still blamed on the child.
+                if matches!(
+                    expected_context,
+                    GenericCallExpectedContext::WaitingArgument
+                ) {
+                    return Ok(GenericNumericSignature::pending(
+                        Vec::new(),
+                        Some(index),
+                        owned_producers,
+                        true,
+                        linker.pending_error_return(error_slot)?,
+                    ));
+                }
+                return Err(super::waiting::missing_call(
+                    call,
+                    linker.environment,
+                    path_fork,
+                ));
+            };
+            // Once a slot supplies the destination it is not an independent
+            // inference input. Ordinary final validation still checks the actual
+            // result, including a present value in an optional parameter.
+            expectations[slot.index()].expected_type = ExpectedParameterType::Known(receiver);
+        }
+    }
 
     let result_shapes = returns
         .iter()
         .map(|declared| linker.envelope(*declared))
         .collect::<Result<Vec<_>, _>>()?;
-    let error_return = linker.error_return(error_slot)?;
+    let error_return = if let Some(error) = error_slot
+        && !linker.environment.contains_generic_parameter(error)
+    {
+        Some(GenericErrorReturn::Concrete(error))
+    } else {
+        linker.error_return(error_slot)?
+    };
 
     Ok(GenericNumericSignature {
         result_shapes,
         error_return,
+        waiting: None,
+        has_waiting_arguments,
     })
 }
 
-/// Borrowed inputs for linking one retained generic nominal constructor's result shape.
+/// Route symbolic receivers through the declared results of an already linked call.
 ///
-/// WHAT: the nominal identity, its declared field views, the ready and retained arguments, the
-///       seeded contextual bindings, and the interners needed for the declared self shape and the
-///       missing-parameter diagnostic.
-/// WHY: a retained constructor needs its symbolic result shape before completion, and it must reuse
-///      the nominal's own parameters and field views rather than building a second template.
-pub(crate) struct GenericNominalShapeInput<'a, 'b> {
-    pub(crate) nominal_path: &'a PathId,
-    pub(crate) diagnostic_name: CallDiagnosticName<'static>,
-    pub(crate) declared_fields: &'a [ConstructorField],
-    pub(crate) arguments: &'a [DeferredCallArgument],
-    pub(crate) seeded_bindings: &'a GenericTypeBindings,
-    pub(crate) allow_open_inherited: bool,
-    pub(crate) context: &'a ScopeContext,
-    pub(crate) type_interner: &'a mut AstTypeInterner<'b>,
-    pub(crate) expression_builder: &'a AstExpressionBuilder,
-    pub(crate) string_table: &'a mut StringTable,
-    pub(crate) call_span: Option<SourceSpan>,
+/// Multi-bind targets and late fields can reach existing argument origins and raw recipes.
+/// They do not solve unbound parameters or replace independently established argument evidence.
+pub(crate) fn apply_linked_symbolic_literal_receivers(
+    call: &mut DeferredGenericCall,
+    expected_slots: &[Option<TypeId>],
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+) -> Result<(), ExpressionParseError> {
+    let Some(returns) = call.template.signature.return_contract.ordinary() else {
+        return Ok(());
+    };
+    let results = returns.success();
+    if call.waiting.is_some() || results.len() != expected_slots.len() {
+        return Ok(());
+    }
+
+    // Linking applied argument evidence first. A late result receiver can only reach
+    // still-open origins through the result envelopes already linked from the signature.
+    let mut state = context.numeric_state_mut();
+    for (&shape, &receiver) in call.result_shapes.iter().zip(expected_slots) {
+        if let Some(receiver) = receiver {
+            register_symbolic_literal_shape_witness(
+                &mut state,
+                environment,
+                shape,
+                receiver,
+                call.call_span,
+            );
+        }
+    }
+    let bindings = project_result_receivers(
+        environment,
+        results
+            .iter()
+            .copied()
+            .zip(expected_slots)
+            .filter_map(|(declared, receiver)| receiver.map(|receiver| (declared, receiver))),
+        &GenericTypeBindings::new(),
+    );
+    if !bindings
+        .replacement_map()
+        .values()
+        .any(|&receiver| environment.numeric_parameter_family(receiver).is_some())
+    {
+        return Ok(());
+    }
+    apply_symbolic_literal_receivers(
+        &mut state,
+        environment,
+        &call.template,
+        &mut call.arguments,
+        0,
+        |parameter| bindings.get(parameter),
+        call.call_span,
+    )
 }
 
-/// Link a retained generic nominal constructor's numeric origins to its declared self shape.
-///
-/// WHAT: binds the nominal's parameters from the seeded contextual bindings, ready argument types
-///       and retained origin shapes, then envelopes the declared self instance over its parameters.
-/// WHY: a retained constructor's consumer needs one symbolic result shape before completion. The
-///      declared self instance is the existing `KnownShape::DeclaredSubstitution` identity, so no
-///      second nominal shape system or fake function template is introduced.
-/// MUST NOT: be called while another `numeric_state` borrow is held; it takes `numeric_state_mut`.
-pub(crate) fn link_generic_nominal_result_shape(
-    input: GenericNominalShapeInput<'_, '_>,
-) -> Result<KnownShapeId, ExpressionParseError> {
-    let GenericNominalShapeInput {
-        nominal_path,
-        diagnostic_name,
-        declared_fields,
-        arguments,
-        seeded_bindings,
-        allow_open_inherited,
-        context,
-        type_interner,
-        expression_builder,
-        string_table,
-        call_span,
-    } = input;
-
-    let Some(canonical_parameters) = type_interner
-        .environment()
-        .canonical_parameters_for_nominal(nominal_path)
-    else {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::GenericMaterialisation,
-            format!(
-                "Generic nominal '{}' has no canonical parameter list after registration",
-                diagnostic_name.rendered_callee_name(string_table)
-            ),
-        )
-        .into());
-    };
-    let parameters: Vec<(GenericParameterId, StringId)> = canonical_parameters
-        .iter()
-        .map(|parameter| (parameter.id, parameter.name))
-        .collect();
-
-    let Some(nominal_id) = type_interner
-        .environment()
-        .nominal_id_for_path(nominal_path)
-    else {
-        return Err(InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
-            "a retained generic nominal constructor's declaration was missing from the type environment",
-        )
-        .into());
-    };
-    let mut parameter_type_ids = Vec::with_capacity(parameters.len());
-    for (parameter_id, _) in &parameters {
-        let Some(type_id) = type_interner
-            .environment()
-            .type_id_for_generic_parameter(*parameter_id)
-        else {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::GenericMaterialisation,
-                "a retained generic nominal constructor's parameter had no canonical TypeId",
-            )
-            .into());
-        };
-        parameter_type_ids.push(type_id);
-    }
-    let declared_self =
-        type_interner.intern_generic_instance(nominal_id, parameter_type_ids.into_boxed_slice());
-
-    let mut state = context.numeric_state_mut();
-    let mut linker = NumericSignatureLinker {
-        environment: type_interner.environment_mut_for_derived_types(),
-        state: &mut state,
-        parameters,
-        type_bindings: seeded_bindings.clone(),
-        shape_bindings: FxHashMap::default(),
-        call_span,
-    };
-
-    for argument in arguments {
-        match argument {
-            DeferredCallArgument::Ready(call) => {
-                // An argument with no declared field carries no generic evidence; ordinary
-                // validation at completion reports any routing problem.
-                let Some(slot) = call.parameter_slot else {
-                    continue;
-                };
-                let Some(field) = declared_fields.get(slot.index()) else {
-                    continue;
-                };
-                let type_id = expression_builder
-                    .view(call.value)?
-                    .require_single(ValueReceiverContext::ConstructorArgument)?;
-                linker.bind_type(field.type_id, type_id);
-            }
-            DeferredCallArgument::Retained { shape, .. }
-            | DeferredCallArgument::Forward { shape, .. } => {
-                let (Some(slot), Some(origin)) = (shape.parameter_slot, shape.origin_shape) else {
-                    continue;
-                };
-                let Some(field) = declared_fields.get(slot.index()) else {
-                    continue;
-                };
-                linker.bind_shape(field.type_id, origin)?;
-            }
+fn project_result_receivers(
+    environment: &TypeEnvironment,
+    pairs: impl Iterator<Item = (TypeId, TypeId)>,
+    argument_bindings: &GenericTypeBindings,
+) -> GenericTypeBindings {
+    let mut projected = GenericTypeBindings::new();
+    for (declared, receiver) in pairs {
+        if !environment.contains_generic_parameter(declared) {
+            continue;
         }
+        let receiver = receiving_payload(declared, receiver, environment, argument_bindings);
+        // Ordinary validation reports shape mismatches and conflicting exact results.
+        let _ = environment.try_collect_type_parameter_bindings_typeid(
+            declared,
+            receiver,
+            &mut projected,
+        );
     }
-    linker.reconcile_witnesses();
-
-    // Missing parameters are the ordinary inference error, matching the immediate constructor lane.
-    let missing = linker.unbound_parameter_names();
-    if !missing.is_empty() && !allow_open_inherited {
-        return Err(invalid_generic_instantiation(
-            Some(diagnostic_name.diagnostic_callee_name(string_table)),
-            InvalidGenericInstantiationReason::CannotInferArguments {
-                missing_parameters: missing,
-            },
-            call_span,
-        )
-        .into());
-    }
-
-    if allow_open_inherited {
-        // An unsolved inherited parameter is a declaration placeholder, not inference evidence.
-        // Its parent supplies the concrete receiver before the child recipe completes.
-        for &(parameter, _) in &linker.parameters {
-            if !linker.is_bound(parameter) {
-                let type_id = linker
-                    .environment
-                    .type_id_for_generic_parameter(parameter)
-                    .ok_or_else(|| infrastructure("inherited parameter has no canonical type"))?;
-                let shape = linker.state.intern_shape(KnownShape::Concrete {
-                    type_id,
-                    span: call_span,
-                })?;
-                linker.shape_bindings.insert(parameter, shape);
-            }
-        }
-    }
-    linker.complete_type_parameter_shapes()?;
-    let shape = linker.envelope(declared_self)?;
-    Ok(shape)
+    projected
 }
 
 /// Mutable linking state for one call.
@@ -392,6 +545,7 @@ struct NumericSignatureLinker<'a> {
     parameters: Vec<(GenericParameterId, StringId)>,
     type_bindings: GenericTypeBindings,
     shape_bindings: FxHashMap<GenericParameterId, KnownShapeId>,
+    symbolic_peer_witnesses: FxHashMap<NumericClassId, ReceiverWitness>,
     call_span: Option<SourceSpan>,
 }
 
@@ -400,12 +554,84 @@ impl NumericSignatureLinker<'_> {
         self.shape_bindings.contains_key(&parameter) || self.type_bindings.get(parameter).is_some()
     }
 
+    /// Preserve independent error evidence. Otherwise the declared error owns
+    /// one opaque shape that only this call's successful wakeup can resolve.
+    fn pending_error_return(
+        &mut self,
+        slot: Option<TypeId>,
+    ) -> Result<PendingErrorReturn, ExpressionParseError> {
+        let Some(declared) = slot else {
+            return Ok(PendingErrorReturn::Linked(None));
+        };
+        if let Some(parameter) = self.environment.bare_generic_parameter(declared) {
+            if self.shape_bindings.contains_key(&parameter) {
+                return self.error_return(slot).map(PendingErrorReturn::Linked);
+            }
+            if let Some(type_id) = self.type_bindings.get(parameter) {
+                return Ok(PendingErrorReturn::Linked(Some(
+                    GenericErrorReturn::Concrete(type_id),
+                )));
+            }
+        } else {
+            let mut generic = false;
+            let missing = self
+                .environment
+                .any_generic_parameter(declared, &mut |parameter| {
+                    generic = true;
+                    !self.is_bound(parameter)
+                });
+            if !generic {
+                return Ok(PendingErrorReturn::Linked(Some(
+                    GenericErrorReturn::Concrete(declared),
+                )));
+            }
+            if !missing {
+                self.complete_type_parameter_shapes()?;
+                return self.error_return(slot).map(PendingErrorReturn::Linked);
+            }
+        }
+        Ok(PendingErrorReturn::Waiting(
+            self.state.intern_shape(KnownShape::WaitingError)?,
+        ))
+    }
     fn unbound_parameter_names(&self) -> Vec<StringId> {
         self.parameters
             .iter()
             .filter(|(parameter, _)| !self.is_bound(*parameter))
             .map(|(_, name)| *name)
             .collect()
+    }
+
+    /// Find the first authored producer whose receiving slot still needs an unbound parameter.
+    /// A solved slot is not the cause of a different slot's missing evidence.
+    fn first_blocking_argument(
+        &self,
+        template: &GenericFunctionTemplate,
+        arguments: &[DeferredCallArgument],
+        receiver_slot_offset: usize,
+    ) -> Result<Option<usize>, ExpressionParseError> {
+        for (index, argument) in arguments.iter().enumerate() {
+            let DeferredCallArgument::Retained { shape, .. } = argument else {
+                continue;
+            };
+            let Some(slot) = shape.parameter_slot else {
+                continue;
+            };
+            if super::waiting::waiting_argument_call(argument).is_none() {
+                continue;
+            }
+            let declared = declared_parameter_type(template, slot, receiver_slot_offset)?;
+            if self
+                .environment
+                .any_generic_parameter(declared, &mut |parameter| {
+                    increment_ast_counter(AstCounter::GenericWaitingBlockerParameterVisits);
+                    !self.is_bound(parameter)
+                })
+            {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
     }
 
     /// Bind type evidence from a completed argument.
@@ -416,30 +642,13 @@ impl NumericSignatureLinker<'_> {
         if !self.environment.contains_generic_parameter(declared) {
             return;
         }
-        if !self.environment.contains_generic_parameter(actual) {
-            let _ = self.environment.try_collect_type_parameter_bindings_typeid(
-                declared,
-                actual,
-                &mut self.type_bindings,
-            );
-            return;
-        }
-        let mut evidence = GenericTypeBindings::new();
-        if self.environment.try_collect_type_parameter_bindings_typeid(
+        // Aligned receiver methods can share canonical parameters with the caller.
+        // An exact argument remains evidence even when substitution is the identity.
+        let _ = self.environment.try_collect_type_parameter_bindings_typeid(
             declared,
             actual,
-            &mut evidence,
-        ) != Ok(true)
-        {
-            return;
-        }
-        for &(parameter, _) in &self.parameters {
-            if let Some(type_id) = evidence.get(parameter)
-                && self.environment.bare_generic_parameter(type_id) != Some(parameter)
-            {
-                let _ = self.type_bindings.insert_consistent(parameter, type_id);
-            }
-        }
+            &mut self.type_bindings,
+        );
     }
 
     /// Whether this origin's value fills one declared optional layer inside `bind_shape`.
@@ -451,7 +660,9 @@ impl NumericSignatureLinker<'_> {
     ///      Peeling a concrete origin here would wrap the same value a second time in the collector.
     fn peels_declared_option(&self, shape: KnownShapeId) -> bool {
         match self.state.shape(shape) {
-            KnownShape::Concrete { .. } | KnownShape::Optional { .. } => false,
+            KnownShape::Concrete { .. }
+            | KnownShape::Optional { .. }
+            | KnownShape::WaitingError => false,
             KnownShape::Numeric(_)
             | KnownShape::Collection { .. }
             | KnownShape::Map { .. }
@@ -507,8 +718,8 @@ impl NumericSignatureLinker<'_> {
         }
         match self.state.shape(shape) {
             KnownShape::Concrete { type_id, .. } => self.bind_type(declared, type_id),
-            // A numeric leaf is not a bindable concrete type; ordinary validation reports it.
-            KnownShape::Numeric(_) => {}
+            // Neither an open numeric leaf nor a waiting error supplies structure.
+            KnownShape::Numeric(_) | KnownShape::WaitingError => {}
             KnownShape::Optional { inner } => {
                 if let Some(inner_declared) = self.environment.option_inner_type(declared) {
                     self.bind_shape(inner_declared, inner)?;
@@ -586,13 +797,14 @@ impl NumericSignatureLinker<'_> {
         Ok(())
     }
 
-    /// Record one shape per parameter, joining later shapes into the first one's class.
+    /// Record an exact argument type or join an open origin with the first one.
     ///
     /// A refused join leaves the pair separate; completion coercion reports it against each side.
     fn bind_shape_parameter(&mut self, parameter: GenericParameterId, shape: KnownShapeId) {
-        if let KnownShape::Concrete { type_id, .. } = self.state.shape(shape)
-            && self.environment.bare_generic_parameter(type_id) == Some(parameter)
-        {
+        if let KnownShape::Concrete { type_id, .. } = self.state.shape(shape) {
+            if type_id != self.environment.builtins().none {
+                let _ = self.type_bindings.insert_consistent(parameter, type_id);
+            }
             return;
         }
         match self.shape_bindings.get(&parameter).copied() {
@@ -600,8 +812,13 @@ impl NumericSignatureLinker<'_> {
                 self.shape_bindings.insert(parameter, shape);
             }
             Some(existing) => {
-                let _joined =
-                    union_shape_classes(&mut *self.state, &*self.environment, existing, shape);
+                union_signature_shape_classes(
+                    self.state,
+                    self.environment,
+                    existing,
+                    shape,
+                    &mut self.symbolic_peer_witnesses,
+                );
             }
         }
     }
@@ -625,12 +842,34 @@ impl NumericSignatureLinker<'_> {
         }
     }
 
+    /// Use the exact origin for contextual wrapping before checking repeated result evidence.
+    ///
+    /// A bare parameter's optional destination is not evidence for an optional instance if
+    /// the argument or hidden receiver shape already supplies its exact payload. Shapes can
+    /// acquire a concrete witness without adding a type binding to the map.
+    fn result_evidence_payload(
+        &mut self,
+        declared: TypeId,
+        receiver: TypeId,
+    ) -> Result<TypeId, ExpressionParseError> {
+        let actual = receiving_payload(declared, receiver, self.environment, &self.type_bindings);
+        if actual == receiver
+            && let Some(payload) = self.environment.option_inner_type(receiver)
+            && let Some(parameter) = self.environment.bare_generic_parameter(declared)
+            && self.type_bindings.get(parameter).is_none()
+            && let Some(&shape) = self.shape_bindings.get(&parameter)
+            && exact_shape_type(self.state, self.environment, shape)? == Some(payload)
+        {
+            return Ok(payload);
+        }
+        Ok(actual)
+    }
+
     /// Apply the caller's immediate-result evidence to the call's parameters.
     ///
-    /// WHAT: stages each expected result against its success return type. A shape-bound parameter
-    ///       takes the expected type as a receiving witness on its numeric class. A free parameter
-    ///       takes it as its type. A type-bound parameter keeps its argument evidence, and ordinary
-    ///       validation checks the expected result against it.
+    /// WHAT: stages expected types against the success signature. An open numeric origin may take
+    ///       a concrete witness or an immediate symbolic literal destination. A free parameter
+    ///       takes the expected type. Independent argument evidence stays authoritative.
     /// WHY: a numeric origin must resolve to the caller's expected type rather than to a family
     ///      default, while an argument's own type evidence stays authoritative.
     fn apply_expected_results(
@@ -638,22 +877,15 @@ impl NumericSignatureLinker<'_> {
         returns: &[TypeId],
         expected: &[TypeId],
         owned_producers: &std::ops::Range<usize>,
-    ) -> Result<(), ExpressionParseError> {
+    ) -> Result<GenericTypeBindings, ExpressionParseError> {
         if returns.len() != expected.len() {
-            return Ok(());
+            return Ok(GenericTypeBindings::new());
         }
-        let mut expected_bindings = GenericTypeBindings::new();
-        for (declared, actual) in returns.iter().zip(expected) {
-            if !self.environment.contains_generic_parameter(*declared) {
-                continue;
-            }
-            // A conflicting expected result stays unbound here; ordinary validation reports it.
-            let _ = self.environment.try_collect_type_parameter_bindings_typeid(
-                *declared,
-                *actual,
-                &mut expected_bindings,
-            );
-        }
+        let expected_bindings = project_result_receivers(
+            self.environment,
+            returns.iter().copied().zip(expected.iter().copied()),
+            &self.type_bindings,
+        );
         for &(parameter, _) in &self.parameters {
             let Some(expected_type) = expected_bindings.get(parameter) else {
                 continue;
@@ -693,7 +925,35 @@ impl NumericSignatureLinker<'_> {
                 }
             }
         }
-        Ok(())
+        Ok(expected_bindings)
+    }
+
+    /// Only after the exact witnesses have been registered may a symbolic receiver
+    /// supply a still-open literal's type. A parameter can stand for a whole envelope.
+    fn apply_symbolic_shape_receivers(&mut self, expected_bindings: &GenericTypeBindings) {
+        // A later sibling may join the candidate leaf to a bound or forward origin.
+        // Check the final class before allowing either peer or result evidence to type it.
+        for (class, witness) in std::mem::take(&mut self.symbolic_peer_witnesses) {
+            self.state.register_symbolic_peer_receiver(class, witness);
+        }
+        for &(parameter, _) in &self.parameters {
+            let Some(shape) = self.shape_bindings.get(&parameter).copied() else {
+                continue;
+            };
+            if let Some(receiver) = self
+                .type_bindings
+                .get(parameter)
+                .or_else(|| expected_bindings.get(parameter))
+            {
+                register_symbolic_literal_shape_witness(
+                    self.state,
+                    self.environment,
+                    shape,
+                    receiver,
+                    self.call_span,
+                );
+            }
+        }
     }
 
     /// Give each type-bound parameter a concrete shape, so envelopes read every parameter alike.
@@ -745,17 +1005,59 @@ impl NumericSignatureLinker<'_> {
     }
 }
 
-/// Give pending forward leaves of a shape-bound argument the immediate result's receiver.
+/// Forward exact symbolic evidence to this call's own raw arguments.
 ///
-/// WHAT: walks the argument's known shape beside the solved expected type. Each numeric leaf gives
-///       its pending forward producers registered in `owned_producers` the literal destination;
-///       collections, maps and optionals descend to their elements, values and inner shapes. A
-///       declared substitution descends through the edges its declared type binds from the expected
-///       type. Concrete shapes stop.
-/// WHY: a forward producer nested in a collection, map or optional is reached only through its
-///      argument's shape, so one shape walk replaces per-parameter producer lists. Restricting it to
-///      the producers its own argument text registered keeps an earlier binding's producer on its
-///      natural result, even when it shares the numeric class.
+/// A nested call is not itself a raw recipe. Repeated signature slots can still
+/// share an existing unpinned numeric origin with the receiving literal.
+fn apply_symbolic_literal_receivers(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    template: &GenericFunctionTemplate,
+    arguments: &mut [DeferredCallArgument],
+    receiver_slot_offset: usize,
+    receiver_for_parameter: impl Fn(GenericParameterId) -> Option<TypeId>,
+    call_span: Option<SourceSpan>,
+) -> Result<(), ExpressionParseError> {
+    for argument in arguments {
+        let DeferredCallArgument::Retained { shape, expression } = argument else {
+            continue;
+        };
+        let (Some(slot), Some(origin)) = (shape.parameter_slot, shape.origin_shape) else {
+            continue;
+        };
+        if !matches!(state.shape(origin), KnownShape::Numeric(_)) {
+            continue;
+        }
+        let declared = declared_parameter_type(template, slot, receiver_slot_offset)?;
+        // A numeric origin supplies the present value of one optional parameter layer.
+        let declared = environment.option_inner_type(declared).unwrap_or(declared);
+        let Some(receiver) = environment
+            .bare_generic_parameter(declared)
+            .and_then(&receiver_for_parameter)
+        else {
+            continue;
+        };
+        if environment.numeric_parameter_family(receiver).is_none() {
+            continue;
+        }
+        // A signature equality can link two existing origins even when neither
+        // argument is a raw literal. This never creates an origin for a call.
+        register_symbolic_literal_shape_witness(state, environment, origin, receiver, call_span);
+        if matches!(expression.expected, ExpectedType::Infer)
+            && expression.items.iter().all(item_is_literal_recipe_shape)
+        {
+            // Keep the destination on this argument even when its class also contains a forward
+            // or pinned origin. The class witness is then deliberately refused.
+            expression.expected = ExpectedType::NumericLiteral(receiver);
+        }
+    }
+    Ok(())
+}
+
+/// Give an argument's own pending forward producers concrete literal destinations.
+///
+/// Earlier producers keep their natural result even when they share an equality root
+/// with this argument. Aggregate leaves are indexed by that root before one registry scan.
 pub(crate) fn set_forward_destinations(
     state: &mut NumericConstructionState,
     environment: &TypeEnvironment,
@@ -763,70 +1065,124 @@ pub(crate) fn set_forward_destinations(
     expected: TypeId,
     owned_producers: &std::ops::Range<usize>,
 ) {
-    // A present structured value fills one declared optional layer, exactly as witness
-    // registration peels it, so structured arms read the present receiver.
-    let present = environment.option_inner_type(expected).unwrap_or(expected);
+    if owned_producers.is_empty() {
+        return;
+    }
     match state.shape(shape) {
+        KnownShape::Concrete { .. } | KnownShape::WaitingError => return,
         KnownShape::Numeric(class) => {
-            let destination = expected_type_for_resolved_parameter(expected, environment);
-            if matches!(destination, ExpectedType::NumericLiteral(_)) {
-                state.set_pending_forward_destinations(class, destination, owned_producers.clone());
+            let present = environment.option_inner_type(expected).unwrap_or(expected);
+            if let Some(destination) = forward_literal_destination(expected, present, environment) {
+                let root = state.find_root(class);
+                state.set_pending_forward_destinations(owned_producers, |_, producer_root| {
+                    (producer_root == root).then_some(destination)
+                });
             }
+            return;
         }
-        KnownShape::Collection { element, .. } => {
-            if let Some(collection) = environment.collection_shape(present) {
-                set_forward_destinations(
-                    state,
-                    environment,
-                    element,
-                    collection.element_type,
-                    owned_producers,
-                );
+        _ => {}
+    }
+
+    if owned_producers.len() == 1 {
+        state.set_pending_forward_destinations(owned_producers, |state, producer_root| {
+            walk_forward_destinations(state, environment, shape, expected, |root, destination| {
+                (root == producer_root).then_some(destination)
+            })
+        });
+        return;
+    }
+
+    let mut destinations = FxHashMap::default();
+    let _ = walk_forward_destinations(state, environment, shape, expected, |root, destination| {
+        destinations.entry(root).or_insert(destination);
+        None
+    });
+    if !destinations.is_empty() {
+        state.set_pending_forward_destinations(owned_producers, |_, root| {
+            destinations.get(&root).copied()
+        });
+    }
+}
+
+fn forward_literal_destination(
+    expected: TypeId,
+    present: TypeId,
+    environment: &TypeEnvironment,
+) -> Option<TypeId> {
+    // Symbolic context belongs to direct raw recipes, never to named arithmetic.
+    if environment.numeric_parameter_family(present).is_some() {
+        return None;
+    }
+    match expected_type_for_resolved_parameter(expected, environment) {
+        ExpectedType::NumericLiteral(destination) => Some(destination),
+        _ => None,
+    }
+}
+
+/// Visit leaves in reverse structural order so each root's first destination is the last
+/// eligible one in the ordinary shape walk. A repeated shape with a different receiver
+/// still needs its own visit.
+fn walk_forward_destinations(
+    state: &mut NumericConstructionState,
+    environment: &TypeEnvironment,
+    shape: KnownShapeId,
+    expected: TypeId,
+    mut visit: impl FnMut(NumericClassId, TypeId) -> Option<TypeId>,
+) -> Option<TypeId> {
+    let mut pending = vec![(shape, expected)];
+    let mut visited = FxHashSet::default();
+    while let Some((shape, expected)) = pending.pop() {
+        if !visited.insert((shape, expected)) {
+            continue;
+        }
+        increment_ast_counter(AstCounter::NumericForwardDestinationShapePairsVisited);
+        // A present structured value fills one declared optional layer, as in witness routing.
+        let present = environment.option_inner_type(expected).unwrap_or(expected);
+        match state.shape(shape) {
+            KnownShape::Numeric(class) => {
+                if let Some(destination) =
+                    forward_literal_destination(expected, present, environment)
+                    && let Some(found) = visit(state.find_root(class), destination)
+                {
+                    return Some(found);
+                }
             }
-        }
-        KnownShape::Map { key, value } => {
-            if let Some(map) = environment.map_shape(present) {
-                set_forward_destinations(state, environment, key, map.key_type, owned_producers);
-                set_forward_destinations(
-                    state,
-                    environment,
-                    value,
-                    map.value_type,
-                    owned_producers,
-                );
+            KnownShape::Collection { element, .. } => {
+                if let Some(collection) = environment.collection_shape(present) {
+                    pending.push((element, collection.element_type));
+                }
             }
-        }
-        KnownShape::Optional { inner } => {
-            set_forward_destinations(state, environment, inner, present, owned_producers);
-        }
-        KnownShape::DeclaredSubstitution {
-            declared_type_id,
-            bindings,
-        } => {
-            // WHY: a declared substitution keeps its parameters open. The expected nominal fixes
-            //      each parameter's type, and each edge's shape receives that type.
-            let mut expected_bindings = GenericTypeBindings::new();
-            if let Ok(true) = environment.try_collect_type_parameter_bindings_typeid(
+            KnownShape::Map { key, value } => {
+                if let Some(map) = environment.map_shape(present) {
+                    pending.push((key, map.key_type));
+                    pending.push((value, map.value_type));
+                }
+            }
+            KnownShape::Optional { inner } => {
+                pending.push((inner, present));
+            }
+            KnownShape::DeclaredSubstitution {
                 declared_type_id,
-                present,
-                &mut expected_bindings,
-            ) {
-                for index in bindings.indices() {
-                    let edge = state.declared_binding(index);
-                    if let Some(bound) = expected_bindings.get(edge.parameter) {
-                        set_forward_destinations(
-                            state,
-                            environment,
-                            edge.shape,
-                            bound,
-                            owned_producers,
-                        );
+                bindings,
+            } => {
+                let mut expected_bindings = GenericTypeBindings::new();
+                if let Ok(true) = environment.try_collect_type_parameter_bindings_typeid(
+                    declared_type_id,
+                    present,
+                    &mut expected_bindings,
+                ) {
+                    for index in bindings.indices() {
+                        let edge = state.declared_binding(index);
+                        if let Some(bound) = expected_bindings.get(edge.parameter) {
+                            pending.push((edge.shape, bound));
+                        }
                     }
                 }
             }
+            KnownShape::Concrete { .. } | KnownShape::WaitingError => {}
         }
-        KnownShape::Concrete { .. } => {}
     }
+    None
 }
 
 /// The parameter shapes an envelope reads from.
@@ -1097,6 +1453,7 @@ pub(crate) fn optional_subject_inner(
     match state.shape(shape) {
         KnownShape::Optional { inner } => Some(inner),
         KnownShape::Concrete { .. }
+        | KnownShape::WaitingError
         | KnownShape::Numeric(_)
         | KnownShape::Collection { .. }
         | KnownShape::Map { .. }

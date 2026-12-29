@@ -16,6 +16,8 @@ They can be used by other compile-time values:
 ]
 
 Use a normal binding when the value belongs to runtime code.
+A @../generics/#generic-declarations (generic declaration) such as
+`Item = {}` has no value to evaluate, so it does not use `#`.
 
 Ordinary constants always need an initializer. A marked `$config` input may omit one.
 Required non-optional inputs then report missing input and optional inputs resolve to

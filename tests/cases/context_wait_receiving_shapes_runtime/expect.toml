@@ -1,0 +1,36 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+field receiver
+field count=0
+optional count=2
+optional count=0
+optional absent
+direct optional receiver
+optional count=0
+optional absent
+grouped optional receiver
+optional count=0
+optional absent
+direct sibling evaluated
+optional count=0
+optional absent
+grouped optional sibling evaluated
+optional count=0
+optional absent
+lift result
+optional count=0
+lift argument
+optional count=0
+lift pair
+optional count=0
+pair flags=0
+present receiver
+optional count=0
+optional count=0
+optional absent
+then selected
+branch count=0
+else selected
+branch count=2"""

@@ -1,0 +1,9 @@
+Decimal = DEC
+Failure = (message String)
+
+$fast_math
+add_fee {
+    balance ~I32, fee Decimal -> Failure!
+:
+    ~balance += fee
+}

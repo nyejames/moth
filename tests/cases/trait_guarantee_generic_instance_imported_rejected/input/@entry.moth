@@ -2,6 +2,6 @@
 @light Light
 @heavy Heavy
 
-light = Box(Light(3))
-heavy = Box(Heavy(9, 3))
+light Box of Light = Box(Light(3))
+heavy Box of Heavy = Box(Heavy(9, 3))
 io.line([:[measure_box(light)] [measure_box(heavy)]])

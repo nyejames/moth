@@ -2,16 +2,20 @@ GET_TEXT = {
     get {This -> String},
 }
 
-Box type Item = (value Item)
+Item = {}
+ItemGetText = GET_TEXT
 
-get type Item {this Box of Item -> Item:
+Box of Item = (value Item)
+
+get {this Box of Item -> Item:
     return this.value
 }
 
-read_text type Item is GET_TEXT {item Item -> String:
+read_text {item ItemGetText -> String:
     return item.get()
 }
 
-unused type Item {item Item -> String:
-    return read_text(Box(item))
+unused {item Item -> String:
+    boxed Box of Item = Box(item)
+    return read_text(boxed)
 }

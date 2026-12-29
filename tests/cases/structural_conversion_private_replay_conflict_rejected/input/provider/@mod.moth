@@ -1,14 +1,16 @@
-Box type Item = (value Item,)
+Item = {}
 
-to_string type Item {this Box of Item -> Item:
+Box of Item = (value Item,)
+
+to_string {this Box of Item -> Item:
     return this.value
 }
-try_to_string type Item {this Box of Item -> String, Error!:
+try_to_string {this Box of Item -> String, Error!:
     return "display"
 }
 
 $export
-wrap type Item {value Item -> Item:
+wrap {value Item -> Item:
     hidden Box of Item = Box(value)
     return hidden.value
 }

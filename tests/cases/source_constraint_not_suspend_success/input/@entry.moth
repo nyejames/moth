@@ -11,7 +11,10 @@ read {must NOT_SUSPEND, this Counter -> I32:
     return this.total
 }
 
-checked_read type Item is SAFE {must NOT_SUSPEND, value Item -> I32:
+Item = SAFE
+T = {}
+
+checked_read {must NOT_SUSPEND, value Item -> I32:
     return value.read()
 }
 
@@ -24,7 +27,7 @@ proven {must NOT_SUSPEND, value I32 -> I32:
     return helper(value)
 }
 
-same type T {must NOT_SUSPEND, value T -> T:
+same {must NOT_SUSPEND, value T -> T:
     return value
 }
 

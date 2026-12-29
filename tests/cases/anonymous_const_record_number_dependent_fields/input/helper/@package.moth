@@ -1,4 +1,8 @@
+T = {}
+
 $export
-Kept type T = (value T)
+Kept of T = (value T)
+
+kept #Kept of I32 = Kept(9)
 $export
-shared #= (box = Kept(9))
+shared #= (box = kept)

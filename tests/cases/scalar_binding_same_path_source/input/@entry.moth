@@ -1,0 +1,14 @@
+@core/scalars second as registered
+@"@core"/scalars second as local_keep
+
+small I32 = 7
+large I64 = 5_000_000_000
+
+-- Each width enters the signature table in a different order.
+first I32 = registered(2, small)
+next I32 = local_keep(first)
+wide I64 = local_keep(large)
+last I64 = registered(1, wide)
+
+$runtime
+[:[next] [last]]

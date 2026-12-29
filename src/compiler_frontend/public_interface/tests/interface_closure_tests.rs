@@ -24,6 +24,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
     FoldedAllocationDefinition, PublicFoldedField, PublicFoldedValue,
@@ -255,7 +256,7 @@ impl DeepReexportFixture {
             GenericDeclarationOrigin::free_function(describe_origin.clone())
                 .expect("generic free-function origin should be valid"),
             0,
-            "T".to_owned(),
+            "DISPLAY_TEXT".to_owned(),
         );
         function.parameters[0].type_identity =
             CanonicalTypeIdentity::GenericParameter(parameter_identity.clone());
@@ -264,7 +265,10 @@ impl DeepReexportFixture {
                 symbolic_guarantee_dependencies: Default::default(),
                 generic_parameters: vec![PublicGenericParameterSurface {
                     identity: parameter_identity,
-                    bounds: vec![CanonicalTraitIdentity::Source(display_text_origin.clone())],
+                    limit: GenericLimit::Trait {
+                        identity: CanonicalTraitIdentity::Source(display_text_origin.clone()),
+                        direct: true,
+                    },
                 }],
             });
 
@@ -395,7 +399,60 @@ fn deep_reexport_closure_visits_each_record_once() {
             .export_bindings
             .iter()
             .all(|binding| binding.public_name() != "DISPLAY_TEXT"),
-        "the bound keeps its trait definition without exporting its name from the facade",
+        "the limit keeps its trait definition without exporting its name from the facade",
+    );
+
+    // The relay only receives the first facade, not either original provider.
+    let relay_origin = provider_origin("relay");
+    let describe = OriginDeclarationId::Function(fixture.describe_origin.clone());
+    let mut relay = local_interface(vec![ExportBinding::new(
+        relay_origin.clone(),
+        PublicExportRoute::ROOT,
+        "render".to_owned(),
+        describe.clone(),
+    )]);
+    relay.draft.module_origin = relay_origin;
+    let dependencies = SourceProviderDependencySet::new(vec![SourceProviderDependency {
+        kind: super::super::ProviderDependencyKind::Authored {
+            shell: DependencyShellId::new(SourceId::from_index(0), 0),
+            route: PublicExportRoute::ROOT,
+        },
+        interface: &closed,
+    }])
+    .unwrap();
+    let relay = PublicSemanticInterface::close_from_local(
+        relay,
+        &dependencies,
+        &ExternalPackageRegistry::default(),
+    )
+    .expect("the aliased callable retains its closed limit through a second facade");
+    let record = relay
+        .declarations
+        .iter()
+        .find(|record| record.origin == describe)
+        .unwrap();
+    let PublicDeclarationSemantics::Function(function) = &record.semantics else {
+        panic!("expected the re-exported callable");
+    };
+    let PublicFunctionCategory::GenericTemplate(template) = &function.category else {
+        panic!("expected a generic template");
+    };
+    let slot = &template.generic_parameters[0];
+    assert_eq!(
+        slot.identity,
+        ExportedGenericParameterIdentity::new(
+            GenericDeclarationOrigin::free_function(fixture.describe_origin).unwrap(),
+            0,
+            "DISPLAY_TEXT".to_owned(),
+        ),
+    );
+    assert_eq!(slot.identity.authored_name(), "DISPLAY_TEXT");
+    assert_eq!(
+        slot.limit,
+        GenericLimit::Trait {
+            identity: CanonicalTraitIdentity::Source(fixture.display_text_origin),
+            direct: true,
+        },
     );
 }
 
@@ -562,7 +619,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                             0,
                             "T".to_owned(),
                         ),
-                        bounds: Vec::new(),
+                        limit: GenericLimit::Unrestricted,
                     }],
                     fields: Vec::new(),
                     variants: Vec::new(),

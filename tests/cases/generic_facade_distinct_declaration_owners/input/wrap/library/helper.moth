@@ -1,0 +1,15 @@
+Item = NUMERIC
+
+Box of Item = (value Item)
+
+read {
+    this Box of Item -> Item
+:
+    return this.value + 1 catch then this.value
+}
+
+choose {
+    value Item -> Item
+:
+    return value
+}

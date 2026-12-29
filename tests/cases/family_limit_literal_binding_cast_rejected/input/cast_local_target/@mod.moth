@@ -1,0 +1,8 @@
+Item = {}
+
+convert {
+    seed Item, text String -> Item
+:
+    converted Item = cast text
+    return converted
+}

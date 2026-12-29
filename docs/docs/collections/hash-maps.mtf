@@ -67,7 +67,7 @@ Invalid key families include:
 - traits
 - functions
 - external opaque types
-- generic parameters
+- generic parameters, even those with a closed integer limit
 
 A map declares one key type and every entry uses it. A contextual key literal
 materialises in that declared type, so a `["[U8 -> I32]"]` map accepts `["[5 -> 1]"]` and

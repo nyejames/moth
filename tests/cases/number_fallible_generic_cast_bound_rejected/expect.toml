@@ -8,5 +8,5 @@ message_contains = ["no builtin conversion from Dec2 satisfies 'TRY_CASTABLE_TO_
 code = "MOTH-RULE-0057"
 reason = "invalid_generic_instantiation.missing_trait_evidence"
 path = "input/@entry.moth"
-line = 6
+line = 8
 count = 1

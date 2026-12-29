@@ -1,0 +1,17 @@
+Item = {}
+
+$export
+Crate of Item = (contents [Item])
+
+$export
+empty_stock {
+    -> [Item]
+:
+    return []
+}
+
+prepend_stock {
+    this Crate of Item, prefix [Item] -> [Item]
+:
+    return [..prefix, ..this.contents]
+}

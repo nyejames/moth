@@ -9,6 +9,7 @@ mod io;
 mod math;
 mod prelude;
 mod random;
+mod test_scalars;
 mod text;
 mod time;
 
@@ -53,6 +54,7 @@ pub use io::register_core_io_package;
 pub use math::register_core_math_package;
 pub use prelude::register_core_prelude;
 pub use random::register_core_random_package;
+pub(crate) use test_scalars::register_test_scalar_packages;
 pub use text::register_core_text_package;
 pub use time::register_core_time_package;
 

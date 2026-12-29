@@ -2,11 +2,11 @@
 
 HIR and backends should not re-solve the same compile-time questions on every function body. Work that can finish early should finish early.
 
-If a declaration is marked compile-time and its value fully folds, fold it. If a generic call needs a concrete function, request one. If a trait bound needs evidence, resolve it. If a conversion needs a cast, emit an explicit operation.
-
-The marker does the deciding, not the value. `#` is what makes a declaration compile-time. A top-level runtime binding stays runtime even when its value never actually changes.
-
-AST owns that static work.
+AST folds required constants, resolves generic calls and selects trait or
+cast evidence before HIR. The marker makes a constant compile-time, not the
+apparent simplicity of its value. A runtime binding stays runtime even if
+it never changes. A reusable declaration such as `Item = {}` is neither
+a binding at runtime nor a folded `#` constant.
 
 ## Folding constants
 
@@ -30,7 +30,7 @@ Stage 4 owns the boundary:
 fully checked authored AST
 -> constant evaluation
 -> known Bool branch selection
--> commit active generated requests
+-> retain concrete demand for selected calls
 -> terminality validation over the active control flow
 -> active executable AST
 -> HIR
@@ -66,7 +66,7 @@ Stage 4 resolves the condition from the folded value. The choice neither changes
                 ]
                 [@diagrams detail:
                     [in href: ./]
-                    Generic requests committed
+                    Concrete source and binding targets selected
                 ]
                 [@diagrams detail:
                     [in href: ./]
@@ -96,26 +96,47 @@ Stage 4 resolves the condition from the folded value. The choice neither changes
     ]
 ]
 
-## Generic requests
+## Generic calls and concrete targets
 
-A generic template lives in the declaring module as an immutable validated template. At a call site, AST:
+A file-private declaration such as `Item = {}` can supply a parameter to
+several functions. Each signature owns its own parameter. Inside one
+signature, repeating `Item` links the slots. Two direct trait inputs instead
+get independent parameters. A Custom Type declares its parameter order
+explicitly with `of`. See @../../../docs/generics/#generic-declarations (Generic declarations).
 
-1. infers concrete arguments from immediate call arguments and immediate expected result context
-2. resolves required trait evidence for each concrete argument type
-3. emits a **module-local request** keyed by stable generic identity, canonical concrete types and evidence identities
+The declaring module validates the whole template against its declared limits,
+even if nobody calls it. A numeric family permits an operator only when it
+works throughout that family and has a uniform result type or parameter
+relationship. An eligible raw literal must fit every admitted type before
+the compiler can materialise it at the selected type. These checks do not
+let the body narrow the limit.
 
-The build system lends the compiler an immutable view of published instances. The compiler deduplicates requests against that view and its own transaction, then materialises missing instances as **generated sidecars** beside the base module.
+At a call site, AST uses the signature, supplied arguments and immediate
+receiving type. For `pick(empty(), known)` in the
+@../../../docs/generics/#generic-inference (nested-call example), `known`
+gives the first argument its type through `pick`'s signature. The compiler
+can settle types in that order without evaluating `known` first. A waiting
+call keeps its parsed arguments, routing and error handling. If no receiving
+type arrives, it needs an annotation. It does not default as if it contained
+a numeric literal.
 
-Base artefacts stay immutable. Generated functions carry their own HIR, borrow facts and link facts. New concrete code grows beside the original template. The template itself does not mutate.
+A declared parameter/result equality can also carry an existing numeric
+origin between argument and result. Eligible exact uses in the same caller
+can settle that origin before defaults. Neither path searches a callee body,
+trait matches, possible conversions or physical adapters for a type. AST
+checks the limit and any required evidence after selecting the types.
 
-HIR and backends never infer generic arguments or consume unresolved template state. Concrete code appears before they look.
+A concrete source call requests a body by canonical declaration, ordered
+type arguments and evidence identities. The compiler deduplicates requests
+and materialises missing bodies without changing the base module. The
+@../module-artefacts-and-reuse (artefact chapter) follows these sidecars
+through summary convergence and publication.
 
-A generic signature can also connect an existing numeric origin through a
-declared parameter/result equality. Eligible exact uses in the same caller body
-resolve that origin before defaults. This bounded numeric rule adds neither
-callee-body inspection nor inference for a generic parameter without a numeric
-origin. Each concrete instance resolves its own body-local numeric state before
-HIR.
+An internal scalar-parametric binding uses the same inference but completes
+to a concrete external call, not a body request. Its signature is exact even
+without a target adapter. HIR receives concrete call targets, not pending
+arguments, trait objects or unresolved templates. Target validation checks
+implementations for active calls later.
 
 ## Static trait evidence
 
@@ -123,7 +144,13 @@ AST first determines the type, then checks the requested trait against that full
 
 An evidence identity in the request key pairs the applied type and trait. The requester's materialisation context carries the selected members. The generated body uses those selections with its original declaring context. If it forwards to a weaker private trait, it uses the corresponding subset without exposing the private name or treating captured methods as public operations.
 
-Static bound calls and field access become concrete calls, operations and projections before HIR. A matching signature does not prove a required execution guarantee. The compiler checks the selected method against settled call summaries before publication. It can check a concrete generic body just for that proof without linking it. HIR carries no trait objects, erased dispatch or runtime trait evidence.
+Calls and field access through a trait limit become concrete operations and
+projections before HIR. A limit says which types and operations the template
+can use. A `must` constraint requires a separate execution guarantee. A
+matching method signature doesn't prove it. The compiler checks the selected
+method against settled call summaries before publication and may materialise
+a concrete body for proof without linking it. No runtime trait evidence or
+erased dispatch reaches HIR.
 
 Custom Type variants express closed runtime alternatives. Generics use static trait evidence for reuse. Traits such as `SHOW` introduce neither boxed trait objects nor runtime method discovery.
 
@@ -201,7 +228,7 @@ report an error at the operation that spent the allowance.
 ## What can fail here
 
 - non-foldable constant where a constant was required
-- unresolved generic request or missing static evidence
+- insufficient type evidence for a call or a concrete type that fails its limit
 - invalid cast or numeric overflow under checked rules
 - unsupported conversion
 
@@ -219,4 +246,6 @@ Do not re-teach diagnostic transport here. The semantic rejection is the point.
 
 ## Exit state
 
-You leave with folded constants, concrete requests, selected members and finalised cast operations. Next: why the HTML template needs a temporary structural IR before HIR runtime work.
+You leave with folded constants, concrete call targets, selected members and
+finalised casts. Next: why an HTML template needs a temporary structural IR
+before runtime work reaches HIR.

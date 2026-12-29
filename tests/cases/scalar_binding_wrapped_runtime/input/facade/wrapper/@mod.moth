@@ -1,0 +1,32 @@
+@core/scalars second as provider_second, try_value
+
+Reading = INTEGER
+
+$export
+forward {
+    earlier Reading, later Reading -> Reading
+:
+    return provider_second(earlier, later)
+}
+
+$export
+linked_failure {available Bool -> String:
+    failure ~String = "none"
+    value I64 = try_value(available, 73, 7) catch |problem| {
+        ~failure = [:[problem.message]/[problem.code]]
+        then -1
+    }
+    return [:[failure]/[value]]
+}
+
+$export
+half_reading {
+    reading I32 -> I32
+:
+    -- The JS backend proves this division safe, so this helper must not be emitted.
+    result I32 = reading // 2 catch {
+        fallback I32 = try_value(true, 17, 42) catch then -1
+        then fallback
+    }
+    return result
+}

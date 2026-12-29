@@ -858,7 +858,7 @@ fn trait_requirements_preserve_concrete_fields_and_method_guarantees() {
 #[test]
 fn unused_trait_fields_validate_nested_nominal_limits() {
     let failure = parse_single_file_ast_diagnostic(
-        "READABLE = { read {This -> String} }\nBox type Item is READABLE = (value Item)\nOUTER = { nested [Box of I32] }\n",
+        "READABLE = { read {This -> String} }\nItem = READABLE\nBox of Item = (value Item)\nOUTER = { nested [Box of I32] }\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -905,9 +905,9 @@ fn duplicate_trait_requirement_diagnostic_retains_exact_requirement_spans() {
 
 #[test]
 fn unknown_trait_bound_diagnostic_retains_exact_reference_span() {
-    let source = "Box type Item is UNKNOWN = (value Item)\n";
+    let source = "Item = UNKNOWN\n";
     let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0069", None);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0034", None);
     let trait_span = ast_error_primary_span(diagnostic)
         .unwrap_or_else(|| panic!("unknown trait reference diagnostic lacks span: {failure:?}"));
     assert_eq!(trait_span.source(), SourceId::COMPILATION_ROOT);

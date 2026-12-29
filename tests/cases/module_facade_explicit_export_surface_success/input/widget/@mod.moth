@@ -10,13 +10,15 @@ make_private_label {text String  -> PrivateLabel:
     return PrivateLabel([: [private_prefix]-[text]-[accent]])
 }
 
+T = {}
+
 $export
-UnusedBox type T = (
+UnusedBox of T = (
     value T,
 )
 
 $export
-UnusedChoice type T = (:
+UnusedChoice of T = (:
     Some = ( value T ),
     Empty,
 )

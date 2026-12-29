@@ -1,7 +1,9 @@
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
-choose_same type T {first T, second T  -> T:
+choose_same {first T, second T  -> T:
     return first
 }
 read_float {value F32  -> String:

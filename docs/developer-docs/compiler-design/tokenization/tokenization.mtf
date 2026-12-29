@@ -138,6 +138,11 @@ Some mistakes die at the first cut:
 
 Tokenization recognises directive spelling through the frontend directive registry, locations and delimiter context. It preserves enough metadata for later placement and availability diagnostics; it does not implement directive semantics or silently skip unsupported forms.
 
+`type` is an ordinary identifier, not a generic introducer. Tokenization
+does not decide whether `Textual = DISPLAY_TEXT` names a generic limit or
+a value. Binding uses the name's resolved meaning, not keyword styling
+or capitalisation.
+
 It does **not**:
 
 - resolve dependencies

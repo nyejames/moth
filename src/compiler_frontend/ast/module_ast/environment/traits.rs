@@ -35,7 +35,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::datatypes::generic_parameters::{
-    GenericParameter, GenericParameterList, GenericParameterScope, TypeParameterId,
+    GenericLimit, GenericParameter, GenericParameterList, GenericParameterScope, TypeParameterId,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
@@ -534,6 +534,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             AstTypeInterner::new(&mut self.type_environment, &mut compatibility_cache);
         let signature = function_signature_from_syntax_with_unresolved_types(
             signature_syntax,
+            None,
             &source_owner,
             &signature_context,
             &mut type_interner,
@@ -636,7 +637,8 @@ fn trait_this_parameter_list(this_name: StringId, span: SourceSpan) -> GenericPa
             id: TypeParameterId(0),
             name: this_name,
             span: Some(span),
-            trait_bounds: Vec::new(),
+            limit: GenericLimit::Unrestricted,
+            limit_span: None,
         }],
     }
 }

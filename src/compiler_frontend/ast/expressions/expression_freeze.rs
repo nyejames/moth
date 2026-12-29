@@ -198,6 +198,11 @@ impl FreezeRemap {
                     "pending field default reached completed AST freeze",
                 ));
             }
+            ExpressionOp::GenericNumericLiteral { .. } => {
+                return Err(invariant(
+                    "generic numeric literal reached completed AST freeze",
+                ));
+            }
             ExpressionOp::FieldAccess {
                 common_index: None, ..
             } => {
@@ -207,7 +212,17 @@ impl FreezeRemap {
             }
             ExpressionOp::Copy(id) => self.select_place(storage, id)?,
             ExpressionOp::NumericUnary { facts, .. }
-            | ExpressionOp::NumericBinary { facts, .. } => self.numeric.select(facts.index())?,
+            | ExpressionOp::NumericBinary { facts, .. } => {
+                if matches!(
+                    storage.numeric[facts.index()].kind,
+                    ResolvedOperationKind::GenericNumeric { .. }
+                ) {
+                    return Err(invariant(
+                        "symbolic arithmetic reached completed AST freeze",
+                    ));
+                }
+                self.numeric.select(facts.index())?;
+            }
             ExpressionOp::Compare { facts, .. } => self.comparisons.select(facts.index())?,
             ExpressionOp::Range { facts, .. } => self.ranges.select(facts.index())?,
             ExpressionOp::Call(id) | ExpressionOp::MethodCall { call: id, .. } => {
@@ -289,6 +304,11 @@ impl FreezeRemap {
             ExpressionOp::PendingDefault(_) => {
                 return Err(invariant(
                     "pending field default reached completed AST freeze",
+                ));
+            }
+            ExpressionOp::GenericNumericLiteral { .. } => {
+                return Err(invariant(
+                    "generic numeric literal reached completed AST freeze",
                 ));
             }
             ExpressionOp::Copy(id) => side!(places, id, PlaceId),

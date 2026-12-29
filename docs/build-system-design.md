@@ -19,7 +19,7 @@ Read the opening authority text and `Architectural invariants` in both documents
 | Discovery, ownership and source preparation | `Source indexing and source sets` and `Prepared-source orchestration` | Module input and Stage 1-3 contracts |
 | Modules, packages, facades and namespaces | Relevant `Project and package topology` subsection | Stable identities and public interfaces |
 | Compile waves, publication and failures | `Deterministic scheduling and graph outcomes` | Module outcomes and diagnostics/identity |
-| Generated functions | `Generated-function boundary` | `Generated concrete functions` |
+| Generated source functions and scalar binding instances | `Generated-function boundary` and `Mixed-target planning and validation` | `Generated concrete functions` and `Trusted scalar-parametric bindings` |
 | Entries, packages, reachability and validation roots | `Entry and package link planning` | Link facts and target validation |
 | HTML assembly, partitioning, variants and runtime | Relevant `HTML project builder` subsection | Backend handoff and routed memory contracts |
 | Resources, URL contexts and conflicts | `Resource linking and output placement` | Stage 4 file values/resources |
@@ -40,6 +40,7 @@ Use `index.md` and owning module entry points for code locations. Source-path in
 - Entry activation, package assembly and target partitioning consume compiled facts without deferred source compilation.
 - Moth-source packages remain Moth-linked when emitted as Wasm. WIT supplies foreign bindings, not native semantic interfaces.
 - Binding-backed code is classified independently by compiler-authorised trust provenance and per-callable constraint facts. Custom builder registration cannot attest that user foreign code is safe.
+- Trusted scalar registration is compiler-owned. Builders consume concrete call targets and select validated physical implementations. They do not define limits, infer types or reinterpret the source signature from a target mapping.
 - Physical file references establish conservative graph/input membership before executable selection. Exact output liveness does not change that membership.
 - Compiler-owned resource origins/uses are distinct from build-owned byte sources, placement and URL contexts. Builders never rediscover resources by scanning rendered strings.
 - Ordinary `$config` and static `if` do not change source graphs, declarations, exports or package topology. Structural `$feature` selection has a separate pre-graph contract.
@@ -483,7 +484,7 @@ selected index, not a build-global fallback for a missing boundary-local target.
 
 Dependencies use the selected builder's frontend capability surface and the directly linked compilation's exact canonical numeric types. Compatibility records the Core/Builder interfaces actually used, their exact type identities and applicable language/ABI versions, not just a builder name. An artefact using removed profile-selected source types is incompatible and must be rebuilt or rejected, never numerically adapted.
 
-An external facade may expose no declaration whose public semantic facts or reachable executable implementation depends directly or transitively on private project globals. This includes constants/defaults, types, generic templates/bounds, trait evidence, receivers, all access/effect/lifetime summaries, generated code and compile-time-derived implementation facts. An exported function calling a private project-dependent helper is also prohibited.
+An external facade may expose no declaration whose public semantic facts or reachable executable implementation depends directly or transitively on private project globals. This includes constants/defaults, types, generic templates and limits, trait evidence, receivers, all access/effect/lifetime summaries, generated code and compile-time-derived implementation facts. An exported function calling a private project-dependent helper is also prohibited.
 
 Project-dependent declarations remain internal and unreachable from the external surface. Their dependencies still participate in implementation/compatibility fingerprints. Public projection and executable provenance come from compiler-owned facts, not source rescanning or implementation-only specialisation exceptions.
 
@@ -626,6 +627,8 @@ and project-provenance restrictions still apply.
 The compiler completes native success/error channels, private failure rewrites and their final link-fact refresh before handing over the result. The compiler publishes nested callback receiving signatures, names, completed defaults, full return contracts and retention destinations using stable identities. Build code neither reinterprets those contracts nor reconstructs executable compatibility. Linking consumes the compiler's dependencies for reachable closure bodies. Module-local expression IDs, binding identities and capture storage never become build-level or cross-module keys. Frozen generic syntax/context remains compiler-owned and can support later materialisation after an earlier validation body's expression storage has been released.
 
 Nested requests converge within the compiler transaction. They create no extra source jobs or wave edges. Cross-package instances belong to the consuming boundary and retain concrete canonical numeric types, evidence and applicable ABI/language compatibility. Active-request selection, semantic deduplication and diagnosed transaction rollback follow the compiler authority, not a build-side post-filter.
+
+This boundary applies to generated Moth-source functions. A scalar-parametric binding already has a concrete external target in HIR. It needs no source job or generated sidecar. Reachable calls select only an explicit adapter for their canonical instance and target. Aliases and re-exports do not multiply helper demand. An absent mapping on active work is a capability diagnostic, not a source-inference input or permission to use a different target.
 
 ## Entry and package link planning
 
@@ -796,7 +799,7 @@ Reuse requires equality of this full key, including assembly identity. Matching 
 
 The memory fingerprint normalises the refined family graph, strategies, inferred/declared placement, affine-responsibility transitions, retained-edge obligation transitions, hidden destinations, REC representation, cleanup/destruction and physical coalescing. Process-local/donor-local indexes are never hashed directly. Coalescing is complete before validation/fingerprinting, not a late lowerer decision.
 
-Each entry physical variant has a JavaScript companion facade. Its selected Wasm closure emits once as the entry bundle. Runtime instances remain page-local even when compatible output bytes are reused.
+In the mixed-target design, JavaScript wrappers call the selected Wasm closure, emitted once as an entry bundle. The implemented HTML-Wasm lane instead emits selected Moth work in `page.wasm`. Its `page.js` starts the Wasm entry, supplies the required browser imports and presents runtime fragments. It contains no second Moth lowering or JavaScript fallback. Runtime instances remain page-local even when compatible output bytes are reused. See the progress matrix for supported variants.
 
 ### Link planning and lifetime topology
 
@@ -853,7 +856,7 @@ Wasm LIR is structured and backend-owned, not another frontend semantic authorit
 
 ### Lowerer use cases
 
-The HTML JavaScript lowerer emits the selected function set and demanded runtime helpers. Shared entry assembly owns fragment/document behaviour. The page companion emits only the external wrappers and imports required by that entry.
+The HTML JavaScript lowerer emits the selected function set and demanded runtime helpers. Shared entry assembly owns fragment/document behaviour. JavaScript glue and external imports follow only that entry's demand. HTML-Wasm startup JavaScript is a distinct bootstrap, not another lowering of the entry.
 
 A standalone JavaScript request may explicitly select all HIR functions. The standalone Wasm backend owns HIR-to-Wasm-LIR lowering, request validation, runtime contracts, binary emission and backend debug output. HTML-Wasm orchestration wraps that backend rather than becoming another compiler pipeline.
 
@@ -867,7 +870,7 @@ Direct builder bindings and provider-created bindings share stable binding ident
 
 Imported JavaScript parser failures remain typed source diagnostics. The provider registers the already-read JavaScript text with the boundary source owner through its provider context, so an annotation failure renders its exact range in the `.js` file. The Moth import request's span stays a related site, and a missing `export` also labels the declaration. The JavaScript module path and annotation-binding facts stay typed.
 
-Foreign `@moth.sig` annotations use braced head-only signatures within their existing bounded ABI. The syntax change adds no callback ABI or host capability. Moth-facing names follow their resolved source category, while host export and implementation identities keep their host spelling.
+Foreign `@moth.sig` annotations use concrete braced head-only signatures within their own bounded ABI. They cannot claim a linked scalar parameter, trusted evidence or an official adapter. Moth-facing names follow their resolved source category, while host export and implementation identities keep their host spelling. A registered Wasm projection lowers validated operands directly and needs no host import or provider asset. It does not implement the separate WAT file-provider contract.
 
 Selected JavaScript module exports require a definition and applicable lowering in their issuing registry and matching entry metadata with a JavaScript runtime asset. Glue preparation checks these closed inputs before source emission. Missing candidates, absent assets and wrong asset kinds identify inconsistent validated metadata, while valid non-module helper lowerings need no wrapper or provider asset.
 

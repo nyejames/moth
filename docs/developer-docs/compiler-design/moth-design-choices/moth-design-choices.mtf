@@ -38,7 +38,11 @@ This coupling feels strange if you expect `package.json` scripts or a free-form 
 
 A body can route a slot, wrap a group of children or choose output lazily. The AST keeps this structure in a temporary **Template IR (TIR)**. Text is a collection of characters, so the same rules work for a paragraph and a list of rows. A simple list or map needs only ordinary typed construction.
 
-**Static traits**, **Custom Type variants** and **concrete generated requests** push another bias: resolve what you can before HIR. A generic call becomes a request for a concrete function. Trait bounds become evidence and a concrete call target. HIR never carries trait objects or erased dispatch.
+**Static traits**, **Custom Type variants** and **concrete calls** express
+another choice: resolve source meaning before HIR. A source generic call
+requests a concrete function. A scalar binding reaches a concrete external
+target without generating a source body. Trait limits select evidence
+before either can reach HIR. There are no trait objects or erased dispatch.
 
 Contrast a general macro system or a trait-object heavy design. Those keep doors open at runtime. Moth settles structure early so backends inherit fewer open questions.
 

@@ -1,25 +1,28 @@
 -- A number whose type a generic call still has to infer may end its line, like any other argument.
-Box type T = (value T)
-Pair type T = (left T, right T)
+T = {}
+Box of T = (value T)
+Pair of T = (left T, right T)
 
-same type T {value T -> T:
+same {value T -> T:
     return value
 }
 
-boxed #= Box(
+boxed #Box of I32 = Box(
     1
 )
-pair #= Pair(
+pair #Pair of I32 = Pair(
     2,
     right = 3
 )
+first_box #Box of I32 = Box(4)
+last_boxes #[Box of I32] = [Box(5)]
 record #= (
-    first = Box(4),
-    last = [Box(5)]
+    first = first_box,
+    last = last_boxes
 )
 
 local {-> I32:
-    kept = Box(
+    kept Box of I32 = Box(
         value = 6
     )
     return same(
@@ -31,9 +34,14 @@ local {-> I32:
 bump #{value I32 -> I32:
     return value + 1
 }
+box_i32 #{
+    value I32 -> Box of I32
+:
+    return Box(value)
+}
 defaulted {
     whole Box of U64 = Box(7),
-    called I32 = Box(bump(7) + 1).value,
+    called I32 = box_i32(bump(7) + 1).value,
 -> String:
     return [:[whole.value] [called]]
 }

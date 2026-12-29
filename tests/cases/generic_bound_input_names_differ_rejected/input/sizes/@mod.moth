@@ -1,9 +1,12 @@
 @traits TALL
 @traits WIDE
 
+A = WIDE
+B = TALL
+
 -- Only the first limit accepts width; the second requires breadth.
 $export
-size_second type A is WIDE, B is TALL {first A, second B -> String:
+size_second {first A, second B -> String:
     held = second
     return held.size(width = 1, height = 2)
 }

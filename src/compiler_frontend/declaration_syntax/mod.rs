@@ -14,7 +14,8 @@ pub(crate) mod binding_mode;
 pub(crate) mod build_config_contract;
 pub(crate) mod custom_type;
 pub(crate) mod declaration_shell;
-pub(crate) mod generic_parameters;
+mod generic_parameters;
+pub(crate) use generic_parameters::parse_nominal_generic_names;
 pub(crate) mod signature_members;
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;

@@ -8,8 +8,10 @@ Label = (
     text String,
 )
 
+Item = DISPLAY_TEXT
+
 $export
-LabelBox type Item is DISPLAY_TEXT = (
+LabelBox of Item = (
     value Item,
 )
 

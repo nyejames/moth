@@ -26,11 +26,13 @@ OuterProfile = (
     inner InnerProfile,
 )
 
-render_generic type T {value T, name String? = guest  -> String:
+T = {}
+
+render_generic {value T, name String? = guest  -> String:
     return show_optional(name)
 }
 
-GenericProfile type T = (
+GenericProfile of T = (
     value T,
     name String? = guest,
 )
@@ -80,10 +82,10 @@ outer_default = OuterProfile(inner = InnerProfile())
 
 generic_default = render_generic(42)
 generic_huw = render_generic(42, "Huw")
-generic_profile_default = GenericProfile(value = 42)
+generic_profile_default GenericProfile of I32 = GenericProfile(value = 42)
 generic_none = render_generic(42, none)
-generic_profile_none = GenericProfile(value = 42, name = none)
-generic_profile_priya = GenericProfile(value = 42, name = "Priya")
+generic_profile_none GenericProfile of I32 = GenericProfile(value = 42, name = none)
+generic_profile_priya GenericProfile of I32 = GenericProfile(value = 42, name = "Priya")
 
 person = NamedProfile("Huw")
 receiver_default = person.label()
@@ -98,7 +100,7 @@ package_profile_default = PackageProfile()
 package_profile_none = PackageProfile(name = none)
 package_profile_emmy = PackageProfile(name = package_emmy)
 generic_emmy = render_generic(42, package_emmy)
-generic_profile_emmy = GenericProfile(value = 42, name = package_emmy)
+generic_profile_emmy GenericProfile of I32 = GenericProfile(value = 42, name = package_emmy)
 
 u8_default = render_u8()
 u8_override = render_u8(7)

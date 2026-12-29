@@ -30,17 +30,19 @@ use crate::compiler_frontend::ast::field_access::{
     RetainedTerminalCall, StoredTemplateUse, retained_operand_numeric_origin_shape,
     retained_operand_result_shape, retained_terminal_call,
 };
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
 use crate::compiler_frontend::ast::numeric_construction::{
-    ConstructionResult, DeferredCall, DeferredCallArgument, DeferredCallHandling,
+    CapturePreflight, ConstructionResult, DeferredCall, DeferredCallArgument, DeferredCallHandling,
     DeferredExpression, DeferredExpressionSuffix, DeferredLiteralValue, DeferredNumericExpression,
-    IncompleteBracketEntries, RetainedFailures, RetainedPostfix, TypedErrorFact,
-    deferred_numeric_expression, register_direct_reference_witness, retained_known_shape,
-    single_direct_pending_reference,
+    IncompleteBracketEntries, IncompleteBracketLiteral, NumericPolicy, RetainedFailures,
+    RetainedPostfix, TypedErrorFact, deferred_numeric_expression,
+    register_direct_reference_witness, retained_known_shape, single_direct_pending_reference,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
-    KnownShapeId, exact_shape_type, register_shape_witness,
+    KnownShape, KnownShapeId, exact_shape_type, register_shape_witness,
 };
+use crate::compiler_frontend::ast::statements::collections::WaitingFieldLiteral;
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     FallibleSuccessContract, constrain_protected_by_fallbacks, incompatible_catch_producers,
     parse_completed_expression_catch, parse_fallible_handling_suffix_for_expression,
@@ -248,6 +250,7 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
         input.trailing_policy,
     );
     deferred_input.construction_receiver = input.construction_receiver;
+    deferred_input.generic_call_receiver = input.generic_call_receiver;
     deferred_input.ordered_literal_receiver = input.ordered_literal_receiver;
     deferred_input.head_construction = input.head_construction;
     deferred_input.structural_insert = input.structural_insert;
@@ -551,6 +554,7 @@ fn create_expression_until_with_seeded_items_inner(
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
     inner_input.numeric_retention = input.numeric_retention;
     inner_input.stop_at_named_entry = input.stop_at_named_entry;
+    inner_input.generic_call_receiver = input.generic_call_receiver;
     inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
     inner_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     let mut collected = seed_items;
@@ -662,7 +666,7 @@ pub(crate) fn register_direct_receiver_witness(
 /// WHY: operand shapes constrain aggregate receivers, and a numeric origin's class is the only
 ///      shape a scalar destination can use. The scalar leaves of a computed operand stay
 ///      forward-only.
-fn receiver_operand_shape(
+pub(crate) fn receiver_operand_shape(
     scope_context: &ScopeContext,
     environment: &TypeEnvironment,
     expression_builder: &AstExpressionBuilder,
@@ -697,9 +701,9 @@ fn receiver_operand_shape(
 /// WHAT: parses the handler through the shared fallible-handling suffix entry, pairs it with the
 ///       fragment as the protected value, and raises the deferral whose single item is the catch
 ///       attachment rebuilt at the body root.
-/// WHY: the terminal shape supplies the success slots, but even a collection can
-///      contain a typed error producer. The first such producer in evaluation
-///      order supplies the handler binding independently of the success shape.
+/// WHY: the first typed producer in evaluation order supplies the handler binding.
+///      If that producer is waiting for its success receiver, its error shape
+///      lets the handler retain reads without guessing the binding's type.
 fn retain_pending_fragment_catch(
     input: &mut ExpressionParseInput<'_, '_, '_>,
     items: Vec<ExpressionRpnItem>,
@@ -710,6 +714,7 @@ fn retain_pending_fragment_catch(
         first,
         conflicting,
         postfix,
+        members,
     } = fragment_typed_error_summary(input.expression_builder, &items)?;
     // A validated exit wins before handler typing; an unresolved suffix must first
     // validate its operand during completion.
@@ -733,15 +738,38 @@ fn retain_pending_fragment_catch(
         Some(RetainedPostfix::Pending) | None => {}
     }
     if postfix.is_none()
+        && members.is_none()
         && let (Some(TypedErrorFact::Completed(first)), Some(TypedErrorFact::Completed(second))) =
             (first, conflicting)
     {
         return Err(incompatible_catch_producers(first, second, catch_span).into());
     }
     let mut fragment_success = fragment_success_contract(&items, input.scope_context);
-    let error_return = first.map(|fact| match fact {
-        TypedErrorFact::Completed(producer) => GenericErrorReturn::Concrete(producer.error_type_id),
-        TypedErrorFact::Pending { error_return, .. } => GenericErrorReturn::Retained(error_return),
+    let late_error = if let Some(members) = members {
+        let mut state = input.scope_context.numeric_state_mut();
+        let shape = state.intern_shape(KnownShape::WaitingError)?;
+        // Register at the catch boundary, between the protected producers and their handler.
+        // Exact typed errors can then reach the handler's member parameters before defaults.
+        if conflicting.is_none() && postfix.is_none() {
+            state.defer_capture_preflight(CapturePreflight::Catch {
+                shape,
+                members,
+                first,
+            });
+        }
+        Some(shape)
+    } else {
+        None
+    };
+    let error_return = late_error.map(GenericErrorReturn::Retained).or_else(|| {
+        first.map(|fact| match fact {
+            TypedErrorFact::Completed(producer) => {
+                GenericErrorReturn::Concrete(producer.error_type_id)
+            }
+            TypedErrorFact::Pending { error_return, .. } => {
+                GenericErrorReturn::Retained(error_return)
+            }
+        })
     });
     if matches!(fragment_success, FragmentSuccess::Unresolved)
         && let Some(shape) = retained_known_shape(&items)
@@ -761,6 +789,7 @@ fn retain_pending_fragment_catch(
         expected: *input.expected_type,
         fragment_success,
         error_return,
+        late_error,
         fragment_span,
         catch_span,
     };
@@ -775,6 +804,7 @@ pub(crate) struct RetainedCatchExpressionFrame {
     expected: ExpectedType,
     fragment_success: FragmentSuccess,
     error_return: Option<GenericErrorReturn>,
+    late_error: Option<KnownShapeId>,
     fragment_span: Option<SourceSpan>,
     catch_span: Option<SourceSpan>,
 }
@@ -807,6 +837,13 @@ fn finish_retained_fragment_catch(
     let catch_context = input
         .scope_context
         .activate_pending_catch_assignment_targets();
+    let policy = catch_context.numeric_policy.get();
+    let _policy = frame.late_error.map(|_| {
+        catch_context.enter_numeric_policy(NumericPolicy {
+            pending_catch: true,
+            ..policy
+        })
+    });
     let suffix = parse_fragment_handling_suffix(
         input.token_stream,
         &catch_context,
@@ -852,7 +889,8 @@ fn finish_retained_fragment_catch(
         fragment_span,
         DeferredExpressionSuffix::None,
     );
-    let Some(payload) = retain_pending_catch_handler(handled, protected_shape, suffix, catch_span)
+    let Some(mut payload) =
+        retain_pending_catch_handler(handled, protected_shape, suffix, catch_span)
     else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -860,6 +898,7 @@ fn finish_retained_fragment_catch(
         )
         .into());
     };
+    payload.late_error = frame.late_error;
     // The protected value's catch fallbacks join its numeric shape now, before body-root resolution
     // defaults the origins they share: a raw literal's class, or a retained generic call's result
     // slots.
@@ -890,7 +929,7 @@ fn call_handling(call: &DeferredCall) -> Option<DeferredCallHandling> {
         DeferredCall::Receiver(call) => Some(call.authored_handling),
         DeferredCall::External(call) => Some(call.authored_handling),
         DeferredCall::Generic(call) => Some(call.authored_handling),
-        DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => None,
+        DeferredCall::Custom(_) => None,
     }
 }
 
@@ -1035,7 +1074,13 @@ pub(crate) fn typed_error_summary_from_operands(
         }
     }
 
-    fn merge(failures: &mut RetainedFailures, other: RetainedFailures) {
+    fn merge(failures: &mut RetainedFailures, other: &RetainedFailures) {
+        if let Some(incoming) = &other.members {
+            match failures.members.as_mut() {
+                Some(members) => std::rc::Rc::make_mut(members).extend(incoming.iter().cloned()),
+                None => failures.members = Some(incoming.clone()),
+            }
+        }
         if failures.postfix.is_none() || matches!(other.postfix, Some(RetainedPostfix::Pending)) {
             failures.postfix = other.postfix;
         }
@@ -1122,7 +1167,7 @@ pub(crate) fn typed_error_summary_from_operands(
                             )?
                         }
                         DeferredExpression::Template(template) => {
-                            merge(failures, template.typed_errors);
+                            merge(failures, &template.typed_errors);
                         }
                         DeferredExpression::Collection(collection) => {
                             for value in &collection.elements {
@@ -1135,7 +1180,14 @@ pub(crate) fn typed_error_summary_from_operands(
                                 collect_literal_value(expression_builder, &entry.value, failures)?;
                             }
                         }
-                        _ => {}
+                        DeferredExpression::WaitingFieldLiteral(WaitingFieldLiteral::Bracket(
+                            literal,
+                        )) => collect_incomplete_literal(expression_builder, literal, failures)?,
+                        DeferredExpression::ValueBlock(_)
+                        | DeferredExpression::CatchHandler(_)
+                        | DeferredExpression::WaitingFieldLiteral(
+                            WaitingFieldLiteral::Absent | WaitingFieldLiteral::Quoted(_),
+                        ) => {}
                     }
                 }
                 _ => {}
@@ -1154,27 +1206,39 @@ pub(crate) fn typed_error_summary_from_operands(
                 collect_expression_facts(expression_builder, *expression, failures)?;
             }
             DeferredLiteralValue::Fragment(fragment)
+            | DeferredLiteralValue::WaitingFieldFragment { fragment, .. }
             | DeferredLiteralValue::WholeDivision { fragment, .. }
             | DeferredLiteralValue::Joined { fragment, .. } => {
                 failures.record_suffix(fragment.suffix);
                 collect(expression_builder, &fragment.items, failures)?;
             }
             DeferredLiteralValue::Forward { typed_errors, .. } => {
-                merge(failures, *typed_errors);
+                merge(failures, typed_errors);
             }
-            DeferredLiteralValue::Incomplete(literal) => match &literal.entries {
-                IncompleteBracketEntries::Collection { elements, .. } => {
-                    for element in elements {
-                        collect_literal_value(expression_builder, element, failures)?;
-                    }
+            DeferredLiteralValue::Incomplete(literal) => {
+                collect_incomplete_literal(expression_builder, literal, failures)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn collect_incomplete_literal(
+        expression_builder: &AstExpressionBuilder,
+        literal: &IncompleteBracketLiteral,
+        failures: &mut RetainedFailures,
+    ) -> Result<(), InfrastructureFailure> {
+        match &literal.entries {
+            IncompleteBracketEntries::Collection { elements, .. } => {
+                for element in elements {
+                    collect_literal_value(expression_builder, element, failures)?;
                 }
-                IncompleteBracketEntries::Map { entries, .. } => {
-                    for entry in entries {
-                        collect_literal_value(expression_builder, &entry.key, failures)?;
-                        collect_literal_value(expression_builder, &entry.value, failures)?;
-                    }
+            }
+            IncompleteBracketEntries::Map { entries, .. } => {
+                for entry in entries {
+                    collect_literal_value(expression_builder, &entry.key, failures)?;
+                    collect_literal_value(expression_builder, &entry.value, failures)?;
                 }
-            },
+            }
         }
         Ok(())
     }
@@ -1246,7 +1310,17 @@ pub(crate) fn typed_error_summary_from_operands(
                         );
                     }
                 }
-                RetainedPostfixStep::Field(_) | RetainedPostfixStep::DeclaredField(_) => {}
+                RetainedPostfixStep::CaptureMember(member) => {
+                    let facts = member.borrow();
+                    if let Some(arguments) = facts.arguments() {
+                        collect_deferred_arguments(expression_builder, arguments, failures)?;
+                    }
+                    if facts.is_call() {
+                        let members = failures.members.get_or_insert_with(Default::default);
+                        std::rc::Rc::make_mut(members).push(member.clone());
+                    }
+                }
+                RetainedPostfixStep::Field(_) | RetainedPostfixStep::PendingField(_) => {}
             }
         }
         Ok(())
@@ -1295,7 +1369,7 @@ pub(crate) fn typed_error_summary_from_operands(
                 // A registered forward argument keeps its fragment items in the registry, so its
                 // call replays the summary the fragment computed at registration.
                 DeferredCallArgument::Forward { typed_errors, .. } => {
-                    merge(failures, *typed_errors);
+                    merge(failures, typed_errors);
                 }
             }
         }
@@ -1334,7 +1408,6 @@ pub(crate) fn typed_error_summary_from_operands(
             DeferredCall::External(deferred) => &deferred.arguments,
             DeferredCall::Custom(deferred) => &deferred.arguments,
             DeferredCall::Generic(deferred) => &deferred.arguments,
-            DeferredCall::GenericNominal(deferred) => &deferred.arguments,
         }
     }
 
@@ -1523,9 +1596,24 @@ fn collect_expression_fragment_into(
             break;
         }
         ast_log!("Parsing expression: ", #token);
-        // Inside a group the `)` is always consumed, so a missing `)` reports as a delimiter error.
-        // A group is never a receiving boundary and takes expected-result evidence from its own
-        // parse, so only the root keeps the grammar's boundary and consumption policy.
+        // Only a leading primary or its terminal method can use the outer receiver. The
+        // postfix intake also checks the collected operand's prefix before the boundary check.
+        let generic_call_expected_context =
+            if expression.len() == group_frames.len() || token == TokenTag::DOT {
+                match input.generic_call_receiver {
+                    Some(receiver) => receiver,
+                    None if input.trailing_policy.allow_expected_result_evidence
+                        && !input.scope_context.expected_result_type_ids.is_empty() =>
+                    {
+                        GenericCallExpectedContext::ImmediateResult(
+                            input.scope_context.expected_result_type_ids.as_slice(),
+                        )
+                    }
+                    None => GenericCallExpectedContext::None,
+                }
+            } else {
+                GenericCallExpectedContext::None
+            };
         let stored_template_use = match group_frames.last() {
             Some(frame) if expression.len() == frame.item_start() => {
                 frame.parent_stored_template_use.inside_group()
@@ -1544,8 +1632,7 @@ fn collect_expression_fragment_into(
             consume_closing_parenthesis: input.trailing_policy.consume_closing_parenthesis
                 || in_group,
             allow_boundary_catch: input.trailing_policy.allow_boundary_catch && !in_group,
-            allow_expected_result_evidence: input.trailing_policy.allow_expected_result_evidence
-                || in_group,
+            generic_call_expected_context,
             expression,
             next_number_negative: &mut next_number_negative,
             // The nested literal must join its own entries before the enclosing
@@ -1830,6 +1917,7 @@ fn create_expression_until_with_policy(
     // its consumer could never retain the complete position.
     inner_input.numeric_deferral_owner = input.numeric_deferral_owner;
     inner_input.numeric_retention = input.numeric_retention;
+    inner_input.generic_call_receiver = input.generic_call_receiver;
     inner_input.ordered_literal_receiver = input.ordered_literal_receiver;
 
     let result = create_expression_with_trailing_newline_policy(inner_input);

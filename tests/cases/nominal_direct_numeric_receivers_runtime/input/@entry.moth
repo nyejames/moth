@@ -1,0 +1,139 @@
+Item = {}
+Amount = INT_32_PLUS
+Selected = {}
+
+Box of Item = (value Item)
+Narrow as Box of I32
+MaybeBox of Item = (value Item?)
+NumericFields of Item = (
+    present Item?,
+    sequence [Item],
+    by_name [String -> Item],
+    grouped [String -> [String -> [Item]]],
+)
+WideFields as NumericFields of I64
+Table of Item = (values [String -> Item])
+
+checked_amount {value Amount -> Amount, Error!: return value}
+
+protected {seed Amount, waiting Bool -> Table of Amount:
+    known Table of Amount = Table(["one" -> seed])
+    if waiting {
+        return pick(Table(["one" -> checked_amount(14) catch { return known }]), known)
+    }
+    return Table(["one" -> checked_amount(14) catch { return known }])
+}
+
+wrap {value Item -> Item?: return value}
+
+optional {value Amount -> MaybeBox of Amount:
+    known MaybeBox of Amount = MaybeBox(wrap(6))
+    return pick(MaybeBox(wrap(7)), known)
+}
+
+identity {
+    value Item -> Item
+:
+    return value
+}
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+keep_amount {
+    value Amount -> Amount
+:
+    return value
+}
+
+singleton {
+    value Item -> [Item]
+:
+    return [value]
+}
+
+linked_fields {
+    seed Amount, waiting Bool -> NumericFields of Amount
+:
+    known NumericFields of Amount = NumericFields(
+        keep_amount(8),
+        singleton(9),
+        ["one" -> identity(10), "peer" -> pick(12, seed)],
+        ["group" -> ["one" -> singleton(11)]],
+    )
+    if waiting {
+        delayed = pick(
+            NumericFields(
+                keep_amount(8),
+                singleton(9),
+                ["one" -> identity(10), "peer" -> pick(12, seed)],
+                ["group" -> ["one" -> singleton(11)]],
+            ),
+            known,
+        )
+        return delayed
+    }
+    return known
+}
+
+read_fields {
+    fields WideFields -> String, Error!
+:
+    present I64 = if fields.present is |n| then n else 0
+    first = fields.sequence.get(0)!
+    mapped = fields.by_name.get("one")!
+    peer = fields.by_name.get("peer")!
+    group = fields.grouped.get("group")!
+    nested = group.get("one")!
+    last = nested.get(0)!
+    return [:[present]/[first]/[mapped]/[peer]/[last]]
+}
+
+eager {
+    value Amount -> Box of Amount
+:
+    return Box(identity(1))
+}
+
+from_result {
+    value Amount -> Box of Amount
+:
+    return pick(Box(identity(2)), Box(value))
+}
+
+from_sibling {
+    value Amount -> Box of Amount
+:
+    known Box of Amount = Box(value)
+    picked = pick(Box((identity(3))), known)
+    return picked
+}
+
+wide I64 = 5_000_000_000
+unsigned U32 = 4_000_000_000
+immediate = eager(wide)
+optional_box = optional(wide)
+optional_value I64 = if optional_box.value is |n| then n else wide
+early_table = protected(wide, false)
+late_table = protected(wide, true)
+early_item = early_table.values.get("one") catch then wide
+late_item = late_table.values.get("one") catch then wide
+eager_fields = linked_fields(wide, false)
+waiting_fields = linked_fields(wide, true)
+eager_leaves = read_fields(eager_fields) catch then "missing"
+waiting_leaves = read_fields(waiting_fields) catch then "missing"
+result_directed = from_result(wide)
+sibling_directed = from_sibling(unsigned)
+
+base = 6
+doubled = base + base
+alias = copy doubled
+known_narrow Narrow = Box(20)
+eager_narrow Narrow = Box(doubled)
+waiting_narrow = pick(Box(alias), known_narrow)
+
+$runtime
+[:eager=[immediate.value] result=[result_directed.value] sibling=[sibling_directed.value] forward=[eager_narrow.value]/[waiting_narrow.value] optional=[optional_value] leaves=[eager_leaves]=[waiting_leaves] protected=[early_item]/[late_item]]

@@ -520,7 +520,7 @@ fn nested_calls_retain_one_local_witness_per_producer_in_postorder() {
 #[test]
 fn inactive_assertion_keeps_private_call_facts_after_ast_release() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "message type T {value T  -> T:\n    return value\n}\n\
+        "T = {}\nmessage {value T  -> T:\n    return value\n}\n\
          check {value String :\n    assert(true, message(value))\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "check");
@@ -571,7 +571,7 @@ fn deferred_custom_catch_keeps_typed_locations_and_candidates_after_ast_release(
     let (pending, summaries, expected, private_span, error_path, type_environment) = {
         let (ast, path_fork, string_table) = parse_single_file_ast(
             "Failure = ( message String )\n\
-             operand type T {value T  -> T:\n    return value\n}\n\
+             T = {}\noperand {value T  -> T:\n    return value\n}\n\
              load {value I32  -> I32, Failure!:\n    return value\n}\n\
              recover {value I32  -> I32:\n    return load(operand(value)) catch then 0\n}\n",
         );
@@ -648,9 +648,9 @@ fn deferred_custom_catch_keeps_typed_locations_and_candidates_after_ast_release(
 fn authored_dead_tail_collects_validation_obligations_only() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
         "Failure = ( message String )\n\
-         flaky type T {value T, divisor I32  -> I32:\n    return divisor\n}\n\
-         load type T {value T  -> I32, Failure!:\n    return 1\n}\n\
-         text type T {value T  -> T:\n    return value\n}\n\
+         T = {}\nflaky {value T, divisor I32  -> I32:\n    return divisor\n}\n\
+         load {value T  -> I32, Failure!:\n    return 1\n}\n\
+         text {value T  -> T:\n    return value\n}\n\
          probe {value String, count I32  -> I32:\n    return 4\n\
              dead I32 = flaky(value, 2) catch then 0\n\
              mixed I32 = load(flaky(count, 2)) catch then 0\n\
@@ -1080,7 +1080,7 @@ fn unavailable_call_before_numeric_origin_stops_at_the_visible_leaf() {
     // WHY: the leaf is terminal, not skippable: trying the later producer would invent a
     //      connected origin across the unavailable hop already recorded in call_spans.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "deferred type U {value U  -> U:\n    return value\n}\n\
+        "U = {}\ndeferred {value U  -> U:\n    return value\n}\n\
          helper {value I32  -> I32:\n    return deferred(value) + value * 2\n}\n\
          boundary {value I32  -> I32:\n    return helper(value)\n}\n",
     );
@@ -1363,7 +1363,7 @@ fn generic_failure_chain_classification_visits_are_linear_in_authored_bodies() {
         for unrelated_size in [1, 64] {
             for reverse in [false, true] {
                 let mut source =
-                    String::from("identity type T {value T  -> T:\n    return value\n}\n");
+                    String::from("T = {}\nidentity {value T  -> T:\n    return value\n}\n");
                 for position in 0..count {
                     let index = if reverse {
                         count - position - 1
@@ -1431,7 +1431,7 @@ fn generic_failure_chain_classification_visits_are_linear_in_authored_bodies() {
 
 #[test]
 fn summary_convergence_keeps_nested_handler_origins_outside_protected_scopes() {
-    let source = "identity type T {value T  -> T:\n    return value\n}\n\
+    let source = "T = {}\nidentity {value T  -> T:\n    return value\n}\n\
         producer {value I32  -> I32:\n    return value + 1\n}\n\
         check {value I32  -> I32:\n\
             return producer(value) catch {\n\
@@ -1471,7 +1471,7 @@ fn summary_convergence_keeps_nested_handler_origins_outside_protected_scopes() {
 
 #[test]
 fn infallible_protected_work_retains_validation_without_executable_handler_failure() {
-    let source = "identity type T {value T  -> T:\n    return value\n}\n\
+    let source = "T = {}\nidentity {value T  -> T:\n    return value\n}\n\
         producer {value I8  -> I8:\n    return value + 1\n}\n\
         check {unsigned U8, signed I8  -> I16:\n\
             return unsigned + signed catch {\n\
@@ -1516,7 +1516,7 @@ fn catch_dependencies_batch_activation_before_reclassifying_the_consumer() {
     };
     let _guard = lock_counter_test();
     for count in [8, 32, 128] {
-        let mut source = String::from("identity type T {value T  -> T:\n    return value\n}\n");
+        let mut source = String::from("T = {}\nidentity {value T  -> T:\n    return value\n}\n");
         source.push_str(
             "check {value I32  -> Bool:\n\
                 return step_0(value) is step_1(value) catch {\n\

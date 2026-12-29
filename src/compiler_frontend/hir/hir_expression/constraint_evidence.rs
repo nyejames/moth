@@ -165,7 +165,7 @@ impl<'a> HirBuilder<'a> {
                         self.record_skipped_statement_nodes(store, default)?;
                     }
                 }
-                NodeKind::LexicalScope { body }
+                NodeKind::LexicalScope { body, .. }
                 | NodeKind::Function(_, _, body)
                 | NodeKind::EntryStart(_, body) => {
                     self.record_skipped_statement_nodes(store, body)?;

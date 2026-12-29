@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "1/4294967296/4294967297/73/73/4294967299/4294967299/4294967300/4294967300/4294967301/4294967301"

@@ -13,16 +13,19 @@ INDEXED_TITLE = {
     value String,
 }
 
+Item = COUNTED_VALUE
+ItemIndexedTitle = INDEXED_TITLE
+
 $export
-preview type Item is COUNTED_VALUE {
+preview {
     item Item -> String
 :
     return [:[item.copies] copies of [read_value(item)]]
 }
 
 $export
-catalogue type Item is INDEXED_TITLE {
-    item Item -> String
+catalogue {
+    item ItemIndexedTitle -> String
 :
     return format_title(item)
 }

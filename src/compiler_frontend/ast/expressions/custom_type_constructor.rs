@@ -1,7 +1,8 @@
 //! Construction of named and contextually received Custom Types.
 //!
 //! The same ordered field view, argument parser and finisher serve common fields and a selected
-//! payload. Numeric-dependent arguments retain their routing and resume without parsing again.
+//! payload. A generic application comes only from its receiving slot. Arguments retained for
+//! that slot or for numeric completion resume with their original routing, without reparsing.
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
@@ -22,7 +23,7 @@ use crate::compiler_frontend::ast::expressions::call_validation::{
     expectations_from_constructor_fields, resolve_constructor_arguments,
 };
 use crate::compiler_frontend::ast::expressions::constructor_views::{
-    ConstructorField, ConstructorFieldViews, ParsedConstructorExpression,
+    ConstructorFieldViews, ParsedConstructorExpression,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression::ChoiceConstructInput;
@@ -31,29 +32,25 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ConstructorField as CompletedConstructorField, ExpressionOperationView,
     OwnedExpr,
 };
-use crate::compiler_frontend::ast::expressions::generic_nominal_inference::{
-    GenericNominalConstructorContext, GenericNominalConstructorInput,
-    GenericNominalConstructorSeed, infer_generic_nominal_constructor,
-    seed_generic_nominal_constructor,
+use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::generic_call_receiver_boundary;
+use crate::compiler_frontend::ast::generic_bounds::{
+    BoundLookup, GenericBoundEvidenceContext, validate_nominal_generic_bound_evidence,
 };
-use crate::compiler_frontend::ast::expressions::generic_nominal_retention::DeferredGenericNominalCall;
 use crate::compiler_frontend::ast::generic_functions::GenericRequestSlot;
-use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
-    GenericNominalShapeInput, link_generic_nominal_result_shape,
-};
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredCall, DeferredCallArgument, DeferredExpressionCompletion, DeferredExpressionServices,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, token_lexical,
+    choices_control_flow, generics_traits_api, names_declarations, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
     ChoiceVariantSeparatorGap, CompileTimeEvaluationErrorReason, CompilerStage, DiagnosticToken,
-    InvalidChoiceVariantReason,
+    InvalidChoiceVariantReason, InvalidGenericInstantiationReason,
 };
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -64,7 +61,10 @@ use crate::compiler_frontend::value_mode::ValueMode;
 /// The cursor starts at the named binding, contextual `::`, or anonymous opening parenthesis.
 #[derive(Clone, Copy)]
 pub(crate) enum CustomConstructorSyntax {
-    Named { receiver: Option<TypeId> },
+    Named {
+        receiver: Option<TypeId>,
+        may_wait: bool,
+    },
     ContextualVariant,
     Anonymous,
 }
@@ -75,11 +75,13 @@ pub(crate) struct CustomConstructorInput {
     pub(crate) diagnostic_name: CallDiagnosticName<'static>,
     pub(crate) value_mode: ValueMode,
     pub(crate) syntax: CustomConstructorSyntax,
+    pub(crate) waiting_field: bool,
+    pub(crate) enclosing_groups: usize,
 }
 
-/// The selected representation is retained with its ordered common-plus-payload view.
+/// The selected representation determines the ordered common-plus-payload view.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum CustomConstructorTarget {
+enum CustomConstructorTarget {
     Fields,
     Variant {
         index: usize,
@@ -89,13 +91,119 @@ pub(crate) enum CustomConstructorTarget {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct CustomConstructor {
-    pub(crate) fields: Option<Vec<ConstructorField>>,
-    pub(crate) nominal_path: PathId,
-    pub(crate) declared_type_id: TypeId,
-    pub(crate) target: CustomConstructorTarget,
-    pub(crate) value_mode: ValueMode,
-    pub(crate) enforce_constant_context: bool,
+struct CustomConstructor {
+    nominal_path: PathId,
+    diagnostic_name: CallDiagnosticName<'static>,
+    target: CustomConstructorTarget,
+    value_mode: ValueMode,
+    enforce_constant_context: bool,
+}
+
+impl CustomConstructor {
+    fn fields<'a>(
+        &self,
+        context: &'a ScopeContext,
+        environment: &'a TypeEnvironment,
+        type_id: TypeId,
+    ) -> ConstructorFieldViews<'a> {
+        let variant = match self.target {
+            CustomConstructorTarget::Fields => None,
+            CustomConstructorTarget::Variant { index, .. } => Some(index),
+        };
+        ConstructorFieldViews::new(context, environment, self.nominal_path, type_id, variant)
+    }
+
+    fn name(&self, paths: &PathInternerFork) -> Option<StringId> {
+        match self.diagnostic_name {
+            CallDiagnosticName::Interned(name) => Some(name),
+            CallDiagnosticName::ChoiceVariant { choice_name, .. } => choice_name,
+            CallDiagnosticName::PathComponent { component, .. } => component,
+            CallDiagnosticName::Borrowed(_) => None,
+        }
+        .or_else(|| paths.component(self.nominal_path))
+    }
+
+    fn missing_receiver(
+        &self,
+        environment: &TypeEnvironment,
+        paths: &PathInternerFork,
+        span: Option<SourceSpan>,
+    ) -> ExpressionParseError {
+        let missing_parameters = environment
+            .canonical_parameters_for_nominal(&self.nominal_path)
+            .unwrap_or_default()
+            .iter()
+            .map(|parameter| parameter.name)
+            .collect();
+        generics_traits_api::invalid_generic_instantiation(
+            self.name(paths),
+            InvalidGenericInstantiationReason::CannotInferArguments { missing_parameters },
+            span,
+        )
+        .into()
+    }
+
+    fn applied_receiver(
+        &self,
+        receiver: TypeId,
+        environment: &TypeEnvironment,
+        paths: &PathInternerFork,
+        span: Option<SourceSpan>,
+    ) -> Result<TypeId, ExpressionParseError> {
+        let receiver = environment.option_inner_type(receiver).unwrap_or(receiver);
+        let Some(TypeDefinition::GenericInstance(instance)) = environment.get(receiver) else {
+            return Err(self.missing_receiver(environment, paths, span));
+        };
+        if environment.nominal_path_by_id(instance.base) != Some(&self.nominal_path) {
+            return Err(self.missing_receiver(environment, paths, span));
+        }
+        if instance
+            .arguments
+            .iter()
+            .any(|&argument| environment.exposes_anonymous_type(argument))
+        {
+            return Err(names_declarations::anonymous_type_boundary(span).into());
+        }
+        Ok(receiver)
+    }
+
+    /// A receiver has already selected a complete application, including symbolic identities.
+    /// Reuse its cached substituted members. During declaration preparation a provisional view
+    /// can still supply the member types; apply the same canonical parameter mapping there.
+    fn apply_field_types(
+        &self,
+        receiver: TypeId,
+        expectations: &mut [ParameterExpectation],
+        context: &ScopeContext,
+        environment: &mut TypeEnvironment,
+    ) -> Result<(), ExpressionParseError> {
+        let fields = self.fields(context, environment, receiver);
+        let provisional = fields.has_provisional_types();
+        for (expectation, field) in expectations.iter_mut().zip(fields.iter()) {
+            expectation.expected_type = ExpectedParameterType::Known(field.type_id);
+        }
+        if provisional {
+            let mapping = (|| {
+                let TypeDefinition::GenericInstance(instance) = environment.get(receiver)? else {
+                    return None;
+                };
+                let parameters = environment.generic_parameter_list_id_for_type(receiver)?;
+                environment.build_parameter_mapping(parameters, &instance.arguments)
+            })()
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "applied constructor has no canonical parameter substitution",
+                )
+            })?;
+            for expectation in expectations {
+                if let ExpectedParameterType::Known(type_id) = &mut expectation.expected_type {
+                    *type_id = environment.substitute_type_id(*type_id, &mapping);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[allow(
@@ -118,6 +226,8 @@ pub(super) fn parse_custom_constructor(
         diagnostic_name,
         value_mode,
         syntax,
+        waiting_field,
+        enclosing_groups,
     } = input;
     let start_position = token_stream.position();
     let constructor_span = Some(token_stream.current_span());
@@ -248,19 +358,15 @@ pub(super) fn parse_custom_constructor(
             variant_name: name,
         },
     };
-    let variant = match target {
-        CustomConstructorTarget::Fields => None,
-        CustomConstructorTarget::Variant { index, .. } => Some(index),
-    };
-    let fields = ConstructorFieldViews::new(
-        context,
-        type_interner.environment(),
+    let constructor = CustomConstructor {
         nominal_path,
-        type_id,
-        variant,
-    );
-    // Complete exact field contracts (bound aliases and capacities) before typing any operand
-    // or seeding generic constructor state against provisional shell types.
+        diagnostic_name,
+        target,
+        value_mode,
+        enforce_constant_context: context.kind.is_constant_context(),
+    };
+    let fields = constructor.fields(context, type_interner.environment(), type_id);
+    // Complete exact field contracts (bound aliases and capacities) before typing operands.
     if fields.has_provisional_types()
         && context.lookups.is_none()
         && context.has_active_declaration_schedule()
@@ -303,52 +409,56 @@ pub(super) fn parse_custom_constructor(
             .into());
         }
     }
-    let generic = match type_interner.environment().get(type_id) {
-        Some(TypeDefinition::GenericInstance(_)) => type_interner
-            .environment()
-            .contains_generic_parameter(type_id),
-        _ => context
-            .generic_declarations_by_path
-            .as_ref()
-            .is_some_and(|all| all.contains_key(&nominal_path)),
+    let environment = type_interner.environment();
+    let generic = environment
+        .generic_parameter_list_id_for_type(type_id)
+        .is_some();
+    let applied = if generic {
+        let receiver = match syntax {
+            CustomConstructorSyntax::Named { receiver, may_wait } => {
+                if receiver.is_none() && !may_wait {
+                    return Err(constructor.missing_receiver(
+                        environment,
+                        path_fork,
+                        constructor_span,
+                    ));
+                }
+                receiver
+            }
+            CustomConstructorSyntax::Anonymous | CustomConstructorSyntax::ContextualVariant => {
+                // An open parent supplies this child's nominal identity, not the inherited
+                // arguments. Its exact field slot will wake the child after the parent resolves.
+                (!waiting_field).then_some(type_id)
+            }
+        };
+        receiver
+            .map(|receiver| {
+                constructor.applied_receiver(receiver, environment, path_fork, constructor_span)
+            })
+            .transpose()?
+    } else {
+        Some(type_id)
     };
+
     fields.record_views();
     let mut expectations = expectations_from_constructor_fields(fields.iter(), path_fork);
-    let constructor = CustomConstructor {
-        fields: None,
-        nominal_path,
-        declared_type_id: type_id,
-        target,
-        value_mode,
-        enforce_constant_context: context.kind.is_constant_context(),
-    };
-    let seed = if generic {
-        Some(seed_generic_nominal_constructor(
-            GenericNominalConstructorContext {
-                nominal_path: &nominal_path,
-                diagnostic_name,
-                span: constructor_span,
-            },
-            match &syntax {
-                CustomConstructorSyntax::Named {
-                    receiver: Some(receiver),
-                } => std::slice::from_ref(receiver),
-                CustomConstructorSyntax::Anonymous | CustomConstructorSyntax::ContextualVariant => {
-                    std::slice::from_ref(&type_id)
+    if generic {
+        if let Some(receiver) = applied {
+            constructor.apply_field_types(
+                receiver,
+                &mut expectations,
+                context,
+                type_interner.environment_mut_for_derived_types(),
+            )?;
+        } else {
+            for expectation in &mut expectations {
+                if let ExpectedParameterType::Known(field_type) = expectation.expected_type
+                    && environment.contains_generic_parameter(field_type)
+                {
+                    expectation.expected_type = ExpectedParameterType::GenericParameter(field_type);
                 }
-                _ => &context.expected_result_type_ids,
-            },
-            type_interner.environment(),
-            string_table,
-        )?)
-    } else {
-        None
-    };
-    if let Some(seed) = &seed {
-        seed.bind_parse_expectations(
-            &mut expectations,
-            type_interner.environment_mut_for_derived_types(),
-        );
+            }
+        }
     }
     let arguments = if has_parentheses {
         let argument_syntax = if matches!(syntax, CustomConstructorSyntax::Anonymous) {
@@ -372,46 +482,20 @@ pub(super) fn parse_custom_constructor(
     } else {
         ParsedCallArguments::Ready(Vec::new())
     };
-    // An open hidden instance inherits every parent parameter, including parameters its own
-    // fields cannot solve. Keep its parsed arguments until the parent selects those parameters.
-    let defer_hidden = generic
-        && type_interner
-            .environment()
-            .is_anonymous_custom_type(type_id)
-        && type_interner
-            .environment()
-            .contains_generic_parameter(type_id);
+    if generic && generic_call_receiver_boundary(token_stream, enclosing_groups, false).is_none() {
+        return Err(constructor.missing_receiver(
+            type_interner.environment(),
+            path_fork,
+            constructor_span,
+        ));
+    }
     let arguments = match arguments {
-        ParsedCallArguments::Ready(arguments) if defer_hidden => ParsedCallArguments::Retained(
-            arguments
-                .into_iter()
-                .map(|argument| DeferredCallArgument::Ready(argument.map_value(OwnedExpr::id)))
-                .collect(),
-        ),
-        other => other,
-    };
-    match arguments {
         ParsedCallArguments::Ready(arguments) => {
-            let value = if let Some(seed) = seed {
-                complete_generic_custom_instance(
-                    &nominal_path,
-                    diagnostic_name,
-                    &constructor,
-                    constructor_span,
-                    seed,
-                    arguments,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    const_values,
-                    path_fork,
-                    string_table,
-                )?
-            } else {
-                finish_custom_constructor(
+            if let Some(type_id) = applied {
+                let value = finish_custom_constructor(
                     &constructor,
                     type_id,
-                    diagnostic_name,
+                    None,
                     &expectations,
                     constructor_span,
                     arguments,
@@ -421,162 +505,47 @@ pub(super) fn parse_custom_constructor(
                     const_values,
                     path_fork,
                     string_table,
-                )?
-            };
-            Ok(ParsedConstructorExpression::Value(value))
+                )?;
+                return Ok(ParsedConstructorExpression::Value(value));
+            }
+            arguments
+                .into_iter()
+                .map(|argument| DeferredCallArgument::Ready(argument.map_value(OwnedExpr::id)))
+                .collect()
         }
-        ParsedCallArguments::Retained(arguments) => {
-            let operand = if let Some(seed) = seed {
-                // Numeric linking and later argument completion mutate the interner while
-                // reading declared slots, so only the retained lane owns this snapshot.
-                let mut constructor = constructor;
-                constructor.fields = Some(
-                    ConstructorFieldViews::new(
-                        context,
-                        type_interner.environment(),
-                        nominal_path,
-                        type_id,
-                        variant,
-                    )
-                    .iter()
-                    .collect(),
-                );
-                let result_shape = link_generic_nominal_result_shape(GenericNominalShapeInput {
-                    nominal_path: &nominal_path,
-                    diagnostic_name,
-                    declared_fields: constructor
-                        .fields
-                        .as_deref()
-                        .expect("generic constructors retain declared slots"),
-                    arguments: &arguments,
-                    seeded_bindings: seed.bindings(),
-                    allow_open_inherited: defer_hidden,
-                    context,
-                    type_interner,
-                    expression_builder,
-                    string_table,
-                    call_span: constructor_span,
-                })?;
-                // Numeric completion can run outside the constructor's authored scope.
-                // Reserve its proof position and handler owner alongside deferred calls.
-                let mut seed = seed;
-                if !context.generic_template_validation && !context.is_const_body() {
-                    let mut ledger = context
-                        .shared
-                        .generic_function_instantiation_requests
-                        .borrow_mut();
-                    seed.demand_slot = Some(ledger.len());
-                    ledger.push(GenericRequestSlot::DeferredNominal {
-                        catch_scope: context.catch_scope,
-                        demands: Vec::new(),
-                    });
-                }
-                DeferredGenericNominalCall {
-                    nominal_path,
-                    diagnostic_name,
-                    seed,
-                    arguments,
-                    result_shape,
-                    call_span: constructor_span,
-                    constructor,
-                }
-                .into_pending_operand()
-            } else {
-                ExpressionRpnItem::PendingNumericCall {
-                    call: Box::new(DeferredCall::Custom(Box::new(DeferredCustomCall {
-                        constructor,
-                        type_id,
-                        diagnostic_name,
-                        expectations,
-                        arguments,
-                        span: constructor_span,
-                    }))),
-                    span: constructor_span,
-                }
-            };
-            Ok(ParsedConstructorExpression::RetainedOperand(operand))
-        }
-    }
-}
+        ParsedCallArguments::Retained(arguments) => arguments,
+    };
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "completion shares the parser's semantic stores"
-)]
-pub(crate) fn complete_generic_custom_instance(
-    nominal_path: &PathId,
-    diagnostic_name: CallDiagnosticName<'static>,
-    constructor: &CustomConstructor,
-    span: Option<SourceSpan>,
-    seed: GenericNominalConstructorSeed,
-    arguments: Vec<CallArgument<OwnedExpr>>,
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expression_builder: &mut AstExpressionBuilder,
-    const_values: &mut ConstValueStore,
-    path_fork: &mut PathInternerFork,
-    string_table: &mut StringTable,
-) -> Result<OwnedExpr, ExpressionParseError> {
-    let variant = match constructor.target {
-        CustomConstructorTarget::Fields => None,
-        CustomConstructorTarget::Variant { index, .. } => Some(index),
+    // Body-root completion may run outside the authored catch or inactive branch. Keep the
+    // occurrence's ledger slot so its proof demands use the original scope and pruning decision.
+    let demand_slot = if generic && !context.generic_template_validation && !context.is_const_body()
+    {
+        let mut ledger = context
+            .shared
+            .generic_function_instantiation_requests
+            .borrow_mut();
+        let slot = ledger.len();
+        ledger.push(GenericRequestSlot::DeferredNominal {
+            catch_scope: context.catch_scope,
+            demands: Vec::new(),
+        });
+        Some(slot)
+    } else {
+        None
     };
-    let inference = infer_generic_nominal_constructor(
-        GenericNominalConstructorInput {
-            context: GenericNominalConstructorContext {
-                nominal_path,
-                diagnostic_name,
-                span,
-            },
-            declared_type_id: constructor.declared_type_id,
-            variant,
-            expression_span: match constructor.target {
-                CustomConstructorTarget::Fields => span,
-                CustomConstructorTarget::Variant { span, .. } => span,
-            },
-            raw_args: &arguments,
-            expression_builder,
+    Ok(ParsedConstructorExpression::RetainedOperand(
+        ExpressionRpnItem::PendingNumericCall {
+            call: Box::new(DeferredCall::Custom(Box::new(DeferredCustomCall {
+                constructor,
+                type_id: applied,
+                arguments,
+                expectations,
+                span: constructor_span,
+                demand_slot,
+            }))),
+            span: constructor_span,
         },
-        seed,
-        context,
-        type_interner,
-        string_table,
-        path_fork,
-    )?;
-    let variant = match constructor.target {
-        CustomConstructorTarget::Fields => None,
-        CustomConstructorTarget::Variant { index, .. } => Some(index),
-    };
-    let fields = ConstructorFieldViews::new(
-        context,
-        type_interner.environment(),
-        constructor.nominal_path,
-        constructor.declared_type_id,
-        variant,
-    );
-    let mut expectations = expectations_from_constructor_fields(fields.iter(), path_fork);
-    let environment = type_interner.environment_mut_for_derived_types();
-    for expectation in &mut expectations {
-        // Constructor views always create known type expectations.
-        let ExpectedParameterType::Known(type_id) = &mut expectation.expected_type else {
-            unreachable!("constructor field expectations have known types");
-        };
-        *type_id = environment.substitute_type_id(*type_id, inference.bindings.replacement_map());
-    }
-    finish_custom_constructor(
-        constructor,
-        inference.instance_type_id,
-        diagnostic_name,
-        &expectations,
-        span,
-        arguments,
-        context,
-        type_interner,
-        expression_builder,
-        const_values,
-        path_fork,
-        string_table,
-    )
+    ))
 }
 
 #[allow(
@@ -586,7 +555,7 @@ pub(crate) fn complete_generic_custom_instance(
 fn finish_custom_constructor(
     constructor: &CustomConstructor,
     type_id: TypeId,
-    diagnostic_name: CallDiagnosticName<'static>,
+    demand_slot: Option<usize>,
     expectations: &[ParameterExpectation],
     span: Option<SourceSpan>,
     arguments: Vec<CallArgument<OwnedExpr>>,
@@ -597,26 +566,45 @@ fn finish_custom_constructor(
     path_fork: &mut PathInternerFork,
     string_table: &mut StringTable,
 ) -> Result<OwnedExpr, ExpressionParseError> {
+    let environment = type_interner.environment();
+    if matches!(
+        environment.get(type_id),
+        Some(TypeDefinition::GenericInstance(_))
+    ) {
+        let occurrence = match constructor.target {
+            CustomConstructorTarget::Fields => span,
+            CustomConstructorTarget::Variant { span, .. } => span,
+        };
+        let evidence = GenericBoundEvidenceContext {
+            type_environment: environment,
+            trait_environment: Some(context.trait_environment()),
+            lookup: Some(
+                BoundLookup::in_scope(context, path_fork)
+                    .at_constructor(demand_slot)
+                    .at_occurrence(occurrence),
+            ),
+            strings: string_table,
+        };
+        if let Err(mut diagnostic) = validate_nominal_generic_bound_evidence(
+            type_id,
+            constructor.name(path_fork),
+            span,
+            &evidence,
+        ) {
+            diagnostic.set_primary_span(span);
+            return Err(diagnostic.into());
+        }
+    }
     let diagnostics = match constructor.target {
         CustomConstructorTarget::Fields => {
-            CallDiagnosticContext::struct_constructor(diagnostic_name)
+            CallDiagnosticContext::struct_constructor(constructor.diagnostic_name)
         }
         CustomConstructorTarget::Variant { .. } => {
-            CallDiagnosticContext::choice_constructor(diagnostic_name)
+            CallDiagnosticContext::choice_constructor(constructor.diagnostic_name)
         }
     };
     let type_check = type_interner.type_check_context();
-    let variant = match constructor.target {
-        CustomConstructorTarget::Fields => None,
-        CustomConstructorTarget::Variant { index, .. } => Some(index),
-    };
-    let borrowed_fields = ConstructorFieldViews::new(
-        context,
-        type_check.type_environment,
-        constructor.nominal_path,
-        constructor.declared_type_id,
-        variant,
-    );
+    let borrowed_fields = constructor.fields(context, type_check.type_environment, type_id);
     let mut missing_name = |slot: usize, strings: &mut StringTable| {
         let field = borrowed_fields.get(slot)?;
         let all = context.resolved_struct_fields_by_path.as_ref()?;
@@ -655,6 +643,17 @@ fn finish_custom_constructor(
             .join(".");
         Some(strings.intern(&name))
     };
+    let expected_field_span = |slot| {
+        // Generated scopes can combine field blueprints with a different body source owner.
+        // Only use the declaration's raw local span when not replaying a generated body.
+        if !context.generic_function_instantiation_stack.is_empty() {
+            return None;
+        }
+        type_check
+            .type_environment
+            .generic_parameter_list_id_for_type(type_id)?;
+        borrowed_fields.declaration_name_span(slot)
+    };
     let arguments = resolve_constructor_arguments(
         diagnostics,
         arguments,
@@ -669,6 +668,7 @@ fn finish_custom_constructor(
             compatibility_cache: type_check.compatibility_cache,
         },
         &mut missing_name,
+        &expected_field_span,
     )?;
     // Install slot identities in the output before folding can mutate the interner. This reuses
     // the required output allocation rather than retaining a second merged field snapshot.
@@ -825,11 +825,43 @@ fn finish_custom_constructor(
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredCustomCall {
     constructor: CustomConstructor,
-    pub(crate) type_id: TypeId,
-    diagnostic_name: CallDiagnosticName<'static>,
-    expectations: Vec<ParameterExpectation>,
+    /// `None` only while an outer slot still owes this constructor an application.
+    pub(crate) type_id: Option<TypeId>,
     pub(crate) arguments: Vec<DeferredCallArgument>,
+    pub(crate) expectations: Vec<ParameterExpectation>,
     pub(crate) span: Option<SourceSpan>,
+    demand_slot: Option<usize>,
+}
+
+impl DeferredCustomCall {
+    pub(crate) fn missing_receiver(
+        &self,
+        environment: &TypeEnvironment,
+        paths: &PathInternerFork,
+    ) -> ExpressionParseError {
+        self.constructor
+            .missing_receiver(environment, paths, self.span)
+    }
+
+    pub(crate) fn supply_receiver(
+        &mut self,
+        receiver: TypeId,
+        context: &ScopeContext,
+        environment: &mut TypeEnvironment,
+        paths: &PathInternerFork,
+    ) -> Result<(), ExpressionParseError> {
+        let receiver =
+            self.constructor
+                .applied_receiver(receiver, environment, paths, self.span)?;
+        self.constructor.apply_field_types(
+            receiver,
+            &mut self.expectations,
+            context,
+            environment,
+        )?;
+        self.type_id = Some(receiver);
+        Ok(())
+    }
 }
 
 pub(crate) fn complete_deferred_custom_call<
@@ -848,10 +880,13 @@ pub(crate) fn complete_deferred_custom_call<
         string_table,
         path_fork,
     } = session.session_services();
+    let type_id = deferred
+        .type_id
+        .ok_or_else(|| deferred.missing_receiver(type_interner.environment(), path_fork))?;
     finish_custom_constructor(
         &deferred.constructor,
-        deferred.type_id,
-        deferred.diagnostic_name,
+        type_id,
+        deferred.demand_slot,
         &deferred.expectations,
         deferred.span,
         arguments,

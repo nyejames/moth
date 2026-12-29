@@ -1,0 +1,25 @@
+@core/scalars second
+
+Whole = INTEGER
+
+fallback_code {
+    -> Whole
+:
+    return 77
+}
+
+read_code {
+    value I32 -> I32
+:
+    return second(0, value)
+}
+
+-- Only the dead handler needs a generated body and an unsupported adapter.
+verified = read_code(42) is not read_code(0) catch {
+    code U8 = second(fallback_code(), fallback_code())
+    then code is 0
+}
+
+result I32 = if verified then 42 else 0
+$runtime
+[:verified=[result]]

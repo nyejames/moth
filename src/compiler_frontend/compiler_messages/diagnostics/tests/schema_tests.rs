@@ -5,12 +5,16 @@
 //! that caused it.
 
 use crate::compiler_frontend::compiler_messages::diagnostics::extras::ExtraDataKind;
-use crate::compiler_frontend::compiler_messages::diagnostics::facts::UnitCode;
+use crate::compiler_frontend::compiler_messages::diagnostics::facts::{FactCodec, UnitCode};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::{
     self, INVALID_MULTI_BIND, InvalidMultiBindCode,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
     COMPILE_TIME_EVALUATION_ERROR, NON_EXHAUSTIVE_MATCH, UNREACHABLE_MATCH_ARM,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
+    self, GenericNumericFact, GenericNumericShape, NUMERIC_FAMILY, NumericFamilyDiagnosticCode,
+    NumericFamilyView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     self, ExternalJsBindingShape, INVALID_EXTERNAL_MODULE, InvalidExternalModuleCode,
@@ -43,17 +47,286 @@ use crate::compiler_frontend::compiler_messages::render::{
     DiagnosticRenderContext, terminal, terse,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticBag, DiagnosticSeverity, ExternalJsAnnotationDirective, ExternalJsDeclarationKind,
-    InvalidCollectionTypeReason, InvalidConfigReason, InvalidConstAccessReason,
-    InvalidDeclarationReason, InvalidExternalModuleReason, InvalidMapTypeReason,
-    InvalidMultiBindReason, InvalidOutputFolderReason, InvalidScopeLayoutReason,
-    InvalidTypeAnnotationReason, NonExhaustiveMatchReason, SourceScopeConstruct,
-    TypeAnnotationContext, UnsupportedBackendFeatureReason,
+    DiagnosticBag, DiagnosticOperator, DiagnosticSeverity, ExternalJsAnnotationDirective,
+    ExternalJsDeclarationKind, InvalidCollectionTypeReason, InvalidConfigReason,
+    InvalidConstAccessReason, InvalidDeclarationReason, InvalidExternalModuleReason,
+    InvalidMapTypeReason, InvalidMultiBindReason, InvalidOutputFolderReason,
+    InvalidScopeLayoutReason, InvalidTypeAnnotationReason, NonExhaustiveMatchReason,
+    SourceScopeConstruct, TypeAnnotationContext, UnsupportedBackendFeatureReason,
 };
+use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
+use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::datatypes::numeric_operators::GenericNumericError;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use moth_lexical::numeric::decimal::NumberScale;
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use std::collections::HashSet;
+
+#[test]
+fn numeric_family_family_codes_and_packed_scalar_bounds_hold() {
+    assert_eq!(NUMERIC_FAMILY.word_count(), 4);
+    assert_eq!(NUMERIC_FAMILY.pending_mask(), 0b1100);
+    assert_eq!(NUMERIC_FAMILY.descriptor().code, "MOTH-RULE-0099");
+    assert!(family_for_code(DiagnosticCode::new(3099)).is_some());
+
+    let families = [
+        NumericFamily::Numeric,
+        NumericFamily::Integer,
+        NumericFamily::SignedInteger,
+        NumericFamily::Float,
+        NumericFamily::Dec,
+        NumericFamily::Int16Plus,
+        NumericFamily::Int32Plus,
+        NumericFamily::Float32Plus,
+    ];
+    for family in families {
+        let code = family.code();
+        assert!((1..0x100).contains(&code));
+        assert_eq!(NumericFamily::from_code(code), Some(family));
+    }
+    assert_eq!(NumericFamily::from_code(0), None);
+    assert_eq!(NumericFamily::from_code(99), None);
+
+    // Two packed 16-bit scalar slots must cover every NumericScalar code with zero left for absence.
+    let scalars = [
+        NumericScalar::Fixed(FixedScalar::I8),
+        NumericScalar::Fixed(FixedScalar::F64),
+        NumericScalar::Number(NumberScale::ZERO),
+        NumericScalar::Number(NumberScale::new(NumberScale::MAX).expect("Dec256 scale is valid")),
+    ];
+    for scalar in scalars {
+        let code = scalar.code();
+        assert!(code > 0 && code < 0x10000);
+        assert_eq!(NumericScalar::from_code(code), Some(scalar));
+    }
+    assert_eq!(NumericScalar::from_code(0), None);
+}
+
+#[test]
+fn numeric_family_codec_rejects_incomplete_or_unknown_words() {
+    let add_code = DiagnosticOperator::Add.code();
+    let integer_code = NumericFamily::Integer.code();
+    let i8_code = NumericScalar::Fixed(FixedScalar::I8).code();
+
+    // VaryingResult requires a second non-zero result scalar in word 1.
+    let missing_second_result = [
+        NumericFamilyDiagnosticCode::VaryingResult.code() | (add_code << 8) | (integer_code << 16),
+        i8_code,
+        1,
+        0,
+    ];
+    assert_eq!(GenericNumericFact::decode(&missing_second_result), None);
+
+    // InvalidLiteral requires a present witness scalar; code zero is reserved for mismatch absence.
+    let literal_without_witness = [
+        NumericFamilyDiagnosticCode::InvalidLiteral.code() | (integer_code << 8),
+        0,
+        0,
+        0,
+    ];
+    assert_eq!(GenericNumericFact::decode(&literal_without_witness), None);
+
+    let unknown_tag = [99, 0, 1, 0];
+    assert_eq!(GenericNumericFact::decode(&unknown_tag), None);
+
+    let unknown_family = [
+        NumericFamilyDiagnosticCode::Mismatch.code() | (99 << 8),
+        0,
+        1,
+        0,
+    ];
+    assert_eq!(GenericNumericFact::decode(&unknown_family), None);
+}
+
+#[test]
+fn numeric_family_drafts_keep_typed_facts_and_four_reason_keys() {
+    let keys = [
+        NumericFamilyDiagnosticCode::Mismatch,
+        NumericFamilyDiagnosticCode::UnsupportedOperator,
+        NumericFamilyDiagnosticCode::VaryingResult,
+        NumericFamilyDiagnosticCode::InvalidLiteral,
+    ]
+    .map(|code| code.stable_reason_key());
+    assert_eq!(
+        keys,
+        [
+            "numeric_family.mismatch",
+            "numeric_family.unsupported_operator",
+            "numeric_family.varying_result",
+            "numeric_family.invalid_literal",
+        ]
+    );
+
+    let mut string_table = StringTable::new();
+    let parameter_a_name = string_table.intern("A");
+    let parameter_b_name = string_table.intern("B");
+    let literal_text = string_table.intern("128");
+    let mut type_environment = TypeEnvironment::new();
+    let parameter_a = type_environment.register_synthetic_generic_parameter(parameter_a_name);
+    let parameter_b = type_environment.register_synthetic_generic_parameter(parameter_b_name);
+    let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+
+    let i32_scalar = NumericScalar::Fixed(FixedScalar::I32);
+    let u8_scalar = NumericScalar::Fixed(FixedScalar::U8);
+    let i8_scalar = NumericScalar::Fixed(FixedScalar::I8);
+    let i16_scalar = NumericScalar::Fixed(FixedScalar::I16);
+
+    let drafts = [
+        generics_traits_api::numeric_family_mismatch(
+            NumericFamily::Float,
+            parameter_a,
+            Some(i32_scalar),
+            None,
+        ),
+        generics_traits_api::numeric_family_mismatch(NumericFamily::Float, i32_type, None, None),
+        generics_traits_api::generic_numeric_operator(
+            DiagnosticOperator::Subtract,
+            parameter_a,
+            None,
+            NumericFamily::Numeric,
+            GenericNumericError::Unsupported {
+                left: u8_scalar,
+                right: None,
+            },
+            None,
+        ),
+        generics_traits_api::generic_numeric_operator(
+            DiagnosticOperator::Add,
+            parameter_a,
+            Some(parameter_b),
+            NumericFamily::SignedInteger,
+            GenericNumericError::VaryingResult {
+                left: [i8_scalar, i16_scalar, i16_scalar],
+                right: [i32_scalar, i8_scalar, i32_scalar],
+                alternate: None,
+            },
+            None,
+        ),
+        generics_traits_api::generic_numeric_literal(
+            literal_text,
+            NumericFamily::Integer,
+            i8_scalar,
+            None,
+        ),
+    ];
+    let compact = compact_bag_for_test(
+        DiagnosticBag::from_diagnostics(drafts.into()),
+        Some(&type_environment),
+    );
+    assert_eq!(compact.len(), 5);
+
+    let mut views = compact.views();
+    let first = views.next().expect("first draft compacts");
+    assert_eq!(first.descriptor().code, "MOTH-RULE-0099");
+    assert_eq!(first.reason_key(), Some(keys[0]));
+    let GenericNumericShape::FamilyMismatch {
+        required,
+        actual,
+        witness,
+    } = first
+        .family_view::<NumericFamilyView>()
+        .expect("row decodes")
+        .shape
+    else {
+        panic!("first draft must decode as FamilyMismatch");
+    };
+    assert_eq!(required, NumericFamily::Float);
+    assert_eq!(witness, Some(i32_scalar));
+    assert!(first.types().is_generic_parameter(actual));
+
+    let second = views.next().expect("second draft compacts");
+    assert_eq!(second.reason_key(), Some(keys[0]));
+    let GenericNumericShape::FamilyMismatch {
+        actual: concrete_actual,
+        witness: concrete_witness,
+        ..
+    } = second
+        .family_view::<NumericFamilyView>()
+        .expect("row decodes")
+        .shape
+    else {
+        panic!("second draft must decode as FamilyMismatch");
+    };
+    assert_eq!(concrete_witness, None);
+    assert_eq!(
+        second.types().shape(concrete_actual),
+        TypeDisplayShape::FixedScalar(FixedScalar::I32)
+    );
+
+    let third = views.next().expect("third draft compacts");
+    assert_eq!(third.reason_key(), Some(keys[1]));
+    let GenericNumericShape::UnsupportedOperator {
+        operator,
+        left: unary_left,
+        right: unary_right,
+        family,
+        left_witness,
+        right_witness,
+    } = third
+        .family_view::<NumericFamilyView>()
+        .expect("row decodes")
+        .shape
+    else {
+        panic!("third draft must decode as UnsupportedOperator");
+    };
+    assert_eq!(operator, DiagnosticOperator::Subtract);
+    assert_eq!(family, NumericFamily::Numeric);
+    assert_eq!(unary_right, None);
+    assert_eq!(left_witness, u8_scalar);
+    assert_eq!(right_witness, None);
+    assert!(third.types().is_generic_parameter(unary_left));
+
+    let fourth = views.next().expect("fourth draft compacts");
+    assert_eq!(fourth.reason_key(), Some(keys[2]));
+    let GenericNumericShape::VaryingResult {
+        operator,
+        right: binary_right,
+        family,
+        first_result,
+        second_result,
+        ..
+    } = fourth
+        .family_view::<NumericFamilyView>()
+        .expect("row decodes")
+        .shape
+    else {
+        panic!("fourth draft must decode as VaryingResult");
+    };
+    assert_eq!(operator, DiagnosticOperator::Add);
+    assert_eq!(family, NumericFamily::SignedInteger);
+    assert_eq!(first_result, [i8_scalar, i16_scalar, i16_scalar]);
+    assert_eq!(second_result, [i32_scalar, i8_scalar, i32_scalar]);
+    assert!(binary_right.is_some());
+    assert!(
+        fourth
+            .types()
+            .is_generic_parameter(binary_right.expect("right type present"))
+    );
+
+    let fifth = views.next().expect("fifth draft compacts");
+    assert_eq!(fifth.reason_key(), Some(keys[3]));
+    let GenericNumericShape::InvalidLiteral {
+        text,
+        family,
+        witness,
+    } = fifth
+        .family_view::<NumericFamilyView>()
+        .expect("row decodes")
+        .shape
+    else {
+        panic!("fifth draft must decode as InvalidLiteral");
+    };
+    assert_eq!(
+        (text, family, witness),
+        (literal_text, NumericFamily::Integer, i8_scalar)
+    );
+    assert!(views.next().is_none());
+}
 
 #[test]
 fn family_layouts_declare_their_word_counts() {

@@ -56,15 +56,16 @@ use crate::compiler_frontend::ast::{
 };
 use crate::compiler_frontend::builtins::record_types::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     calls_data, choices_control_flow, names_declarations, project_config, token_lexical,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidCollectionTypeReason,
     InvalidConfigReason, InvalidDeclarationReason, InvalidFallibleHandlingReason,
     TypeMismatchContext, ValueReceiverContext,
 };
+use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticDraft};
 
 use crate::compiler_frontend::build_config::BuildInputName;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
@@ -74,6 +75,7 @@ use crate::compiler_frontend::declaration_syntax::build_config_contract::{
 use crate::compiler_frontend::declaration_syntax::declaration_shell::{
     DeclarationSyntax, parse_declaration_syntax,
 };
+use crate::compiler_frontend::headers::reusable_generics::classify_named_limit;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
@@ -247,10 +249,9 @@ pub(crate) fn new_declaration(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> DeclarationResult<NewDeclarationOutcome> {
-    let declaration_name = string_table.resolve(symbol_id).to_owned();
     ensure_bindable_name(symbol_id, Some(token_stream.current_span()), string_table)?;
 
-    if is_reserved_builtin_symbol(&declaration_name) {
+    if is_reserved_builtin_symbol(string_table.resolve(symbol_id)) {
         return Err(names_declarations::invalid_declaration(
             InvalidDeclarationReason::ReservedBuiltinName,
             Some(symbol_id),
@@ -286,6 +287,12 @@ pub(crate) fn new_declaration(
                 return Err(error.into());
             }
 
+            if token_stream.current_tag() == TokenTag::ASSIGN
+                && let Some(problem) =
+                    misplaced_generic(token_stream, token_stream.position(), context, string_table)?
+            {
+                return Err(problem.into());
+            }
             let mut declaration_cursor = token_stream.declaration_cursor();
             let syntax =
                 parse_declaration_syntax(&mut declaration_cursor, symbol_id, string_table, None)?;
@@ -294,12 +301,25 @@ pub(crate) fn new_declaration(
         };
 
     let is_compile_time_binding = declaration_syntax.binding_mode.is_compile_time();
-    validate_identifier_naming(
-        symbol_id,
-        binding_span,
-        IdentifierNamingKind::ValueLike,
-        string_table,
-    )?;
+    // A bare reference only becomes a value binding after lookup. Report an
+    // unresolved RHS at its use instead of guessing a category from the LHS.
+    let bare_reference = declaration_syntax.initializer_range.is_some_and(|range| {
+        range.len() == 1
+            && token_stream
+                .canonical_token_ref_at(range.start())
+                .is_some_and(|token| token.tag() == TokenTag::SYMBOL)
+    });
+    let check_name = |strings: &StringTable| {
+        validate_identifier_naming(
+            symbol_id,
+            binding_span,
+            IdentifierNamingKind::ValueLike,
+            strings,
+        )
+    };
+    if !bare_reference {
+        check_name(string_table)?;
+    }
     // Completing a local constant must never consume pending bindings from the
     // enclosing body. Keep its own numeric domain across declaration waits.
     let mut constant_scope = is_compile_time_binding.then(|| match saved_scope {
@@ -335,6 +355,9 @@ pub(crate) fn new_declaration(
         }
         result => result?,
     };
+    if bare_reference {
+        check_name(string_table)?;
+    }
     let mut declaration = match lowered {
         DeclarationLowering::Ready(declaration) => declaration,
         DeclarationLowering::PendingNumeric(continuation) => {
@@ -385,6 +408,64 @@ pub(crate) fn new_declaration(
         declaration,
         is_compile_time_binding,
         binding_span,
+    }))
+}
+
+/// Diagnose misplaced metadata before applying value naming. A closure with a
+/// body or a longer expression remains the ordinary initializer parser's work.
+pub(crate) fn misplaced_generic(
+    cursor: &AstCursor,
+    assign: usize,
+    context: &ScopeContext,
+    strings: &mut StringTable,
+) -> Result<Option<DiagnosticDraft>, InfrastructureFailure> {
+    let rhs = cursor.after_newlines(assign + 1);
+    let Some(first) = cursor.token_ref_at(rhs) else {
+        return Ok(None);
+    };
+    let tag = |at| cursor.token_ref_at(at).map(|token| token.tag());
+    let limit = match first.tag() {
+        TokenTag::SYMBOL
+            if matches!(
+                tag(rhs + 1),
+                None | Some(
+                    TokenTag::NEWLINE
+                        | TokenTag::TEMPLATE_CLOSE
+                        | TokenTag::CLOSE_CURLY
+                        | TokenTag::EOF
+                )
+            ) =>
+        {
+            if let Some(visibility) = context.file_visibility.as_deref()
+                && let Some(name) = cursor.token_string_id_at_in(rhs, strings)?
+            {
+                if let Some(declaration) = visibility.reusable_generics.get(&name) {
+                    return Ok(Some(
+                        names_declarations::invalid_declaration(
+                            InvalidDeclarationReason::GenericCannotBeCopied,
+                            Some(name),
+                            Some(first.source_span()),
+                        )
+                        .with_label(
+                            Some(declaration.span),
+                            Some(LabelDraftMessage::PreviousDeclaration),
+                        ),
+                    ));
+                }
+                classify_named_limit(name, visibility, strings).is_some()
+            } else {
+                false
+            }
+        }
+        TokenTag::OPEN_CURLY => tag(cursor.after_newlines(rhs + 1)) == Some(TokenTag::CLOSE_CURLY),
+        _ => false,
+    };
+    Ok(limit.then(|| {
+        names_declarations::invalid_declaration(
+            InvalidDeclarationReason::GenericRequiresFileScope,
+            None,
+            Some(first.source_span()),
+        )
     }))
 }
 

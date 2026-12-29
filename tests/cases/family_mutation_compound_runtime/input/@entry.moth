@@ -1,0 +1,92 @@
+Decimal = DEC
+Whole = INTEGER
+WideReal = FLOAT_32_PLUS
+Signed = SIGNED_INTEGER
+
+square {
+    value ~Decimal -> Error!
+:
+    ~value ^= 2
+}
+
+square_concrete {
+    value ~Dec2 -> Error!
+:
+    unit = 1
+    ~value ^= unit + 1
+}
+
+divide {
+    value ~Whole, divisor Whole -> Whole, Error!
+:
+    ~value /= divisor
+    return value
+}
+
+divide_float {
+    value ~F16, divisor WideReal -> F16, Error!
+:
+    ~value /= divisor
+    return value
+}
+
+$fast_math
+add_wrapping {
+    value ~I8, increment Signed -> I8
+:
+    ~value += increment
+    return value
+}
+
+whole_decimal ~Dec0 = 3
+fractional_decimal ~Dec2 = 1.07
+concrete_decimal ~Dec2 = 1.07
+square(~whole_decimal)!
+square(~fractional_decimal)!
+square_concrete(~concrete_decimal)!
+
+narrow ~I8 = -128
+negative_one I8 = -1
+conversion_code ~U32 = 0
+conversion_recovery = divide(~narrow, negative_one) catch |failure| {
+    ~conversion_code = copy failure.code
+    then copy narrow
+}
+
+zero_target ~I8 = -7
+zero I8 = 0
+arithmetic_code ~U32 = 0
+arithmetic_recovery = divide(~zero_target, zero) catch |failure| {
+    ~arithmetic_code = copy failure.code
+    then copy zero_target
+}
+
+wide ~I16 = -128
+wide_negative_one I16 = -1
+wide_result = divide(~wide, wide_negative_one)!
+unsigned ~U8 = 7
+unsigned_divisor U8 = 2
+unsigned_result = divide(~unsigned, unsigned_divisor)!
+
+float_target ~F16 = 8
+float_divisor F32 = 4
+float_result = divide_float(~float_target, float_divisor)!
+tiny_divisor F64 = 0.0000152587890625
+float_conversion_code ~U32 = 0
+float_conversion_recovery = divide_float(~float_target, tiny_divisor) catch |failure| {
+    ~float_conversion_code = copy failure.code
+    then copy float_target
+}
+zero_divisor F32 = 0
+float_arithmetic_code ~U32 = 0
+float_arithmetic_recovery = divide_float(~float_target, zero_divisor) catch |failure| {
+    ~float_arithmetic_code = copy failure.code
+    then copy float_target
+}
+
+wrapping_target ~I8 = 127
+wrapping_increment I16 = 1
+wrapping_result = add_wrapping(~wrapping_target, wrapping_increment)
+
+$runtime
+[:decimal=[whole_decimal]/[fractional_decimal]/[concrete_decimal] conversion=[narrow]/[conversion_recovery]/[conversion_code] arithmetic=[zero_target]/[arithmetic_recovery]/[arithmetic_code] wide=[wide]/[wide_result] unsigned=[unsigned]/[unsigned_result] float=[float_target]/[float_result] float-conversion=[float_conversion_recovery]/[float_conversion_code] float-arithmetic=[float_arithmetic_recovery]/[float_arithmetic_code] wrapping=[wrapping_target]/[wrapping_result]]

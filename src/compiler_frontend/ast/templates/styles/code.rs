@@ -44,7 +44,7 @@ pub(crate) use language_profiles::CodeLanguage;
 #[cfg(test)]
 pub(crate) use language_profiles::LANGUAGE_ALIASES;
 use language_profiles::classify_non_moth_word;
-use moth_scanner::{ContractState, DependencyHighlightState, TemplateFrame};
+use moth_scanner::{DependencyHighlightState, TemplateFrame};
 
 /// One language-neutral presentation role shared by every code language profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,8 +87,8 @@ impl CodeHighlightRole {
 
 /// Exact byte position expected for a declaration-name role.
 ///
-/// WHAT: records the source start of the one identifier a non-Moth keyword
-///       (such as `function` or `trait`) may colour.
+/// WHAT: records the source start of the one identifier a keyword
+///       (such as `must` or `function`) may colour.
 /// WHY: a pending role without a position can leak to a later word across
 ///      delimiters, comments, strings or newlines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,8 +206,6 @@ struct CodeScanner<'source> {
     index: usize,
     plain_start: usize,
     language: CodeLanguage,
-    contract_state: ContractState,
-    generic_declaration: bool,
     moth_delimiter_closers: Vec<u8>,
     css_brace_depth: usize,
     expected_word_role: Option<ExpectedWordRole>,
@@ -223,8 +221,6 @@ impl<'source> CodeScanner<'source> {
             index: 0,
             plain_start: 0,
             language,
-            contract_state: ContractState::None,
-            generic_declaration: false,
             moth_delimiter_closers: Vec::new(),
             css_brace_depth: 0,
             expected_word_role: None,
@@ -358,9 +354,7 @@ impl<'source> CodeScanner<'source> {
                         return;
                     }
 
-                    // A comma ends a generic bound list so the next word can be a new parameter.
                     if byte == b',' {
-                        self.contract_state = ContractState::None;
                         self.continue_dependency_after_comma();
                         self.expected_word_role = None;
                         self.index += 1;
@@ -395,21 +389,16 @@ impl<'source> CodeScanner<'source> {
                     return;
                 }
 
-                // Structural Moth boundaries and newlines end declaration context.
-                if self.language == CodeLanguage::Moth {
-                    if byte == b'\n' {
-                        self.reset_after_newline();
-                    } else if matches!(
-                        byte,
-                        b'=' | b'<' | b'>' | b'(' | b')' | b'[' | b']' | b'{' | b'}'
-                    ) {
-                        self.reset_declaration_context();
-                    }
+                if self.language == CodeLanguage::Moth && byte == b'\n' {
+                    self.reset_after_newline();
                 }
 
                 // Plain punctuation stays in the batched plain run; horizontal
                 // whitespace keeps an armed declaration-name expectation alive.
-                if !matches!(byte, b' ' | b'\t') {
+                if !(matches!(byte, b' ' | b'\t')
+                    || self.language == CodeLanguage::Moth
+                        && moth_scanner::is_moth_horizontal_whitespace(char::from(byte)))
+                {
                     self.expected_word_role = None;
                 }
                 self.index += 1;
@@ -434,17 +423,13 @@ impl<'source> CodeScanner<'source> {
         } else if ch.is_alphanumeric() {
             self.scan_word(output);
         } else {
-            self.advance_unicode();
+            if self.language != CodeLanguage::Moth
+                || !moth_scanner::is_moth_horizontal_whitespace(ch)
+            {
+                self.expected_word_role = None;
+            }
+            self.index += ch.len_utf8();
         }
-    }
-
-    fn advance_unicode(&mut self) {
-        let ch = self.source[self.index..]
-            .chars()
-            .next()
-            .expect("scan position is always on a char boundary");
-        self.expected_word_role = None;
-        self.index += ch.len_utf8();
     }
 
     fn scan_word(&mut self, output: &mut String) {
@@ -703,7 +688,6 @@ impl<'source> CodeScanner<'source> {
 
         if self.language == CodeLanguage::Moth {
             self.update_moth_delimiters();
-            self.reset_declaration_context();
         }
 
         self.expected_word_role = None;

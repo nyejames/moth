@@ -1,4 +1,6 @@
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     --[:Identity value.]
     -- TODO: Imported generic directives.
     result = value

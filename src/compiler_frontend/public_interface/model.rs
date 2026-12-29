@@ -13,6 +13,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTraitIdentity, CanonicalTypeIdentity, ExportedGenericParameterIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
 use crate::compiler_frontend::execution_constraints::{
     ConstraintSet, ExecutionConstraint, RequiredConstraints,
 };
@@ -28,6 +29,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 // ===========================================================================
@@ -132,22 +134,41 @@ pub(crate) enum PublicCallableReturnContract {
     Never,
 }
 
-/// One generic parameter with its ordered canonical trait bound identities in a public
-/// declaration record.
-///
-/// WHAT: a draft/public semantic leaf type that crosses the draft boundary inside
-/// [`PublicFunctionSemantics`] and [`PublicCustomSemantics`]. It
-/// pairs the stable [`ExportedGenericParameterIdentity`] (declaration owner + position +
-/// authored name, unchanged) with an ordered `Vec<CanonicalTraitIdentity>` resolved from the
-/// `TypeEnvironment`'s declaration-site `TraitId` bounds. The identity never carries bounds;
-/// the bounds are a separate fact on this entry.
-/// WHY: the exported generic parameter must carry both identity and bounds so a cross-module
-/// consumer can see the full constraint shape without donor-local `TraitId`, `GenericParameterId`,
-/// `PathId`, `StringId`, `SourceId`, `CoreTraitKind` registry handle or source span.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// One owner-local generic slot and its resolved V1 limit, independent of any reusable declaration.
+#[derive(Clone, Debug)]
 pub(crate) struct PublicGenericParameterSurface {
     pub(crate) identity: ExportedGenericParameterIdentity,
-    pub(crate) bounds: Vec<CanonicalTraitIdentity>,
+    pub(crate) limit: GenericLimit<CanonicalTraitIdentity>,
+}
+
+impl PublicGenericParameterSurface {
+    fn semantic_limit(&self) -> GenericLimit<&CanonicalTraitIdentity> {
+        match &self.limit {
+            GenericLimit::Unrestricted => GenericLimit::Unrestricted,
+            GenericLimit::Numeric(family) => GenericLimit::Numeric(*family),
+            // The signature's canonical slots already encode its relationships. A direct input
+            // and a named trait-limited parameter with the same relationship promise the same API.
+            GenericLimit::Trait { identity, .. } => GenericLimit::Trait {
+                identity,
+                direct: false,
+            },
+        }
+    }
+}
+
+impl PartialEq for PublicGenericParameterSurface {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity && self.semantic_limit() == other.semantic_limit()
+    }
+}
+
+impl Eq for PublicGenericParameterSurface {}
+
+impl Hash for PublicGenericParameterSurface {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.identity.hash(state);
+        self.semantic_limit().hash(state);
+    }
 }
 
 /// One common field or variant payload field in a public Custom Type.
@@ -295,8 +316,8 @@ pub(crate) enum PublicDeclarationSemantics {
 /// The explicit generic-template descriptor for one exported generic free function or generic
 /// receiver method.
 ///
-/// WHAT: owns the stable generic parameter identities and their ordered canonical trait
-/// bounds needed for generic inference, plus selected symbolic guarantee dependencies.
+/// Owns the ordered canonical parameter identities and limits needed for generic inference,
+/// plus selected symbolic guarantee dependencies.
 /// It is present only on generic free-function and generic receiver-method
 /// records: a non-generic callable carries no descriptor. The enclosing
 /// [`PublicDeclarationRecord`] remains the stable declaration-origin owner and the enclosing

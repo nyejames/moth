@@ -8,13 +8,13 @@ message_contains = ["`read` must prove it, even when nothing calls it"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.trap_assertion"
 path = "input/@entry.moth"
-line = 21
+line = 24
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 12
+line = 15
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2

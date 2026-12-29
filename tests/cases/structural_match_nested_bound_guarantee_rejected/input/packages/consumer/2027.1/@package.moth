@@ -1,2 +1,2 @@
 $export
-@surface_consumer DESCRIBES, consume
+@surface_consumer DESCRIBES, consume, for_inspection

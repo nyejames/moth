@@ -17,8 +17,10 @@ methods or fields.
 ]
 
 Both arguments use the same `Number`, so both have the same concrete type.
-`NUMERIC` allows addition for that pair. Checked addition can still fail.
-Using `{}` here would be an error because some types have no `+` operation.
+Every member of `NUMERIC` supports addition with another value of its own
+type. The addition can still fail, so the function declares `Error!` and
+the call uses `!` to propagate failure. Using `{}` here would fail the
+declaration check because it doesn't guarantee `+`.
 
 ### Calling a method
 

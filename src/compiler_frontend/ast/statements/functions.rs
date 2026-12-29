@@ -40,6 +40,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
+use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterScope;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
@@ -265,6 +266,7 @@ pub(crate) enum SignatureDefaultMode {
 )]
 pub(crate) fn function_signature_from_syntax_with_unresolved_types(
     syntax: &FunctionSignatureSyntax,
+    generic_parameters: Option<&GenericParameterScope>,
     source_owner: &AstCursor,
     expression_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -279,6 +281,7 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
         &syntax.parameters,
         &syntax.return_contract,
         syntax.evaluation,
+        generic_parameters,
         source_owner,
         expression_context,
         type_interner,
@@ -300,6 +303,7 @@ fn signature_slots_from_syntax(
     parameter_syntax: &[SignatureMemberSyntax],
     return_syntax: &FunctionReturnContractSyntax,
     evaluation: CallableEvaluation,
+    direct_inputs: Option<&GenericParameterScope>,
     source_owner: &AstCursor,
     expression_context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -317,6 +321,7 @@ fn signature_slots_from_syntax(
                 &slot.parameters,
                 &slot.return_contract,
                 CallableEvaluation::default(),
+                None,
                 source_owner,
                 expression_context,
                 type_interner,
@@ -338,6 +343,35 @@ fn signature_slots_from_syntax(
                     signature,
                     constraints: slot.constraints,
                 })),
+            });
+            continue;
+        }
+        // Header binding authorises direct slots only on required free-function inputs.
+        // Look up the exact retained occurrence, never the trait's spelling.
+        if let SignatureMemberKind::DeclaredType(
+            annotation @ ParsedTypeRef::Named {
+                span: Some(span), ..
+            },
+        ) = &parameter.kind
+            && let Some(id) = direct_inputs.and_then(|scope| scope.resolve_direct(*span))
+        {
+            let type_id = type_interner
+                .environment()
+                .type_id_for_generic_parameter(id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Direct trait input has no registered generic parameter type.",
+                    )
+                })?;
+            parameters.push(UnresolvedFunctionParameter {
+                id: parameter.id,
+                type_id,
+                type_syntax: Some(annotation.clone()),
+                value_mode: parameter.value_mode,
+                default: None,
+                binding_span: parameter.span,
+                callback: None,
             });
             continue;
         }

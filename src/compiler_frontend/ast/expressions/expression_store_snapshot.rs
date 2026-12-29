@@ -59,6 +59,7 @@ impl<'a> ExpressionView<'a> {
             ExpressionOp::Constant(v) => O::Constant(v),
             ExpressionOp::Reference(v) => O::Reference(v),
             ExpressionOp::Closure(v) => O::Retained(ExpressionOp::Closure(v)),
+            literal @ ExpressionOp::GenericNumericLiteral { .. } => O::Retained(literal),
             ExpressionOp::PendingDefault(_) => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,

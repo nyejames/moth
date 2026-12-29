@@ -173,7 +173,7 @@ fn option_external_capture_collisions_retain_name_spans() {
     for (source, name) in [
         ("value I32? = 1\nif value is |io| {\n}\n", "io"),
         (
-            "Slot type T = (value T?)\nslot = Slot(1)\nif slot.value {\n    case |prelude_print|: io.line(\"present\")\n    case none: io.line(\"absent\")\n}\n",
+            "T = {}\nSlot of T = (value T?)\nslot Slot of I32 = Slot(1)\nif slot.value {\n    case |prelude_print|: io.line(\"present\")\n    case none: io.line(\"absent\")\n}\n",
             "prelude_print",
         ),
     ] {
@@ -188,7 +188,7 @@ fn choice_external_capture_collisions_retain_alias_spans() {
         "prelude_print",
     );
     assert_external_binding_collision(
-        "Outcome type T = (:Some = (value T), Empty)\norigin = Outcome::Some(1)\nif (origin) {\n    case Some |value as io|: assert(true)\n    case Empty: assert(true)\n}\n",
+        "T = {}\nOutcome of T = (:Some = (value T), Empty)\norigin Outcome of I32 = Outcome::Some(1)\nif (origin) {\n    case Some |value as io|: assert(true)\n    case Empty: assert(true)\n}\n",
         "io",
     );
 }
@@ -197,7 +197,7 @@ fn choice_external_capture_collisions_retain_alias_spans() {
 fn catch_external_binding_collisions_retain_name_spans() {
     assert_external_binding_collision("value = 1 + 2 catch |io| then 0\n", "io");
     assert_external_binding_collision(
-        "fail_value type T, E {fallback T, err E  -> T, E!:\n    return! err\n}\nvalue = fail_value(7, 1) catch |prelude_print| then 0\n",
+        "T = {}\nE = {}\nfail_value {fallback T, err E  -> T, E!:\n    return! err\n}\nvalue = fail_value(7, 1) catch |prelude_print| then 0\n",
         "prelude_print",
     );
 }

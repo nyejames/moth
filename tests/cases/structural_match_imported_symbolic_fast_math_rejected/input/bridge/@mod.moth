@@ -1,9 +1,11 @@
 @catalog READER, read_secondary
 
-$export
-Parcel type T is READER = (value T)
+T = READER
 
-total type T is READER {
+$export
+Parcel of T = (value T)
+
+total {
     this Parcel of T -> I32
 :
     return read_secondary(true, this.value)

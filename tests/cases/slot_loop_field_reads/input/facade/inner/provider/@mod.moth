@@ -2,8 +2,10 @@ $export
 Maker = (name String)
 $export
 Product = (name String, price I32, in_stock Bool, maker Maker)
+T = {}
+
 $export
-Box type T = (value T)
+Box of T = (value T)
 
 mark #String = [:<b>[from]</b>]
 frame #String = [:<[from head]|[from]>]

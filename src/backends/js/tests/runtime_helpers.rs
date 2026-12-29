@@ -1,7 +1,12 @@
 //! Runtime helper source and emitted behavior tests for JavaScript output.
 
 use super::support::*;
+use crate::backends::js::{
+    ScalarHelperDemands, builtin_error_code_js_field_name, builtin_error_message_js_field_name,
+};
 use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapEntry, ValueKind};
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
@@ -13,6 +18,76 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 // Runtime helper contract tests
 // ---------------------------------------------------------------------------
+
+#[test]
+fn linked_scalar_helper_demands_share_projection_and_preserve_checked_carriers() {
+    let entry_registry = ExternalPackageRegistry::new().with_test_packages_for_integration();
+    let linked_registry = ExternalPackageRegistry::new().with_test_packages_for_integration();
+    let (second, _) = entry_registry
+        .resolve_package_function("@core/scalars", "second")
+        .expect("entry scalar projection");
+    let (linked_second, _) = linked_registry
+        .resolve_package_function("@core/scalars", "second")
+        .expect("linked scalar projection");
+    let (try_value, _) = linked_registry
+        .resolve_package_function("@builder/test/scalars", "try_value")
+        .expect("linked fallible scalar binding");
+    let i32_scalar = NumericScalar::Fixed(FixedScalar::I32);
+    let i64_scalar = NumericScalar::Fixed(FixedScalar::I64);
+    let references = [
+        (
+            &entry_registry,
+            entry_registry
+                .scalar_instance_id(second, &[i32_scalar])
+                .unwrap(),
+        ),
+        (
+            &linked_registry,
+            linked_registry
+                .scalar_instance_id(linked_second, &[i32_scalar])
+                .unwrap(),
+        ),
+        (
+            &linked_registry,
+            linked_registry
+                .scalar_instance_id(linked_second, &[i64_scalar])
+                .unwrap(),
+        ),
+        (
+            &linked_registry,
+            linked_registry
+                .scalar_instance_id(try_value, &[i64_scalar])
+                .unwrap(),
+        ),
+    ];
+
+    let mut demands = ScalarHelperDemands::default();
+    for (registry, id) in references {
+        demands.record_reference(registry, id);
+    }
+    let mut source = String::new();
+    demands.emit_shared(&mut source, true);
+    assert_eq!(source.matches("function __moth_scalar_second(").count(), 1);
+    assert!(!source.contains("function __moth_scalar_try_value("));
+    let message_field = builtin_error_message_js_field_name(true);
+    let code_field = builtin_error_code_js_field_name(true);
+    let driver = format!(
+        r#"{source}
+        const events = [];
+        const evaluate = (label, value) => {{ events.push(label); return value; }};
+        const exact = 9007199254740993n;
+        const selected = __moth_scalar_second(evaluate("first", 3n), evaluate("second", exact));
+        const success = __moth_scalar_checked_value(true, 9, selected);
+        const failure = __moth_scalar_checked_value(false, -1, selected);
+        console.log(events.join(","), typeof success.value, success.tag, String(success.value),
+            failure.tag, failure.value[{message_field:?}], failure.value[{code_field:?}]);
+        "#
+    );
+    assert_eq!(
+        run_javascript(&driver),
+        "first,second bigint ok 9007199254740993 err unavailable 4294967295\n"
+    );
+}
 
 /// Verifies that computed-place helpers root reads and writes in the base storage captured at
 /// construction. [computed]

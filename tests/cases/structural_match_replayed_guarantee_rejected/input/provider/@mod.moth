@@ -9,11 +9,14 @@ read {this Number -> I32:
     return this.value
 }
 
-consume type T is READS {item T -> String:
+TReads = READS
+T = {}
+
+consume {item TReads -> String:
     return "unused member"
 }
 
 $export
-wrapper type T {item T -> String:
+wrapper {item T -> String:
     return consume(Number(0))
 }

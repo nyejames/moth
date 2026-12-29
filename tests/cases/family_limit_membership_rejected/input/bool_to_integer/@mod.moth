@@ -1,0 +1,13 @@
+Whole = INTEGER
+
+accept {
+    value Whole -> Whole
+:
+    return value
+}
+
+probe { -> Bool:
+    item Bool = true
+    kept = accept(item)
+    return true
+}

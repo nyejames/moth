@@ -29,6 +29,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::{
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ReservedNameOwner};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalConstantDef, ExternalConstantId, ExternalConstantValue,
@@ -1993,9 +1994,12 @@ fn traits_retained_only_by_generic_bounds_keep_separate_facade_witnesses() {
                                 symbolic_guarantee_dependencies: Default::default(),
                                 generic_parameters: vec![PublicGenericParameterSurface {
                                     identity: parameter.clone(),
-                                    bounds: vec![CanonicalTraitIdentity::Source(
-                                        trait_origin.clone(),
-                                    )],
+                                    limit: GenericLimit::Trait {
+                                        identity: CanonicalTraitIdentity::Source(
+                                            trait_origin.clone(),
+                                        ),
+                                        direct: false,
+                                    },
                                 }],
                             },
                         ),

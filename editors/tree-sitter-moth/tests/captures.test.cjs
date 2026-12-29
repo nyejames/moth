@@ -178,6 +178,85 @@ test("mixed source gives declarations, parameters and methods distinct authored 
         expected.map(([role, spelling, context]) => namedRange(source, role, spelling, source.indexOf(context))));
 });
 
+test("generic captures distinguish exact family limits from unresolved names and ordinary bindings", (t) => {
+    const text = `étape = 1
+Element = {}
+A = { -- empty }
+}
+ANY = {show {This}}
+Item = DISPLAY_TEXT
+Number = NUMERIC
+Whole = INTEGER
+Signed = SIGNED_INTEGER
+Real = FLOAT
+Amount = DEC
+Wide = INT_16_PLUS
+Wider = INT_32_PLUS
+Precise = FLOAT_32_PLUS
+Longer = NUMERICExtra
+unicode = NUMERIC帳
+lower = numeric
+legacy = DECIMAL
+decimal = Decimal
+count = 1
+other = count
+type = other
+_type = other
+Type = ()
+TYPE = {value I32}
+render {left DISPLAY_TEXT, right DISPLAY_TEXT -> String: return left.display()}`;
+    const source = Buffer.from(text);
+    const roles = new Set(["constant.builtin", "keyword.type", "type.definition", "type", "type.trait", "variable"]);
+    const expected = [
+        ["variable", "étape"],
+        ["type.definition", "Element"],
+        ["type.definition", "A"],
+        ["type.trait", "ANY"],
+        ["variable", "Item"],
+        ["variable", "DISPLAY_TEXT", "= DISPLAY_TEXT"],
+        ["type.definition", "Number"],
+        ["constant.builtin", "NUMERIC"],
+        ["type.definition", "Whole"],
+        ["constant.builtin", "INTEGER"],
+        ["type.definition", "Signed"],
+        ["constant.builtin", "SIGNED_INTEGER"],
+        ["type.definition", "Real"],
+        ["constant.builtin", "FLOAT"],
+        ["type.definition", "Amount"],
+        ["constant.builtin", "DEC"],
+        ["type.definition", "Wide"],
+        ["constant.builtin", "INT_16_PLUS"],
+        ["type.definition", "Wider"],
+        ["constant.builtin", "INT_32_PLUS"],
+        ["type.definition", "Precise"],
+        ["constant.builtin", "FLOAT_32_PLUS"],
+        ["variable", "Longer"],
+        ["variable", "NUMERICExtra"],
+        ["variable", "unicode"],
+        ["variable", "NUMERIC帳"],
+        ["variable", "lower"],
+        ["variable", "numeric"],
+        ["variable", "legacy"],
+        ["variable", "DECIMAL"],
+        ["variable", "decimal"],
+        ["variable", "Decimal"],
+        ["variable", "count"],
+        ["variable", "other"],
+        ["variable", "count", "= count"],
+        ["variable", "type"],
+        ["variable", "other", "type = other"],
+        ["variable", "_type"],
+        ["variable", "other", "_type = other"],
+        ["type.definition", "Type"],
+        ["type.trait", "TYPE"],
+        ["type", "DISPLAY_TEXT", "left DISPLAY_TEXT"],
+        ["type", "DISPLAY_TEXT", "right DISPLAY_TEXT"],
+        ["variable", "left", "return left"],
+    ];
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text).filter(([role]) => roles.has(role)),
+        expected.map(([role, spelling, context = spelling]) => namedRange(source, role, spelling, source.indexOf(context))));
+});
+
 test("Moth and MTF capture head comments once and do not highlight their contents as live syntax", (t) => {
     const commentText = "-- discard [$raw:secret] tail";
     const body = `avant é[${commentText}][$raw:après]`;

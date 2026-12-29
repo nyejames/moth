@@ -1,0 +1,44 @@
+Item = {}
+Whole = INTEGER
+
+pass_through {
+    value Item -> Item
+:
+    return value
+}
+
+increment {
+    value Whole -> Whole
+:
+    return value + 1
+}
+
+fallback_code {
+    -> Whole
+:
+    return 77
+}
+
+select_code {
+    preferred Whole, spare Whole -> Whole
+:
+    return preferred
+}
+
+report {
+    reading I32 -> Bool, I32
+:
+    -- The handler becomes unreachable once the private instances' failure facts settle.
+    verified = pass_through(reading) is pass_through(reading) catch {
+        code U8 = select_code(fallback_code(), fallback_code())
+        io.line([:discarded fallback code=[code]])
+        then false
+    }
+    -- The same retained call shape still needs its I32 instances in this live handler.
+    next I32 = increment(reading) catch then select_code(fallback_code(), fallback_code())
+    return verified, next
+}
+
+valid, replacement = report(2_147_483_647)
+$runtime
+[:verified=[valid]; next=[replacement]]

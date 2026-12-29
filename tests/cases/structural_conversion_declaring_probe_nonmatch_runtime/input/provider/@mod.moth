@@ -1,5 +1,5 @@
-SHOUTS = {
-    shout {This -> String},
+FALLIBLE_SHOUT = {
+    shout {This -> String, Error!},
 }
 
 Label = (text String)
@@ -10,25 +10,29 @@ shout {
     return this.text
 }
 
-Parcel type Item, Flag = (value Item, flag Flag)
+Item = {}
+Flag = FALLIBLE_SHOUT
+Caption = {}
+Parcel of Item, Flag, Caption = (value Item, flag Flag, caption Caption)
 
-to_string type Item, Flag is SHOUTS {
-    this Parcel of Item, Flag -> Item
+to_string {
+    this Parcel of Item, Flag, Caption -> Caption
 :
-    return this.value
+    return this.caption
 }
 
-try_to_string type Item, Flag {
-    this Parcel of Item, Flag -> String, Error!
+try_to_string {
+    this Parcel of Item, Flag, Caption -> String, Error!
 :
     return! Error("unavailable")
 }
 
 $export
-wrap type Item {
+wrap {
     value Item -> String
 :
-    parcel Parcel of Item, Label = Parcel(value, Label("provider"))
+    label = Label("provider")
+    parcel Parcel of Item, Label, Label = Parcel(value, label, label)
     result String = cast parcel catch then "fallible"
     return result
 }

@@ -10,12 +10,12 @@ message_contains = ["`READER`", "`must NOT_FAIL`", "`read`"]
 code = "MOTH-RULE-0096"
 count = 1
 path = "input/provider/@mod.moth"
-line = 10
+line = 13
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 4
+line = 6
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2

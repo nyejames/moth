@@ -11,12 +11,15 @@ BRIEF = {
     stamp {This, first String, last String -> String},
 }
 
+ItemDetailed = DETAILED
+Item = BRIEF
+
 $export
-print_detailed type Item is DETAILED {item Item -> String:
+print_detailed {item ItemDetailed -> String:
     return [:[item.caption()]: [print_card(item)]]
 }
 
 $export
-print_brief type Item is BRIEF {item Item -> String:
+print_brief {item Item -> String:
     return [:[print_card(item)]]
 }

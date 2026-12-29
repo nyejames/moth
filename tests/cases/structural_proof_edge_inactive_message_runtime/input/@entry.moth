@@ -2,33 +2,36 @@ READS = {
     read {must NOT_FAIL, This -> I32},
 }
 
-Box type T = (item T)
+T = {}
+TReads = READS
 
-first type T {
+Box of T = (item T)
+
+first {
     item T -> I32
 :
     return second(item)
 }
 
-second type T {
+second {
     item T -> I32
 :
     return first(item)
 }
 
-read type T {
+read {
     this Box of T -> I32
 :
     return first(this.item)
 }
 
-inspect type T is READS {
-    candidate T -> I32
+inspect {
+    candidate TReads -> I32
 :
     return 42
 }
 
-message type T {
+message {
     subject Box of T -> String
 :
     answer = inspect(subject)

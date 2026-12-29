@@ -1,0 +1,14 @@
+Number = INTEGER
+
+zero {
+    -> Number, Error!
+:
+    return 0
+}
+
+consume {
+    value I32
+:
+}
+
+consume(zero()! + 1)

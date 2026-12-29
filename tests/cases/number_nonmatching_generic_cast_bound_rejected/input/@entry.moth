@@ -1,4 +1,6 @@
-accept_i32_cast type T is CASTABLE_TO_I32 {value T  -> T:
+T = CASTABLE_TO_I32
+
+accept_i32_cast {value T  -> T:
     return value
 }
 

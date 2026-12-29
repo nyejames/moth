@@ -1236,6 +1236,7 @@ fn canonical_binding_identity_resolves_across_independent_registries() {
         ),
         symbol_path: function_path,
         category: function_identity.category,
+        scalar_contract: None,
     };
     assert!(
         consumer

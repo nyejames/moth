@@ -61,7 +61,8 @@ pub(crate) fn trusted_numeric_contract(
 /// WHAT: the wait evidence registered for one callable, apart from its numeric contract.
 /// WHY: the two facts are independent. A trusted numeric contract says nothing about waiting,
 ///      and a compiler-owned collection helper never waits although its numeric behaviour stays
-///      unclassified. Only an official Core registration can state anything but `Unknown`.
+///      unclassified. Only an official Core registration or trusted scalar adapter can state
+///      anything but `Unknown`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum ExternalSuspension {
     /// No registered evidence. Callers treat a wait as possible.
@@ -325,7 +326,7 @@ pub struct ExternalFunctionDef {
     pub const_eval: Option<ExternalConstEvalOp>,
     /// Closed numeric evidence admitted for this implementation, or `Unknown`.
     pub numeric_contract: ExternalNumericContract,
-    /// Whether a call can wait; `Unknown` until a Core provider certifies it.
+    /// Whether a call can wait; `Unknown` without compiler-admitted evidence.
     pub suspension: ExternalSuspension,
     /// Backend-specific lowering metadata.
     pub lowerings: ExternalFunctionLowerings,
@@ -585,7 +586,7 @@ pub struct ExternalFunctionSpec {
     pub const_eval: Option<ExternalConstEvalOp>,
     /// Registered closed numeric evidence; defaults to `Unknown`.
     pub numeric_contract: ExternalNumericContract,
-    /// Whether a call can wait; `Unknown` until a Core provider certifies it.
+    /// Whether a call can wait; `Unknown` without compiler-admitted evidence.
     pub suspension: ExternalSuspension,
     pub lowerings: ExternalFunctionLowerings,
 }

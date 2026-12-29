@@ -1,22 +1,24 @@
-leaf type T {value T  -> I32:
+T = {}
+
+leaf {value T  -> I32:
     $fast_math
     doubled I32 = 1 + 1
     return doubled
 }
 
-step_four type T {value T  -> I32:
+step_four {value T  -> I32:
     return leaf(value)
 }
 
-step_three type T {value T  -> I32:
+step_three {value T  -> I32:
     return step_four(value)
 }
 
-step_two type T {value T  -> I32:
+step_two {value T  -> I32:
     return step_three(value)
 }
 
-step_one type T {value T  -> I32:
+step_one {value T  -> I32:
     return step_two(value)
 }
 

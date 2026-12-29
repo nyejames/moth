@@ -1,0 +1,105 @@
+Whole = INTEGER
+
+ratio {
+    left Whole, right Whole -> F64, Error!
+:
+    return left / right
+}
+
+int_div {
+    left Whole, right Whole -> Whole, Error!
+:
+    return left // right
+}
+
+int_rem {
+    left Whole, right Whole -> Whole, Error!
+:
+    return left % right
+}
+
+int_pow {
+    left Whole, right Whole -> Whole, Error!
+:
+    return left ^ right
+}
+
+-- Integer real division always yields F64 while // keeps the integer type.
+i8_n I8 = 7
+i8_d I8 = 2
+q_i8 F64 = ratio(i8_n, i8_d) catch then -1.0
+id_i8 I8 = int_div(i8_n, i8_d) catch then -1
+assert(q_i8 is 3.5 and id_i8 is 3)
+
+u8_n U8 = 5
+u8_d U8 = 2
+q_u8 F64 = ratio(u8_n, u8_d) catch then -1.0
+assert(q_u8 is 2.5)
+
+i64_n I64 = -9
+i64_d I64 = 4
+q_i64 F64 = ratio(i64_n, i64_d) catch then -1.0
+assert(q_i64 is -2.25)
+
+u64_n U64 = 9
+u64_d U64 = 4
+q_u64 F64 = ratio(u64_n, u64_d) catch then -1.0
+assert(q_u64 is 2.25)
+
+i32_five I32 = 5
+i32_zero I32 = 0
+q_fail F64 = ratio(i32_five, i32_zero) catch then -1.0
+assert(q_fail is -1.0)
+
+div_zero_code ~U32 = 0
+div_zero I32 = int_div(i32_five, i32_zero) catch |err| {
+    ~div_zero_code = copy err.code
+    then 0
+}
+
+rem_zero_code ~U32 = 0
+rem_zero I32 = int_rem(i32_five, i32_zero) catch |err| {
+    ~rem_zero_code = copy err.code
+    then 0
+}
+
+-- Truncation towards zero, narrow // overflow and signed remainder signs.
+neg7 I8 = -7
+id_neg I8 = int_div(neg7, i8_d) catch then 0
+assert(id_neg is -3)
+
+i8_min I8 = -128
+i8_minus_one I8 = -1
+id_ov I8 = int_div(i8_min, i8_minus_one) catch then 7
+assert(id_ov is 7)
+
+r_neg I8 = int_rem(neg7, i8_d) catch then 0
+r_min_mod I8 = int_rem(i8_min, i8_minus_one) catch then -9
+assert(r_neg is -1 and r_min_mod is 0)
+
+u8_max U8 = 255
+u8_seven U8 = 7
+r_u8 U8 = int_rem(u8_max, u8_seven) catch then 0
+assert(r_u8 is 3)
+
+-- Same-type integer power stays N with narrow overflow, zero and exponent failures.
+u8_two U8 = 2
+p_u8 U8 = int_pow(u8_two, u8_seven) catch then 0
+assert(p_u8 is 128)
+
+u8_zero U8 = 0
+p_zero U8 = int_pow(u8_zero, u8_zero) catch then 9
+assert(p_zero is 1)
+
+i8_two I8 = 2
+i8_seven I8 = 7
+p_ov I8 = int_pow(i8_two, i8_seven) catch then -5
+assert(p_ov is -5)
+
+i16_two I16 = 2
+i16_neg1 I16 = -1
+p_neg_exp I16 = int_pow(i16_two, i16_neg1) catch then -6
+assert(p_neg_exp is -6)
+
+$runtime
+[:integer ratio=[q_i8]/[q_u8]/[q_i64]/[q_u64] intdiv=[id_i8]/[id_neg] rem=[r_neg]/[r_min_mod]/[r_u8] pow=[p_u8]/[p_zero] fail=[q_fail]/[id_ov]/[p_ov]/[p_neg_exp] zero-divisor=[div_zero]/[div_zero_code] rem-zero=[rem_zero]/[rem_zero_code]]

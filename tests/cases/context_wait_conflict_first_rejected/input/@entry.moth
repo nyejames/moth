@@ -1,0 +1,18 @@
+Floating = FLOAT
+Item = {}
+
+empty_floats {
+    -> [Floating]
+:
+    return []
+}
+
+choose {
+    candidate Item, left Item, right Item -> Item
+:
+    return candidate
+}
+
+counts [I32] = [1]
+floats [F64] = [1.0]
+result = choose(empty_floats(), counts, floats)

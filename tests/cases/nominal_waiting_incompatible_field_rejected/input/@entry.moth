@@ -1,0 +1,13 @@
+Item = {}
+Selected = {}
+
+Box of Item = (value Item)
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+known Box of I32 = Box(42)
+wrong = pick(Box([1]), known)

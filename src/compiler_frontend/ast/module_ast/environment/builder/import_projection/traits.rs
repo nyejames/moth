@@ -1,11 +1,13 @@
-//! Imported trait requirements and generic bounds.
+//! Imported trait requirements and generic limits.
 //!
 //! Project canonical provider trait surfaces into the consumer's local environment. A generic
 //! signature can carry its bound's requirements without making the trait's name visible. The
 //! requesting AST selects members when it checks a concrete argument against those requirements.
 
 use super::*;
-use crate::compiler_frontend::ast::statements::functions::{CallbackContract, FunctionParameter};
+use crate::compiler_frontend::ast::statements::functions::{
+    CallbackContract, FunctionParameter, FunctionSignature,
+};
 use crate::compiler_frontend::ast::type_resolution::intern_resolved_function_signature;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTraitIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -13,11 +15,11 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
-use crate::compiler_frontend::execution_constraints::{ConstraintObligations, RequiredConstraints};
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
+use crate::compiler_frontend::execution_constraints::RequiredConstraints;
 use crate::compiler_frontend::public_interface::{
-    PublicGenericParameterSurface, PublicTraitReceiverAccess, PublicTraitRequirementKind,
-    PublicTraitRequirementParameter, PublicTraitRequirementSurface, PublicTraitReturnContract,
-    TraitSurfaceTypeIdentity,
+    PublicTraitReceiverAccess, PublicTraitRequirementKind, PublicTraitRequirementParameter,
+    PublicTraitRequirementSurface, PublicTraitReturnContract, TraitSurfaceTypeIdentity,
 };
 use crate::compiler_frontend::semantic_identity::OriginTraitId;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
@@ -286,98 +288,32 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
     }
 
-    /// Resolves one imported generic list's declared bounds against the provider trait closure.
-    ///
-    /// WHAT: maps each parameter's canonical bound identities to local `TraitId`s. A bound the
-    /// provider closure does not retain, or a repeated bound on one parameter, is an invariant
-    /// failure because the provider interface is the only source of these bounds.
-    fn resolve_imported_bounds_by_local(
-        surfaces: &[PublicGenericParameterSurface],
-        trait_environment: &TraitEnvironment,
-    ) -> Result<FxHashMap<TypeParameterId, Vec<TraitId>>, InfrastructureFailure> {
-        let mut bounds_by_local = FxHashMap::default();
-
-        for (index, parameter) in surfaces.iter().enumerate() {
-            let mut bounds = Vec::with_capacity(parameter.bounds.len());
-            let mut seen = FxHashSet::default();
-            for bound in &parameter.bounds {
-                let trait_id = trait_environment
-                    .id_for_canonical_identity(bound)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "An imported generic bound names a trait absent from the provider closure.",
-                        )
-                    })?;
-                if !seen.insert(trait_id) {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "An imported generic parameter contains a duplicate canonical trait bound.",
-                    ));
-                }
-                bounds.push(trait_id);
-            }
-            bounds_by_local.insert(TypeParameterId(index as u32), bounds);
-        }
-
-        Ok(bounds_by_local)
-    }
-
-    /// Resolves declared bounds of imported generic lists and registers imported receiver method
-    /// contracts once their bounds can name trait ids.
-    ///
-    /// WHAT: writes each resolved bound onto its imported nominal list, then registers each
-    /// pending method contract with its own resolved bounds.
-    /// WHY: lists and method contracts are registered before trait ids exist, so their bounds
-    /// are resolved here rather than at registration.
+    /// Nominal shells and callable signatures allocate their slots before trait IDs exist.
+    /// Complete those same lists once the provider trait closure has local identities.
     pub(in crate::compiler_frontend::ast) fn resolve_dependencyed_generic_parameter_bounds(
         &mut self,
         trait_environment: &TraitEnvironment,
     ) -> Result<(), InfrastructureFailure> {
-        let registrations = self.imported_generic_parameter_registrations.clone();
-
-        for registration in registrations {
-            let bounds_by_local =
-                Self::resolve_imported_bounds_by_local(&registration.surfaces, trait_environment)?;
+        for registration in &self.imported_generic_parameter_registrations {
+            let mut limits_by_local: FxHashMap<TypeParameterId, GenericLimit<TraitId>> =
+                FxHashMap::default();
+            for parameter in &registration.surfaces {
+                let limit = parameter.limit.try_map_trait(|identity| {
+                    trait_environment
+                        .id_for_canonical_identity(identity)
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "An imported generic limit names a trait absent from the provider closure.",
+                            )
+                        })
+                })?;
+                limits_by_local.insert(TypeParameterId(parameter.identity.position()), limit);
+            }
             self.type_environment.update_generic_parameter_bounds(
                 registration.list_id,
-                &bounds_by_local,
+                &limits_by_local,
                 &registration.canonical_by_local,
-            );
-        }
-
-        for method in std::mem::take(&mut self.pending_imported_generic_methods) {
-            let bounds_by_local =
-                Self::resolve_imported_bounds_by_local(&method.surfaces, trait_environment)?;
-            let registered = self
-                .type_environment
-                .register_generic_parameter_contract(
-                    method.owner_list_id,
-                    method.parameter_names.into_iter(),
-                    &bounds_by_local,
-                )
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Imported method contract disagrees with its owner parameter list.",
-                    )
-                })?;
-            self.generic_function_templates_by_path.insert(
-                method.method_path,
-                GenericFunctionTemplate {
-                    function_path: method.method_path,
-                    source_file: PathId::ROOT,
-                    declaration_identity: Some(method.declaration_identity),
-                    generic_parameter_owner: Some(method.generic_parameter_owner),
-                    generic_parameter_list_id: registered.list_id,
-                    signature: method.signature,
-                    // This template has no body, so nothing verifies it here. The provider's
-                    // artefact carries the mode and constraints its materialised body needs.
-                    fast_math: false,
-                    required_constraints: ConstraintObligations::default(),
-                    symbolic_guarantee_dependencies: method.symbolic_guarantee_dependencies,
-                    body_tokens: None,
-                    declaration_span: None,
-                },
             );
         }
 

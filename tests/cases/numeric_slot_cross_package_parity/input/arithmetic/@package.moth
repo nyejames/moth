@@ -1,0 +1,12 @@
+Number = NUMERIC
+Real = FLOAT
+
+$export
+next_value {value Number -> Number, Error!:
+    return value + 1
+}
+
+$export
+round_value {sample Real -> Real:
+    return 1.00048828125000000001
+}

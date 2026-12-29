@@ -12,17 +12,19 @@ use super::super::model::{
 };
 use super::super::{
     LocalPublicInterface, PublicCustomSemantics, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicFunctionCategory, PublicGenericTemplateDescriptor,
-    PublicInterfaceDraft, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicSemanticInterface, PublicTraitSemantics, SourceProviderDependency,
-    SourceProviderDependencySet,
+    PublicDeclarationSemantics, PublicFunctionCategory, PublicGenericParameterSurface,
+    PublicGenericTemplateDescriptor, PublicInterfaceDraft, PublicReceiverMethodCategory,
+    PublicReceiverMethodSemantics, PublicSemanticInterface, PublicTraitSemantics,
+    SourceProviderDependency, SourceProviderDependencySet,
 };
 use super::test_support::{module_origin, struct_origin};
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity, ExportedGenericParameterIdentity,
-    ExternalOpaqueTypeIdentity, GenericDeclarationOrigin, ModulePrivateNominalIdentity,
+    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalTraitIdentity,
+    CanonicalTypeIdentity, ExportedGenericParameterIdentity, ExternalOpaqueTypeIdentity,
+    GenericDeclarationOrigin, ModulePrivateNominalIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::datatypes::generic_parameters::GenericLimit;
 use crate::compiler_frontend::external_packages::{
     CanonicalBindingSymbolIdentity, ExternalAbiType, ExternalNumericContract,
     ExternalPackageRegistry, ExternalSuspension, ExternalSymbolCategory, ExternalSymbolId,
@@ -39,8 +41,9 @@ use crate::compiler_frontend::public_call_summary::{
     PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ExportBinding, ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTypeCategory,
-    OriginTypeId, PublicExportRoute, StableModuleOriginIdentity, StablePackageIdentity,
+    ExportBinding, ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTraitId,
+    OriginTypeCategory, OriginTypeId, PublicExportRoute, StableModuleOriginIdentity,
+    StablePackageIdentity,
 };
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::identity::DependencyShellId;
@@ -269,6 +272,7 @@ fn a_reexport_cannot_rebind_to_a_same_signature_replacement_without_its_evidence
 #[test]
 fn binding_export_duplicates_are_scoped_to_the_route() {
     let target = CanonicalBindingSymbolIdentity {
+        scalar_contract: None,
         package: StablePackageIdentity::binding(
             crate::builder_surface::PackageOrigin::Core,
             "@core/math",
@@ -283,6 +287,7 @@ fn binding_export_duplicates_are_scoped_to_the_route() {
         route: forms.clone(),
         public_name: "binding".to_owned(),
         target: CanonicalBindingSymbolIdentity {
+            scalar_contract: None,
             package: StablePackageIdentity::binding(
                 crate::builder_surface::PackageOrigin::Core,
                 "@core/math",
@@ -300,6 +305,7 @@ fn binding_export_duplicates_are_scoped_to_the_route() {
         route: forms,
         public_name: "binding".to_owned(),
         target: CanonicalBindingSymbolIdentity {
+            scalar_contract: None,
             package: StablePackageIdentity::binding(
                 crate::builder_surface::PackageOrigin::Core,
                 "@core/math",
@@ -351,6 +357,7 @@ fn rejects_binding_export_owned_by_another_module() {
             route: PublicExportRoute::ROOT,
             public_name: "sine".to_owned(),
             target: CanonicalBindingSymbolIdentity {
+                scalar_contract: None,
                 package: StablePackageIdentity::binding(
                     crate::builder_surface::PackageOrigin::Core,
                     "@core/math",
@@ -380,6 +387,7 @@ fn rejects_binding_export_owned_by_another_module() {
 #[test]
 fn rejects_nonempty_unresolved_binding_target_before_publication() {
     let interface = binding_interface(CanonicalBindingSymbolIdentity {
+        scalar_contract: None,
         package: StablePackageIdentity::binding(
             crate::builder_surface::PackageOrigin::Core,
             "@core/missing",
@@ -398,6 +406,7 @@ fn rejects_nonempty_unresolved_binding_target_before_publication() {
 #[test]
 fn rejects_binding_target_with_wrong_symbol_category_on_consumer_admission() {
     let interface = binding_interface(CanonicalBindingSymbolIdentity {
+        scalar_contract: None,
         package: StablePackageIdentity::binding(
             crate::builder_surface::PackageOrigin::Core,
             "@core/io",
@@ -684,13 +693,30 @@ fn rejects_missing_concrete_free_function_summary() {
 #[test]
 fn rejects_concrete_summary_for_generic_template() {
     let origin = OriginFunctionId::new_free(module_origin(), "render".to_owned());
-    let declaration = function_record(
+    let identity = ExportedGenericParameterIdentity::new(
+        GenericDeclarationOrigin::free_function(origin.clone()).unwrap(),
+        0,
+        "Item".to_owned(),
+    );
+    let mut declaration = function_record(
         origin.clone(),
         PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
-            generic_parameters: Vec::new(),
+            generic_parameters: vec![PublicGenericParameterSurface {
+                identity: identity.clone(),
+                limit: GenericLimit::Unrestricted,
+            }],
             symbolic_guarantee_dependencies: Default::default(),
         }),
     );
+    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
+        unreachable!("function declaration fixture");
+    };
+    function.return_contract = PublicCallableReturnContract::Returns {
+        success: vec![PublicReturnTypeSlot {
+            type_identity: CanonicalTypeIdentity::GenericParameter(identity),
+        }],
+        error: None,
+    };
     let summary = ConcreteCallSummaryRecord {
         origin,
         summary: empty_summary(),
@@ -704,6 +730,89 @@ fn rejects_concrete_summary_for_generic_template() {
     .expect_err("generic base declarations cannot carry concrete summaries");
 
     assert!(error.message.contains("unexpected concrete call summary"));
+}
+
+#[test]
+fn validates_direct_trait_slots_and_their_closed_provider_limits() {
+    let module = module_origin();
+    let origin = OriginFunctionId::new_free(module.clone(), "render".to_owned());
+    let identity = ExportedGenericParameterIdentity::new(
+        GenericDeclarationOrigin::free_function(origin.clone()).unwrap(),
+        0,
+        "DISPLAY_TEXT".to_owned(),
+    );
+    let mut declaration = function_record(
+        origin,
+        PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
+            generic_parameters: vec![PublicGenericParameterSurface {
+                identity: identity.clone(),
+                limit: GenericLimit::Trait {
+                    identity: CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
+                    direct: true,
+                },
+            }],
+            symbolic_guarantee_dependencies: Default::default(),
+        }),
+    );
+    let PublicDeclarationSemantics::Function(function) = &mut declaration.semantics else {
+        unreachable!("function declaration fixture");
+    };
+    let direct_type = CanonicalTypeIdentity::GenericParameter(identity);
+    function.parameters.push(PublicParameterTypeSlot {
+        default_sites: Default::default(),
+        name: Some("value".to_owned()),
+        type_identity: direct_type.clone(),
+        access: PublicCallParameterAccess::Shared,
+        folded_default: None,
+        callback: None,
+    });
+    let mut interface = PublicSemanticInterface {
+        module_origin: module.clone(),
+        export_bindings: Vec::new(),
+        export_diagnostic_provenance: Vec::new(),
+        binding_exports: Vec::new(),
+        declarations: vec![declaration],
+        concrete_call_summaries: Vec::new(),
+        ordered_call_descriptors: Vec::new(),
+    };
+    interface
+        .validate_for_publication()
+        .expect("valid direct input");
+
+    let mut escaped = interface.clone();
+    let PublicDeclarationSemantics::Function(function) = &mut escaped.declarations[0].semantics
+    else {
+        unreachable!("function declaration fixture");
+    };
+    function.return_contract = PublicCallableReturnContract::Returns {
+        success: vec![PublicReturnTypeSlot {
+            type_identity: direct_type,
+        }],
+        error: None,
+    };
+    let error = escaped
+        .validate_for_publication()
+        .expect_err("direct slot cannot appear in a result");
+    assert!(error.message.contains("uses invalid generic slot 0"));
+
+    let PublicDeclarationSemantics::Function(function) = &mut interface.declarations[0].semantics
+    else {
+        unreachable!("function declaration fixture");
+    };
+    let PublicFunctionCategory::GenericTemplate(template) = &mut function.category else {
+        unreachable!("generic function declaration fixture");
+    };
+    template.generic_parameters[0].limit = GenericLimit::Trait {
+        identity: CanonicalTraitIdentity::Source(OriginTraitId::new(
+            module,
+            "DISPLAY_TEXT".to_owned(),
+        )),
+        direct: true,
+    };
+    let error = interface
+        .validate_for_publication()
+        .expect_err("public trait limit must carry its requirements");
+    assert!(error.message.contains("missing from the interface closure"));
 }
 
 #[test]
@@ -865,7 +974,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: vec![super::super::model::PublicGenericParameterSurface {
                 identity: parameter.clone(),
-                bounds: Vec::new(),
+                limit: GenericLimit::Unrestricted,
             }],
             fields: vec![PublicFieldTypeSlot {
                 default_sites: Default::default(),
@@ -1207,7 +1316,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
         .generic_parameters
         .push(super::super::model::PublicGenericParameterSurface {
             identity: generic,
-            bounds: Vec::new(),
+            limit: GenericLimit::Unrestricted,
         });
     let provider = PublicSemanticInterface {
         module_origin: provider_module,

@@ -4,5 +4,7 @@ SAFE_GAUGE = {
     read {must NOT_FAIL, This -> String},
 }
 
+Item = SAFE_GAUGE
+
 $export
-Inspection type Item is SAFE_GAUGE = (gauge Item)
+Inspection of Item = (gauge Item)

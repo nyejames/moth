@@ -72,7 +72,9 @@ runtime_probe {-> String :
     return [:[consume(value)][count]|[consume(value_colon)][other]]
 }
 
-in_generic type T {marker T -> [I32] :
+T = {}
+
+in_generic {marker T -> [I32] :
     return [local, 4]
 }
 

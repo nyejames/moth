@@ -1,4 +1,6 @@
-empty_values type T {  -> [T]:
+T = {}
+
+empty_values {  -> [T]:
     return []
 }
 

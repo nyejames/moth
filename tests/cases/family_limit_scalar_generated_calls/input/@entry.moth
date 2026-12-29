@@ -1,0 +1,67 @@
+Whole = INTEGER
+Real = FLOAT
+
+$fast_math
+wrap_add {
+    left Whole, right Whole -> Whole
+:
+    return left + right
+}
+
+$fast_math
+float_combine {
+    value Real, scale Real -> Real
+:
+    return value * scale + value
+}
+
+less_whole {
+    left Whole, right Whole -> Bool
+:
+    return left < right
+}
+
+to_f64 {
+    value U32 -> F64
+:
+    return cast value
+}
+
+-- All arguments are scalars. Wasm still rejects the generated call target itself.
+max_i32 I32 = 2147483647
+one_i32 I32 = 1
+i32_wrap = wrap_add(max_i32, one_i32)
+
+max_u32 U32 = 4294967295
+two_u32 U32 = 2
+u32_wrap = wrap_add(max_u32, two_u32)
+
+min_i64 I64 = -9223372036854775808
+minus_one_i64 I64 = -1
+i64_wrap = wrap_add(min_i64, minus_one_i64)
+
+u64_a U64 = 9223372036854775808
+u64_b U64 = 12345
+u64_sum = wrap_add(u64_a, u64_b)
+
+f32_v F32 = 1.5
+f32_s F32 = 0.5
+f32_val = float_combine(f32_v, f32_s)
+
+f64_v F64 = 2.5
+f64_s F64 = 2.0
+f64_val = float_combine(f64_v, f64_s)
+
+i64_neg I64 = -1
+i64_max I64 = 9223372036854775807
+lt_i64 = if less_whole(i64_neg, i64_max) then "yes" else "no"
+
+u64_low U64 = 9223372036854775807
+u64_cmp U64 = 9223372036854775808
+lt_u64 = if less_whole(u64_cmp, u64_low) then "yes" else "no"
+
+cast_in U32 = 16777217
+cast_val = to_f64(cast_in)
+
+$runtime
+[:wasm_parity i32=[i32_wrap] u32=[u32_wrap] i64=[i64_wrap] u64=[u64_sum] f32=[f32_val] f64=[f64_val] lt=[lt_i64]/[lt_u64] cast=[cast_val]]

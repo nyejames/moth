@@ -1,4 +1,6 @@
-none_only type T {  -> T?:
+T = {}
+
+none_only {  -> T?:
     return none
 }
 

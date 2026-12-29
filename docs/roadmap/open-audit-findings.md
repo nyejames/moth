@@ -314,6 +314,29 @@ None.
 - [AUD-0239-F03: `manifest.rs` re-parses each manifest path multiple times sequentially in `inspect_stale_artifact` and `parse_manifest_paths`](./audits/open_audits/AUD-0239-output-publication-redundancy.md#aud-0239-f03-manifestrs-re-parses-each-manifest-path-multiple-times-sequentially-in-inspect_stale_artifact-and-parse_manifest_paths)
   - `Redundancy` | `build.output_publication`
 
+- [AUD-0247-F01: Module constant publication repeats the binding check and scans ordered rows](./audits/open_audits/AUD-0247-constant-completion-redundancy.md#aud-0247-f01-module-constant-publication-repeats-the-binding-check-and-scans-ordered-rows)
+  - `Redundancy` | `frontend.ast.constant_completion`
+- [AUD-0247-F02: Suspended operands duplicate dependency conversion and ordering](./audits/open_audits/AUD-0247-constant-completion-redundancy.md#aud-0247-f02-suspended-operands-duplicate-dependency-conversion-and-ordering)
+  - `Redundancy` | `frontend.ast.constant_completion`
+- [AUD-0247-F03: Constant binding commits a temporary expression before copying authored facts](./audits/open_audits/AUD-0247-constant-completion-redundancy.md#aud-0247-f03-constant-binding-commits-a-temporary-expression-before-copying-authored-facts)
+  - `Redundancy` | `frontend.ast.constant_completion`
+- [AUD-0247-F04: Scheduled initialisers repeat dependency discovery when no wait is needed](./audits/open_audits/AUD-0247-constant-completion-redundancy.md#aud-0247-f04-scheduled-initialisers-repeat-dependency-discovery-when-no-wait-is-needed)
+  - `Redundancy` | `frontend.ast.constant_completion`
+
+- [AUD-0249-F01: Check-only discovery stores the same candidate inventory once per orphan](./audits/open_audits/AUD-0249-stage0-inventory-redundancy.md#aud-0249-f01-check-only-discovery-stores-the-same-candidate-inventory-once-per-orphan)
+  - `Redundancy` | `build.stage0`
+- [AUD-0249-F02: Wave construction copies ordered jobs and admission sorts them again](./audits/open_audits/AUD-0249-stage0-inventory-redundancy.md#aud-0249-f02-wave-construction-copies-ordered-jobs-and-admission-sorts-them-again)
+  - `Redundancy` | `build.stage0`
+
+- [AUD-0250-F01: Production HIR maintains a reverse span index queried only in tests](./audits/open_audits/AUD-0250-hir-finalisation-redundancy.md#aud-0250-f01-production-hir-maintains-a-reverse-span-index-queried-only-in-tests)
+  - `Redundancy` | `frontend.hir.finalisation_handoff`
+- [AUD-0250-F02: Private failure splitting repeatedly moves the remaining producers](./audits/open_audits/AUD-0250-hir-finalisation-redundancy.md#aud-0250-f02-private-failure-splitting-repeatedly-moves-the-remaining-producers)
+  - `Redundancy` | `frontend.hir.finalisation_handoff`
+- [AUD-0250-F03: Failed HIR capture prepares warnings that the report discards](./audits/open_audits/AUD-0250-hir-finalisation-redundancy.md#aud-0250-f03-failed-hir-capture-prepares-warnings-that-the-report-discards)
+  - `Redundancy` | `frontend.hir.finalisation_handoff`
+- [AUD-0250-F04: Retained and pending blocks enumerate successors separately](./audits/open_audits/AUD-0250-hir-finalisation-redundancy.md#aud-0250-f04-retained-and-pending-blocks-enumerate-successors-separately)
+  - `Redundancy` | `frontend.hir.finalisation_handoff`
+
 ## Accepted
 
 None.

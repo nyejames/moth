@@ -26,9 +26,11 @@ parameter's limit. The resulting type follows the ordinary access rules.
     )
 
     name Maybe of String = Maybe::Some("Priya")
+    -- Rejected: untyped = Maybe::Empty
     missing Maybe of String = Maybe::Empty
 ]
 
+`Empty` has no payload but still belongs to a particular applied type.
 Variant pattern captures use the substituted field types.
 
 ### Instance identity
@@ -68,9 +70,16 @@ parameters align with the type's parameters in both order and limit.
     value = box.get()
 ]
 
-The method cannot add independent generic parameters or specialise
+The method's result uses the receiver's parameter, not an independent
+one. A method cannot add independent generic parameters or specialise
 one concrete instance. Its receiver type carries the method across
-module boundaries. A public receiver also exposes the method's limits.
+module boundaries.
+
+A public generic Custom Type exposes its nominal identity, ordered
+parameters and resolved limits, not the file-private names that supplied
+them. A public receiver method likewise exposes its limits. An ordinary
+trait used in either public contract must itself be public. See
+@#generic-declarations (File scope and public signatures).
 
 ### Boundaries
 

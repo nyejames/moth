@@ -8,15 +8,15 @@ message_contains = ["Box of", "Label", "has two conversions to `String`", "`cast
 code = "MOTH-RULE-0097"
 reason = "conversion_conflict.application"
 path = "input/@entry.moth"
-line = 11
+line = 18
 count = 1
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 4
 path = "input/provider/@mod.moth"
-line = 7
+line = 5
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 5
 path = "input/provider/@mod.moth"
-line = 13
+line = 11

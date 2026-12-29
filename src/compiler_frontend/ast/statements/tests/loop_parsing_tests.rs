@@ -32,9 +32,9 @@ use crate::compiler_frontend::datatypes::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::tests::ast_fixture_support::function_body_by_name;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
-    ast_first_error_type_display, first_ast_error_view, parse_single_file_ast,
-    parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    ast_first_error_rendered_message, ast_first_error_type_display, first_ast_error_view,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::tokenizer::tokens::{TestSourceTokensBuilder, TokenTag};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -1260,6 +1260,8 @@ fn rejects_range_step_after_bindings_at_the_step() {
         .expect("the misplaced-step diagnostic carries the marker span")
         .resolve_with(ExtendedSpanBuilder::new().resolver_for(SourceId::COMPILATION_ROOT));
     assert_eq!(&source[range.start() as usize..range.end() as usize], "by");
+    let message = ast_first_error_rendered_message(&failure);
+    assert!(message.contains("before any bindings"), "{message}");
 }
 
 #[test]
@@ -1346,7 +1348,7 @@ loop count < 2 by 2 {
 }",
         ),
         (
-            "ready type A {value A  -> Bool:
+            "A = {}\nready {value A  -> Bool:
     return true
 }
 ",
@@ -1356,7 +1358,7 @@ loop ready(count) by 2 {
 }",
         ),
         (
-            "ready type A {value A  -> Bool:
+            "A = {}\nready {value A  -> Bool:
     return true
 }
 ",
@@ -1667,7 +1669,7 @@ fn template_deferred_negated_boolean_source_with_a_step_reports_the_marker() {
     // The template completion owner classifies the retained source after it completes, so a
     // negated retained `Bool` keeps the conditional-loop step diagnostic at the marker.
     let source = format!(
-        "ready type A {{value A  -> Bool:
+        "A = {{}}\nready {{value A  -> Bool:
     return true
 }}
 {}",
@@ -1957,9 +1959,9 @@ fn collection_loop_on_unselected_number_names_no_type() {
         Some("invalid_loop_header.collection_source_not_collection"),
     );
     assert_eq!(
-        crate::compiler_frontend::tests::parse_support::ast_first_error_rendered_message(&failure),
-        "Collection loop source must be a collection. Use a collection after 'loop'. \
-         For numeric iteration, use range syntax such as 'loop 0 to 10 |i| { ... }'."
+        ast_first_error_rendered_message(&failure),
+        "Collection loop source must be a collection. Use a collection after 'loop', \
+         or use 'to' or 'through' for numeric iteration."
     );
 }
 
@@ -2093,12 +2095,96 @@ fn rejects_missing_comma_between_bare_dual_bindings() {
 }
 
 #[test]
-fn rejects_missing_closing_pipe_in_loop_bindings() {
-    assert_loop_fixture_diagnostic(
-        "items = [1, 2, 3]\nloop items |item {\n    io.line([: [item]])\n}",
-        "MOTH-SYNTAX-0029",
-        Some("invalid_loop_header.missing_closing_pipe"),
-    );
+fn loop_binding_suffix_distinguishes_trailing_tokens_from_invalid_pipes() {
+    for (body, reason, site, explanation) in [
+        (
+            "loop 0 to 3 |i| extra {}",
+            "unexpected_after_bindings",
+            LayoutSite::first("extra"),
+            "must come last in the header",
+        ),
+        (
+            "loop 0 to 3 |i| extra by 2 {}",
+            "unexpected_after_bindings",
+            LayoutSite::first("extra"),
+            "must come last in the header",
+        ),
+        (
+            "items = [1, 2, 3]\nloop items |item| is none {}",
+            "unexpected_after_bindings",
+            LayoutSite::first("is"),
+            "must come last in the header",
+        ),
+        (
+            "loop 0 to 3 |i| extra more {}",
+            "unexpected_after_bindings",
+            LayoutSite::first("extra"),
+            "must come last in the header",
+        ),
+        (
+            "items = [1, 2, 3]\nloop items |item| extra more {}",
+            "unexpected_after_bindings",
+            LayoutSite::first("extra"),
+            "must come last in the header",
+        ),
+        (
+            "items = [1, 2, 3]\nloop items |item {\n    io.line([: [item]])\n}",
+            "missing_closing_pipe",
+            LayoutSite::nth("item", 2),
+            "Missing closing pipe",
+        ),
+        (
+            "loop 0 to 3 || extra {}",
+            "empty_binding_list",
+            LayoutSite::nth("|", 1),
+            "cannot be empty",
+        ),
+        (
+            "loop 0 to 3 |i| | extra {}",
+            "malformed_binding_pipes",
+            LayoutSite::first("|"),
+            "Malformed loop binding pipes",
+        ),
+    ] {
+        let source = loop_fixture_source(body);
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0029",
+            Some(&format!("invalid_loop_header.{reason}")),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(site.span_in(&source)),
+            "{body}"
+        );
+        let message = ast_first_error_rendered_message(&failure);
+        assert!(message.contains(explanation), "{body}: {message}");
+    }
+}
+
+#[test]
+fn closed_single_and_dual_range_bindings_can_precede_an_empty_body() {
+    let (ast, paths, strings) =
+        parse_loop_fixture("loop 0 to 3 |i| {}\nloop 0 to 10 |i, index| {}");
+    let body = loop_function_body(&ast, &paths, &strings);
+    let [
+        AstNode {
+            kind: NodeKind::RangeLoop {
+                bindings: single, ..
+            },
+            ..
+        },
+        AstNode {
+            kind: NodeKind::RangeLoop { bindings: dual, .. },
+            ..
+        },
+    ] = body
+    else {
+        panic!("both headers should remain range loops with an empty body");
+    };
+    assert!(single.item.is_some() && single.index.is_none());
+    assert!(dual.item.is_some() && dual.index.is_some());
 }
 
 #[test]

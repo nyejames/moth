@@ -567,7 +567,7 @@ fn normalize_control_flow_templates(
             Ok(())
         }
 
-        NodeKind::LexicalScope { body } => normalize_nodes(body, context),
+        NodeKind::LexicalScope { body, .. } => normalize_nodes(body, context),
 
         NodeKind::RangeLoop {
             bindings,
@@ -1051,7 +1051,7 @@ fn discard_statement_artifacts(
     match &mut node.kind {
         NodeKind::Function(_, _, body)
         | NodeKind::EntryStart(_, body)
-        | NodeKind::LexicalScope { body }
+        | NodeKind::LexicalScope { body, .. }
         | NodeKind::RangeLoop { body, .. }
         | NodeKind::CollectionLoop { body, .. }
         | NodeKind::WhileLoop(_, body) => visit_body(body)?,

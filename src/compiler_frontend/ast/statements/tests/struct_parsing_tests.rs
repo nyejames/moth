@@ -9,16 +9,13 @@ use crate::compiler_frontend::ast::const_values::{ConstValueId, ConstValuePayloa
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView,
 };
-use crate::compiler_frontend::compiler_messages::GenericInferenceSubject;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
-    GenericInstantiationShape, InvalidGenericInstantiationView,
-};
-use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::TypeMismatchView;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
     ast_first_error_rendered_message, parse_single_file_ast, parse_single_file_ast_build_result,
     parse_single_file_ast_diagnostic,
 };
@@ -304,22 +301,22 @@ fn choice_payload_and_unknown_member_diagnostics_follow_declared_fields() {
         }
     }
 
-    let generic_declaration = "Response type T = (code T : Failed = (message T), Ready)\n";
+    let generic_declaration = "T = {}\nResponse of T = (code T : Failed = (message T), Ready)\n";
     for (source, reason) in [
         (
             "failure Response of I32 = Response::Failed(1, 2)\nvalue = failure.message\n",
             "invalid_field_access.choice_payload_projection",
         ),
         (
-            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.message\n",
+            "origin Response of I32 = Response::Failed(code = 1, message = 2)\nvalue = origin.message\n",
             "invalid_field_access.choice_payload_projection",
         ),
         (
-            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.cod\n",
+            "origin Response of I32 = Response::Failed(code = 1, message = 2)\nvalue = origin.cod\n",
             "invalid_field_access.unknown_member",
         ),
         (
-            "origin = Response::Failed(code = 1, message = 2)\nvalue = origin.message()\n",
+            "origin Response of I32 = Response::Failed(code = 1, message = 2)\nvalue = origin.message()\n",
             "invalid_field_access.unknown_member",
         ),
         (
@@ -360,37 +357,59 @@ fn rejects_removed_builtin_error_fields() {
 
 #[test]
 fn generic_struct_conflict_keeps_argument_and_expected_type_evidence_labels() {
-    let failure = parse_single_file_ast_diagnostic(
-        "Pair type T = (\n\
-             left T,\n\
-             right T,\n\
-         )\n\
-         bad Pair of I32 = Pair(\"two\", 1)\n",
+    let source = "T = {}\n\
+        Pair of T = (\n\
+            left T,\n\
+            right T,\n\
+        )\n\
+        bad Pair of I32 = Pair(\"two\", 1)\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+    let facts = diagnostic
+        .family_view::<TypeMismatchView>()
+        .expect("the mismatch must retain the constructor argument contract");
+    assert_eq!(facts.context, TypeMismatchContext::ConstructorArgument);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first("\"two\"").span_in(source)),
     );
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        vec![Some(LayoutSite::first("left").span_in(source))],
+    );
+}
+
+#[test]
+fn generic_constructor_needs_receiver_with_raw_or_typed_arguments() {
+    let declarations =
+        "First = {}\nSecond = {}\nPair of First, Second = (left First, right Second)\n";
+    for statement in [
+        "pair = Pair(7, \"seven\")\n",
+        "count I32 = 7\ntext String = \"seven\"\npair = Pair(count, text)\n",
+    ] {
+        let source = format!("{declarations}{statement}");
+        assert_missing_nominal_receiver(&source, LayoutSite::nth("Pair", 1));
+    }
+}
+
+#[test]
+fn generic_hidden_payload_needs_receiver_rejected() {
+    let source = "T = {}\nEnvelope of T = (payload = (value T))\n\
+        envelope = Envelope(payload = (value = \"inferred\"))\n";
+    assert_missing_nominal_receiver(source, LayoutSite::nth("Envelope", 1));
+}
+
+fn assert_missing_nominal_receiver(source: &str, site: LayoutSite<'_>) {
+    let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
         "MOTH-RULE-0057",
-        Some("invalid_generic_instantiation.conflicting_inference"),
+        Some("invalid_generic_instantiation.cannot_infer_arguments"),
     );
-    let facts = diagnostic
-        .family_view::<InvalidGenericInstantiationView>()
-        .expect("generic conflict should retain its typed inference facts");
-    let GenericInstantiationShape::ConflictingInference { subject, .. } = facts.shape else {
-        panic!("expected conflicting generic inference facts");
-    };
-    assert_eq!(subject, GenericInferenceSubject::NominalType);
-
-    // Durable labels are secondary labels; their message retains the previous-evidence role.
-    let labels = diagnostic.durable_labels().collect::<Vec<_>>();
-    assert_eq!(labels.len(), 1);
-    assert!(matches!(
-        labels[0].message,
-        DurableLabelMessage::GenericInferencePreviousEvidence
-    ));
-    let label_spans = ast_error_label_spans(diagnostic);
-    assert_eq!(label_spans.len(), 1);
-    assert!(label_spans[0].is_some());
-    assert_ne!(ast_error_primary_span(diagnostic), label_spans[0]);
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(site.span_in(source))
+    );
 }
 
 #[test]
@@ -406,8 +425,6 @@ fn pending_omissions_share_one_declaration_evaluation() {
 
 #[test]
 fn unused_forward_default_checks_the_published_constant_type() {
-    use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
-    use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::TypeMismatchView;
     for declaration in [
         "Box = (n I32 = width)",
         "State = (: Ready = (n I32 = width), Empty)",
@@ -644,14 +661,15 @@ outer = Outer()\n";
 
 #[test]
 fn optional_present_default_does_not_supply_generic_nominal_type_argument() {
-    let source = "fallback_text #= \"generic\"\n\
-Box type T = (\n\
+    let declarations = "fallback_text #= \"generic\"\n\
+T = {}\n\
+Box of T = (\n\
     value T,\n\
     label String? = fallback_text,\n\
-)\n\
-boxed = Box(value = 7)\n";
-    let (build_result, path_fork, mut string_table) =
-        parse_single_file_ast_build_result(source).expect("generic nominal default should resolve");
+)\n";
+    let source = format!("{declarations}boxed Box of I32 = Box(value = 7)\n");
+    let (build_result, path_fork, mut string_table) = parse_single_file_ast_build_result(&source)
+        .expect("generic nominal default should resolve");
     let ast = &build_result.ast;
     let boxed = start_function_body(ast)
         .iter()
@@ -680,7 +698,7 @@ boxed = Box(value = 7)\n";
     assert_eq!(
         instance.arguments.as_ref(),
         &[int],
-        "the ordinary value field should establish T as I32"
+        "the receiving Box fixes T independently of the optional default"
     );
     let published_label = ast
         .type_environment
@@ -692,6 +710,84 @@ boxed = Box(value = 7)\n";
         Some(string),
         "the independent String? default must not be substituted as T"
     );
+
+    let untyped = format!("{declarations}boxed = Box(value = 7)\n");
+    assert_missing_nominal_receiver(&untyped, LayoutSite::nth("Box", 1));
+}
+
+#[test]
+fn generic_default_only_inference_rejected() {
+    let declarations = "T = {}\n\
+        Reading of T = (:Defaulted = (count I32 = 41), Measured = (value T), Empty)\n";
+    let source = format!(
+        "{declarations}Observations = (\n\
+         seed Reading of String = Reading::Defaulted(),\n\
+         empty Reading of String = Reading::Empty,\n)\n"
+    );
+    let (ast, _, _) = parse_single_file_ast(&source);
+    let fields = ast
+        .nodes
+        .iter()
+        .find_map(|node| match &node.kind {
+            NodeKind::StructDefinition(_, fields) if fields.len() == 2 => Some(fields),
+            _ => None,
+        })
+        .expect("the pair of applied choice defaults");
+    let defaulted_type = fields[0].type_id;
+    assert_eq!(defaulted_type, fields[1].type_id);
+    let defaulted = default_constant(&fields[0].value);
+    let empty = default_constant(&fields[1].value);
+    for value in [defaulted, empty] {
+        assert_eq!(
+            ast.const_values
+                .metadata(value)
+                .expect("folded choice")
+                .type_id,
+            defaulted_type,
+        );
+    }
+    let Some(TypeDefinition::GenericInstance(instance)) = ast.type_environment.get(defaulted_type)
+    else {
+        panic!("the applied receiver must construct a concrete Reading");
+    };
+    assert_eq!(instance.arguments.as_ref(), &[builtin_type_ids::STRING]);
+
+    let ConstValuePayload::Choice {
+        tag: defaulted_tag,
+        fields,
+        ..
+    } = ast
+        .const_values
+        .payload(defaulted)
+        .expect("folded choice default")
+    else {
+        panic!("expected a folded choice with its evaluated payload default");
+    };
+    let [field] = fields.as_slice() else {
+        panic!("defaulted variant contains one field");
+    };
+    assert!(matches!(
+        ast.const_values.payload(field.value),
+        Some(ConstValuePayload::FixedScalar(value)) if *value == i32_value(41)
+    ));
+    let ConstValuePayload::Choice {
+        tag: empty_tag,
+        fields,
+        ..
+    } = ast
+        .const_values
+        .payload(empty)
+        .expect("folded choice default")
+    else {
+        panic!("expected a folded payload-free choice");
+    };
+    assert_ne!(defaulted_tag, empty_tag);
+    assert!(fields.is_empty());
+
+    for variant in ["Defaulted()", "Empty"] {
+        let source = format!("{declarations}untyped #= Reading::{variant}\n");
+        assert_missing_nominal_receiver(&source, LayoutSite::nth("Reading", 1));
+    }
 }
 
 #[test]

@@ -1,0 +1,19 @@
+Number = INTEGER
+
+zero {
+    -> Number
+:
+    return 0
+}
+
+choose {
+    flag Bool -> I32
+:
+    return if flag {
+        then zero() + 1
+    else:
+        then 2
+    }
+}
+
+io.line([:[choose(true)]])

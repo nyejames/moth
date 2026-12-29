@@ -1,5 +1,7 @@
+T = {}
+
 $export @nested/inner
-twice type T {value T  -> T:
+twice {value T  -> T:
     return value
 }
 

@@ -1,4 +1,7 @@
-read_or_raise type T, E {value T, err E, fail Bool  -> T, E!:
+T = {}
+E = {}
+
+read_or_raise {value T, err E, fail Bool  -> T, E!:
     if fail {
         return! err
     }

@@ -5,8 +5,10 @@ caller {
     return double(value)
 }
 
+T = {}
+
 $fast_math
-double type T {value T  -> I32:
+double {value T  -> I32:
     $fast_math
     doubled I32 = 1 + 1
     return doubled

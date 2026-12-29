@@ -293,22 +293,14 @@ where
         path_fork,
         &mut value_services,
     )?;
-    install_generated_conversion_probes(
+    restore_requester_limits_and_conversion_probes(
         conversion_probes,
         &materialised_type_arguments,
-        requester_context.probe_surface.as_deref(),
-        &nominal_source,
-        &mut environment,
-        &mut value_services,
-        string_table,
-        path_fork,
-    )?;
-    restore_requester_nominal_bounds(
         first_requester_type,
         requester_context,
         &nominal_source,
         &mut environment,
-        value_services.external_registry,
+        &mut value_services,
         string_table,
         path_fork,
     )?;
@@ -444,8 +436,8 @@ where
     Ok(body)
 }
 
-/// Complete newly reconstructed requester nominals and the types their bound surfaces reach.
-fn restore_requester_nominal_bounds<N: MaterialisationNominalSource>(
+/// Complete newly reconstructed requester nominals and the types their trait limits reach.
+fn restore_requester_nominal_limits<N: MaterialisationNominalSource>(
     mut next_type: usize,
     requester_context: &ModuleMaterialisationPreparation,
     nominal_source: &N,
@@ -473,13 +465,13 @@ fn restore_requester_nominal_bounds<N: MaterialisationNominalSource>(
         else {
             continue;
         };
-        if !blueprint.has_parameter_bounds() {
+        if !blueprint.has_trait_limits() {
             continue;
         }
         for bound in blueprint
             .generic_parameters
             .iter()
-            .flat_map(|parameter| parameter.bounds.iter())
+            .flat_map(|parameter| parameter.limit.traits())
         {
             if environment
                 .lookups
@@ -511,39 +503,38 @@ fn restore_requester_nominal_bounds<N: MaterialisationNominalSource>(
                 path_fork,
             )?;
         }
-        blueprint.restore_parameter_bounds(
+        blueprint.restore_parameter_limits(
             type_id,
             &mut environment.type_environment,
             &environment.lookups.trait_environment,
         )?;
     }
+
     Ok(())
 }
 
-/// Compare optional limits in a scratch receiver surface. Only the positive pair facts
-/// survive: no unrelated name lookup, generated request or callable sees these methods.
+/// Restore requester nominal limits before comparing optional limits in a scratch surface.
+/// Only positive pair facts survive the probes, not receiver methods or call edges.
 #[allow(
     clippy::too_many_arguments,
     reason = "replay needs the concrete slots, both semantic domains and their live materialisation services"
 )]
-fn install_generated_conversion_probes<N: MaterialisationNominalSource>(
+fn restore_requester_limits_and_conversion_probes<N: MaterialisationNominalSource>(
     probes: &[StableConversionProbe],
     arguments: &[TypeId],
-    requester_surface: Option<&ConversionProbeSurface>,
+    first_requester_type: usize,
+    requester_context: &ModuleMaterialisationPreparation,
     nominal_source: &N,
     environment: &mut AstModuleEnvironment,
     services: &mut GeneratedValueMaterialisationServices<'_>,
     strings: &mut StringTable,
     paths: &mut PathInternerFork,
 ) -> Result<(), PreparedFailure> {
-    if probes.is_empty() {
-        return Ok(());
-    }
     let mut receivers = ReceiverMethodCatalog::default();
     let mut roots = Vec::new();
     for probe in probes {
         let declaring_match = probe.resolution == ConversionProbeResolution::DeclaringMatch;
-        if !declaring_match && requester_surface.is_none() {
+        if !declaring_match && requester_context.probe_surface.is_none() {
             continue;
         }
         let trait_id = environment
@@ -606,7 +597,22 @@ fn install_generated_conversion_probes<N: MaterialisationNominalSource>(
         }
     }
 
-    if let Some(requester_surface) = requester_surface.filter(|_| !roots.is_empty()) {
+    // The probe domain forks this environment, so its inherited nominal slots must already
+    // have their limits, including any nominal first brought in by a probe target.
+    restore_requester_nominal_limits(
+        first_requester_type,
+        requester_context,
+        nominal_source,
+        environment,
+        services.external_registry,
+        strings,
+        paths,
+    )?;
+    if let Some(requester_surface) = requester_context
+        .probe_surface
+        .as_deref()
+        .filter(|_| !roots.is_empty())
+    {
         project_requester_conversion_probes(
             &roots,
             requester_surface,
@@ -722,7 +728,8 @@ fn project_requester_conversion_probes<N: MaterialisationNominalSource>(
                 for (parameter, argument) in arguments {
                     pending.extend(
                         parameter
-                            .trait_bounds
+                            .limit
+                            .traits()
                             .iter()
                             .map(|&bound| (argument, bound)),
                     );
@@ -915,10 +922,23 @@ where
                 return;
             };
             for (parameter, argument) in blueprint.generic_parameters.iter().zip(arguments) {
-                for bound in &parameter.bounds {
-                    let pair = CanonicalEvidenceIdentity::new(argument.clone(), bound.clone());
-                    if requester_context.selected_members.contains_key(&pair) {
-                        pending.push_back(pair);
+                for bound in parameter.limit.traits() {
+                    if let Some(target) = requester_context.evidence_target(argument)
+                        && let Some(id) = requester_context
+                            .trait_environment
+                            .id_for_canonical_identity(bound)
+                        && let Some(selection) = requester_context
+                            .trait_evidence_environment
+                            .lookup(target, id)
+                        && requester_context
+                            .trait_evidence_environment
+                            .get(selection)
+                            .is_some_and(|evidence| evidence.kind == TraitEvidenceKind::Selected)
+                    {
+                        pending.push_back(CanonicalEvidenceIdentity::new(
+                            argument.clone(),
+                            bound.clone(),
+                        ));
                     }
                 }
             }
@@ -963,33 +983,31 @@ where
             string_table,
             path_fork,
         )?;
-        let requester_evidence_id =
-            if let Some(&id) = requester_context.selected_members.get(&evidence_identity) {
-                Some(id)
-            } else {
-                // Builtin casts have no selected members. Use the same exact registered
-                // (including Error) or on-demand scalar proof as the original bound.
-                match evidence_for_type(
-                    requester_type_id_for_canonical_identity(
-                        evidence_identity.target_type_identity(),
-                        requester_context,
-                    )?,
-                    requester_trait_id,
-                    &requester_context.type_environment,
-                    &requester_context.trait_environment,
-                    &requester_context.trait_evidence_environment,
-                ) {
-                    Some(BoundEvidenceSelection::Registered(id)) => Some(id),
-                    Some(BoundEvidenceSelection::BuiltinCastProof { .. }) => None,
-                    _ => {
-                        return Err(InfrastructureFailure::internal(
-                            CompilerStage::GenericMaterialisation,
-                            "Generated request selected evidence absent from the requester context",
-                        )
-                        .into());
-                    }
-                }
-            };
+        let target = requester_context
+            .evidence_target(evidence_identity.target_type_identity())
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    "Generated evidence target has no requester-local canonical type handle",
+                )
+            })?;
+        let requester_evidence_id = match evidence_for_type(
+            target,
+            requester_trait_id,
+            &requester_context.type_environment,
+            &requester_context.trait_environment,
+            &requester_context.trait_evidence_environment,
+        ) {
+            Some(BoundEvidenceSelection::Registered(id)) => Some(id),
+            Some(BoundEvidenceSelection::BuiltinCastProof { .. }) => None,
+            _ => {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    "Generated request selected evidence absent from the requester context",
+                )
+                .into());
+            }
+        };
         let requester_evidence = match requester_evidence_id {
             Some(evidence_id) => Some(
                 requester_context
@@ -1239,8 +1257,8 @@ fn generated_requester_template_contract(
 
 /// Restore requester inference contracts from canonical slots and owned folded defaults.
 ///
-/// Retain the resolved receiver alongside the bodyless template. Public methods reuse the
-/// nominal's parameter identities, but each callable owns its declaration-specific bound list.
+/// Retain the resolved receiver alongside the bodyless template. A receiver method reuses
+/// its nominal's positional contract, without needing a separate body annotation scope.
 #[allow(
     clippy::too_many_arguments,
     reason = "requester-template installation keeps method identity, stable callable contract and requester domain, mutable target environment and value services, nominal source and mutable string/path tables separate"
@@ -1311,39 +1329,57 @@ fn materialise_generated_requester_template<N: MaterialisationNominalSource>(
     defaults: SignatureDefaults,
 ) -> Result<GenericFunctionTemplate, PreparedFailure> {
     let method_path = template.function_path;
-    let mut bounds_by_local = FxHashMap::default();
-    for (slot, parameter) in template.generic_parameters.iter().enumerate() {
-        let mut bounds = Vec::with_capacity(parameter.bounds.len());
-        for identity in &parameter.bounds {
-            let requester_trait_id = requester_domain
-                .traits
-                .id_for_canonical_identity(identity)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Generated requester template bound has no canonical requester trait",
-                    )
-                })?;
-            bounds.push(install_generated_requester_bound_trait(
-                identity,
-                requester_trait_id,
-                requester_domain,
-                generated,
-                services.external_registry,
-                nominal_source,
-                string_table,
-                path_fork,
-            )?);
+    let mut resolve_trait = |identity: &CanonicalTraitIdentity| {
+        let requester_trait_id = requester_domain
+            .traits
+            .id_for_canonical_identity(identity)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    "Generated requester template limit has no canonical requester trait",
+                )
+            })?;
+        install_generated_requester_bound_trait(
+            identity,
+            requester_trait_id,
+            requester_domain,
+            generated,
+            services.external_registry,
+            nominal_source,
+            string_table,
+            path_fork,
+        )
+    };
+    let generic_parameter_list_id = if template.receiver.is_some() {
+        let identity = template.signature.generic_receiver_base()?;
+        let blueprint = nominal_source.nominal_blueprint(identity).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Generated requester template has no retained nominal owner",
+            )
+        })?;
+        if !blueprint
+            .generic_parameters
+            .iter()
+            .map(|parameter| &parameter.limit)
+            .eq(template
+                .generic_parameters
+                .iter()
+                .map(|parameter| &parameter.limit))
+        {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Generated requester template contract disagrees with its nominal owner",
+            )
+            .into());
         }
-        bounds_by_local.insert(TypeParameterId(slot as u32), bounds);
-    }
-    let receiver_identity = template.generic_parameter_owner.as_ref()
-        .and_then(crate::compiler_frontend::canonical_type_identity::GenericDeclarationOrigin::nominal_type_origin)
-        .map(|origin| CanonicalTypeIdentity::SourceNominal(origin.clone()));
-    // Public receiver templates share exported parameter identities, not bound contracts.
-    // Private receiver methods retain their own substitution handles.
-    let (generic_parameter_list_id, canonical_by_local) = if let Some(identity) = &receiver_identity
-    {
+        for trait_identity in blueprint
+            .generic_parameters
+            .iter()
+            .flat_map(|parameter| parameter.limit.traits())
+        {
+            resolve_trait(trait_identity)?;
+        }
         let receiver_type = intern_generated_canonical_type(
             identity,
             generated.types,
@@ -1355,33 +1391,28 @@ fn materialise_generated_requester_template<N: MaterialisationNominalSource>(
         .map_err(|error| {
             const_store_error_into_prepared_failure(error, string_table, Some(generated.types))
         })?;
-        let list_id = match generated.types.get(receiver_type) {
-            Some(TypeDefinition::Custom(definition)) => definition.generic_parameters,
-            _ => None,
+        // Evidence can reach a requester nominal before the whole requester closure is restored.
+        if blueprint.has_trait_limits() {
+            blueprint.restore_parameter_limits(receiver_type, generated.types, generated.traits)?;
         }
-        .ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::GenericMaterialisation,
-                "Generated requester generic receiver has no nominal parameter list",
-            )
-        })?;
-        let parameters = generated.types.generic_parameters(list_id).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::GenericMaterialisation,
-                "Generated requester generic receiver parameter list is missing",
-            )
-        })?;
-        if parameters.parameters.len() != template.generic_parameters.len() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::GenericMaterialisation,
-                "Generated requester generic receiver parameter count disagrees with its owner",
-            )
-            .into());
-        }
-        let registered = generated
+        generated
             .types
-            .register_generic_parameter_contract(
-                list_id,
+            .generic_parameter_list_id_for_type(receiver_type)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    "Generated requester generic receiver has no nominal parameter list",
+                )
+            })?
+    } else {
+        let mut limits_by_local = FxHashMap::default();
+        for (slot, parameter) in template.generic_parameters.iter().enumerate() {
+            let limit = parameter.limit.try_map_trait(&mut resolve_trait)?;
+            limits_by_local.insert(TypeParameterId(slot as u32), limit);
+        }
+        generated
+            .types
+            .register_generic_parameter_list(
                 template
                     .generic_parameters
                     .iter()
@@ -1392,44 +1423,17 @@ fn materialise_generated_requester_template<N: MaterialisationNominalSource>(
                             string_table.intern(&parameter.name),
                         )
                     }),
-                &bounds_by_local,
+                &limits_by_local,
             )
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::GenericMaterialisation,
-                    "Generated requester template contract disagrees with its parameter owner",
-                )
-            })?;
-        (registered.list_id, registered.canonical_by_local)
-    } else {
-        let registered = generated.types.register_generic_parameter_list(
-            template
-                .generic_parameters
-                .iter()
-                .enumerate()
-                .map(|(slot, parameter)| {
-                    (
-                        TypeParameterId(slot as u32),
-                        string_table.intern(&parameter.name),
-                    )
-                }),
-            &bounds_by_local,
-        );
-        (registered.list_id, registered.canonical_by_local)
+            .list_id
     };
     let mut generic_parameter_type_ids = Vec::with_capacity(template.generic_parameters.len());
     for (slot, parameter) in template.generic_parameters.iter().enumerate() {
-        let parameter_id = canonical_by_local
-            .get(&TypeParameterId(slot as u32))
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::GenericMaterialisation,
-                    "Generated requester template registration omitted a parameter",
-                )
-            })?;
         let type_id = generated
             .types
-            .type_id_for_generic_parameter(*parameter_id)
+            .generic_parameters(generic_parameter_list_id)
+            .and_then(|list| list.parameters.get(slot))
+            .and_then(|parameter| generated.types.type_id_for_generic_parameter(parameter.id))
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
@@ -1466,6 +1470,7 @@ fn materialise_generated_requester_template<N: MaterialisationNominalSource>(
             const_store_error_into_prepared_failure(error, string_table, Some(generated.types))
         })?;
     Ok(GenericFunctionTemplate {
+        external_binding: None,
         function_path: method_path,
         source_file: template.source_file,
         declaration_identity: Some(template.declaration_identity.clone()),
@@ -1547,26 +1552,17 @@ pub(crate) fn bootstrap_call_summary_from_signature(
 ///       resolves only when the requester already interned that scale.
 /// WHY: the requester lookup proves what the requester already has for evidence reuse; new
 ///      consumer-local types are interned by the mutable generated-side materialisers instead.
-fn requester_type_id_for_canonical_identity(
-    identity: &CanonicalTypeIdentity,
-    requester_context: &ModuleMaterialisationPreparation,
-) -> Result<TypeId, InfrastructureFailure> {
-    if let Some(type_id) = requester_context
-        .type_environment
-        .type_id_for_canonical_identity(identity)
-    {
-        return Ok(type_id);
-    }
-
-    match identity {
-        CanonicalTypeIdentity::SourceNominal(_) => Err(InfrastructureFailure::internal(
-            CompilerStage::GenericMaterialisation,
-            "Generated source evidence target has no requester-local canonical type handle",
-        )),
-        _ => Err(InfrastructureFailure::internal(
-            CompilerStage::GenericMaterialisation,
-            "Generated evidence target has no requester-local canonical type handle",
-        )),
+impl ModuleMaterialisationPreparation {
+    pub(super) fn evidence_target(&self, identity: &CanonicalTypeIdentity) -> Option<TypeId> {
+        self.type_environment
+            .lookup_canonical_application(identity, &|external| {
+                self.external_package_registry
+                    .resolve_canonical_package_type_by_path(
+                        external.package(),
+                        external.symbol_path(),
+                    )
+                    .map(|(id, _)| id)
+            })
     }
 }
 
@@ -1621,7 +1617,7 @@ fn push_generated_template_bound_evidence(
         let Some(concrete_argument) = bindings.get(generated_parameter.id) else {
             continue;
         };
-        for bound_identity in &requester_parameter.bounds {
+        for bound_identity in requester_parameter.limit.traits() {
             let target = super::nominal_blueprints::stable_type_identity(
                 concrete_argument,
                 &environment.type_environment,

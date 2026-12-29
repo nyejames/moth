@@ -2,7 +2,9 @@ always_false {  -> Bool:
     return false
 }
 
-flaky type T {value T, divisor I32  -> I32:
+T = {}
+
+flaky {value T, divisor I32  -> I32:
     return divisor + 1
 }
 

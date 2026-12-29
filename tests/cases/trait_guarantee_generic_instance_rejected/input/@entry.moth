@@ -2,18 +2,21 @@
 @light Light
 @heavy Heavy
 
-Box type T is WEIGHS = (
+T = WEIGHS
+Item = MEASURES
+
+Box of T = (
     value T,
 )
 
-measure type T is WEIGHS {this Box of T -> I32:
+measure {this Box of T -> I32:
     return this.value.weigh()
 }
 
-measure_box type Item is MEASURES {item Item -> I32:
+measure_box {item Item -> I32:
     return item.measure()
 }
 
-light = Box(Light(3))
-heavy = Box(Heavy(9, 3))
+light Box of Light = Box(Light(3))
+heavy Box of Heavy = Box(Heavy(9, 3))
 io.line([:[measure_box(light)] [measure_box(heavy)]])

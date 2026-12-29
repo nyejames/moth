@@ -160,21 +160,33 @@ ordinary import binding rules. See @../aliases/#type-aliases (Type aliases).
 
 ### Generic Custom Types
 
-List the reusable generics after `of` in parameter order.
+Declare the reusable generics in this file, then list them after `of` in
+type-argument order.
 
 [codeblock, $code "moth":
-    T = {}
-    Envelope of T = (
+    Item = {}
+    Stamp = {}
+
+    Envelope of Item, Stamp = (
+        stamp Stamp,
         payload = (
-            value T,
+            value Item,
         ),
     )
+
+    letter Envelope of String, I32 = Envelope(42, payload = (value = "Moth"))
 ]
 
+`String` supplies `Item` and `I32` supplies `Stamp`, even though `stamp`
+is the first field. The `of` list orders type arguments. The field list
+orders positional constructor arguments. Each generic used in the fields
+or payloads, including inline descendants, appears exactly once in the
+`of` list. Defaults and methods cannot introduce another parameter.
+
 Inline declarations inherit their enclosing parameters and cannot declare
-their own. Variants have no independent generic parameters. Generic
-inference, concrete instances and numeric receiving rules belong to
-@../generics (Generics).
+their own. Variants have no independent generic parameters. See
+@../generics/#type-application (Type application) for applying the type and
+@#anonymous-custom-types (Anonymous Custom Types) for the inherited identity.
 
 Custom Types retain the existing declared-recursion boundary. Combining fields
 and variants does not add recursive or mutually recursive type declarations.

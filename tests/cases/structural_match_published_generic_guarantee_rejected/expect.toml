@@ -19,4 +19,4 @@ line = 3
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 path = "input/provider/@mod.moth"
-line = 4
+line = 6

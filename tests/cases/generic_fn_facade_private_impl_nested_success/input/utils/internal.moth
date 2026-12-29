@@ -1,7 +1,9 @@
-identity_impl type T {value T  -> T:
+T = {}
+
+identity_impl {value T  -> T:
     return value
 }
 
-wrap_impl type T {value T  -> T:
+wrap_impl {value T  -> T:
     return identity_impl(value)
 }

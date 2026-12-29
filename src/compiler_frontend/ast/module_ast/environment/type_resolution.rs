@@ -700,6 +700,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let mut directive_waits = FxHashMap::default();
         if schedule.enabled() {
             self.prepare_const_signature_shapes(
+                traits_complete,
                 declaration_lanes,
                 sorted_headers,
                 trait_environment,
@@ -1013,6 +1014,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         )?;
                     }
                     self.resolve_receiver_method_signatures(
+                        traits_complete,
                         declaration_lanes,
                         sorted_headers,
                         trait_environment,
@@ -1172,6 +1174,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     /// rows, because every other receiver signature is already resolvable.
     pub(super) fn resolve_receiver_method_signatures(
         &mut self,
+        traits_complete: bool,
         declaration_lanes: &DeclarationPassLanes,
         sorted_headers: &[Header],
         trait_environment: &TraitEnvironment,
@@ -1187,6 +1190,26 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let mut still_deferred = Vec::new();
         for mut probe in std::mem::take(&mut self.deferred_receiver_methods) {
             let header = declaration_lanes.header(probe.declaration_id, sorted_headers)?;
+            // Pre-trait capacity resolution sees only provisional nominal slots. Caching
+            // a generic receiver now would skip its exact limit check in the late pass.
+            if !traits_complete
+                && let HeaderKind::Function {
+                    generic_parameters,
+                    signature,
+                } = &header.kind
+                && !generic_parameters.is_empty()
+            {
+                if probe.pending_key.is_none() {
+                    probe.pending_key = self.record_pending_receiver(
+                        header,
+                        signature,
+                        trait_environment,
+                        string_table,
+                    )?;
+                }
+                still_deferred.push(probe);
+                continue;
+            }
             match self.resolve_signature_contract(
                 probe.declaration_id,
                 header,
@@ -1729,12 +1752,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             Ok::<_, ExpressionParseError>(())
         })?;
         if traits.is_some() {
-            validate_generic_parameters_used(
-                generic_parameters,
-                &used,
-                &header.declaration_path,
-                header.name_span,
-            )?;
+            validate_generic_parameters_used(generic_parameters, &used, header.name_span)?;
         }
         Ok(())
     }

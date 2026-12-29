@@ -1,0 +1,7 @@
+@models Box as Parcel
+
+identity {
+    value Box -> Box
+:
+    return value
+}

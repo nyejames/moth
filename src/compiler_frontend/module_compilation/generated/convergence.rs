@@ -16,6 +16,11 @@ mod allocation;
 use super::failure_validation::{FailureValidationInput, ModuleFailureValidation, capture_failure};
 use super::materialisation::SelectedGeneratedFailureFacts;
 use super::never_proofs::GeneratedNeverProofs;
+use super::requests::{
+    GeneratedRequestProjectionFailure, PendingMethodConstraint,
+    canonicalize_selected_method_constraints,
+};
+use super::transaction::{GeneratedFunctionTransaction, GeneratedSpecializationWork};
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 #[cfg(feature = "detailed_timers")]
@@ -92,7 +97,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
 use crate::compiler_frontend::module_compilation::stages::{
     check_borrows, refresh_call_mutation_effects,
 };
@@ -627,7 +631,7 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
     warnings: &mut DiagnosticBag,
     base_projection: &crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext<'_>,
     deferred_validation: GeneratedValidation<'_>,
-    selected_method_constraints: &mut Vec<SelectedMethodConstraint>,
+    selected_method_constraints: Vec<PendingMethodConstraint>,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<BorrowCheckReport, PreparedFailure> {
     #[cfg(feature = "detailed_timers")]
@@ -669,6 +673,8 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
         failure_graph(function_link_facts, hir_module, generated_transaction);
     let mut checking = None;
     let mut pending_validation = Some(deferred_validation);
+    let mut base_method_constraints =
+        MethodConstraintSelections::Pending(selected_method_constraints);
     let mut generated_method_constraints = FxHashMap::default();
     let mut convergence_queue = VecDeque::new();
     let mut queued_nodes = vec![false; convergence_model.node_count()];
@@ -695,40 +701,63 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                 hir: hir_module,
                 report: &borrow_analysis,
             };
-            retain_active_selections(selected_method_constraints, base_lanes);
-            for (identity, checks) in &mut deferred.selected.method_constraints {
-                let module = &generated_transaction.sidecar(identity).module;
-                retain_active_selections(
-                    checks,
-                    PendingFailureLanes {
-                        links: &module.link_facts.functions,
-                        hir: &module.executable.hir,
-                        report: &module.executable.borrow_analysis,
-                    },
-                );
-            }
-            if !deferred.selected.method_constraints.is_empty()
-                || selected_method_constraints
+            base_method_constraints.retain_active(base_lanes);
+            base_method_constraints
+                .project(
+                    Some(deferred.requester),
+                    &mut generated_transaction.specialization_work,
+                )
+                .map_err(|failure| {
+                    failure.prepare(&deferred.requester.frozen_identity_handle, compiler)
+                })?;
+            let base_checks = base_method_constraints.resolved();
+            if deferred.selected.has_method_constraints()
+                || base_checks
                     .iter()
                     .any(|check| matches!(check.method, SelectedMethod::Generic(_)))
             {
-                let checks_for = |owner: Option<&GeneratedFunctionIdentity>| match owner {
-                    None => selected_method_constraints.as_slice(),
-                    Some(owner) => deferred
-                        .selected
-                        .method_constraints
-                        .get(owner)
-                        .map_or(&[][..], Vec::as_slice),
-                };
                 let active = reachable_generated_sidecars(
                     function_link_facts,
                     generated_transaction,
                     Some(base_lanes),
-                    checks_for,
-                );
+                    |owner, transaction, pending| {
+                        let checks = match owner {
+                            None => base_checks,
+                            Some(identity) => {
+                                let Some((checks, validation)) =
+                                    deferred.selected.method_projection_inputs(identity)
+                                else {
+                                    return Ok(());
+                                };
+                                let module = &transaction.sidecar(identity).module;
+                                checks.retain_active(PendingFailureLanes {
+                                    links: &module.link_facts.functions,
+                                    hir: &module.executable.hir,
+                                    report: &module.executable.borrow_analysis,
+                                });
+                                checks
+                                    .project(
+                                        validation.requester.as_ref(),
+                                        &mut transaction.specialization_work,
+                                    )
+                                    .map_err(|failure| {
+                                        failure.prepare(&validation.source_owner, compiler)
+                                    })?;
+                                checks.resolved()
+                            }
+                        };
+                        pending.extend(checks.iter().filter_map(|check| match &check.method {
+                            SelectedMethod::Generic(identity) => {
+                                Some((identity.clone(), check.constraint.is_some()))
+                            }
+                            SelectedMethod::Source(_) | SelectedMethod::FallibleBuiltin(_) => None,
+                        }));
+                        Ok(())
+                    },
+                )?;
                 if deferred.selected.materialise_method_proofs(
                     &active.all,
-                    selected_method_constraints,
+                    base_checks,
                     deferred.requester,
                     context,
                     generated_transaction,
@@ -1106,7 +1135,13 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
         .next()
         .is_some()
     {
-        reachable_generated_sidecars(function_link_facts, generated_transaction, None, |_| &[]).all
+        reachable_generated_sidecars(
+            function_link_facts,
+            generated_transaction,
+            None,
+            |_, _, _| Ok(()),
+        )?
+        .all
     } else {
         FxHashSet::default()
     };
@@ -1116,14 +1151,14 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
             .is_some_and(|set| set.all.contains(identity))
     };
     let method_constraints_for = |site: &ConstraintModuleSite| match site {
-        ConstraintModuleSite::Base => selected_method_constraints.as_slice(),
+        ConstraintModuleSite::Base => base_method_constraints.resolved(),
         ConstraintModuleSite::Sidecar(identity) if active(identity) => generated_method_constraints
             .get(identity)
-            .map_or(&[][..], Vec::as_slice),
+            .map_or(&[][..], MethodConstraintSelections::resolved),
         ConstraintModuleSite::Sidecar(_) => &[][..],
     };
-    let has_method_constraints =
-        !selected_method_constraints.is_empty() || generated_method_constraints.keys().any(active);
+    let has_method_constraints = !base_method_constraints.resolved().is_empty()
+        || generated_method_constraints.keys().any(active);
 
     // Both boundary types read final HIR and settled summaries, never the backend proof table.
     // Report a failed selection before its caller's own boundary so the violation identifies
@@ -1299,10 +1334,10 @@ fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFac
 }
 
 #[derive(Clone, Copy)]
-struct PendingFailureLanes<'a> {
-    links: &'a HirModuleLinkFacts,
-    hir: &'a HirModule,
-    report: &'a BorrowCheckReport,
+pub(super) struct PendingFailureLanes<'a> {
+    pub(super) links: &'a HirModuleLinkFacts,
+    pub(super) hir: &'a HirModule,
+    pub(super) report: &'a BorrowCheckReport,
 }
 
 impl PendingFailureLanes<'_> {
@@ -1324,10 +1359,51 @@ impl PendingFailureLanes<'_> {
     }
 }
 
+/// Holds the requester's local selections until both that owner and its consumers are active.
+/// Each owner's proof keys are projected once, even when new proof bodies extend convergence.
+pub(super) enum MethodConstraintSelections {
+    Pending(Vec<PendingMethodConstraint>),
+    Resolved(Vec<SelectedMethodConstraint>),
+}
+
+impl MethodConstraintSelections {
+    pub(super) fn retain_active(&mut self, lanes: PendingFailureLanes<'_>) {
+        match self {
+            Self::Pending(checks) => retain_active_selections(checks, lanes),
+            Self::Resolved(checks) => retain_active_selections(checks, lanes),
+        }
+    }
+
+    pub(super) fn project(
+        &mut self,
+        requester: Option<&ModuleMaterialisationPreparation>,
+        work: &mut GeneratedSpecializationWork,
+    ) -> Result<(), GeneratedRequestProjectionFailure> {
+        if let Self::Pending(checks) = self {
+            *self = Self::Resolved(canonicalize_selected_method_constraints(
+                std::mem::take(checks),
+                requester,
+                work,
+            )?);
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolved(&self) -> &[SelectedMethodConstraint] {
+        let Self::Resolved(checks) = self else {
+            crate::compiler_bug!(
+                CompilerStage::GenericMaterialisation,
+                "Unprojected method selections reached constraint verification"
+            );
+        };
+        checks
+    }
+}
+
 /// Late failure convergence may close recovery containing a call, a nominal application or
 /// their enclosing closure. Unconditional declaration obligations have no executable owner.
-fn retain_active_selections(
-    checks: &mut Vec<SelectedMethodConstraint>,
+fn retain_active_selections<Method>(
+    checks: &mut Vec<SelectedMethodConstraint<Method>>,
     lanes: PendingFailureLanes<'_>,
 ) {
     if !checks.iter().any(|check| check.consumer.is_some()) {
@@ -1377,22 +1453,18 @@ struct ActiveSidecars {
     guarantee_only: FxHashSet<GeneratedFunctionIdentity>,
 }
 
-fn reachable_generated_sidecars<'checks>(
+fn reachable_generated_sidecars(
     base_link_facts: &HirModuleLinkFacts,
-    transaction: &GeneratedFunctionTransaction<'_>,
+    transaction: &mut GeneratedFunctionTransaction<'_>,
     base_lanes: Option<PendingFailureLanes<'_>>,
-    checks_for: impl Fn(Option<&GeneratedFunctionIdentity>) -> &'checks [SelectedMethodConstraint],
-) -> ActiveSidecars {
-    let proofs = |checks: &'checks [SelectedMethodConstraint]| {
-        checks.iter().filter_map(|check| match &check.method {
-            SelectedMethod::Generic(identity) => {
-                Some((identity.clone(), check.constraint.is_some()))
-            }
-            SelectedMethod::Source(_) | SelectedMethod::FallibleBuiltin(_) => None,
-        })
-    };
+    mut append_proofs: impl FnMut(
+        Option<&GeneratedFunctionIdentity>,
+        &mut GeneratedFunctionTransaction<'_>,
+        &mut VecDeque<(GeneratedFunctionIdentity, bool)>,
+    ) -> Result<(), PreparedFailure>,
+) -> Result<ActiveSidecars, PreparedFailure> {
     let mut pending = VecDeque::new();
-    pending.extend(proofs(checks_for(None)));
+    append_proofs(None, transaction, &mut pending)?;
     append_reachable_generated_calls(base_link_facts, base_lanes, &mut pending);
 
     let mut reachable = ActiveSidecars::default();
@@ -1407,21 +1479,21 @@ fn reachable_generated_sidecars<'checks>(
             reachable.guarantee_only.insert(identity.clone());
         }
         // Published dependencies are already retained by their immutable owner.
-        if transaction.request_id(&identity).is_some()
-            && let Some(record) = transaction.summary_record(&identity)
-        {
-            let module = &record.sidecar.module;
-            let lanes = base_lanes.map(|_| PendingFailureLanes {
-                links: &module.link_facts.functions,
-                hir: &module.executable.hir,
-                report: &module.executable.borrow_analysis,
-            });
-            pending.extend(proofs(checks_for(Some(&identity))));
-            append_reachable_generated_calls(&module.link_facts.functions, lanes, &mut pending);
+        if transaction.request_id(&identity).is_some() {
+            append_proofs(Some(&identity), transaction, &mut pending)?;
+            if let Some(record) = transaction.summary_record(&identity) {
+                let module = &record.sidecar.module;
+                let lanes = base_lanes.map(|_| PendingFailureLanes {
+                    links: &module.link_facts.functions,
+                    hir: &module.executable.hir,
+                    report: &module.executable.borrow_analysis,
+                });
+                append_reachable_generated_calls(&module.link_facts.functions, lanes, &mut pending);
+            }
         }
         reachable.all.insert(identity);
     }
-    reachable
+    Ok(reachable)
 }
 
 fn append_reachable_generated_calls(
@@ -1480,14 +1552,17 @@ fn validate_convergence_failure_boundaries(
                 if !has_conversion {
                     continue;
                 }
-                let reachable = reachable_sidecars.get_or_insert_with(|| {
-                    reachable_generated_sidecars(
+                if reachable_sidecars.is_none() {
+                    *reachable_sidecars = Some(reachable_generated_sidecars(
                         base_lanes.links,
                         transaction,
                         Some(base_lanes),
-                        |_| &[],
-                    )
-                });
+                        |_, _, _| Ok(()),
+                    )?);
+                }
+                let reachable = reachable_sidecars
+                    .as_ref()
+                    .expect("reachability was installed above");
                 if !reachable.all.contains(identity) || reachable.guarantee_only.contains(identity)
                 {
                     continue;

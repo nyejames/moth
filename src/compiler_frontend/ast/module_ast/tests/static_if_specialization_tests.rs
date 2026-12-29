@@ -38,6 +38,7 @@ fn terminating_value_body_lift_uses_explicit_branch_scope() {
         .id();
     let nested_terminal = AstNode {
         kind: NodeKind::LexicalScope {
+            condition_provenance: Default::default(),
             body: vec![AstNode {
                 kind: NodeKind::Return(vec![returned]),
                 span,
@@ -50,6 +51,7 @@ fn terminating_value_body_lift_uses_explicit_branch_scope() {
     let block = builder
         .append_value_block(
             ValueBlock::LexicalScope(ValueLexicalScope {
+                condition_provenance: Default::default(),
                 body: vec![nested_terminal],
                 scope: branch_scope,
                 result_type_ids: vec![builtin_type_ids::fixed_scalar(FixedScalar::I32)],
@@ -69,7 +71,7 @@ fn terminating_value_body_lift_uses_explicit_branch_scope() {
         .id();
     let receiver = NodeKind::Return(vec![value]);
 
-    let (_, lifted_scope) = take_terminal_receiver_body(&receiver, &builder, &const_values)
+    let (_, lifted_scope, _) = take_terminal_receiver_body(&receiver, &builder, &const_values)
         .expect("valid expression owner")
         .expect("purely terminating selected body should replace its receiver");
 
@@ -179,9 +181,9 @@ fn inactive_static_branch_drops_nested_provenance() {
     .expect("static literal conditions should specialize");
 
     assert!(
-        specialization.function_provenance().is_empty(),
+        specialization.function_provenance.is_empty(),
         "provenance from a nested condition in an inactive outer branch must be discarded: {:?}",
-        specialization.function_provenance()
+        specialization.function_provenance
     );
 }
 
@@ -379,7 +381,7 @@ fn authored_start_and_entry_record_provenance_under_distinct_identities() {
     )
     .expect("static literal conditions should specialize");
 
-    let provenance = specialization.function_provenance();
+    let provenance = specialization.function_provenance;
     let authored = provenance
         .get(&AstFunctionIdentity::Authored(start_path))
         .expect("the authored start must own its selected provenance");

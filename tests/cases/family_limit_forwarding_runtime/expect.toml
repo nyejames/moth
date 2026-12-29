@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "D26 label=north num=42/2.5 any=relay L18 i64=4500000000 u32=4000000000 i16=-20 f32=4.5 f64=2.5 dec=3.55 ratio=3.5"

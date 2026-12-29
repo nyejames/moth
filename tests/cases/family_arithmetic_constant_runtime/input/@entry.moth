@@ -1,0 +1,16 @@
+@arithmetic safe
+Number = NUMERIC
+
+same {x Number?, y Number? -> Bool: return x is y}
+
+small I8 = 1
+wide U64 = 1
+first I8 = safe(small)
+second U64 = safe(wide)
+a I8? = first
+b I8? = first
+c I8? = small
+same_values = same(a, b)
+different = same(a, c)
+$runtime
+[:safe=[first]/[second] optional=[same_values]/[different]]

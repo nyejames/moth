@@ -3,16 +3,18 @@ STOPPABLE = {
     stop {This -> !}
 }
 
+T = STOPPABLE
+
 $export
-abort type T is STOPPABLE {value T  -> !:
+abort {value T  -> !:
     value.stop()
 }
 
 $export
-Box type T is STOPPABLE = (
+Box of T = (
     value T,
 )
 
-stop type T is STOPPABLE {this Box of T  -> !:
+stop {this Box of T  -> !:
     this.value.stop()
 }

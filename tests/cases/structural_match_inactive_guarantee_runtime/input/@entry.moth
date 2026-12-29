@@ -6,18 +6,22 @@ read {this Number -> I32:
     return this.value
 }
 
-consume type T is READS {value T -> I32:
+T = READS
+Count = {}
+TReadOnly = READ_ONLY
+
+consume {value T -> I32:
     return value.read()
 }
 
-Box type T is READS, Count = (value T, copies Count)
+Box of T, Count = (value T, copies Count)
 Status = (: Ready, Busy)
 READ_ONLY = {read {This -> I32}}
 
-dormant type T is READ_ONLY {
+dormant {
     must NOT_FAIL,
     must NOT_SUSPEND,
-    value T, status Status -> I32
+    value TReadOnly, status Status -> I32
 :
     return if status {
         case Ready if false:
@@ -34,14 +38,14 @@ make_text {build {-> String} -> String:
 }
 
 if false {
-    held = Box(Number(0), 1 + 2)
+    held Box of Number, I32 = Box(Number(0), 1 + 2)
     result = consume(held.value)
     io.line([:[result]])
 }
 
 enabled #= false
 loop enabled {
-    held = Box(Number(0), 3 + 4)
+    held Box of Number, I32 = Box(Number(0), 3 + 4)
     result = consume(held.value)
     io.line([:[result]])
 }
@@ -49,7 +53,7 @@ loop enabled {
 status = Status::Ready
 if status {
     case Ready if false:
-        held = Box(Number(0), 5 + 6)
+        held Box of Number, I32 = Box(Number(0), 5 + 6)
         result = consume(held.value)
         io.line([:[result]])
     else:
@@ -58,7 +62,7 @@ if status {
 if false {
     discarded = make_text({:
         return make_text({:
-            held = Box(Number(0), 7 + 8)
+            held Box of Number, I32 = Box(Number(0), 7 + 8)
             return [:[consume(held.value)]]
         })
     })
@@ -67,11 +71,11 @@ if false {
 
 label = make_text({:
     return "unused"
-    dead = Box(Number(0), 1 + 2)
+    dead Box of Number, I32 = Box(Number(0), 1 + 2)
     discarded = consume(dead.value)
     io.line([:[discarded]])
     loop false {
-        held = Box(Number(0), 9 + 10)
+        held Box of Number, I32 = Box(Number(0), 9 + 10)
         result = consume(held.value)
         io.line([:[result]])
     }

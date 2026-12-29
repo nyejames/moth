@@ -25,7 +25,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, Path
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::utilities::token_scan::{
-    UnclosedDelimiter, unclosed_delimiter_eof_diagnostic,
+    NestingDepth, UnclosedDelimiter, unclosed_delimiter_eof_diagnostic,
 };
 use rustc_hash::FxHashMap;
 
@@ -37,6 +37,16 @@ pub(crate) const VARIANT_NAMESPACE: &str = "::";
 pub struct CustomTypeSyntax {
     pub fields: Vec<SignatureMemberSyntax>,
     pub variants: Vec<CustomVariantSyntax>,
+    /// First rejected bare field assignment in the declaration tree, classified during binding.
+    pub(crate) untyped_field_reference: Option<Box<UntypedFieldReference>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct UntypedFieldReference {
+    pub(crate) name: StringId,
+    pub(crate) name_span: Option<SourceSpan>,
+    pub(crate) reference: DiagnosticToken,
+    pub(crate) reference_span: Option<SourceSpan>,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +87,10 @@ impl CustomTypeSyntax {
     }
 
     pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
+        if let Some(field) = &mut self.untyped_field_reference {
+            field.name = remap.get(field.name);
+            field.reference.remap_string_ids(remap);
+        }
         for field in &mut self.fields {
             field.remap_string_ids(remap);
         }
@@ -124,17 +138,28 @@ pub(crate) fn parse_custom_type_shell(
     paths: &mut PathInternerFork,
     pending_defaults: &mut Vec<PendingSignatureDefault>,
 ) -> Result<CustomTypeSyntax, HeaderParseFailure> {
-    parse_custom_type_nested(
-        cursor,
-        strings,
-        &mut SignatureMemberParseOutputs {
-            path_fork: paths,
-            pending_defaults,
-            has_defaults: false,
-        },
-        owner,
-        0,
-    )
+    let mut outputs = SignatureMemberParseOutputs {
+        path_fork: paths,
+        pending_defaults,
+        has_defaults: false,
+        untyped_field_reference: None,
+    };
+    let mut declaration = parse_custom_type_nested(cursor, strings, &mut outputs, owner, 0)?;
+    declaration.untyped_field_reference = outputs.untyped_field_reference.map(Box::new);
+    Ok(declaration)
+}
+
+/// A bare reference is always an invalid field. Skip remaining siblings without
+/// replacing its diagnostic, retaining the closer for the owning declaration.
+fn recover_rejected_fields(cursor: &mut DeclarationCursor<'_>, mut depth: NestingDepth) {
+    while let Some(token) = cursor.current_token_ref() {
+        let tag = token.tag();
+        if tag == TokenTag::EOF || (depth.is_top_level() && tag == TokenTag::CLOSE_PARENTHESIS) {
+            break;
+        }
+        depth.step_tag(tag);
+        cursor.advance();
+    }
 }
 
 // One budget covers inline children and callback heads so their combined walk is bounded too.
@@ -183,6 +208,9 @@ pub(super) fn parse_custom_type_nested(
         owner,
         depth,
     )?;
+    if outputs.untyped_field_reference.is_some() {
+        recover_rejected_fields(cursor, NestingDepth::default());
+    }
     let mut variants = Vec::new();
     if cursor.current_tag() == TokenTag::COLON {
         cursor.advance();
@@ -274,6 +302,7 @@ pub(super) fn parse_custom_type_nested(
                                 )
                             })?;
                         cursor.advance();
+                        cursor.skip_newlines();
                         let payload = parse_signature_members_syntax(
                             cursor,
                             strings,
@@ -282,6 +311,20 @@ pub(super) fn parse_custom_type_nested(
                             path,
                             depth,
                         )?;
+                        if outputs.untyped_field_reference.is_some() {
+                            // Keep the parsed prefix: segmented defaults already queued for
+                            // these fields must remain paired with their retained owners.
+                            variants.push(CustomVariantSyntax {
+                                id,
+                                fields: payload,
+                                span,
+                            });
+                            // Recover past both the payload and all remaining variants.
+                            let mut depth = NestingDepth::default();
+                            depth.step_tag(TokenTag::OPEN_PARENTHESIS);
+                            recover_rejected_fields(cursor, depth);
+                            break;
+                        }
                         if cursor.current_tag() == TokenTag::EOF {
                             return Err(unclosed_delimiter_eof_diagnostic(
                                 Some(UnclosedDelimiter::Parenthesis(payload_opening)),
@@ -367,5 +410,9 @@ pub(super) fn parse_custom_type_nested(
         return Err(super::declaration_shell_token_error(cursor, strings)?.into());
     }
     cursor.advance();
-    Ok(CustomTypeSyntax { fields, variants })
+    Ok(CustomTypeSyntax {
+        fields,
+        variants,
+        untyped_field_reference: None,
+    })
 }

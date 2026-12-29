@@ -1,5 +1,7 @@
+Payload = {}
+
 $export
-Draft type Payload = (title String, body Payload)
+Draft of Payload = (title String, body Payload)
 
 $export
 make_draft {
@@ -8,7 +10,7 @@ make_draft {
     return Draft(title, body)
 }
 
-stamp type Payload {
+stamp {
     this Draft of Payload, prefix String, suffix String -> String
 :
     return [:[prefix]stock:[this.title][suffix]]

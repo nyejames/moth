@@ -1281,8 +1281,8 @@ fn recursive_generic_instance_arguments_are_canonical() {
 #[test]
 fn exported_generic_parameter_identity_is_equal_across_distinct_generic_parameter_ids() {
     // Two environments allocate different GenericParameterId values for the same logical
-    // parameter. The stable identity must be equal because it derives from the declaration
-    // origin, position and authored name, not from the donor-local GenericParameterId.
+    // parameter. The stable identity depends on the owner and position, not the local ID
+    // or the spelling carried for diagnostics.
     let mut env_a = TypeEnvironment::new();
     let mut env_b = TypeEnvironment::new();
     let mut string_table = StringTable::new();
@@ -1319,7 +1319,7 @@ fn exported_generic_parameter_identity_is_equal_across_distinct_generic_paramete
     let mut generic_resolver_a = MapGenericParameterOriginResolver::new();
     generic_resolver_a.register(param_id_a, identity.clone());
     let mut generic_resolver_b = MapGenericParameterOriginResolver::new();
-    generic_resolver_b.register(param_id_b, identity.clone());
+    generic_resolver_b.register(param_id_b, struct_parameter_identity("Box", 0, "Item"));
 
     let resolver = MapNominalOriginResolver::new();
     let registry = ExternalPackageRegistry::new();
@@ -1334,7 +1334,7 @@ fn exported_generic_parameter_identity_is_equal_across_distinct_generic_paramete
 
     assert_eq!(
         projected_a, projected_b,
-        "same owner, position and name must yield equal identity across distinct GenericParameterId allocations"
+        "same owner and position must yield equal identity across distinct spellings and local IDs"
     );
 
     let mut set = HashSet::new();
@@ -1346,7 +1346,7 @@ fn exported_generic_parameter_identity_is_equal_across_distinct_generic_paramete
 }
 
 #[test]
-fn exported_generic_parameter_identity_distinguishes_owner_position_and_name() {
+fn exported_generic_parameter_identity_distinguishes_owner_and_position_only() {
     let struct_box = struct_parameter_identity("Box", 0, "T");
     let struct_container = struct_parameter_identity("Container", 0, "T");
     let struct_box_pos1 = struct_parameter_identity("Box", 1, "T");
@@ -1364,10 +1364,11 @@ fn exported_generic_parameter_identity_distinguishes_owner_position_and_name() {
         "different parameter positions must produce distinct identities"
     );
 
-    // Different authored name.
-    assert_ne!(
-        struct_box, struct_box_name_u,
-        "different authored names must produce distinct identities"
+    assert_eq!(struct_box_name_u.authored_name(), "U");
+    assert_eq!(struct_box, struct_box_name_u);
+    assert_eq!(
+        struct_box.cmp(&struct_box_name_u),
+        std::cmp::Ordering::Equal
     );
 }
 

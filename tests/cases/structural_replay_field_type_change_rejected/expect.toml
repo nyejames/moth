@@ -21,4 +21,4 @@ line = 5
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 path = "input/stock/@mod.moth"
-line = 2
+line = 4

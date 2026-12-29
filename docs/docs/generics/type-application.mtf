@@ -20,13 +20,19 @@ In a type position, it applies arguments in that declared order.
     item Pair of String, I32 = Pair("count", 3)
 ]
 
+`String` replaces `First` and `I32` replaces `Second`. Reordering the
+fields would change positional constructor arguments, not the meaning of
+`Pair of String, I32`. Only the declaration's `of` list sets that order.
+
 ### Constructor receiving types
 
 A generic Custom Type constructor needs the complete applied type
 independently of its own arguments. An annotation, return slot, field,
 default context, collection element or resolved call parameter can supply
 it. This applies to variants with or without payloads. Even already typed
-arguments cannot determine an application on their own.
+arguments cannot determine an application on their own. If an outer
+generic call hasn't resolved the parameter that receives the constructor,
+that parameter needs independent evidence before it can supply the type.
 
 A generic function can obtain its parameters from arguments. Its return
 slot then supplies an applied type to the constructor in the body.
@@ -51,18 +57,18 @@ slot then supplies an applied type to the constructor in the body.
 
 Every application supplies one type per parameter. Moth checks each limit
 at the application, even in a type annotation or alias with no method call.
-In a generic declaration, arguments can themselves be parameters established
-by that declaration, but their declared limits must already suffice.
-Every concrete instance resolves all of them.
+Within a generic function or Custom Type, arguments can themselves be
+parameters of that function or type, but their declared limits must already
+suffice. Every concrete instance resolves all of them.
 Constructors use ordinary parentheses or variant syntax. Neither constructors
 nor function calls take explicit type arguments in expression position.
 
 ### Nested `of` boundary
 
-Use a named concrete alias for nested `of` applications. Moth permits one inline application at a time.
+With `Box` and `Pair` from the first example, the following declaration
+is **rejected**. Moth permits one inline `of` application at a time.
 
 [codeblock, $code "moth":
-    -- Error
     value Box of Pair of String, I32 = Box(Pair("count", 3))
 ]
 
@@ -77,7 +83,8 @@ The collection element exception allows one inline `of` application inside a col
 
 ### Concrete generic aliases
 
-A type alias may name a fully applied generic instance. The alias remains transparent.
+A type alias may name a fully applied generic instance. The alias remains
+transparent and doesn't introduce a constructor. With `Box` from above:
 
 [codeblock, $code "moth":
     StringBox as Box of String

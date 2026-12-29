@@ -464,9 +464,10 @@ fn parse_statement_loop_header(
         .with_synthetic_eof_span(eof_span);
 
     // Commit to a predicate before its pipes can look like collection bindings.
-    // A preceding range or step marker instead keeps the ordinary header grammar.
+    // A preceding range, step or binding pipe keeps the ordinary header grammar.
     let markers = [
         TokenTag::IS,
+        TokenTag::TYPE_PARAMETER_BRACKET,
         TokenTag::EXCLUSIVE_RANGE,
         TokenTag::THROUGH,
         TokenTag::BY,

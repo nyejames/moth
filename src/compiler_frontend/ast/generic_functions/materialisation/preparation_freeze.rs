@@ -1,7 +1,9 @@
 //! Declaring-module preparation capture and publication freeze.
 use super::super::{GenericFunctionBody, GenericFunctionTemplate};
 use super::artefact_emit::ModuleMaterialisationContext;
-use super::frozen_syntax::{SharedDonorIdentity, StableBodyCaptureFacts, StableBodySyntax};
+use super::frozen_syntax::{
+    SharedDonorIdentity, StableBodyCaptureFacts, StableBodySyntax, StableQualifiedReference,
+};
 use super::nominal_blueprints::NominalMaterialisationBlueprint;
 use super::semantic_closure::{
     StableBodyNames, StableLocalAlias, StableLocalConstant, StableNominalClosure,
@@ -55,8 +57,7 @@ use crate::compiler_frontend::folded_value::{
     convert_const_value_to_folded_value,
 };
 use crate::compiler_frontend::headers::binding_environment::{
-    HeaderBindingEnvironment, ResolvedQualifiedReference, SourceDeclarationTarget,
-    SourceFunctionTarget,
+    HeaderBindingEnvironment, SourceDeclarationTarget, SourceFunctionTarget,
 };
 
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -76,11 +77,10 @@ use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 
-use crate::compiler_frontend::canonical_type_identity::CanonicalEvidenceIdentity;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
-use crate::compiler_frontend::traits::ids::{TraitEvidenceId, TraitId};
+use crate::compiler_frontend::traits::ids::TraitId;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{OnceCell, RefCell};
@@ -144,7 +144,6 @@ pub(crate) struct ModuleMaterialisationPreparationBuilder {
 /// Detached generic inputs. No declaration, default expression or AST lookup owner survives here.
 #[derive(Clone)]
 pub(crate) struct ModuleMaterialisationPreparation {
-    pub(super) selected_members: FxHashMap<CanonicalEvidenceIdentity, TraitEvidenceId>,
     pub(super) stable_context: Arc<ModuleMaterialisationContext>,
     retained_declaring_contexts: Vec<Arc<ModuleMaterialisationContext>>,
     pub(super) callable_contracts: Box<[StableCallableBinding]>,
@@ -221,7 +220,7 @@ struct TemplateDeclarationSelection<'template> {
     bound_methods: Vec<PathId>,
     called_paths: FxHashSet<PathId>,
     local_declarations: Box<[PathId]>,
-    qualified_references: Vec<(PathSyntaxId, ResolvedQualifiedReference)>,
+    qualified_references: Vec<(PathSyntaxId, StableQualifiedReference)>,
 }
 
 impl ModuleMaterialisationPreparationBuilder {
@@ -516,9 +515,27 @@ impl ModuleMaterialisationPreparation {
         &self,
         path: &PathId,
     ) -> Option<&StableGenericCallableContract> {
-        self.generic_callable_contracts
+        let index = self
+            .generic_callable_contracts
+            .binary_search_by_key(path, |contract| contract.function_path)
+            .ok()?;
+        Some(&self.generic_callable_contracts[index])
+    }
+
+    /// Resolve a pending generated key using the original requester's callable table.
+    pub(crate) fn generic_declaration_and_limits(
+        &self,
+        path: PathId,
+    ) -> Option<(
+        &GeneratedDeclarationIdentity,
+        impl ExactSizeIterator<Item = &[CanonicalTraitIdentity]>,
+    )> {
+        let callable = self.generic_callable_for_path(&path)?;
+        let limits = callable
+            .generic_parameters
             .iter()
-            .find(|contract| &contract.function_path == path)
+            .map(|parameter| parameter.limit.traits());
+        Some((&callable.declaration_identity, limits))
     }
 
     pub(super) fn ordered_call_descriptor(
@@ -814,22 +831,6 @@ impl ModuleMaterialisationCapture {
             })
             .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
         generic_callable_contracts.sort_unstable_by_key(|template| template.function_path);
-        // Applied, constructed and alias-resolved arguments need not have reverse entries in
-        // the nominal index. Freeze the exact demand while its issuing tables are still here.
-        let mut selected_members = FxHashMap::default();
-        for row in self.trait_evidence_environment.selections() {
-            let Some(trait_identity) = self
-                .trait_environment
-                .canonical_identity_for_id(row.trait_id)
-            else {
-                continue;
-            };
-            let pair = CanonicalEvidenceIdentity::new(
-                self.stable_type_identity(row.target_type_id)?,
-                trait_identity.clone(),
-            );
-            selected_members.insert(pair, row.id);
-        }
         let nominal_bindings = self.stable_nominal_bindings(&self.nominal_blueprints);
         let mut probe_methods = FxHashMap::<_, FxHashMap<_, _>>::default();
         for ((receiver, name), entries) in &self.receiver_methods.by_receiver_and_name {
@@ -903,7 +904,6 @@ impl ModuleMaterialisationCapture {
         };
         Ok(ModuleMaterialisationPreparedBuilder {
             context: ModuleMaterialisationPreparation {
-                selected_members,
                 stable_context: Arc::new(stable_context),
                 retained_declaring_contexts: self.retained_declaring_contexts,
                 string_table: self.string_table,
@@ -1064,7 +1064,7 @@ impl ModuleMaterialisationCapture {
             path_fork,
             Some(self.donor_identity()),
             StableBodyCaptureFacts {
-                qualified_references: &qualified_references,
+                qualified_references,
                 stage0_resolution_facts,
                 frozen_identity_handle,
             },
@@ -1397,7 +1397,7 @@ impl ModuleMaterialisationCapture {
                 path_fork,
                 Some(donor_identity),
                 StableBodyCaptureFacts {
-                    qualified_references: &qualified_references,
+                    qualified_references,
                     stage0_resolution_facts,
                     frozen_identity_handle,
                 },
@@ -1433,7 +1433,7 @@ impl ModuleMaterialisationCapture {
         body: &GenericFunctionBody,
         selected_paths: &mut FxHashSet<PathId>,
         mut calls: Option<(&FxHashSet<PathSyntaxId>, &mut FxHashSet<PathId>)>,
-    ) -> Result<Vec<(PathSyntaxId, ResolvedQualifiedReference)>, InfrastructureFailure> {
+    ) -> Result<Vec<(PathSyntaxId, StableQualifiedReference)>, InfrastructureFailure> {
         let donor_file_id = body.donor_source_id();
         let (source_tokens, token_range, token_sequence) = body.canonical_view();
         let mut cursor = crate::compiler_frontend::ast::generic_functions::templates::body_cursor(
@@ -1459,7 +1459,17 @@ impl ModuleMaterialisationCapture {
                         called_paths.insert(path);
                     }
                 }
-                references.push((path_syntax, resolved.clone()));
+                let stable = resolved.try_map_external_symbol(|symbol_id| {
+                    self.external_package_registry
+                        .canonical_symbol_identity(*symbol_id)
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::GenericMaterialisation,
+                                "Materialisation qualified external binding has no canonical identity",
+                            )
+                        })
+                })?;
+                references.push((path_syntax, stable));
             }
             if token.is_eof() {
                 break;
@@ -1661,24 +1671,21 @@ impl ModuleMaterialisationCapture {
                         ));
                     }
                 };
-                let bounds = parameter
-                    .trait_bounds
-                    .iter()
-                    .map(|trait_id| {
-                        self.trait_environment
-                            .canonical_identity_for_id(*trait_id)
-                            .cloned()
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
-                                    "Retained generic parameter bound has no stable trait identity",
-                                )
-                            })
-                    })
-                    .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
+                let limit = parameter.limit.try_map_trait(|trait_id| {
+                    self.trait_environment
+                        .canonical_identity_for_id(*trait_id)
+                        .cloned()
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::GenericMaterialisation,
+                                "Retained generic parameter limit has no stable trait identity",
+                            )
+                        })
+                })?;
                 Ok(StableGenericParameter {
                     name,
                     exported_identity,
-                    bounds,
+                    limit,
                 })
             })
             .collect()
@@ -1833,7 +1840,7 @@ impl ModuleMaterialisationCapture {
         referenced_names: &mut FxHashSet<String>,
     ) -> Result<(), InfrastructureFailure> {
         for parameter in parameters {
-            for bound in &parameter.bounds {
+            for bound in parameter.limit.traits() {
                 if matches!(bound, CanonicalTraitIdentity::Core(_)) {
                     continue;
                 }
@@ -1919,7 +1926,7 @@ impl ModuleMaterialisationCapture {
         Ok(parameters
             .into_iter()
             .flat_map(|list| &list.parameters)
-            .flat_map(|parameter| parameter.trait_bounds.iter().copied()))
+            .flat_map(|parameter| parameter.limit.traits().iter().copied()))
     }
 
     /// Inserts each spelling the declaring file gives `trait_id`. Reports whether there was one.

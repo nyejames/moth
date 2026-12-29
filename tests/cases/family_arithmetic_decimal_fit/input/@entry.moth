@@ -1,0 +1,11 @@
+Scale = DEC
+sum {seed Scale -> Scale: return 1e9223372036854775000 + 2}
+combined {seed Scale -> Scale: return 1e9223372036854775000 + (1 % 1)}
+remainder {seed Scale -> Scale: return 1e9223372036854775000 % (1 + 1)}
+power {seed Scale -> Scale: return 1e9223372036854775000 ^ 2}
+check_zero {seed Scale -> Scale, Error!: return 1 % (1e9223372036854775000 ^ 0)}
+computed_zero {seed Scale -> Scale, Error!: return 1 % ((1e9223372036854775000 + 1) ^ (1 - 1))}
+computed_used {seed Scale -> Scale, Error!: return 1 % ((1e9223372036854775000 + 1) ^ 0 + 1)}
+zero {seed Scale -> Scale, Error!: return 1 % ((1 % 1e9223372036854775000) ^ (1 - 1))}
+$runtime
+[:decimal fit]

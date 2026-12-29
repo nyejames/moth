@@ -501,7 +501,7 @@ fn resolve_bound_field(
 
     let traits = context.trait_environment();
     let mut selected = None;
-    for &bound in &parameter.trait_bounds {
+    for &bound in parameter.limit.traits() {
         if !context.trait_id_is_visible(bound) {
             continue;
         }

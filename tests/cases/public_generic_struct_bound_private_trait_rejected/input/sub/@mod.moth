@@ -1,6 +1,8 @@
 @internal PRIVATE_DISPLAY
 
+T = PRIVATE_DISPLAY
+
 $export
-Box type T is PRIVATE_DISPLAY = (
+Box of T = (
     value T,
 )

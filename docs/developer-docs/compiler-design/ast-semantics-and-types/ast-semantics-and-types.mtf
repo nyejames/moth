@@ -96,9 +96,11 @@ Authored type syntax resolves straight to a `TypeId`. Declarations and signature
 Access classification stays separate from type identity. Mutability and exclusive access do not manufacture fake type shapes.
 
 The predefined `String` alias resolves to the same `TypeId` as `["[Char]"]`.
-For a parameter `["[T]"]`, the argument `"Priya"` therefore supplies `T = Char`.
-A function that returns `["[T]"]` in that instance returns a `String`.
-No conversion step or second type identity is involved.
+With a file-private `Item = {}`, a function can declare a parameter of type
+`["[Item]"]`. Passing `"Priya"` supplies `Char` for that function's `Item`.
+Returning `["[Item]"]` in the same instance returns `String`. Neither the
+alias nor reuse of the name in a second function creates a shared type
+parameter or a conversion.
 
 Numeric identities retain exact width, signedness, precision or decimal scale.
 The fixed types comprise `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`,
@@ -153,11 +155,13 @@ Equal fixed operand types preserve their eligible arithmetic domain:
 width and each `F16` operation rounds and checks finiteness before the next
 operation, even when a wider scratch carrier computes it.
 
-Numeric unknowns belong only to construction state, never placeholder `TypeId`s
+Numeric unknowns stay in construction state, never placeholder `TypeId`s
 or durable expression recipes. Constants resolve at their declaration boundary.
-Completed AST, HIR and published interfaces carry concrete canonical types and
-values, with no pending numeric state. The canonical @../../../docs/numbers
-(Numbers) references own the complete inference and operator rules.
+Executable AST and HIR carry exact types. A public generic signature may
+carry declared owner-local parameters, never pending numeric state. The
+@../../../docs/numbers (Numbers) references own the numeric rules. The
+@../compile-time-semantics (next chapter) distinguishes an existing numeric
+origin from a nested call waiting for a concrete receiver.
 
 ## Bodies, blocks and terminality
 

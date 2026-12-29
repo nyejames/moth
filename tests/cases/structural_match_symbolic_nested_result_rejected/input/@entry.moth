@@ -2,15 +2,18 @@ GET_TEXT = {
     get {This -> This},
 }
 
-Box type Item = (values [Item])
+Item = {}
+T = GET_TEXT
 
-get type Item {this Box of Item -> [Item]:
+Box of Item = (values [Item])
+
+get {this Box of Item -> [Item]:
     rows [[Item]] = []
     nested Box of [Item] = Box(rows)
     checked = read(nested)
     return this.values
 }
 
-read type T is GET_TEXT {box T -> T:
+read {box T -> T:
     return box.get()
 }

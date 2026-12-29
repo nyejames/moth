@@ -1,4 +1,6 @@
-draw type T {name T, suffix String = @assets/logo.svg  -> String:
+T = {}
+
+draw {name T, suffix String = @assets/logo.svg  -> String:
     return "parameter default accepted"
 }
 

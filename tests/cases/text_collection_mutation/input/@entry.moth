@@ -75,7 +75,9 @@ runtime {start String -> String:
     return [:[current]/[item]/[missing]/[removed]/[bad]/[original]/[current.length()]/[reverse]]
 }
 
-duplicate type T {source [T] -> [T]:
+T = {}
+
+duplicate {source [T] -> [T]:
     return [..source, ..source]
 }
 
@@ -484,3 +486,62 @@ inline_map_pair {text String -> String:
 }
 $runtime
 [:[inline_map_pair("Hi")]]
+
+CaptureGraph = (text String, table [I32 -> String])
+
+check_capture_copy {
+    graph CaptureGraph, expected_map_text String -> Bool
+:
+    owned ~= copy graph
+    ~owned.text.push('!')
+    found = owned.table.get(0) catch then ""
+    original = graph.table.get(0) catch then ""
+    return owned.text is "Hi!" and found is expected_map_text and graph.text is "Hi" and original is "Hi"
+}
+
+invoke_capture {
+    read {-> Bool} -> Bool
+:
+    return read()
+}
+
+CaptureResult = {}
+
+invoke_generic_capture {
+    read {-> CaptureResult} -> CaptureResult
+:
+    return read()
+}
+
+capture_shared {
+    text String -> Bool
+:
+    shared_text = text
+    return invoke_capture({:
+        graph = CaptureGraph(text, [0 -> shared_text])
+        return check_capture_copy(graph, "Hi!")
+    })
+}
+
+capture_shared_generic {
+    text String -> Bool
+:
+    shared_text = text
+    return invoke_generic_capture({:
+        graph = CaptureGraph(text, [0 -> shared_text])
+        return check_capture_copy(graph, "Hi!")
+    })
+}
+
+capture_independent {
+    text String -> Bool
+:
+    independent = copy text
+    return invoke_capture({:
+        graph = CaptureGraph(text, [0 -> independent])
+        return check_capture_copy(graph, "Hi")
+    })
+}
+
+$runtime
+[:[capture_shared("Hi")]|[capture_shared_generic("Hi")]|[capture_independent("Hi")]]

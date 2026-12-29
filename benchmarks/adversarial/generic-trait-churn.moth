@@ -1,5 +1,5 @@
 -- generic-trait-churn.moth
--- Stresses generic instantiation, trait conformance, and bound-provided
+-- Stresses generic instantiation, trait conformance and limit-provided
 -- receiver calls through many generic declarations and concrete uses.
 
 -- Traits with distinct method names so multiple types can conform in one file.
@@ -45,54 +45,84 @@ render_text {this Label  -> String:
 
 
 -- Generic structs
-Cell type T = (
+T = {}
+A = {}
+B = {}
+
+Cell of T = (
     value T,
 )
 
-Pair type A, B = (
+Pair of A, B = (
     first A,
     second B,
 )
 
 -- Generic free functions
-identity type T {value T  -> T:
+identity {
+    value T -> T
+:
     return value
 }
 
-cell_value type T {cell Cell of T  -> T:
+cell_value {
+    cell Cell of T -> T
+:
     return cell.value
 }
 
-pair_first type A, B {pair Pair of A, B  -> A:
+pair_first {
+    pair Pair of A, B -> A
+:
     return pair.first
 }
 
-pair_second type A, B {pair Pair of A, B  -> B:
+pair_second {
+    pair Pair of A, B -> B
+:
     return pair.second
 }
 
-wrap type T {value T  -> Cell of T:
+wrap {
+    value T -> Cell of T
+:
     return Cell(value)
 }
 
--- Generic functions with trait bounds
-render_described type Item is DESCRIBED {item Item  -> String:
+-- Generic functions with distinct trait limits
+Described = DESCRIBED
+
+render_described {
+    item Described -> String
+:
     return item.describe()
 }
 
-format_named type Item is NAMED {item Item  -> String:
+Named = NAMED
+
+format_named {
+    item Named -> String
+:
     return [: name=[item.item_name()] ]
 }
 
-combine_measures type Item is MEASURED {a Item, b Item  -> F64:
+Measured = MEASURED
+
+combine_measures {
+    a Measured, b Measured -> F64
+:
     return a.measure() + b.measure()
 }
 
-format_rendered type Item is RENDERED {item Item  -> String:
+Rendered = RENDERED
+
+format_rendered {
+    item Rendered -> String
+:
     return [: text=[item.render_text()] ]
 }
 
--- Generic choice (concrete payload variants, no type parameters)
+-- Choice with a concrete payload
 Status = (:
     Pending,
     Active = ( label String ),
@@ -146,7 +176,7 @@ run_generic_trait_churn { :
     string_pair = make_string_pair()
     io.line([: strings=[string_pair.first] [string_pair.second] ])
 
-    -- Trait bounds
+    -- Trait limits
     point_a = Point(1.0, 2.0)
     point_b = Point(3.0, 4.0)
     desc = render_described(point_a)

@@ -55,7 +55,9 @@ not Moth references.
 
 ### Calling WebAssembly text
 
-Suppose `vendor/limits.wat` exports a function annotated with
+This example illustrates the file-backed WAT design. Check
+@../progress/packages-and-builders/ (Packages and Builders Progress)
+for target support. Suppose `vendor/limits.wat` exports a function annotated with
 `@moth.sig min_i32 {left I32, right I32 -> I32}`.
 
 [codeblock, $code "moth":
@@ -66,7 +68,7 @@ Suppose `vendor/limits.wat` exports a function annotated with
 
 The annotation promises two `I32` inputs and one `I32` result. Moth
 checks the actual Wasm function against that promise. A second numeric
-type needs its own concrete implementation. See @#external-binding-contracts
-(External binding contracts) for the module.
+type needs its own concrete implementation. Select Advanced in this section
+for the module.
 
 General-purpose compiled Wasm components use a value-only WIT interface.

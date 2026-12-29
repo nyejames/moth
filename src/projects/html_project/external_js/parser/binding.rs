@@ -218,7 +218,10 @@ pub(super) fn bind_js_module(
                         });
                         diagnostics.extend(signature_result.diagnostics);
 
-                        let abi_count = signature_result.signature.abi_parameter_count();
+                        let Some(signature) = signature_result.signature else {
+                            continue;
+                        };
+                        let abi_count = signature.abi_parameter_count();
                         if abi_count != *parameter_count {
                             diagnostics.push(JsParserDiagnostic {
                                 message: format!(
@@ -234,7 +237,7 @@ pub(super) fn bind_js_module(
                         let parsed_function = ParsedJsFunction {
                             moth_name: moth_name.clone(),
                             js_name: export.js_name.clone(),
-                            signature: signature_result.signature,
+                            signature,
                             annotation_span: annotation.directive_span,
                             export_span: export.span.clone(),
                         };
@@ -369,10 +372,6 @@ fn validate_function_signature_types(
     opaque_names: &[&str],
     diagnostics: &mut Vec<JsParserDiagnostic>,
 ) {
-    if function.signature.has_unsupported_generic_parameters {
-        return;
-    }
-
     for parameter in &function.signature.parameters {
         validate_type_name(
             &parameter.type_name,

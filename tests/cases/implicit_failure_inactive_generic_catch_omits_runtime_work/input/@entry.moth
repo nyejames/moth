@@ -1,6 +1,8 @@
 selected #= false
 
-multiply type T {marker T, operand I32  -> I32:
+T = {}
+
+multiply {marker T, operand I32  -> I32:
     io.line("discarded-generic-runtime-marker")
     return operand * 2
 }

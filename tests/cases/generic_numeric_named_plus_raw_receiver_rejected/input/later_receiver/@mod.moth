@@ -1,8 +1,10 @@
+T = {}
+
 -- A raw leaf beside a named operand is not retyped by a later U64 receiver,
 -- even when the operand passes through a generic result.
 -- base is typed U8 by its own receiver, so value keeps the natural U8 result.
 
-identity type T {value T  -> T:
+identity {value T  -> T:
     return value
 }
 

@@ -712,6 +712,7 @@ pub(crate) fn parse_postfix_chain_expression(
             token_stream,
             &mut items,
             *frame,
+            None,
             context,
             type_interner,
             expression_builder,
@@ -1116,6 +1117,7 @@ fn continue_retained_operand(
         super::retained_postfix::RetainedOperandInput {
             chain_access,
             value_mode: &ValueMode::ImmutableOwned,
+            result_receiver: None,
         },
         context,
         type_interner,
@@ -1174,6 +1176,7 @@ pub fn parse_field_access(
             token_stream,
             &mut expression,
             *frame,
+            None,
             context,
             type_interner,
             expression_builder,

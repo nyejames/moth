@@ -563,7 +563,7 @@ pub(crate) fn statement_exits<Paths: ControlFlowPaths>(
             scratch,
         ),
 
-        NodeKind::LexicalScope { body } => {
+        NodeKind::LexicalScope { body, .. } => {
             analyze_control_flow_exits_in_scratch(body, expressions, constants, scratch)
         }
 

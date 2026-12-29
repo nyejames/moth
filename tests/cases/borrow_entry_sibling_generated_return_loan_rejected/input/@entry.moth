@@ -1,6 +1,8 @@
 Leaf = (items [I32])
 Pair = (left Leaf, right Leaf)
-g type T {p ~Pair, v [I32], tag T  -> [I32]:
+T = {}
+
+g {p ~Pair, v [I32], tag T  -> [I32]:
     ~p.left.items = v
     return p.right.items
 }

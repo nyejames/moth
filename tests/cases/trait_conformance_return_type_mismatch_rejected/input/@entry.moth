@@ -10,6 +10,8 @@ measure {
     return this.text, this.text.length()
 }
 
-Measurement type Item is MEASURABLE = (item Item)
+Item = MEASURABLE
+
+Measurement of Item = (item Item)
 
 reading Measurement of Label = Measurement(Label("mismatched"))

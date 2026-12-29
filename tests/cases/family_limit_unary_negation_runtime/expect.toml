@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "neg i8=127 i64=9000000000 f16=1.5 f32=2.5 f64=0.125 caught=true"

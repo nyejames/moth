@@ -8,5 +8,5 @@ message_contains = ["Duplicate generic parameter 'T'"]
 code = "MOTH-RULE-0043"
 reason = "invalid_declaration.duplicate_generic_parameter"
 path = "input/@entry.moth"
-line = 1
+line = 3
 count = 1

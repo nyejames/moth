@@ -113,7 +113,7 @@ pub(crate) fn invalid_number_literal_message(
             format!("Numeric literal '{literal}' has a separator not between digits.")
         }
         NumberLiteralErrorReason::MultipleDecimalPoints => {
-            format!("Can't have more than one decimal point in numeric literal '{literal}'.")
+            format!("Unexpected second decimal point after '{literal}'.")
         }
         NumberLiteralErrorReason::DecimalPointNotAfterDigit => {
             format!("Numeric literal '{literal}' has a decimal point not after a digit.")
@@ -664,6 +664,9 @@ pub(crate) fn invalid_match_arm_message(reason: InvalidMatchArmReason) -> String
     match reason {
         InvalidMatchArmReason::ExpectedArmColon => "Expected `:` between the arm header and its body.".to_string(),
         InvalidMatchArmReason::MixedCaseAndWhen => "Use only `case` arms or only `when` arms in the same selection.".to_string(),
+        InvalidMatchArmReason::CaseInBinaryIf => {
+            "A binary `if` does not take `case` arms. A subject match begins its body with `case`.".to_string()
+        }
         InvalidMatchArmReason::ArmAfterElse => "The `else:` arm must be last.".to_string(),
         InvalidMatchArmReason::ArmMustStartNewLine => {
             "Arm headers must start at the beginning of a logical line.".to_string()
@@ -703,6 +706,9 @@ pub(crate) fn invalid_loop_header_message(reason: InvalidLoopHeaderReason) -> St
         InvalidLoopHeaderReason::MalformedBindingPipes => {
             "Malformed loop binding pipes.".to_string()
         }
+        InvalidLoopHeaderReason::UnexpectedAfterBindings => {
+            "Loop bindings must come last in the header.".to_string()
+        }
         InvalidLoopHeaderReason::MissingSourceBeforeBindings => {
             "Loop header is missing a condition or iteration source before bindings.".to_string()
         }
@@ -722,10 +728,10 @@ pub(crate) fn invalid_loop_header_message(reason: InvalidLoopHeaderReason) -> St
             "Loop binding list cannot end with a comma.".to_string()
         }
         InvalidLoopHeaderReason::BareSingleBinding => {
-            "Loop bindings must use `|...|` after the loop source or range.".to_string()
+            "Enclose the loop binding in vertical bars after the collection source or range.".to_string()
         }
         InvalidLoopHeaderReason::BareDualBinding => {
-            "Loop bindings must use `|item, index|` form.".to_string()
+            "Enclose both loop bindings in vertical bars and separate them with a comma.".to_string()
         }
         InvalidLoopHeaderReason::TooManyBindings => {
             "Loop bindings support at most two names.".to_string()
@@ -768,7 +774,7 @@ pub(crate) fn invalid_loop_header_message(reason: InvalidLoopHeaderReason) -> St
             "A loop step must come after the range's end bound or collection source, and before any bindings.".to_string()
         }
         InvalidLoopHeaderReason::BindingsOnConditionalLoop => {
-            "Conditional loops do not take bindings. Use `|...|` on a collection or range loop."
+            "Conditional loops do not take bindings. To bind an item, use vertical bars on a collection or range loop."
                 .to_string()
         }
         InvalidLoopHeaderReason::ExpectedHeaderExpression => {
@@ -777,18 +783,16 @@ pub(crate) fn invalid_loop_header_message(reason: InvalidLoopHeaderReason) -> St
     }
 }
 
-/// WHAT: names the non-collection source and shows both valid loop forms.
-/// WHY: a non-collection source is not always a range attempt, so the range form is offered as
-///      the numeric alternative rather than as the assumed intent. An unselected numeric source
-///      has no type to name yet.
+/// Keep both valid loop forms in the message without assuming a range attempt.
+/// An unselected numeric source has no type to name yet.
 fn invalid_loop_header_collection_source_message(found_type: Option<&str>) -> String {
-    const GUIDANCE: &str = "Use a collection after 'loop'. For numeric iteration, use range \
-                            syntax such as 'loop 0 to 10 |i| { ... }'.";
+    const REMEDY: &str =
+        "Use a collection after 'loop', or use 'to' or 'through' for numeric iteration.";
     match found_type {
         Some(found_type) => {
-            format!("Collection loop source must be a collection, found '{found_type}'. {GUIDANCE}")
+            format!("Collection loop source must be a collection, found '{found_type}'. {REMEDY}")
         }
-        None => format!("Collection loop source must be a collection. {GUIDANCE}"),
+        None => format!("Collection loop source must be a collection. {REMEDY}"),
     }
 }
 
@@ -816,6 +820,17 @@ pub(crate) fn render_invalid_loop_header(
         InvalidLoopHeaderCode::ZeroLoopStep => {
             vec!["Use a positive step to ascend or a negative step to descend.".to_owned()]
         }
+        // Pipes belong in human-readable examples, not in the five-field terse record.
+        InvalidLoopHeaderCode::BareSingleBinding => vec!["Example binding: `|item|`.".to_owned()],
+        InvalidLoopHeaderCode::BareDualBinding => {
+            vec!["Example bindings: `|item, index|`.".to_owned()]
+        }
+        InvalidLoopHeaderCode::BindingsOnConditionalLoop => {
+            vec!["Example collection loop: `loop items |item| { ... }`.".to_owned()]
+        }
+        InvalidLoopHeaderCode::CollectionSourceNotCollection => {
+            vec!["Example range loop: `loop 0 to 10 |i| { ... }`.".to_owned()]
+        }
         _ => Vec::new(),
     };
     RenderedPayload { message, guidance }
@@ -841,11 +856,8 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
         InvalidStatementPositionReason::UnexpectedWildcard => {
             "Unexpected wildcard '_' in function body. Wildcards are not standalone statements.".to_string()
         }
-        InvalidStatementPositionReason::GenericParameterOutsideDeclarationHeader => {
-            "`type` is valid only in a top-level generic declaration header after the declaration name.".to_string()
-        }
         InvalidStatementPositionReason::UnexpectedOf => {
-            "`of` is valid only in generic type annotations such as `Box of String`.".to_string()
+            "Use `of` in a Custom Type declaration or type annotation such as `Box of String`, not at a call.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedScopeCloseInExpression => {
             "Unexpected scope close. Expressions are not terminated like this.".to_string()

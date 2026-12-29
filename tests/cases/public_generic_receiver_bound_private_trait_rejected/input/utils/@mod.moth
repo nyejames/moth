@@ -1,2 +1,2 @@
 $export
-@internal Box
+@internal Box, RenderBox

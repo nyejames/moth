@@ -65,6 +65,7 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
         LabelMessageCode::CONFIG_INPUT_ORIGIN,
         LabelMessageCode::TRAIT_REQUIREMENT_SITE,
         LabelMessageCode::COMMON_FIELD_SITE,
+        LabelMessageCode::CONSTRUCTOR_FIELD_DECLARATION,
         LabelMessageCode::EARLIER_SLOT_VALUE,
         LabelMessageCode::EARLIER_TEMPLATE_HEAD_ITEM,
         LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
@@ -147,6 +148,10 @@ fn label_cases(
         (
             LabelDraftMessage::CommonFieldSite,
             "common field declared here".to_owned(),
+        ),
+        (
+            LabelDraftMessage::ConstructorFieldDeclaration,
+            "constructor field declared here".to_owned(),
         ),
         (
             LabelDraftMessage::ReceiverLimitRequirement {

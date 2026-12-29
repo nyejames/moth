@@ -168,9 +168,9 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
     ///    once to their owning struct or choice record, and constant values fold by exact
     ///    defining path.
     ///
-    /// Each step is total: invalid generic receiver ownership/alignment and duplicate canonical
-    /// bounds produce typed diagnostics; all other missing, duplicate, unmatched or malformed
-    /// facts remain `InfrastructureFailure` rather than a silent omission.
+    /// Each step is total: invalid generic receiver ownership or alignment produces typed
+    /// diagnostics. Missing, duplicate, unmatched or malformed projection facts remain
+    /// `InfrastructureFailure` rather than a silent omission.
     /// The transient projection indexes and the seed are consumed before the draft boundary.
     pub(crate) fn build(
         self,
@@ -196,9 +196,8 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
         } = public_interface_projection_input;
 
         // One shared transient nominal origin resolver backs the type and folded-value
-        // projections. It reads the expanded public source-nominal origin index
-        // (the builder input), distinct from the directly-defined nominal index carried on the
-        // seed for receiver-method resolution.
+        // projections. Its expanded origin index also resolves references outside this facade's
+        // declaration roots, while receiver seeds use the facade's own exact local origins.
         let nominal_resolver = TransientNominalOriginResolver::new(
             type_environment,
             public_source_nominal_type_origins,
@@ -206,19 +205,21 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             path_fork,
         );
 
+        let local_origins = export_seed.local_origins();
+        let mut root_index = RootIndex::new(&root_table.roots, local_origins)?;
+
         // Build the transient generic-parameter origin resolver from the resolved roots and
-        // the seed's export bindings, then the canonical type projection context used by the
+        // their local origins, then the canonical type projection context used by the
         // free-function, nominal, alias, constant-type and receiver-method projections.
         let mut type_generic_resolver = TransientGenericParameterOriginResolver::new();
         super::type_projection::register_generic_parameter_origins(
             &mut type_generic_resolver,
             &root_table,
-            export_seed.export_bindings(),
+            local_origins,
             generic_function_templates,
             &nominal_resolver,
             type_environment,
             string_table,
-            path_fork,
         )?;
         let type_projection_context = CanonicalTypeProjectionContext::new(
             &nominal_resolver,
@@ -231,8 +232,8 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
         // origins are all available.
         let callable_seeds = build_callable_seed_table(
             export_seed.export_bindings(),
-            export_seed.module_origin(),
-            export_seed.public_nominal_type_origins(),
+            &root_index,
+            local_origins,
             &root_table,
             generic_function_templates,
             CallableSeedLookup {
@@ -355,6 +356,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
         let declarations = project_declaration_records(
             export_seed.export_bindings(),
             &root_table,
+            &mut root_index,
             &type_context,
             &mut state,
         )?;
@@ -368,8 +370,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             })
             .collect();
 
-        // Consume the seed: the module origin and export bindings move into the draft and the
-        // directly-defined nominal origin index is dropped.
+        // Only stable origins and bindings cross into the draft.
         let DirectExportSeedParts {
             module_origin,
             export_bindings,
@@ -461,15 +462,10 @@ struct DeclarationRecordProjectionState<'a, 'b> {
 fn project_declaration_records<'a>(
     export_bindings: &'a [ExportBinding],
     root_table: &'a crate::compiler_frontend::ast::ResolvedPublicTypeRootTable,
+    root_index: &mut RootIndex<'_>,
     type_context: &DeclarationTypeProjectionContext<'_>,
     state: &mut DeclarationRecordProjectionState<'a, '_>,
 ) -> Result<Vec<PublicDeclarationRecord>, PublicInterfaceDraftBuildFailure> {
-    let mut root_index = RootIndex::new(
-        &root_table.roots,
-        type_context.string_table,
-        type_context.path_fork,
-    )?;
-
     let mut declarations = Vec::new();
     let mut seen_origins: FxHashSet<OriginDeclarationId> = FxHashSet::default();
 
@@ -760,28 +756,23 @@ fn project_declaration_records<'a>(
 
     // Every non-trait root must have joined a binding. A root left in the index is stale
     // or extra: it has no matching export binding, so it would otherwise leak into no record.
-    // Deterministic name reporting avoids unordered hash-map iteration.
-    let leftover_roots = root_index.remaining_names();
+    let leftover_roots = root_index.remaining_origins();
     if !leftover_roots.is_empty() {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(
-                "public-interface draft join: the public type root(s) {} have no matching export binding; every non-trait root must join exactly one binding",
-                leftover_roots.join(", ")
+                "public-interface draft join: public type roots {leftover_roots:?} have no matching export binding"
             ),
         )
         .into());
     }
     // Every trait root must have joined a binding.
-    let leftover_traits = state.trait_projection.remaining_names();
+    let leftover_traits = state.trait_projection.remaining_origins();
     if !leftover_traits.is_empty() {
-        let mut names: Vec<String> = leftover_traits.into_iter().map(String::from).collect();
-        names.sort();
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(
-                "public-interface draft join: the trait root(s) {} have no matching trait export binding; every direct trait root must join exactly one binding",
-                names.join(", ")
+                "public-interface draft join: trait roots {leftover_traits:?} have no matching trait export binding"
             ),
         )
         .into());

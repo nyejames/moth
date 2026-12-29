@@ -1,0 +1,8 @@
+Left = FLOAT
+Right = FLOAT
+
+add {
+    left Left, right Right -> Left, Error!
+:
+    return left + right
+}

@@ -3,9 +3,12 @@ DISPLAY_TEXT = {
     display {This -> String}
 }
 
+TDisplayText = DISPLAY_TEXT
+T = {}
+
 $export
-Box type T is DISPLAY_TEXT = (
-    value T,
+Box of TDisplayText = (
+    value TDisplayText,
 )
 
 $export
@@ -14,7 +17,7 @@ Label = (
 )
 
 $export
-Wrapper type T = (
+Wrapper of T = (
     item T,
     name String,
 )
@@ -23,7 +26,7 @@ display {this Label  -> String:
     return this.text
 }
 
-caption type T {this Wrapper of T  -> String:
-    boxed = Box(Label(this.name))
+caption {this Wrapper of T  -> String:
+    boxed Box of Label = Box(Label(this.name))
     return boxed.value.display()
 }

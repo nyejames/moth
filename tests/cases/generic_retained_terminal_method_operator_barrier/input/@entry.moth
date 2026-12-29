@@ -1,0 +1,22 @@
+T = {}
+Packet of T = (value T)
+
+wrap_packet {
+    value T -> Packet of T
+:
+    return Packet(value)
+}
+
+empty {
+    -> [T]
+:
+    return []
+}
+
+take {
+    this Packet of T, items [T] -> T
+:
+    return this.value
+}
+
+answer U64 = 0 + (wrap_packet(1).take(empty()))

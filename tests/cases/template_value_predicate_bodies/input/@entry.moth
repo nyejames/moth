@@ -1,4 +1,4 @@
-@ui Hue, Shade, P, paint, shade, point, items, optional_items, item_insert, flagged_chars, optional_char, captured_char
+@ui Hue, Shade, P, paint, shade, point, items, optional_items, item_insert, flagged_chars, optional_char, captured_char, RemoteEvent, event_label
 
 seeded #[String] = [:[if from s String? is |x|:[x]][:i]]
 pair #[String] = [:[if from b is true:["T"]["U"]]]
@@ -79,4 +79,40 @@ $runtime
 ]
 $runtime
 [:local runtime [items_local, [in x, optional_items_local]][items_local:[item_insert_local]][flagged_chars_local, [in b, true]][optional_char_local, [in b, 'b']][optional_char_local:][captured_char_local, [in b, 'c']][captured_char_local:]
+]
+
+Event = (
+    serial I32,
+:
+    Start,
+    Stop,
+    Update = (revision I32),
+)
+event_label_local #String = [:<[if from event Event? is |x|:[if x is Stop:T][if x is Event::Stop(7):E][if x is Event::Update(7, 1):P]]>]
+
+events_imported #= [:[event_label:[in event, RemoteEvent::Stop(7)]][event_label:[in event, RemoteEvent::Stop(8)]][event_label:[in event, RemoteEvent::Start(7)]][event_label:[in event, RemoteEvent::Update(7, 1)]][event_label:[in event, RemoteEvent::Update(7, 2)]][event_label:[in event, RemoteEvent::Update(8, 1)]]]
+events_local #= [:[event_label_local:[in event, Event::Stop(7)]][event_label_local:[in event, Event::Stop(8)]][event_label_local:[in event, Event::Start(7)]][event_label_local:[in event, Event::Update(7, 1)]][event_label_local:[in event, Event::Update(7, 2)]][event_label_local:[in event, Event::Update(8, 1)]]]
+
+render_imported_event {
+    candidate RemoteEvent -> String
+:
+    return [event_label:[in event, candidate]]
+}
+render_local_event {
+    candidate Event -> String
+:
+    return [event_label_local:[in event, candidate]]
+}
+
+$runtime
+[:event imported const [events_imported]
+]
+$runtime
+[:event imported runtime [render_imported_event(RemoteEvent::Stop(7))][render_imported_event(RemoteEvent::Stop(8))][render_imported_event(RemoteEvent::Start(7))][render_imported_event(RemoteEvent::Update(7, 1))][render_imported_event(RemoteEvent::Update(7, 2))][render_imported_event(RemoteEvent::Update(8, 1))]
+]
+$runtime
+[:event local const [events_local]
+]
+$runtime
+[:event local runtime [render_local_event(Event::Stop(7))][render_local_event(Event::Stop(8))][render_local_event(Event::Start(7))][render_local_event(Event::Update(7, 1))][render_local_event(Event::Update(7, 2))][render_local_event(Event::Update(8, 1))]
 ]

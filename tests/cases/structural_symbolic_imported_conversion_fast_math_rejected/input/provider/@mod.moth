@@ -3,10 +3,12 @@ HEADING = {
     heading {This -> String},
 }
 
-$export
-Card type Item is HEADING = (item Item)
+Item = HEADING
 
-to_string type Item is HEADING {
+$export
+Card of Item = (item Item)
+
+to_string {
     this Card of Item -> String
 :
     item = this.item

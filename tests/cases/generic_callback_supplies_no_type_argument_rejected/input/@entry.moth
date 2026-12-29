@@ -1,4 +1,7 @@
-choose type T {make {-> T} -> T:
+T = {}
+
+choose {make {-> T} -> T:
     return make()
 }
-io.line(choose({: return "a"}))
+chosen = choose({: return "a"})
+io.line(chosen)

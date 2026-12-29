@@ -1143,7 +1143,8 @@ fn binds_each_supported_type_capacity_occurrence_before_edge_deduplication() {
             "rows #I32 = 2\n\
              cols #I32 = 3\n\
              Row = (value I32)\n\
-             Wrapper type T = (value T)\n\
+             T = {}\n\
+             Wrapper of T = (value T)\n\
              Grid as [rows [cols Row]]\n\
              Panel = (first Wrapper of [rows Row], field Grid, resized [cols Row], repeated [rows Row], again [cols Row])\n",
         )],

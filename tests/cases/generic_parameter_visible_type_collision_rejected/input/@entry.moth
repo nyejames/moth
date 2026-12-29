@@ -2,6 +2,8 @@ Existing = (
     value I32,
 )
 
-Box type Existing = (
+Existing = {}
+
+Box of Existing = (
     value Existing,
 )

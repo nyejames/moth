@@ -19,6 +19,8 @@ measure {this Square  -> I32:
 }
 
 
-doubled_measure type T is MEASURED {value T  -> I32:
+T = MEASURED
+
+doubled_measure {value T  -> I32:
     return value.measure() * 2
 }

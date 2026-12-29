@@ -8,7 +8,7 @@ message_contains = ["cannot conform to 'LENGTH_FIELD'", "'length' is a receiver 
 code = "MOTH-RULE-0073"
 reason = "invalid_trait_conformance.method_instead_of_field"
 path = "input/@entry.moth"
-line = 12
+line = 14
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1

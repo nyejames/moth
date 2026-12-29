@@ -10,26 +10,15 @@ use super::{
 };
 use crate::compiler_frontend::builtins::record_types::is_reserved_builtin_symbol;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::external_packages::IO_NAMESPACE_NAME;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_with_underscores_name;
 use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
-use moth_lexical::identifier::is_identifier_continue;
+use moth_lexical::identifier::{is_identifier, is_identifier_continue, is_identifier_start};
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::words::{SourceWordClass, classify_source_word};
-
-/// Context for a generic bound list or a single execution constraint.
-///
-/// `and` continues a bound list. Commas and newlines end both expectations,
-/// so an uppercase name on its own does not pick up the Contract role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ContractState {
-    None,
-    ExpectBound,
-    AfterBound,
-    ExpectExecutionConstraint,
-}
 
 /// Bounded presentation state for one delimiter-free source dependency clause.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -193,9 +182,9 @@ impl<'source> CodeScanner<'source> {
 
     /// Returns the byte index just past one identifier word.
     ///
-    /// WHAT: scans ASCII alphanumerics and underscores and consumes whole
-    ///       non-ASCII scalars. Punctuation, including an attached bang, stays
-    ///       outside the word so error markers can receive their own role.
+    /// WHAT: Moth uses the shared identifier boundary. Other profiles retain
+    ///       their tolerant non-ASCII runs. An attached bang stays outside the
+    ///       word so error markers can receive their own role.
     /// WHY: presentation spans need not match compiler token boundaries;
     ///      `return!` and `cast!` retain their exact source spelling.
     pub(super) fn word_end(&self, start: usize) -> usize {
@@ -214,6 +203,9 @@ impl<'source> CodeScanner<'source> {
                     .chars()
                     .next()
                     .expect("scan position is always on a char boundary");
+                if self.language == CodeLanguage::Moth && !is_identifier_continue(ch) {
+                    break;
+                }
                 end += ch.len_utf8();
             }
         }
@@ -230,41 +222,27 @@ impl<'source> CodeScanner<'source> {
         if let Some(role) = self.dependency_word_role(word) {
             return Some(role);
         }
-        let class = final_moth_word_class(word);
-        let next = consume_while(self.bytes, word_end, |byte| matches!(byte, b' ' | b'\t'));
-
-        if let Some(class) = class {
-            let role = match class {
+        if let Some(expected) = self.expected_word_role.take()
+            && expected.start == self.index
+            && ExecutionConstraint::from_name(word).is_some()
+        {
+            return Some(expected.role);
+        }
+        if let Some(class) = final_moth_word_class(word) {
+            if word == "must" {
+                let rest =
+                    self.source[word_end..].trim_start_matches(is_moth_horizontal_whitespace);
+                self.expected_word_role = Some(super::ExpectedWordRole {
+                    start: self.source.len() - rest.len(),
+                    role: CodeHighlightRole::Contract,
+                });
+            }
+            return Some(match class {
                 SourceWordClass::Keyword => CodeHighlightRole::Keyword,
                 SourceWordClass::WordOperator => CodeHighlightRole::Operator,
                 SourceWordClass::Literal => CodeHighlightRole::Literal,
                 SourceWordClass::BuiltinType => CodeHighlightRole::Type,
-            };
-
-            match word {
-                "case" | "when" | "into" => self.reset_declaration_context(),
-                "type" => {
-                    self.generic_declaration = true;
-                    self.contract_state = ContractState::None;
-                }
-                "must" => {
-                    self.generic_declaration = false;
-                    self.contract_state = ContractState::ExpectExecutionConstraint;
-                }
-                "is" => {
-                    self.contract_state = if self.generic_declaration {
-                        ContractState::ExpectBound
-                    } else {
-                        ContractState::None
-                    };
-                }
-                "and" if self.contract_state == ContractState::AfterBound => {
-                    self.contract_state = ContractState::ExpectBound;
-                }
-                _ => self.contract_state = ContractState::None,
-            }
-
-            return Some(role);
+            });
         }
 
         // Predefined types outside the source-word table use their canonical spellings.
@@ -273,50 +251,34 @@ impl<'source> CodeScanner<'source> {
             || is_reserved_builtin_symbol(word)
             || NumberScale::from_name(word).is_some()
         {
-            self.contract_state = ContractState::None;
             return Some(CodeHighlightRole::Type);
         }
 
         if word == IO_NAMESPACE_NAME && self.bytes.get(word_end) == Some(&b'.') {
-            self.contract_state = ContractState::None;
             return Some(CodeHighlightRole::Type);
         }
 
-        if self.contract_state == ContractState::ExpectExecutionConstraint
-            && ExecutionConstraint::from_name(word).is_some()
-        {
-            self.contract_state = ContractState::None;
+        // A closed family is a contract only on a bare declaration RHS. Other
+        // names need resolution; the same spelling can also be a variant.
+        if NumericFamily::from_name(word).is_some() && self.is_bare_limit(word_end) {
             return Some(CodeHighlightRole::Contract);
         }
 
-        if is_uppercase_with_underscores_name(word) {
-            if self.contract_state == ContractState::ExpectBound {
-                self.contract_state = ContractState::AfterBound;
-                return Some(CodeHighlightRole::Contract);
-            }
-
-            // A trait declaration starts with `NAME = {`.
-            if self.source[next..]
-                .strip_prefix('=')
-                .is_some_and(|rhs| rhs.trim_start().starts_with('{'))
-            {
-                self.contract_state = ContractState::None;
-                return Some(CodeHighlightRole::Contract);
-            }
+        let next = consume_while(self.bytes, word_end, |byte| matches!(byte, b' ' | b'\t'));
+        let rest = &self.source[next..];
+        if let Some(role) = self.braced_declaration_role(word, rest) {
+            return Some(role);
         }
 
         if word.chars().next().is_some_and(|ch| ch.is_uppercase())
             && word.chars().all(char::is_alphanumeric)
         {
-            self.contract_state = ContractState::None;
             return Some(CodeHighlightRole::Nominal);
         }
 
         // Only a top-level, line-initial name can open a braced declaration.
         // Keep conditions, loop sources and nested callback slots plain.
-        self.contract_state = ContractState::None;
-        let rest = &self.source[next..];
-        if rest.starts_with('(') || self.next_word_is(word_end, "type") {
+        if rest.starts_with('(') {
             return Some(CodeHighlightRole::Function);
         }
         (self.moth_delimiter_closers.is_empty()
@@ -325,18 +287,54 @@ impl<'source> CodeScanner<'source> {
         .then_some(CodeHighlightRole::Function)
     }
 
-    /// Resets bound-list and generic-declaration context at structural
-    /// boundaries so later source cannot inherit stale expectations.
-    pub(super) fn reset_declaration_context(&mut self) {
-        self.contract_state = ContractState::None;
-        self.generic_declaration = false;
+    fn is_bare_limit(&self, word_end: usize) -> bool {
+        if !self.moth_delimiter_closers.is_empty() {
+            return false;
+        }
+
+        let Some(before_equals) = self.source[..self.index].trim_end().strip_suffix('=') else {
+            return false;
+        };
+        let has_bare_name = before_equals
+            .rsplit(['\n', '\r'])
+            .next()
+            .is_some_and(|line| is_identifier(line.trim()));
+        let after_limit = self.source[word_end..].trim_start_matches(is_moth_horizontal_whitespace);
+        has_bare_name
+            && (after_limit.is_empty()
+                || after_limit.starts_with(['\n', '\r'])
+                || after_limit.starts_with("--"))
     }
 
-    /// Ends declaration context at a newline, while a dependency selection list
-    /// that expects another name continues.
-    pub(super) fn reset_after_newline(&mut self) {
-        self.reset_declaration_context();
+    fn braced_declaration_role(&self, word: &str, rest: &str) -> Option<CodeHighlightRole> {
+        let mut body = rest.strip_prefix('=')?.trim_start().strip_prefix('{')?;
+        if !self.moth_delimiter_closers.is_empty() || !self.first_on_line() {
+            return None;
+        }
 
+        // Only comments and whitespace can intervene before the closing brace
+        // of an unrestricted generic. Do not treat incomplete heads as empty.
+        body = body.trim_start();
+        while body.starts_with("--") {
+            let newline = body.find(['\n', '\r'])?;
+            body = body[newline..].trim_start();
+        }
+
+        let first = body.chars().next()?;
+        if first == '}' {
+            return Some(CodeHighlightRole::Nominal);
+        }
+
+        // A closure capture lacks the type or method head of a trait member.
+        let after_name = body.trim_start_matches(is_identifier_continue).trim_start();
+        (is_identifier_start(first)
+            && !after_name.starts_with([':', ',', '}'])
+            && is_uppercase_with_underscores_name(word))
+        .then_some(CodeHighlightRole::Contract)
+    }
+
+    /// A dependency selection list can only continue when it expects a name.
+    pub(super) fn reset_after_newline(&mut self) {
         if self.dependency_state != DependencyHighlightState::ExpectSelection {
             self.dependency_state = DependencyHighlightState::None;
         }
@@ -384,21 +382,6 @@ impl<'source> CodeScanner<'source> {
         };
     }
 
-    /// True when the next word after horizontal whitespace is exactly
-    /// `expected`.
-    ///
-    /// WHY: a generic function owner is recognised by its `name type T ...`
-    ///      shape, but only when `type` is the immediate next word.
-    fn next_word_is(&self, from: usize, expected: &str) -> bool {
-        let mut index = from;
-        while index < self.bytes.len() && matches!(self.bytes[index], b' ' | b'\t') {
-            index += 1;
-        }
-
-        let end = self.word_end(index);
-        end > index && self.source[index..end] == *expected
-    }
-
     pub(super) fn scan_moth_directive(&mut self, output: &mut String) {
         let run_start = self.index;
         let source = self.source;
@@ -420,11 +403,8 @@ impl<'source> CodeScanner<'source> {
 
     pub(super) fn scan_moth_path(&mut self, output: &mut String) {
         let run_start = self.index;
-        let mut end = self.index + 1;
-
-        while end < self.bytes.len() && is_moth_path_byte(self.bytes[end]) {
-            end += 1;
-        }
+        let rest = self.source[run_start + 1..].trim_start_matches(is_moth_path_char);
+        let end = self.source.len() - rest.len();
 
         self.expected_word_role = None;
         self.dependency_state = if self.moth_dependency_clause_path_starts_here(run_start) {
@@ -543,12 +523,6 @@ impl<'source> CodeScanner<'source> {
         let run_start = self.index;
         let end = run_start + length;
 
-        // Moth operators are structural boundaries for the contract heuristic,
-        // including `=`, `->`, `<=` and `>=`, which never continue a contract list.
-        if self.language == CodeLanguage::Moth {
-            self.reset_declaration_context();
-        }
-
         // The palette is shared, but punctuation meaning is language-specific:
         // JavaScript negation and Rust macro bangs are not Moth error markers.
         let role = if self.language == CodeLanguage::Moth && self.bytes[run_start] == b'!' {
@@ -652,7 +626,7 @@ impl<'source> CodeScanner<'source> {
     }
 
     pub(super) fn moth_path_starts_here(&self) -> bool {
-        if !matches!(self.bytes.get(self.index + 1), Some(byte) if is_moth_path_byte(*byte)) {
+        if !self.source[self.index + 1..].starts_with(is_moth_path_char) {
             return false;
         }
 
@@ -661,35 +635,7 @@ impl<'source> CodeScanner<'source> {
         // including a Unicode identifier continuation. This keeps invalid
         // doubled prefixes such as `@@name` and attached forms such as
         // `π@core/io` visible as plain source.
-        self.index == 0 || !self.previous_scalar_continues_path_or_word()
-    }
-
-    /// True when the scalar immediately before the cursor is a path or
-    /// identifier continuation.
-    ///
-    /// WHY: ASCII continuation bytes are checked directly, while a non-ASCII
-    ///      previous byte must be decoded so a Unicode identifier such as `π`
-    ///      blocks an attached `@path`.
-    fn previous_scalar_continues_path_or_word(&self) -> bool {
-        let before = self.index - 1;
-        let byte = self.bytes[before];
-
-        if byte.is_ascii() {
-            return byte == b'@' || is_moth_path_byte(byte);
-        }
-
-        // Walk back from the previous byte over UTF-8 continuation bytes to
-        // the scalar's leading byte, then reject when that scalar continues
-        // an identifier.
-        let mut scalar_start = before;
-        while scalar_start > 0 && self.bytes[scalar_start] & 0xC0 == 0x80 {
-            scalar_start -= 1;
-        }
-
-        self.source[scalar_start..self.index]
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+        !self.source[..self.index].ends_with(|ch| ch == '@' || is_moth_path_char(ch))
     }
 }
 
@@ -702,6 +648,10 @@ fn final_moth_word_class(word: &str) -> Option<SourceWordClass> {
     }
 }
 
+pub(super) fn is_moth_horizontal_whitespace(character: char) -> bool {
+    character.is_whitespace() && !matches!(character, '\n' | '\r')
+}
+
 /// Advances `index` while the byte predicate holds.
 fn consume_while(bytes: &[u8], mut index: usize, predicate: impl Fn(u8) -> bool) -> usize {
     while index < bytes.len() && predicate(bytes[index]) {
@@ -710,7 +660,7 @@ fn consume_while(bytes: &[u8], mut index: usize, predicate: impl Fn(u8) -> bool)
     index
 }
 
-/// True when `byte` may continue a tolerant Moth dependency/resource path run.
-fn is_moth_path_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'/' | b'.' | b'-')
+/// True when a scalar may continue a tolerant Moth dependency/resource path run.
+fn is_moth_path_char(ch: char) -> bool {
+    is_identifier_continue(ch) || matches!(ch, '/' | '.' | '-')
 }

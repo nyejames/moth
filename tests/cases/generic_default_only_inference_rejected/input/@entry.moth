@@ -1,6 +1,17 @@
-Box type T = (
+T = {}
+Box of T = (
     value T,
     other I32 = 1,
 )
+Defaulted of T = (:
+    WithDefault = (count I32 = 6),
+    WithValue = (value T),
+)
 
-box = Box()
+reject_missing_required_value {:
+    box = Box()
+}
+
+reject_defaulted_payload {:
+    choice = Defaulted::WithDefault()
+}

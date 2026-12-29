@@ -1,4 +1,6 @@
+T = {}
+
 $export
-tag type T {value T, change {must NOT_FAIL, input T -> T} -> T:
+tag {value T, change {must NOT_FAIL, input T -> T} -> T:
     return change(change(value))
 }

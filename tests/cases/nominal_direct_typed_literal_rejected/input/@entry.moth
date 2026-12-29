@@ -1,0 +1,24 @@
+Item = {}
+Amount = INT_32_PLUS
+Selected = {}
+
+Box of Item = (value Item)
+
+identity {
+    value Item -> Item
+:
+    return value
+}
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+late {
+    value Amount -> Box of Amount
+:
+    fixed I32 = 1
+    return pick(Box(identity(fixed)), Box(value))
+}

@@ -2,8 +2,9 @@ READABLE_METER = {
     read_meter {This -> U8},
 }
 
-Meter type Reading = (reading Reading)
+Reading = READABLE_METER
+Meter of Reading = (reading Reading)
 
-to_u8 type Reading is READABLE_METER {this Meter of Reading -> U8:
+to_u8 {this Meter of Reading -> U8:
     return this.reading.read_meter()
 }

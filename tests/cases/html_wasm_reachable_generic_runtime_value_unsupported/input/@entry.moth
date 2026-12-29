@@ -1,8 +1,10 @@
-Box type T = (
+T = {}
+
+Box of T = (
     value T,
 )
 
-box = Box("visible")
+box Box of String = Box("visible")
 
 $runtime
 [: html wasm rejects reachable generic runtime value [box.value]]

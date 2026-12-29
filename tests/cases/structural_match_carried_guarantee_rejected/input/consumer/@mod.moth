@@ -3,12 +3,15 @@ READS = {
     read {must NOT_FAIL, This -> I32},
 }
 
+T = READS
+Item = READS
+
 $export
-consume type T is READS {item T -> String:
+consume {item T -> String:
     return "unused member"
 }
 
 $export
-consume_again type Item is READS {item Item -> String:
+consume_again {item Item -> String:
     return "unused member"
 }

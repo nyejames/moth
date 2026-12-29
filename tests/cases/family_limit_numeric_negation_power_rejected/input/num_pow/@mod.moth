@@ -1,0 +1,7 @@
+Number = NUMERIC
+
+power {
+    left Number, right Number -> Number, Error!
+:
+    return left ^ right
+}

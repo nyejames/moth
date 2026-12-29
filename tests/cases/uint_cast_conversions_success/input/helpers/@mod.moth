@@ -1,4 +1,6 @@
+T = TRY_CASTABLE_TO_I32
+
 $export
-try_to_i32 type T is TRY_CASTABLE_TO_I32 {value T  -> I32, Error!:
+try_to_i32 {value T  -> I32, Error!:
     return cast value
 }

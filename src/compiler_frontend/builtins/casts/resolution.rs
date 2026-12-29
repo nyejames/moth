@@ -233,7 +233,7 @@ fn symbolic_cast_bound(
         .enumerate()
         .find(|(_, declaration)| declaration.id == parameter)?;
     let mut selected = None;
-    for (bound, &trait_id) in declaration.trait_bounds.iter().enumerate() {
+    for (bound, &trait_id) in declaration.limit.traits().iter().enumerate() {
         let Some(CoreTraitKind::Castable {
             target: bound_target,
             fallibility,
@@ -273,7 +273,7 @@ fn replay_bound_cast(
         .active_generic_type_context()
         .and_then(|active| types.generic_parameters(active.parameter_list_id))
         .and_then(|parameters| parameters.parameters.get(slot.parameter))
-        .and_then(|parameter| parameter.trait_bounds.get(slot.bound))
+        .and_then(|parameter| parameter.limit.traits().get(slot.bound))
         .copied()
         .ok_or_else(lost_selection)?;
     let Some(CoreTraitKind::Castable {

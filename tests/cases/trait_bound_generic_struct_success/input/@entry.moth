@@ -10,7 +10,8 @@ display {this Label  -> String:
     return this.text
 }
 
-Box type T is DISPLAY_TEXT = (
+T = DISPLAY_TEXT
+Box of T = (
     value T,
 )
 

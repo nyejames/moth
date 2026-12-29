@@ -11,6 +11,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticD
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{NamingConvention, ReservedNameOwner};
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::keywords;
 use crate::compiler_frontend::source::SourceSpan;
@@ -118,7 +119,7 @@ pub(crate) fn ensure_not_keyword_shadow_identifier(
 
 /// Checks the name of a new declaration or binding before its category casing.
 ///
-/// WHAT: rejects shared reserved words and the exact execution constraint names.
+/// WHAT: rejects shared reserved words, closed numeric families and execution constraints.
 /// WHY: a constraint name fails most casing rules, and advice to recase it would hide that the
 ///      compiler owns the spelling. Field labels and variants are reached through their type, so
 ///      they use only `ensure_not_keyword_shadow_identifier`.
@@ -128,11 +129,12 @@ pub(crate) fn ensure_bindable_name(
     string_table: &StringTable,
 ) -> IdentifierPolicyResult<()> {
     ensure_not_keyword_shadow_identifier(name, span, string_table)?;
-    if ExecutionConstraint::from_name(string_table.resolve(name)).is_some() {
+    if let Some(
+        owner @ (ReservedNameOwner::ExecutionConstraint | ReservedNameOwner::NumericFamily),
+    ) = compiler_owned_name(string_table.resolve(name))
+    {
         return Err(names_declarations::reserved_name_collision(
-            name,
-            ReservedNameOwner::ExecutionConstraint,
-            span,
+            name, owner, span,
         ));
     }
     Ok(())
@@ -140,7 +142,7 @@ pub(crate) fn ensure_bindable_name(
 
 /// Rejects a binding that would claim an exact name Moth predefines.
 ///
-/// WHAT: covers the `String` alias, the core cast traits and the execution constraints.
+/// WHAT: covers the `String` alias, core cast traits, numeric families and execution constraints.
 /// WHY: these names are ordinary identifiers lexically, so every place that publishes or shadows
 ///      a visible name asks this one classifier.
 pub(crate) fn compiler_owned_name_collision(
@@ -164,6 +166,8 @@ pub(crate) fn compiler_owned_name(spelling: &str) -> Option<ReservedNameOwner> {
         ReservedNameOwner::PredefinedTypeAlias
     } else if is_core_cast_trait_name(spelling) {
         ReservedNameOwner::CoreTrait
+    } else if NumericFamily::from_name(spelling).is_some() {
+        ReservedNameOwner::NumericFamily
     } else if ExecutionConstraint::from_name(spelling).is_some() {
         ReservedNameOwner::ExecutionConstraint
     } else {

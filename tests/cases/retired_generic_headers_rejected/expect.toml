@@ -1,0 +1,20 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0001", "MOTH-SYNTAX-0001"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0001"
+occurrence = 1
+path = "input/bounded/@entry.moth"
+line = 1
+column = 13
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0001"
+occurrence = 2
+path = "input/unrestricted/@entry.moth"
+line = 1
+column = 15

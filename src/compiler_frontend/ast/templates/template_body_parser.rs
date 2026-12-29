@@ -1098,7 +1098,16 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             if let Some((reason, span)) = head.operator_mistake
                 && head.body_child_violation.is_none()
             {
-                return Err(token_lexical::common_syntax_mistake(reason, Some(span)).into());
+                return Err(
+                    crate::compiler_frontend::ast::statements::collections::bracket_operator_error(
+                        self.token_stream,
+                        input.context,
+                        self.string_table,
+                        reason,
+                        span,
+                    )?
+                    .into(),
+                );
             }
             if let Some(violation) = head.body_child_violation {
                 let (reason, span) = match violation {
@@ -2932,7 +2941,7 @@ fn independent_aggregate(items: &[ExpressionRpnItem]) -> bool {
     fn independent(entry: &DeferredLiteralValue) -> bool {
         match entry {
             DeferredLiteralValue::Ready(_) => true,
-            DeferredLiteralValue::Incomplete(literal) => !literal.needs_numeric_completion,
+            DeferredLiteralValue::Incomplete(literal) => literal.completes_locally(),
             DeferredLiteralValue::Joined {
                 fragment,
                 forward: false,

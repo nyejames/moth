@@ -135,16 +135,23 @@ fn request_records_own_diagnostic_facts() {
     let mut transaction = GeneratedFunctionTransaction::new(known.view());
     let mut span_builder = ExtendedSpanBuilder::new();
     let local_span = LocalSpan::exact(10, 7, &mut span_builder).unwrap();
-    let call_span = Some(SourceSpan::new(SourceId::from_index(3), local_span));
+    let first = FrozenIdentityHandle::new();
+    let other = FrozenIdentityHandle::new();
+    let span = SourceSpan::new(SourceId::from_index(3), local_span);
     let ids = transaction.register_requests([GeneratedRequestFacts {
         identity: generated_identity("make"),
         display_name: "make".to_owned(),
-        call_span,
+        call_span: Some((span, &first)),
+    }]);
+    transaction.register_requests([GeneratedRequestFacts {
+        identity: generated_identity("make"),
+        display_name: "alias".to_owned(),
+        call_span: Some((span, &other)),
     }]);
 
-    let (display_name, actual_call_span) = transaction.request_facts(ids[0]);
+    let (display_name, call_span) = transaction.request_facts(ids[0]);
     assert_eq!(display_name, "make");
-    assert_eq!(actual_call_span, call_span);
+    assert_eq!(call_span, Some((span, &first)));
 }
 
 #[test]

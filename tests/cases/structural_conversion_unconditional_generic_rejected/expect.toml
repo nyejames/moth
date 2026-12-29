@@ -8,14 +8,14 @@ message_contains = ["`to_string {this Label of Item -> String}`"]
 code = "MOTH-RULE-0097"
 reason = "conversion_conflict.declaration"
 path = "input/@entry.moth"
-line = 9
+line = 11
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 9
+line = 11
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 2
 path = "input/@entry.moth"
-line = 3
+line = 5

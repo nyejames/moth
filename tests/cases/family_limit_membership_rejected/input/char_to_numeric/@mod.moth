@@ -1,0 +1,13 @@
+Number = NUMERIC
+
+accept {
+    value Number -> Number
+:
+    return value
+}
+
+probe { -> Bool:
+    item Char = 'A'
+    kept = accept(item)
+    return true
+}

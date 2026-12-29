@@ -1,15 +1,18 @@
-Count type T = (value U8, tag T)
+T = {}
 
-double type T {
+Count of T = (value U8, tag T)
+
+double {
     count Count of T -> U8
 :
     return count.value + count.value
 }
 
-to_u8 type T {
+to_u8 {
     this Count of T -> U8
 :
     return double(this)
 }
 
-value U8 = cast Count(200, true) catch then 0
+count Count of Bool = Count(200, true)
+value U8 = cast count catch then 0

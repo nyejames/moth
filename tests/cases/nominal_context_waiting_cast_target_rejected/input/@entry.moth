@@ -1,0 +1,13 @@
+Item = {}
+Selected = {}
+
+Table of Item = (values [String -> Item])
+
+pick {
+    first Selected, second Selected -> Selected
+:
+    return first
+}
+
+known Table of String = Table(["one" -> cast 1])
+rejected = pick(Table(["one" -> cast 1]), known)

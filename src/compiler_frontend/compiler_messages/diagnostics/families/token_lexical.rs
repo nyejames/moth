@@ -20,10 +20,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 };
 use crate::compiler_frontend::compiler_messages::render::{
     render_common_syntax_mistake, render_compiler_capacity_exceeded,
-    render_expected_symbol_statement, render_expected_token, render_invalid_character,
-    render_invalid_expression, render_invalid_file_selector, render_invalid_number_literal,
-    render_invalid_path, render_invalid_scope_layout, render_invalid_string_escape,
-    render_missing_closing_delimiter, render_missing_collection_item,
+    render_expected_symbol_statement, render_expected_token, render_invalid_char_literal,
+    render_invalid_character, render_invalid_expression, render_invalid_file_selector,
+    render_invalid_number_literal, render_invalid_path, render_invalid_scope_layout,
+    render_invalid_string_escape, render_missing_closing_delimiter, render_missing_collection_item,
     render_missing_operator_operand, render_non_utf8_source, render_source_span_capacity,
     render_title_only, render_unclosed_source_scope, render_unexpected_end_of_file,
     render_unexpected_token, render_unexpected_trailing_comma,
@@ -100,6 +100,7 @@ impl FactCodec for CapacityResourceFact {
             CapacityResource::Store(resource) => 2 * GROUP_STRIDE + resource.code(),
             CapacityResource::PathNodes => 3 * GROUP_STRIDE + 1,
             CapacityResource::CustomTypeNesting => 3 * GROUP_STRIDE + 2,
+            CapacityResource::GeneratedSpecialization => 3 * GROUP_STRIDE + 3,
         };
         Ok(())
     }
@@ -112,6 +113,7 @@ impl FactCodec for CapacityResourceFact {
             2 => DiagnosticCapacityResource::from_code(code).map(CapacityResource::Store),
             3 if code == 1 => Some(CapacityResource::PathNodes),
             3 if code == 2 => Some(CapacityResource::CustomTypeNesting),
+            3 if code == 3 => Some(CapacityResource::GeneratedSpecialization),
             _ => None,
         }
     }
@@ -1266,6 +1268,13 @@ diagnostic_family! {
     }
 }
 
+unit_code! {
+    pub(crate) enum InvalidCharacterContext {
+        Ordinary = 1,
+        DirectiveNameStart = 2,
+    }
+}
+
 diagnostic_family! {
     INVALID_CHARACTER {
         internal: 1007,
@@ -1273,7 +1282,7 @@ diagnostic_family! {
         category: DiagnosticCategory::Syntax,
         severity: DiagnosticSeverity::Error,
         title: "Invalid character",
-        facts: [character: CharFact],
+        facts: [character: CharFact, context: UnitFact<InvalidCharacterContext>],
         labels: [],
         extra: None,
         ctor: generated invalid_character,
@@ -1319,6 +1328,14 @@ pub(crate) fn invalid_number_literal(
     })
 }
 
+unit_code! {
+    pub(crate) enum InvalidCharLiteralCode {
+        Empty = 1,
+        MissingClosingQuote = 2,
+        UnexpectedScalar = 3,
+    }
+}
+
 diagnostic_family! {
     INVALID_CHAR_LITERAL {
         internal: 1009,
@@ -1326,12 +1343,13 @@ diagnostic_family! {
         category: DiagnosticCategory::Syntax,
         severity: DiagnosticSeverity::Error,
         title: "Invalid character literal",
-        facts: [],
+        facts: [reason: UnitFact<InvalidCharLiteralCode>],
         labels: [],
         extra: None,
         ctor: generated invalid_char_literal,
+        reason_key: reason,
         view: InvalidCharLiteralView,
-        render: render_title_only,
+        render: render_invalid_char_literal,
     }
 }
 

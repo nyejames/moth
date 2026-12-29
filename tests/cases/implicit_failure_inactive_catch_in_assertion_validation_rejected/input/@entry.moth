@@ -1,10 +1,12 @@
 chosen #= false
 
-identity type T {value T  -> T:
+T = {}
+
+identity {value T  -> T:
     return value
 }
 
-message type T {marker T, value I32  -> String:
+message {marker T, value I32  -> String:
     if chosen {
         recovered = identity(value) catch then 0
         return "assertion proof marker"

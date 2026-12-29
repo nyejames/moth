@@ -8,6 +8,8 @@ display {this Label  -> String:
     return this.text
 }
 
-Holder type T is DISPLAY_TEXT = (
+T = DISPLAY_TEXT
+
+Holder of T = (
     value T,
 )

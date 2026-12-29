@@ -1,17 +1,19 @@
 Kid = (title String)
 
-Pick type T = (
+T = {}
+
+Pick of T = (
     :
     One = (item T),
     Two = (item T, spare T),
     Nothing,
 )
 
-choose type T {make {-> T} -> T:
+choose {make {-> T} -> T:
     return make()
 }
 
-apply type T {value T, change {input T -> T} -> T:
+apply {value T, change {input T -> T} -> T:
     return change(value)
 }
 
@@ -24,7 +26,7 @@ counted {value I64, change {input I64 -> I64} -> I64:
     return apply(value, change)
 }
 
-pick type T {choice Pick of T, take {item T -> String} -> String:
+pick {choice Pick of T, take {item T -> String} -> String:
     if choice {
         case One |item|: return take(item)
         case Two |item, spare|: return [:[take(item)][take(spare)]]
@@ -32,7 +34,7 @@ pick type T {choice Pick of T, take {item T -> String} -> String:
     }
 }
 
-make_pick type T {seed T, make {item T -> Pick of T} -> Pick of T:
+make_pick {seed T, make {item T -> Pick of T} -> Pick of T:
     return make(seed)
 }
 

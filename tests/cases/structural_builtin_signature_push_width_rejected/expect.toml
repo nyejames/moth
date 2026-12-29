@@ -8,7 +8,7 @@ message_contains = ["'push'", "I64", "I32"]
 code = "MOTH-RULE-0073"
 reason = "invalid_trait_conformance.parameter_type_mismatch"
 path = "input/@entry.moth"
-line = 12
+line = 14
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1

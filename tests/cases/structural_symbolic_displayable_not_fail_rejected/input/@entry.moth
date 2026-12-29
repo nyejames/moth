@@ -1,4 +1,6 @@
-receipt type Item is DISPLAYABLE {
+Item = DISPLAYABLE
+
+receipt {
     must NOT_FAIL,
     item Item -> String
 :

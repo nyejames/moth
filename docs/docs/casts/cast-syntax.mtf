@@ -52,9 +52,10 @@ The cast target must come from its immediate concrete receiver, such as:
 - a compiler-owned typed assertion argument
 - a `then` arm received by an explicitly typed value-producing block
 
-An unresolved generic parameter is not a target. A generic field supplies a
-target only after its expected result fixes the parameter. Generic inference
-does not look through a cast.
+A type parameter is not a cast target. A field whose type depends on a
+generic parameter supplies a target only when its receiving type already
+makes that field concrete. The destination never supplies type evidence to
+a generic call inside the cast operand.
 
 These positions do not supply a cast target:
 

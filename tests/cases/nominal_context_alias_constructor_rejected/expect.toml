@@ -1,0 +1,12 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0029"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0029"
+reason = "invalid_choice_variant.alias_constructor"
+path = "input/@entry.moth"
+line = 5
+column = 23
+count = 1

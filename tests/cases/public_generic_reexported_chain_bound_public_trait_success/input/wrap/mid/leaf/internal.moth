@@ -2,7 +2,9 @@ PUBLIC_DISPLAY = {
     display {This -> String}
 }
 
-identity type T is PUBLIC_DISPLAY {value T  -> T:
+T = PUBLIC_DISPLAY
+
+identity {value T  -> T:
     return value
 }
 

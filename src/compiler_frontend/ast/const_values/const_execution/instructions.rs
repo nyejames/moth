@@ -188,7 +188,7 @@ impl BodyCompiler<'_> {
     ) -> Result<(), ConstBodyRejection> {
         for node in body {
             let kind = match &node.kind {
-                NodeKind::LexicalScope { body } => {
+                NodeKind::LexicalScope { body, .. } => {
                     self.body_into(body, body_context, instructions)?;
                     continue;
                 }

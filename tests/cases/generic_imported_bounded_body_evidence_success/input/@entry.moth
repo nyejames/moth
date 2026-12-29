@@ -1,7 +1,10 @@
-@utils DISPLAY_TEXT, Label, Box, wrap
+@utils DISPLAY_TEXT, Label, Box, DisplayBox, wrap
 
-first = Box(Label(text = "a")).render()
+first_box DisplayBox of Label = DisplayBox(Label(text = "a"))
+first = first_box.render()
 second = wrap(Label(text = "42"))
-third = Box(Label(text = "b")).render()
+plain Box of Label = Box(Label(text = "b"))
+third_box DisplayBox of Label = DisplayBox(plain.value)
+third = third_box.render()
 $runtime
 [:[first] [second] [third]]

@@ -6,6 +6,56 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Downstream plans still describe delivered reusable generic prerequisites as pending
+
+Confirmed status mismatch. When revisiting the queued plans, reconcile [HTML vocabulary](./roadmap/plans/html-template-prerequisites.md) (`type` is available), [file-backed bindings](./roadmap/plans/file-backed-js-wat-and-core-math-plan.md) (trusted scalar evidence and instances are available) and the [package programme](./roadmap/plans/packages/first-party-package-programme.md) (explicit limits and contextual calls are available) with the progress matrix. This does not establish provider, package or public Math readiness.
+
+### A non-regular root config may block before discovery
+
+Static lead at `45c0d2712`. `src/build_system/project_config.rs` excludes directories but can pass a FIFO to `source_loading.rs` for a blocking read. Compare the selected-package regular-file check. In a bounded Unix child process test an exact `@config.moth` FIFO and a link to it with no writer. Require a typed refusal before any read, retaining the directory default and valid regular-link case.
+
+### A config link may read an excluded directory
+
+Static lead at `45c0d2712`. The root config loader checks containment and recovery names before reading but may follow `@config.moth` to `_private/settings.moth` before `source_tree_index.rs` applies the canonical ancestor exclusion. Compare a visible link, a hidden descendant, a selected `_` root and visible `_settings.moth`. Count reads before accepting settings. The eligibility test concerns ancestors below the selected root, not the leaf.
+
+### A later package input failure may discard an earlier charged diagnostic
+
+Static lead at `45c0d2712`. In `create_project_modules/compilation.rs`, `compile_source_package_inventories` can return `finalize_package_failure` without draining previous diagnosed modules and their source owners. Select independent `alpha` and `beta` builds: an unknown body name in `alpha`, then a missing required `$config` Bool in `beta`. Above a limit of one require both source excerpts exactly once, at one only the admitted error. Check the analogous synthetic-consumer exit, infrastructure dominance and successful-warning suppression.
+
+### An unread template candidate may affect the package error cutoff
+
+Static lead at `45c0d2712`. The package prelude predicate in `create_project_modules/compilation.rs` scans registered source slots, including unused `.mtf` files. Compare two independent failing packages at limit one before and after adding `alpha/notes.mtf`. If the first error switches to `beta`, compare the edge producer with prepared canonical jobs' `contains_moth_template`. Control for a selected `::Content` and a check-only consumer, which still need their providers.
+
+### Late HIR row exhaustion may lose the available producer site
+
+Incidental static lead at `45c0d2712`. `hir/private_failure_lane.rs` generates span-free loads when splitting a known statement. `hir/expression_store.rs` derives the `MOTH-SYNTAX-0037` exhaustion site solely from the new row. Use the test row limit to fail the first propagating split after initial construction. Check `ExpressionRows` at the multiply, no warnings or published result. Keep generated metadata span-free and distinguish exhaustion from allocator failure.
+
+### Distinct ordinary files can claim the same public origin
+
+Reproduced on `45c0d2712` and the generics candidate. In one module, expose two ordinary helpers' same-named `Box` declarations under distinct aliases. Both have the same `Shared` root role and the interface rejects duplicate canonical roots with `MOTH-INFRA-0001`. This differs from `@mod` versus helper exports, which have distinct roles. Check the source collision diagnostic before projection. Do not key origins by ordinary filenames: [public identity](./compiler-design-overview.md) must survive moving a declaration between helpers.
+
+### MON skips the decoded-byte charge for F16 midpoint comparisons
+
+- Static trace at `45c0d2712`. Hypothesis: with `n` a collection of `F16` and `max_decoded_bytes = 16`, `n = [1.00048828125]` succeeds. The unsigned token costs 13 bytes and the field name costs one byte each in parsing, validation and output. In `crates/moth-mon/src/reader.rs:1124-1130,1428-1453`, `validate_fixed` ignores the remaining budget.
+- This exact midpoint rounds correctly to 1, but `crates/moth-lexical/src/numeric/binary16.rs:91-98,240-249,268-270,338` also copies 12 authored digits and renders the exact midpoint into another string. The first copy alone would exceed the remaining byte and grows with trailing zeroes. These are separate numeric scratch buffers. The original token charge covers neither. The [MON service contract](./compiler-design-overview.md#publication-and-receiving-contracts) requires charging scratch before allocation.
+- Extend `tests/public_api/resources.rs` in `moth-mon` with this midpoint and the same-length `1.00000000000` control. If the extra copies remain, check for `DecodedBudget` at `$.n[0]` over bytes `5..18` before copying. A borrowed comparison with bounded local storage would remove the extra charge. Preserve the lexical tests for rounding on both sides of the tie.
+
+### MON exact-number defaults change after a document round trip
+
+- Static trace at `45c0d2712`. Give field `n` a collection of `Integer` with default `Value::Collection(vec![Value::Integer("1_2".into())])`. Decoding `()` returns the payload `"1_2"`. Encoding that result emits `(n = [1_2])`. Decoding again returns `"12"`. A scale-two `Decimal` default of `"1_2e-2"` likewise becomes `"12e-2"`.
+- In `crates/moth-mon/src/schema.rs:612-615,764-777,1078-1089` preparation validates normalised text but stores and expands the original spelling. `writer.rs:125-126,328-331` emits it verbatim. `reader.rs:1472-1530` returns the normalised spelling for explicit data. The magnitude survives and MON allows different output bytes, but the two decoded Rust values compare unequal. The [numeric handoff](./compiler-data-layout-design.md#retained-numeric-text-and-local-escape-decoding) specifies normalised exact reader results.
+- Extend `crates/moth-mon/tests/public_api/numeric.rs` to compare omitted, explicitly supplied and re-decoded values under one prepared schema. Check normalisation at default completion, retaining sign, scale, exponent spelling and rejection of misplaced separators. The same values without separators already agree.
+
+### An oversized MON input can produce a span ending inside a UTF-8 character
+
+- Static trace at `45c0d2712`. On a 64-bit host, consider valid text consisting of 2³¹ copies of `é` (2³² bytes). Both public readers correctly reject it with `InputBudget`, even under the default limit. In `crates/moth-mon/src/reader.rs:30-35,72-78,101-105`, `span_end` clips the end to `u32::MAX`. That odd offset splits the last two-byte character, so `str::get` cannot recover the excerpt from the original text.
+- The length check prevents integer wrap but cannot make this an [exact UTF-8 span](./compiler-data-layout-design.md#mon-spans-without-compiler-identity). Check the span decision with synthetic lengths at and above `u32::MAX` without allocating a large input. Use the existing absent-span case if the full range cannot be represented. Preserve the whole span for representable oversized inputs and the byte check before UTF-8 validation.
+
+### MON diagnoses a bare first sequence item as a map key
+
+- Incidental Diagnostics lead, static trace at `45c0d2712`. For a collection of `I32`, `n = [other]` gives `InvalidMapKey` at `$.n[0]`, while `n = [1, other]` gives `UnexpectedToken` at `$.n[1]`. Both rejections are correct. In `crates/moth-mon/src/reader.rs:750-764,826-853` the first item always enters `parse_map_key`, which rejects the name before checking for a direct arrow.
+- Compare both sequence positions with `n = [other -> 1]` in `rejects_bare_names_as_map_keys`. Keep the map-specific failure for the actual key and check the name span and index in each case.
+
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String -> I32] = ["Huw" -> 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
@@ -286,13 +336,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
 
-### Generic constructor arguments ignore a wrapper slot's receiving type
-
-- Found: 2026-12 value slots slice 1. The behaviour predates that slice.
-- Where: AST template contribution typing.
-- Observed: with `B type T = (v T)` and `w #[B of U64] = [:[from]]`, `[w:[B(2)]]` reports a mismatch between `[B of U64]` and `B of I32`. `a #[B of U64] = [B(2)]` infers `U64`.
-- Investigate: pass the slot's element type into generic inference for routed contributions.
-
 ### Selected-away text supplies skip compile-time evaluation
 
 - Found: 2026-12 value slots slice 2. The behaviour predates value slots, because untyped text slots do the same.
@@ -332,7 +375,7 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
   - Two parameters with one concrete type and different bounds report `MOTH-RULE-0047` for `held = y` then `held.size(...)`, if the traits name the inputs differently or take a callback. `y.size(...)` works.
   - Wherever the generic body can see the method, the method's own names win for the same `held` form, for a loop item, a `case` capture, a closure input or a field such as `b.v.weigh(...)`. With `A = {weigh {This, a I32, b I32 -> String}}` and `weigh {this L, b I32, a I32 ...}`, `held.weigh(a = 1, b = 2)` swaps the two values. **This is silent wrong output.** `x.weigh(...)` on the parameter itself is correct.
   - The same receivers skip a guarantee that only the requirement's callback asks for: `h.w({n: return n + 1})` against `must NOT_FAIL` compiles where the method is visible and reports `MOTH-RULE-0091` when it's imported.
-- Investigate: keep the requirement that checking the generic body selected for each call, then look up only its method in each instance. The roadmap schedules this after structural matching and reusable generics, so don't redesign the Alpha receiver paths for it.
+- Investigate: recheck the cases in the delivered syntax. Preserve the requirement selected while checking the generic body and resolve only its implementation in each instance. The roadmap queues receiver provenance before bounded generic scaling.
 
 ### A trait requirement accepts a mistyped default on a callback's input
 
@@ -348,11 +391,11 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: `x T? = none` reports `MOTH-RULE-0053` and suggests the optional annotation it already has. `x [T] = []` and `x [String -> T] = [->]` report `MOTH-TYPE-0002`. `x T = 2` reports the real cause, that a default can't depend on a generic parameter.
 - Investigate: refuse the default before parsing it.
 
-### A constant can't project from a generic constructor over a number
+### A field default can't project from a constructor over a constant call
 
 - Found: 2026-12 post-closures hardening.
-- Where: numeric completion of a constant initializer or parameter default, `complete_numeric_initializer` in `src/compiler_frontend/ast/statements/numeric_body_completion.rs`.
-- Observed: with `B type T = (v T)` and `P = (v I32)`, `y #= B(2).v` reports `MOTH-RULE-0053`, "Constant 'y' is not compile-time resolvable". `y #= P(2).v`, `y #= B("a").v` and `b #= B(2)` with `y #= b.v` all fold. A parameter default such as `x I32 = B(2).v` is refused in the same way. A field default is stricter: `Z = (x I32 = P(k(1)).v)` with a const function `k` is refused, although a constant and a parameter default both fold it.
+- Where: numeric completion of a field default, `complete_numeric_initializer` in `src/compiler_frontend/ast/statements/numeric_body_completion.rs`.
+- Observed: with `P = (v I32)` and a const function `k`, `Z = (x I32 = P(k(1)).v)` is refused, although a constant and a parameter default both fold it.
 - Investigate: fold the field read once the constructor's numbers are settled.
 
 ### Const functions accept an optional map in a value slot
@@ -374,7 +417,7 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Found: 2026-12 constraint contracts measurement. It predates that work: `bf97dd981` gives the same times.
 - Where: not located. Generic materialisation is the first place to look.
 - Observed: one file repeats a generic type, a two-method trait with its conformance, a bounded generic function and one use of each. A release `moth check` takes 44 ms for 20 copies, 200 ms for 40, 1.5 s for 80 and 14.7 s for 160. At 40 copies it uses about 296 MB. 1,500 plain functions take 70 ms.
-- Investigate: which stage repeats work over every other template or instance. The roadmap schedules this after structural matching and reusable generics, so don't optimise the Alpha generic paths for it.
+- Investigate: after the receiver provenance check, rewrite the workload in the delivered syntax and identify which stage repeats work across templates or instances. The timings above are historical, not measurements of the current implementation.
 
 ### A constant map infers different value types depending on entry order
 

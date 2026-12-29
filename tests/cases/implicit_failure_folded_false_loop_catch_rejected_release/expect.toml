@@ -11,4 +11,4 @@ code = "MOTH-RULE-0051"
 occurrence = 1
 reason = "invalid_fallible_handling.catch_on_non_fallible"
 path = "input/sub/@mod.moth"
-line = 8
+line = 10

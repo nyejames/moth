@@ -16,7 +16,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstValuePayload, ConstValueStore, ConstValueVisit, StoredConstTemplate,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
-use crate::compiler_frontend::ast::templates::template_control_flow::BindingTest;
+use crate::compiler_frontend::ast::templates::template_control_flow::{BindingTest, ChoiceTag};
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
     GenericParameterOriginResolver, project_type_id_to_canonical_identity,
@@ -1154,6 +1154,17 @@ impl TemplateExport<'_, '_, '_> {
                     BindingTest::Is(value) => BindingTest::Is(*value),
                     BindingTest::Present(type_id) => {
                         BindingTest::Present(self.type_identity(*type_id)?)
+                    }
+                    BindingTest::ChoiceTag(ChoiceTag { type_id, variant }) => {
+                        BindingTest::ChoiceTag(ChoiceTag {
+                            type_id: self.type_identity(*type_id)?,
+                            variant: resolve_choice_variant_name(
+                                *type_id,
+                                *variant,
+                                self.context.type_environment,
+                                self.context.string_table,
+                            )?,
+                        })
                     }
                     BindingTest::Equals { value, negated } => BindingTest::Equals {
                         value: self.slot_value(value)?,

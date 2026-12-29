@@ -1,0 +1,41 @@
+@catalog PublishedReport as CargoReport, select_caption, select_caption_named, MEASURABLE as SIZED, keep, keep_number, keep_count
+
+read_size {
+    value Measured -> I32
+:
+    return value.length()
+}
+
+Measured = SIZED
+
+Marker = (size I32)
+
+length {
+    this Marker -> I32
+:
+    return this.size
+}
+
+serial I16 = 42
+primary String = "stock"
+backup String = "reserve"
+signal = Marker(2)
+spare = Marker(7)
+ready [I32] = [1, 2, 3]
+short String = "go"
+
+report CargoReport of I16, String = CargoReport(primary, serial)
+report_caption String = report.read_payload()
+field_serial I16 = report.serial
+retained I16 = keep_number(keep(field_serial))
+count I64 = 5_000_000_000
+carried I64 = keep_count(count)
+
+loaded String = select_caption(signal, report_caption, fallback = backup, right = ready)
+rerouted Marker = select_caption(ready, signal, right = short, fallback = spare)
+named String = select_caption_named(signal, report_caption, ready, backup)
+loaded_size = read_size(loaded)
+rerouted_size = read_size(rerouted)
+
+$runtime
+[:[retained]/[carried];[loaded]/[loaded_size];[rerouted_size];[named]]

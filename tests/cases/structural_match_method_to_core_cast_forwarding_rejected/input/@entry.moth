@@ -2,10 +2,13 @@ TEXT_METHOD = {
     to_string {This -> String},
 }
 
-to_text type Item is CASTABLE_TO_STRING {item Item -> String:
+Item = CASTABLE_TO_STRING
+ItemTextMethod = TEXT_METHOD
+
+to_text {item Item -> String:
     return cast item
 }
 
-unused type Item is TEXT_METHOD {item Item -> String:
+unused {item ItemTextMethod -> String:
     return to_text(item)
 }

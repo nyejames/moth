@@ -7,6 +7,7 @@
 
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
+use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
 /// Classification of an expression's compile-time foldability.
@@ -66,6 +67,11 @@ pub(crate) enum ResolvedCastEvidence {
     /// The concrete body replays the bound using the request's intrinsic policy or installed
     /// callable. This marker is discarded with the validation AST and never reaches HIR.
     GenericBound,
+
+    /// Validation-only proof of a numeric write-back. Concrete replay selects its exact policy.
+    GenericStoreConversion {
+        failure_codes: &'static [BuiltinErrorCode],
+    },
 }
 
 /// Delivery context for a resolved cast; pair fallibility is selected independently.

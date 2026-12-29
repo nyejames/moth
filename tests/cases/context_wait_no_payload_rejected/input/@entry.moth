@@ -1,0 +1,5 @@
+Item = {}
+Number = INTEGER
+make { -> Number: return 0 }
+choose {fallback Item?, candidate Item -> Item: return candidate}
+result = choose(none, make())

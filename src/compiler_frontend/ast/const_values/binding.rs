@@ -1047,6 +1047,7 @@ impl PatternProjection<'_, '_, '_, '_> {
                         .try_map(
                             |&(_, type_id)| Ok::<_, std::convert::Infallible>(type_id),
                             |constant| Ok(constant.clone()),
+                            |&tag| Ok(tag),
                         )
                         .unwrap_or_else(|never| match never {}),
                     body: self.pieces(body, output, None)?,

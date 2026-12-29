@@ -81,7 +81,9 @@ show_maybe_numbers { values [I32?] -> String :
     return rendered
 }
 
-gr type T { v T -> [T] :
+T = {}
+
+gr { v T -> [T] :
     wr #[T] = [:[from r T]]
     return [wr:[in r:[v]]]
 }

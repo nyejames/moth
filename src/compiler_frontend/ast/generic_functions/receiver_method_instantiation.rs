@@ -7,7 +7,7 @@
 //!      their actual receiver argument; retained chains provide a known concrete receiver TypeId
 //!      without fabricating an expression or place.
 
-use super::calls::GenericReceiverInferenceFacts;
+use super::calls::{GenericReceiverInferenceFacts, source_generic_instance_request};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, ParameterSlot,
@@ -18,8 +18,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::generic_functions::{
     GenericCallExpectedContext, GenericFunctionInferenceInput, GenericFunctionInstantiationRequest,
-    GenericFunctionTemplate, infer_generic_function_call, recursive_generic_function_instantiation,
-    validate_generic_function_bound_evidence,
+    GenericFunctionTemplate, infer_generic_function_call, validate_generic_function_bound_evidence,
 };
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -29,6 +28,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use std::rc::Rc;
 
 /// Receiver facts accepted by generic receiver-method inference.
 ///
@@ -69,7 +69,7 @@ pub(crate) struct GenericReceiverMethodInstantiationInput<'a, 'interner> {
 /// One concrete receiver-method instance ready for AST emission.
 pub(crate) struct GenericReceiverMethodInstantiation {
     pub(crate) instance_path: PathId,
-    pub(crate) signature: FunctionSignature,
+    pub(crate) signature: Rc<FunctionSignature>,
     pub(crate) request: GenericFunctionInstantiationRequest,
     /// Present only when inference received the actual hidden receiver argument.
     pub(crate) receiver_argument: Option<CallArgument<OwnedExpr>>,
@@ -164,7 +164,7 @@ fn infer_receiver_method_instance(
 ) -> Result<
     (
         PathId,
-        FunctionSignature,
+        Rc<FunctionSignature>,
         GenericFunctionInstantiationRequest,
     ),
     ExpressionParseError,
@@ -195,7 +195,7 @@ fn infer_receiver_method_instance(
     })?;
     let selected_evidence = validate_generic_function_bound_evidence(
         template,
-        inference.key.type_arguments.as_ref(),
+        &inference,
         scope_context,
         type_interner.environment(),
         path_fork,
@@ -203,25 +203,16 @@ fn infer_receiver_method_instance(
         call_span,
     )?;
 
-    if scope_context.is_generic_function_instantiation_active(&inference.key) {
-        return Err(recursive_generic_function_instantiation(
-            path_fork.component(template.function_path),
-            call_span,
-        )
-        .into());
-    }
-
-    Ok((
-        inference.instance_path,
-        inference.signature,
-        GenericFunctionInstantiationRequest {
-            declaration_identity: template.declaration_identity.clone(),
-            evidence: selected_evidence,
-            key: inference.key,
-            instance_path: inference.instance_path,
-            call_span,
-        },
-    ))
+    let request = source_generic_instance_request(
+        template,
+        inference.key,
+        selected_evidence,
+        scope_context,
+        path_fork,
+        string_table,
+        call_span,
+    )?;
+    Ok((request.instance_path, inference.signature, request))
 }
 
 /// Instantiates the generic receiver method named by one user-defined cast evidence method.

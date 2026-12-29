@@ -1,0 +1,45 @@
+Real = FLOAT
+
+float_div {
+    left Real, right Real -> Real, Error!
+:
+    return left / right
+}
+
+-- Same FLOAT parameter keeps T for real division at F16, F32 and F64.
+f16_a F16 = 7.0
+f16_b F16 = 2.0
+d16 F16 = float_div(f16_a, f16_b) catch then 0.0
+assert(d16 is 3.5)
+
+f16_one F16 = 1.0
+f16_three F16 = 3.0
+d16_third F16 = float_div(f16_one, f16_three) catch then 0.0
+assert(d16_third is 0.333251953125)
+
+-- F16 finiteness completes at F16 before any wider carrier could hide overflow.
+f16_max F16 = 65504.0
+f16_half F16 = 0.5
+d16_ov F16 = float_div(f16_max, f16_half) catch then 0.0
+assert(d16_ov is 0.0)
+
+f32_a F32 = 9.0
+f32_b F32 = 2.0
+d32 F32 = float_div(f32_a, f32_b) catch then 0.0
+assert(d32 is 4.5)
+
+f64_a F64 = 7.5
+f64_b F64 = 3.0
+d64 F64 = float_div(f64_a, f64_b) catch then 0.0
+assert(d64 is 2.5)
+
+f64_zero F64 = 0.0
+zero_caught F64 = float_div(f64_a, f64_zero) catch then -1.0
+assert(zero_caught is -1.0)
+
+third16_ok = d16_third is 0.333251953125
+ov_caught_ok = d16_ov is 0.0
+zero_caught_ok = zero_caught is -1.0
+
+$runtime
+[:float_div [d16]/[d32]/[d64] third=[third16_ok] fails=[ov_caught_ok]/[zero_caught_ok]]

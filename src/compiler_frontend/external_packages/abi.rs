@@ -61,6 +61,10 @@ impl ExternalAbiType {
 ///       content policies such as string content use dedicated variants.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ExternalSignatureType {
+    /// Declaration-local position in an officially registered scalar signature.
+    NumericParameter(u32),
+    /// An exact semantic scale, not a new foreign ABI carrier.
+    Decimal(moth_lexical::numeric::decimal::NumberScale),
     /// Fixed foreign representation and its corresponding Moth type.
     Abi(ExternalAbiType),
     BuiltinError,
@@ -105,6 +109,8 @@ impl ExternalSignatureType {
     ) -> Option<crate::compiler_frontend::datatypes::ids::TypeId> {
         match self {
             Self::Abi(abi_type) => abi_type.to_type_id(type_environment),
+            Self::NumericParameter(_) => None,
+            Self::Decimal(scale) => Some(type_environment.intern_number(*scale)),
             Self::BuiltinError => Some(builtin_error_type_id),
             Self::External(type_id) => Some(type_environment.intern_external(*type_id)),
             // StringContent resolves to the canonical String TypeId so escaped slices, owned
@@ -130,6 +136,8 @@ impl ExternalSignatureType {
     ) -> Option<crate::compiler_frontend::datatypes::ids::TypeId> {
         match self {
             Self::Abi(abi_type) => abi_type.to_type_id(type_environment),
+            Self::NumericParameter(_) => None,
+            Self::Decimal(scale) => Some(type_environment.intern_number(*scale)),
             // BuiltinError is not expected in parameter position; treat as unknown.
             Self::BuiltinError => None,
             Self::External(type_id) => Some(type_environment.intern_external(*type_id)),

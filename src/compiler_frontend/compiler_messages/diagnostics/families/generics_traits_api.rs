@@ -29,17 +29,20 @@ use crate::compiler_frontend::compiler_messages::render::{
     render_invalid_generic_instantiation, render_invalid_generic_parameter,
     render_invalid_receiver_declaration, render_invalid_this_usage,
     render_invalid_trait_conformance, render_invalid_trait_keyword_usage,
-    render_private_type_in_exported_api, render_title_only, render_trait_name_used_as_type,
-    render_trait_private_surface_leak, render_unknown_trait,
+    render_numeric_family_diagnostic, render_private_type_in_exported_api, render_title_only,
+    render_trait_name_used_as_type, render_trait_private_surface_leak, render_unknown_trait,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticSeverity, GenericApplicationErrorReason, GenericInferenceSubject,
+    DiagnosticOperator, DiagnosticSeverity, GenericApplicationErrorReason, GenericInferenceSubject,
     InvalidFunctionSignatureReason, InvalidGenericInstantiationReason,
     InvalidGenericParameterReason, InvalidReceiverDeclarationReason, InvalidThisUsageReason,
     InvalidTraitConformanceReason, InvalidTraitKeywordUsageReason, PublicGenericOwnerKind,
 };
 use crate::compiler_frontend::datatypes::generic_bindings::BindingConflict;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::numeric_operators::GenericNumericError;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -71,10 +74,7 @@ unit_code! {
 unit_code! {
     pub(crate) enum InvalidGenericParameterCode {
         EmptyParameterList = 1,
-        BoundsMustUseIs = 2,
-        ListMustStayWithHeader = 3,
         InvalidToken = 4,
-        DuplicateTraitBound = 5,
     }
 }
 
@@ -82,10 +82,7 @@ impl InvalidGenericParameterCode {
     pub(crate) fn of(reason: &InvalidGenericParameterReason) -> Self {
         match reason {
             InvalidGenericParameterReason::EmptyParameterList => Self::EmptyParameterList,
-            InvalidGenericParameterReason::BoundsMustUseIs => Self::BoundsMustUseIs,
-            InvalidGenericParameterReason::ListMustStayWithHeader => Self::ListMustStayWithHeader,
             InvalidGenericParameterReason::InvalidToken { .. } => Self::InvalidToken,
-            InvalidGenericParameterReason::DuplicateTraitBound => Self::DuplicateTraitBound,
         }
     }
 
@@ -109,10 +106,7 @@ impl InvalidGenericParameterCode {
     ) -> Option<InvalidGenericParameterReason> {
         Some(match self {
             Self::EmptyParameterList => InvalidGenericParameterReason::EmptyParameterList,
-            Self::BoundsMustUseIs => InvalidGenericParameterReason::BoundsMustUseIs,
-            Self::ListMustStayWithHeader => InvalidGenericParameterReason::ListMustStayWithHeader,
             Self::InvalidToken => InvalidGenericParameterReason::InvalidToken { found: found? },
-            Self::DuplicateTraitBound => InvalidGenericParameterReason::DuplicateTraitBound,
         })
     }
 }
@@ -854,7 +848,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Invalid function signature",
         facts: [code: UnitFact<InvalidFunctionSignatureCode>, found: OptTokenFact],
-        labels: [],
+        labels: [LabelMessageCode::PREVIOUS_DECLARATION],
         extra: None,
         ctor: manual,
         reason_key: code,
@@ -1418,7 +1412,7 @@ diagnostic_family! {
             owner_name: StringFact,
             trait_name: StringFact,
         ],
-        labels: [],
+        labels: [LabelMessageCode::TRAIT_REQUIREMENT_SITE],
         extra: None,
         ctor: generated generic_bound_private_surface_leak,
         view: GenericBoundPrivateSurfaceLeakView,
@@ -1657,6 +1651,326 @@ pub(crate) fn duplicate_trait_requirement(
     }
 }
 
+unit_code! {
+    impl NumericFamily {
+        Numeric = 1,
+        Integer = 2,
+        SignedInteger = 3,
+        Float = 4,
+        Dec = 5,
+        Int16Plus = 6,
+        Int32Plus = 7,
+        Float32Plus = 8,
+    }
+}
+
+unit_code! {
+    pub(crate) enum NumericFamilyDiagnosticCode {
+        Mismatch = 1,
+        UnsupportedOperator = 2,
+        VaryingResult = 3,
+        InvalidLiteral = 4,
+    }
+}
+
+/// Typed facts shared by the four numeric-family limit failure shapes of `MOTH-RULE-0099`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GenericNumericShape<Type> {
+    FamilyMismatch {
+        required: NumericFamily,
+        actual: Type,
+        witness: Option<NumericScalar>,
+    },
+    UnsupportedOperator {
+        operator: DiagnosticOperator,
+        left: Type,
+        right: Option<Type>,
+        family: NumericFamily,
+        left_witness: NumericScalar,
+        right_witness: Option<NumericScalar>,
+    },
+    VaryingResult {
+        operator: DiagnosticOperator,
+        left: Type,
+        right: Option<Type>,
+        family: NumericFamily,
+        first_result: [NumericScalar; 3],
+        second_result: [NumericScalar; 3],
+        alternate: Option<NumericScalar>,
+    },
+    InvalidLiteral {
+        text: StringId,
+        family: NumericFamily,
+        witness: NumericScalar,
+    },
+}
+
+impl<Type> GenericNumericShape<Type> {
+    pub(crate) fn code(&self) -> NumericFamilyDiagnosticCode {
+        match self {
+            Self::FamilyMismatch { .. } => NumericFamilyDiagnosticCode::Mismatch,
+            Self::UnsupportedOperator { .. } => NumericFamilyDiagnosticCode::UnsupportedOperator,
+            Self::VaryingResult { .. } => NumericFamilyDiagnosticCode::VaryingResult,
+            Self::InvalidLiteral { .. } => NumericFamilyDiagnosticCode::InvalidLiteral,
+        }
+    }
+}
+
+/// Packs two scalar codes into one word in 16-bit slots. `NumericScalar::code` peaks near 269
+/// (`FixedScalar::ALL` plus Dec0..=Dec256 with `NumberScale::MAX == 256`), far below `u16::MAX`.
+fn encode_scalar_slots(first: NumericScalar, second: Option<NumericScalar>) -> u32 {
+    first.code() | (second.map_or(0, UnitCode::code) << 16)
+}
+
+fn decode_scalar_slots(word: u32) -> Option<(NumericScalar, Option<NumericScalar>)> {
+    let first = NumericScalar::from_code(word & 0xFFFF)?;
+    let second_code = word >> 16;
+    let second = if second_code == 0 {
+        None
+    } else {
+        Some(NumericScalar::from_code(second_code)?)
+    };
+    Some((first, second))
+}
+
+// A varying result is possible only on fixed-width pairs: decimal mixes
+// either preserve their scale or have an unsupported substitution. Each
+// 16-bit example holds three fixed-scalar codes (left, right and result).
+fn encode_example(example: [NumericScalar; 3]) -> u32 {
+    let [left, right, result] = example.map(|value| {
+        let code = value.code();
+        assert!(code <= 0x1f);
+        code
+    });
+    left | right << 5 | result << 10
+}
+
+fn decode_example(word: u32) -> Option<[NumericScalar; 3]> {
+    Some([
+        NumericScalar::from_code(word & 0x1f)?,
+        NumericScalar::from_code((word >> 5) & 0x1f)?,
+        NumericScalar::from_code((word >> 10) & 0x1f)?,
+    ])
+}
+
+fn decode_optional_scalar(code: u32) -> Option<Option<NumericScalar>> {
+    if code == 0 {
+        return Some(None);
+    }
+    NumericScalar::from_code(code).map(Some)
+}
+
+/// Tagged four-word storage for all four numeric-family shapes, keeping type facts in words 2 and 3
+/// (`PENDING_MASK = 0b1100`). Word 0 packs its tag in bits `0..8`; remaining byte/halfword fields never overlap.
+pub(crate) struct GenericNumericFact;
+
+impl FactCodec for GenericNumericFact {
+    type Draft = GenericNumericShape<TypeId>;
+    type Durable = GenericNumericShape<TypeDisplayId>;
+    const WORDS: usize = 4;
+    const PENDING_MASK: u8 = 0b1100;
+
+    fn pending_mask(draft: &Self::Draft) -> u8 {
+        match draft {
+            GenericNumericShape::FamilyMismatch { .. } => 0b0100,
+            GenericNumericShape::UnsupportedOperator { .. }
+            | GenericNumericShape::VaryingResult { .. } => 0b1100,
+            GenericNumericShape::InvalidLiteral { .. } => 0,
+        }
+    }
+
+    fn encode(draft: &Self::Draft, words: &mut [u32]) -> Result<(), FactCapacityError> {
+        words.fill(0);
+        let tag = draft.code().code();
+        match draft {
+            GenericNumericShape::FamilyMismatch {
+                required,
+                actual,
+                witness,
+            } => {
+                words[0] = tag | (required.code() << 8) | (witness.map_or(0, UnitCode::code) << 16);
+                TypeFact::encode(actual, &mut words[2..3])?;
+            }
+            GenericNumericShape::UnsupportedOperator {
+                operator,
+                left,
+                right,
+                family,
+                left_witness,
+                right_witness,
+            } => {
+                words[0] = tag | (operator.code() << 8) | (family.code() << 16);
+                words[1] = encode_scalar_slots(*left_witness, *right_witness);
+                TypeFact::encode(left, &mut words[2..3])?;
+                OptTypeFact::encode(right, &mut words[3..4])?;
+            }
+            GenericNumericShape::VaryingResult {
+                operator,
+                left,
+                right,
+                family,
+                first_result,
+                second_result,
+                alternate,
+            } => {
+                words[0] = tag
+                    | (operator.code() << 8)
+                    | (family.code() << 16)
+                    | (alternate.map_or(0, UnitCode::code) << 24);
+                words[1] = encode_example(*first_result) | (encode_example(*second_result) << 16);
+                TypeFact::encode(left, &mut words[2..3])?;
+                OptTypeFact::encode(right, &mut words[3..4])?;
+            }
+            GenericNumericShape::InvalidLiteral {
+                text,
+                family,
+                witness,
+            } => {
+                words[0] = tag | (family.code() << 8) | (witness.code() << 16);
+                StringFact::encode(text, &mut words[1..2])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn decode(words: &[u32]) -> Option<Self::Durable> {
+        let header = *words.first()?;
+        let tag = NumericFamilyDiagnosticCode::from_code(header & 0xFF)?;
+        match tag {
+            NumericFamilyDiagnosticCode::Mismatch => Some(GenericNumericShape::FamilyMismatch {
+                required: NumericFamily::from_code((header >> 8) & 0xFF)?,
+                actual: TypeFact::decode(words.get(2..3)?)?,
+                witness: decode_optional_scalar(header >> 16)?,
+            }),
+            NumericFamilyDiagnosticCode::UnsupportedOperator => {
+                let (left_witness, right_witness) = decode_scalar_slots(*words.get(1)?)?;
+                Some(GenericNumericShape::UnsupportedOperator {
+                    operator: DiagnosticOperator::from_code((header >> 8) & 0xFF)?,
+                    left: TypeFact::decode(words.get(2..3)?)?,
+                    right: OptTypeFact::decode(words.get(3..4)?)?,
+                    family: NumericFamily::from_code((header >> 16) & 0xFF)?,
+                    left_witness,
+                    right_witness,
+                })
+            }
+            NumericFamilyDiagnosticCode::VaryingResult => {
+                let examples = *words.get(1)?;
+                Some(GenericNumericShape::VaryingResult {
+                    operator: DiagnosticOperator::from_code((header >> 8) & 0xFF)?,
+                    left: TypeFact::decode(words.get(2..3)?)?,
+                    right: OptTypeFact::decode(words.get(3..4)?)?,
+                    family: NumericFamily::from_code((header >> 16) & 0xFF)?,
+                    first_result: decode_example(examples)?,
+                    second_result: decode_example(examples >> 16)?,
+                    alternate: decode_optional_scalar(header >> 24)?,
+                })
+            }
+            NumericFamilyDiagnosticCode::InvalidLiteral => {
+                Some(GenericNumericShape::InvalidLiteral {
+                    text: StringFact::decode(words.get(1..2)?)?,
+                    family: NumericFamily::from_code((header >> 8) & 0xFF)?,
+                    witness: NumericScalar::from_code(header >> 16)?,
+                })
+            }
+        }
+    }
+
+    fn remap_ids(words: &mut [u32], remap: IdRemap<'_>) -> Result<(), FactCapacityError> {
+        if NumericFamilyDiagnosticCode::from_code(words[0] & 0xFF)
+            == Some(NumericFamilyDiagnosticCode::InvalidLiteral)
+        {
+            return StringFact::remap_ids(&mut words[1..2], remap);
+        }
+        Ok(())
+    }
+}
+
+diagnostic_family! {
+    NUMERIC_FAMILY {
+        internal: 3099,
+        stable: "MOTH-RULE-0099",
+        category: DiagnosticCategory::Rule,
+        severity: DiagnosticSeverity::Error,
+        title: "Numeric family limit not satisfied",
+        facts: [shape: GenericNumericFact],
+        labels: [],
+        extra: None,
+        ctor: manual,
+        reason_key: shape,
+        view: NumericFamilyView,
+        render: render_numeric_family_diagnostic,
+    }
+}
+
+pub(crate) fn numeric_family_mismatch(
+    required: NumericFamily,
+    actual: TypeId,
+    witness: Option<NumericScalar>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    DiagnosticDraft::with_facts(&NUMERIC_FAMILY, span, |cursor| {
+        cursor.push::<GenericNumericFact>(&GenericNumericShape::FamilyMismatch {
+            required,
+            actual,
+            witness,
+        })
+    })
+}
+
+pub(crate) fn generic_numeric_operator(
+    operator: DiagnosticOperator,
+    left: TypeId,
+    right: Option<TypeId>,
+    family: NumericFamily,
+    error: GenericNumericError,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let shape = match error {
+        GenericNumericError::Unsupported {
+            left: left_witness,
+            right: right_witness,
+        } => GenericNumericShape::UnsupportedOperator {
+            operator,
+            left,
+            right,
+            family,
+            left_witness,
+            right_witness,
+        },
+        GenericNumericError::VaryingResult {
+            left: first_result,
+            right: second_result,
+            alternate,
+        } => GenericNumericShape::VaryingResult {
+            operator,
+            left,
+            right,
+            family,
+            first_result,
+            second_result,
+            alternate,
+        },
+    };
+    DiagnosticDraft::with_facts(&NUMERIC_FAMILY, span, |cursor| {
+        cursor.push::<GenericNumericFact>(&shape)
+    })
+}
+
+pub(crate) fn generic_numeric_literal(
+    text: StringId,
+    family: NumericFamily,
+    witness: NumericScalar,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    DiagnosticDraft::with_facts(&NUMERIC_FAMILY, span, |cursor| {
+        cursor.push::<GenericNumericFact>(&GenericNumericShape::InvalidLiteral {
+            text,
+            family,
+            witness,
+        })
+    })
+}
+
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
     INVALID_GENERIC_APPLICATION,
     INVALID_GENERIC_PARAMETER,
@@ -1675,4 +1989,5 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     DUPLICATE_PUBLIC_EXPORT,
     CASE_CONFLICTING_PUBLIC_EXPORT_ROUTE,
     PRIVATE_TYPE_IN_EXPORTED_API,
+    NUMERIC_FAMILY,
 ];

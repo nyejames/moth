@@ -17,6 +17,7 @@ use crate::compiler_frontend::ast::statements::match_patterns::MatchArm;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 use super::receiver::RetainedValueBlock;
 
@@ -412,6 +413,8 @@ pub struct ValueLexicalScope {
     pub scope: PathId,
     pub result_type_ids: Vec<TypeId>,
     pub(crate) folded_result: bool,
+    /// Provenance of the erased static condition that selected `body`; empty otherwise.
+    pub(crate) condition_provenance: SyntheticInterfaceProvenance,
 }
 
 /// Full value-producing match block.

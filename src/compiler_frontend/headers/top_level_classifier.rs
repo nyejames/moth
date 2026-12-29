@@ -6,7 +6,9 @@
 
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{DiagnosticDraft, InvalidDeclarationReason};
-use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
+use crate::compiler_frontend::declaration_syntax::signature_members::bare_field_reference_end;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRef, TokenTag,
 };
@@ -132,14 +134,14 @@ pub(super) enum SymbolStatementStart {
     ValueBinding,
     /// `name #= ...` or `name #Type = ...`.
     CompileTimeBinding,
-    /// A named callable with `{`, `#{` or a `type` generic clause.
+    /// A named callable with `{` or `#{`.
     Function,
-    /// `Name = (fields : variants)`.
+    /// `Name = (fields : variants)` or `Name of Generic = (...)`.
     Custom,
     /// `name as ...`.
     TypeAlias,
-    /// `NAME = { ... }`.
-    Trait,
+    /// `Name = { ... }`, either a trait or an unrestricted generic.
+    Requirements,
     /// Not a declaration start.
     Other,
 }
@@ -148,19 +150,42 @@ pub(super) enum SymbolStatementStart {
 ///
 /// WHAT: reads shapes/spans on demand for canonical source callers.
 /// WHY: keeps the same offsets without a second implementation or retained references.
-pub(crate) fn classify_symbol_statement_start_at_source(
-    tokens: &crate::compiler_frontend::tokenizer::tokens::SourceTokens,
+pub(super) fn classify_symbol_statement_start_at_source(
+    tokens: &SourceTokens,
     follower_index: usize,
+    strings: &StringTable,
 ) -> SymbolStatementStart {
-    classify_symbol_statement_start_at_scanned(TokenFactView::from_source(tokens), follower_index)
+    let tokens = TokenFactView::from_source(tokens);
+    let marker = classify_symbol_statement_marker(tokens, follower_index);
+    if marker != SymbolStatementStart::ValueBinding {
+        return marker;
+    }
+
+    let mut rhs = follower_index + 1;
+    while tokens
+        .get(rhs)
+        .is_some_and(|token| token.tag == TokenTag::NEWLINE)
+    {
+        rhs += 1;
+    }
+    match tokens.get(rhs).map(|token| token.tag) {
+        Some(TokenTag::OPEN_CURLY) => SymbolStatementStart::Requirements,
+        Some(TokenTag::OPEN_PARENTHESIS) => {
+            let members = tokens
+                .cursor_at(rhs + 1)
+                .expect("the opening parenthesis before these members is in the view");
+            if starts_custom_members(members, true, strings) {
+                SymbolStatementStart::Custom
+            } else {
+                marker
+            }
+        }
+        _ => marker,
+    }
 }
 
-/// Tag-based follower classification over short-lived indexed facts.
-///
-/// WHAT: classifies the token after an already-read symbol over short-lived indexed facts.
-/// WHY: indexed views read only the follower and its bounded lookahead instead of
-///      retaining a second indexed copy per query.
-pub(crate) fn classify_symbol_statement_start_at_scanned(
+/// Dependency continuation only needs the marker, not the kind of an assignment's RHS.
+pub(super) fn classify_symbol_statement_marker(
     tokens: TokenFactView<'_>,
     follower_index: usize,
 ) -> SymbolStatementStart {
@@ -169,14 +194,9 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
     };
 
     match follower.tag {
-        TokenTag::OPEN_CURLY | TokenTag::TYPE => SymbolStatementStart::Function,
-        TokenTag::ASSIGN => match tokens.get(follower_index + 1).map(|token| token.tag) {
-            Some(TokenTag::OPEN_CURLY) => SymbolStatementStart::Trait,
-            Some(TokenTag::OPEN_PARENTHESIS) if starts_custom_type(tokens, follower_index + 2) => {
-                SymbolStatementStart::Custom
-            }
-            _ => SymbolStatementStart::ValueBinding,
-        },
+        TokenTag::OPEN_CURLY => SymbolStatementStart::Function,
+        TokenTag::OF => SymbolStatementStart::Custom,
+        TokenTag::ASSIGN => SymbolStatementStart::ValueBinding,
         TokenTag::AS => SymbolStatementStart::TypeAlias,
         TokenTag::HASH
             if tokens
@@ -192,39 +212,62 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
 
 /// At module scope, empty members, a variant colon or a declared field identify a type.
 /// Grouped value expressions and ordinary named-entry literals remain initializers.
-fn starts_custom_type(tokens: TokenFactView<'_>, first: usize) -> bool {
-    let members = tokens
-        .cursor_at(first)
-        .expect("the opening parenthesis before these members is in the view");
-    starts_custom_members(members, true)
-}
-
-/// Empty parentheses at any depth indicate a declaration only at module scope.
-/// Documentation proves nothing about its surroundings, so the item after it decides.
-pub(crate) fn starts_custom_members(mut members: TokenCursor<'_>, module_scope: bool) -> bool {
+pub(crate) fn starts_custom_members(
+    mut members: TokenCursor<'_>,
+    module_scope: bool,
+    strings: &StringTable,
+) -> bool {
     use crate::compiler_frontend::declaration_syntax::type_syntax::token_can_start_type_specification;
-    let mut tags = std::iter::from_fn(|| {
-        loop {
-            let skipped = skip_documentation(&mut members)
-                .expect("a complete bracket pair closes inside its own token view");
-            if skipped {
-                continue;
-            }
-            let tag = members.advance().map(TokenRef::tag);
-            if tag != Some(TokenTag::NEWLINE) {
-                return tag;
-            }
-        }
-    });
+    let mut after_named_entry = false;
     loop {
-        return match tags.next() {
-            Some(TokenTag::CLOSE_PARENTHESIS) if module_scope => true,
+        return match next_member_token(&mut members).map(TokenRef::tag) {
+            Some(TokenTag::CLOSE_PARENTHESIS) if module_scope && !after_named_entry => true,
             Some(TokenTag::COLON | TokenTag::STYLE_DIRECTIVE) => true,
-            Some(TokenTag::THIS) => tags.next().is_some_and(token_can_start_type_specification),
-            Some(TokenTag::SYMBOL) => match tags.next() {
+            Some(TokenTag::THIS) => next_member_token(&mut members)
+                .map(TokenRef::tag)
+                .is_some_and(token_can_start_type_specification),
+            Some(TokenTag::SYMBOL) => match next_member_token(&mut members).map(TokenRef::tag) {
                 Some(TokenTag::OPEN_CURLY | TokenTag::BANG) => true,
-                Some(TokenTag::ASSIGN) if tags.next() == Some(TokenTag::OPEN_PARENTHESIS) => {
-                    continue;
+                Some(TokenTag::ASSIGN) => {
+                    let Some(rhs) = next_member_token(&mut members) else {
+                        return false;
+                    };
+                    match rhs.tag() {
+                        TokenTag::OPEN_PARENTHESIS => {
+                            // A nested member list starts fresh: its immediate close denotes
+                            // an empty type, not a trailing comma in the enclosing list.
+                            after_named_entry = false;
+                            continue;
+                        }
+                        TokenTag::OPEN_CURLY => {
+                            next_member_token(&mut members).map(TokenRef::tag)
+                                == Some(TokenTag::CLOSE_CURLY)
+                        }
+                        // A bare assignment can also be a named value entry. Only a
+                        // compiler limit, variant colon or later field proves the declaration.
+                        TokenTag::SYMBOL if module_scope => {
+                            let Some(end) = bare_field_reference_end(members) else {
+                                return false;
+                            };
+                            if rhs
+                                .string_id()
+                                .and_then(|id| NumericFamily::from_name(strings.resolve(id)))
+                                .is_some()
+                            {
+                                return true;
+                            }
+                            members = end;
+                            match members.advance().map(TokenRef::tag) {
+                                Some(TokenTag::COLON) => true,
+                                Some(TokenTag::COMMA) => {
+                                    after_named_entry = true;
+                                    continue;
+                                }
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    }
                 }
                 Some(tag) => token_can_start_type_specification(tag),
                 None => false,
@@ -232,16 +275,32 @@ pub(crate) fn starts_custom_members(mut members: TokenCursor<'_>, module_scope: 
             Some(TokenTag::BANG) => {
                 // Invalid punctuation may precede a field. Require an actual following field
                 // shape rather than treating an arbitrary grouped expression as a declaration.
-                let next = tags.find(|tag| *tag != TokenTag::BANG);
-                match next {
-                    Some(TokenTag::SYMBOL) => {
-                        tags.next().is_some_and(token_can_start_type_specification)
-                    }
-                    _ => false,
+                let mut next = next_member_token(&mut members).map(TokenRef::tag);
+                while next == Some(TokenTag::BANG) {
+                    next = next_member_token(&mut members).map(TokenRef::tag);
                 }
+                next == Some(TokenTag::SYMBOL)
+                    && next_member_token(&mut members)
+                        .map(TokenRef::tag)
+                        .is_some_and(token_can_start_type_specification)
             }
             _ => false,
         };
+    }
+}
+
+/// Documentation proves nothing about the member form. The token after it decides.
+fn next_member_token<'a>(members: &mut TokenCursor<'a>) -> Option<TokenRef<'a>> {
+    loop {
+        let skipped = skip_documentation(members)
+            .expect("a complete bracket pair closes inside its own token view");
+        if skipped {
+            continue;
+        }
+        let token = members.advance()?;
+        if token.tag() != TokenTag::NEWLINE {
+            return Some(token);
+        }
     }
 }
 
@@ -259,7 +318,7 @@ impl SymbolStatementStart {
                 | Self::Function
                 | Self::Custom
                 | Self::TypeAlias
-                | Self::Trait
+                | Self::Requirements
         )
     }
 }

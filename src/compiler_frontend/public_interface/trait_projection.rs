@@ -69,18 +69,12 @@ impl GenericParameterOriginResolver for TraitRequirementGenericParameterResolver
 
 /// Per-binding direct trait projection state.
 ///
-/// WHAT: indexes the resolved trait roots by defining name and projects one direct trait export
-/// binding at a time into its final [`PublicTraitSemantics`]. Each binding joins exactly one
-/// root, validates the root's canonical path resolves through the public source-trait origin
-/// index to the exact binding origin, and projects the requirements.
-/// Roots are marked consumed so a duplicate trait binding is rejected and a leftover root is
-/// reported through [`DirectTraitProjection::remaining_names`].
+/// Indexes resolved roots by the canonical origin of their defining path. Consuming a root
+/// projects one declaration; other bindings of the same origin remain aliases in the draft.
 pub(super) struct DirectTraitProjection<'a> {
-    roots_by_name: FxHashMap<&'a str, &'a ResolvedPublicTraitRoot>,
-    consumed: FxHashMap<&'a str, ()>,
+    roots_by_origin: FxHashMap<&'a OriginTraitId, &'a ResolvedPublicTraitRoot>,
     public_source_nominal_type_origins:
         &'a FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTypeId>,
-    public_source_trait_origins: &'a FxHashMap<PathId, OriginTraitId>,
     type_environment: &'a TypeEnvironment,
     external_registry: &'a ExternalPackageRegistry,
     string_table: &'a StringTable,
@@ -103,9 +97,7 @@ pub(crate) struct DirectTraitProjectionInput<'a> {
 }
 
 impl<'a> DirectTraitProjection<'a> {
-    /// Index trait roots by the defining name from their canonical path.
-    ///
-    /// Missing or duplicate defining names are infrastructure failures.
+    /// Missing or duplicate canonical trait origins are infrastructure failures.
     pub(super) fn new(
         input: DirectTraitProjectionInput<'a>,
     ) -> Result<Self, InfrastructureFailure> {
@@ -118,35 +110,29 @@ impl<'a> DirectTraitProjection<'a> {
             string_table,
             path_fork,
         } = input;
-        let mut roots_by_name: FxHashMap<&'a str, &'a ResolvedPublicTraitRoot> =
-            FxHashMap::default();
+        let mut roots_by_origin = FxHashMap::default();
         for root in trait_roots {
-            let name = path_fork
-                .component(root.canonical_path)
-                .map(|component| string_table.resolve(component))
+            let origin = public_source_trait_origins
+                .get(&root.canonical_path)
                 .ok_or_else(|| {
-                    InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                        "public-interface draft trait projection: a trait root has no resolvable \
-                         defining name (canonical path: {:?})",
-                        root.canonical_path
-                    ))
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!(
+                            "public trait root at {:?} has no retained public source-trait origin",
+                            root.canonical_path
+                        ),
+                    )
                 })?;
-            if roots_by_name.insert(name, root).is_some() {
+            if roots_by_origin.insert(origin, root).is_some() {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
-                    format!(
-                        "public-interface draft trait projection: two trait roots share the public \
-                     name '{}'; a duplicate trait root must not silently overwrite the first",
-                        name
-                    ),
+                    format!("two public trait roots share the canonical origin {origin:?}"),
                 ));
             }
         }
         Ok(Self {
-            roots_by_name,
-            consumed: FxHashMap::default(),
+            roots_by_origin,
             public_source_nominal_type_origins,
-            public_source_trait_origins,
             type_environment,
             external_registry,
             string_table,
@@ -164,7 +150,7 @@ impl<'a> DirectTraitProjection<'a> {
     /// origin mismatches and malformed self types are infrastructure failures.
     pub(super) fn project_binding(
         &mut self,
-        binding: &'a ExportBinding,
+        binding: &ExportBinding,
     ) -> Result<PublicTraitSemantics, InfrastructureFailure> {
         let OriginDeclarationId::Trait(trait_origin) = binding.origin() else {
             return Err(InfrastructureFailure::internal(
@@ -177,57 +163,15 @@ impl<'a> DirectTraitProjection<'a> {
             ));
         };
 
-        let public_name = binding.public_name();
-        let defining_name = trait_origin.defining_name();
-        let root = self
-            .roots_by_name
-            .get(defining_name)
-            .or_else(|| self.roots_by_name.get(public_name))
-            .copied()
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                    "public-interface draft trait projection: the trait export binding '{}' for \
-                     defining trait '{}' has no matching trait root; every direct trait binding \
-                     must join exactly one root",
-                    public_name, defining_name
-                ))
-            })?;
-
-        // The trait root canonical path must resolve through the public source-trait origin
-        // index to the exact binding origin.
-        let resolved_origin = self
-            .public_source_trait_origins
-            .get(&root.canonical_path)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                    "public-interface draft trait projection: the trait root '{}' canonical path \
-                     has no retained public source-trait origin; a private, unexported or unowned \
-                     trait must not enter the public interface",
-                    public_name
-                ))
-            })?;
-        if resolved_origin != trait_origin {
-            return Err(InfrastructureFailure::internal(
+        let root = self.roots_by_origin.remove(trait_origin).ok_or_else(|| {
+            InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 format!(
-                    "public-interface draft trait projection: the trait export binding '{}' origin \
-                 {:?} disagrees with its root resolved origin {:?}; the binding and root must \
-                 name the same trait",
-                    public_name, trait_origin, resolved_origin
+                    "trait export binding '{}' for {trait_origin:?} has no matching trait root",
+                    binding.public_name()
                 ),
-            ));
-        }
-
-        if self.consumed.insert(defining_name, ()).is_some() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "public-interface draft trait projection: trait '{}' joined more than once; \
-                 aliases preserve one declaration record and must not project its root twice",
-                    defining_name
-                ),
-            ));
-        }
+            )
+        })?;
 
         // Validate the trait root this_type before projecting requirements.
         validate_trait_root_this_type(
@@ -280,18 +224,11 @@ impl<'a> DirectTraitProjection<'a> {
         })
     }
 
-    /// The trait root names that have not joined a binding, in deterministic sorted order.
-    ///
-    /// A leftover root is extra and must not leak; the caller reports it.
-    pub(super) fn remaining_names(&self) -> Vec<&'a str> {
-        let mut leftover: Vec<&str> = self
-            .roots_by_name
-            .keys()
-            .filter(|name| !self.consumed.contains_key(**name))
-            .copied()
-            .collect();
-        leftover.sort();
-        leftover
+    /// Sort only on failure so the caller can report unmatched roots deterministically.
+    pub(super) fn remaining_origins(&self) -> Vec<&OriginTraitId> {
+        let mut origins: Vec<_> = self.roots_by_origin.keys().copied().collect();
+        origins.sort_unstable();
+        origins
     }
 }
 

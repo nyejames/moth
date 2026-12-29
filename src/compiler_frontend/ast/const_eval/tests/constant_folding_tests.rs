@@ -418,6 +418,7 @@ impl FoldFixture {
         self.resolve_operator_types(&mut items);
         expression_from_resolved_items(
             items,
+            &self.types,
             &mut self.builder,
             &mut self.constants,
             &mut self.strings,
@@ -3080,6 +3081,7 @@ fn constant_fold_reports_static_failure_at_authored_operator_inside_runtime_expr
 
     let error = expression_from_resolved_items(
         items,
+        &f.types,
         &mut f.builder,
         &mut f.constants,
         &mut f.strings,

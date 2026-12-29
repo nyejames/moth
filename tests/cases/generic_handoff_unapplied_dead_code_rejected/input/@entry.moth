@@ -1,0 +1,23 @@
+Item = {}
+
+Setting of Item = (value Item)
+
+branch {
+    typed I32 -> I32
+:
+    if false {
+        untyped = Setting(typed)
+        return untyped.value
+    }
+    return typed
+}
+
+handler {
+    typed I32 -> I64
+:
+    wide I64 = cast typed catch {
+        untyped = Setting(typed)
+        then cast untyped.value
+    }
+    return wide
+}

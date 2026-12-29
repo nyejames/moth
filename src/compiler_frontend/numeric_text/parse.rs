@@ -4,14 +4,17 @@
 //! materialization. This module resolves compiler `StringTable` tokens and hands exact decimal
 //! facts to the compiler-owned `NumberValue` coefficient implementation.
 
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::number::{NumberMaterializationError, NumberValue};
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use moth_lexical::numeric::grammar::NumericLiteralSign;
 use moth_lexical::numeric::parse::{
-    NumberLiteralErrorReason, materialize_normalized_fixed_scalar, parse_numeric_literal,
+    NumberLiteralErrorReason, literal_kind_initialises, materialize_normalized_fixed_scalar,
+    parse_numeric_literal,
 };
 
 /// Parse signed numeric text into an exact compiler-owned `NumberValue` at the requested scale.
@@ -49,7 +52,7 @@ pub(crate) fn materialize_number(
     materialize_normalized_number(string_table.resolve(token.normalized_text), sign, scale)
 }
 
-fn materialize_normalized_number(
+pub(crate) fn materialize_normalized_number(
     normalized: &str,
     sign: NumericLiteralSign,
     scale: NumberScale,
@@ -60,6 +63,27 @@ fn materialize_normalized_number(
         }
         NumberMaterializationError::Capacity => NumberLiteralErrorReason::ParseOverflow,
     })
+}
+
+/// Find a concrete destination which cannot receive the authored spelling.
+/// Only the concrete replay constructs a decimal coefficient for a lone leaf.
+pub(crate) fn invalid_family_literal(
+    token: &NumericLiteralToken,
+    family: NumericFamily,
+    strings: &StringTable,
+) -> Option<NumericScalar> {
+    for witness in family.witnesses() {
+        let NumericScalar::Fixed(scalar) = witness else {
+            return NumberValue::invalid_literal_scale(strings.resolve(token.normalized_text))
+                .map(NumericScalar::Number);
+        };
+        if !literal_kind_initialises(token.kind, scalar)
+            || materialize_fixed_scalar(token, token.sign, scalar, strings).is_err()
+        {
+            return Some(witness);
+        }
+    }
+    None
 }
 
 /// Resolve a token's normalized text and materialize at a fixed-width scalar destination.

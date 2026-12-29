@@ -1,0 +1,63 @@
+Item = {}
+
+identity {
+    value Item -> Item
+:
+    io.line("identity")
+    return value
+}
+
+read_count {
+    -> I32
+:
+    io.line("read count")
+    return 42
+}
+
+empty {
+    -> [Item]
+:
+    io.line("empty")
+    return []
+}
+
+known {
+    sample I32 -> [I32]
+:
+    io.line([:known [sample]])
+    return [sample]
+}
+
+pick {
+    left Item, right Item -> Item
+:
+    io.line("pick")
+    return left
+}
+
+consume {
+    items [I32]
+:
+    io.line([:count=[items.length()]])
+    loop items |item| {
+        io.line([:item=[item]])
+    }
+}
+
+count = identity(read_count())
+io.line([:read result=[count]])
+
+immediate [I32] = empty()
+consume(immediate)
+consume(empty())
+
+first = pick(empty(), known(17))
+consume(first)
+second = pick(known(29), empty())
+consume(second)
+
+resolved [I32] = pick(empty(), empty())
+consume(resolved)
+
+deeper [I32] = identity(identity(identity(empty())))
+consume(deeper)

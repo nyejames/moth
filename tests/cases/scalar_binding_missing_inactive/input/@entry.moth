@@ -1,0 +1,17 @@
+@core/scalars second
+
+dormant {must NOT_SUSPEND, value I8 -> I8:
+    return second(value, value)
+}
+
+result ~I32 = 17
+if false {
+    nowhere F32 = second(1.5, 2.75)
+    js_only F64 = second(3.5, 4.25)
+    if nowhere is 2.75 and js_only is 4.25 {
+        ~result = 99
+    }
+}
+
+$runtime
+[:active=[result]]

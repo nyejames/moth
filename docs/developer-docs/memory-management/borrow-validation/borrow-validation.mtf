@@ -263,6 +263,13 @@ All runtime value parameters, immutable or mutable, may be eligible for inferred
 
 Closed external boundary profiles override this general rule. WIT value-only calls are non-consuming. Restricted host-value crossings are non-consuming, and mutable opaque-handle access doesn't transfer Moth storage through the ordinary Moth ownership ABI.
 
+Trusted scalar calls also take shared inputs without transferring cleanup
+responsibility. Borrow checking reads access and result provenance from the
+registry, using the declaration for an unmapped tuple. For a Dec projection,
+use the declared input root rather than treating the result as fresh or as a
+reference to the caller's writable binding cell. Consumers that need the exact
+substituted slot types resolve the signature in the paired type environment.
+
 `MayConsume`, `NeverConsumes` and `AlwaysConsumes` are analysis/lowering categories, not source-visible signature categories.
 
 A `MayConsume` summary means the call path can receive responsibility when the caller proves a safe transfer. It doesn't let a callee unpredictably invalidate a borrowed argument.

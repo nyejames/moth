@@ -22,7 +22,10 @@ name {this Badge  -> String:
     return this.text
 }
 
-choose_left type Left is DISPLAY_TEXT, Right is HAS_NAME {left Left, right Right  -> Left:
+Left = DISPLAY_TEXT
+Right = HAS_NAME
+
+choose_left {left Left, right Right  -> Left:
     return left
 }
 

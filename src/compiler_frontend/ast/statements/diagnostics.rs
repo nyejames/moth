@@ -102,12 +102,6 @@ pub(crate) fn unexpected_statement_token(
             span,
         ),
 
-        // `type` in statement position looks like an attempt to declare a generic parameter.
-        TokenTag::TYPE => choices_control_flow::invalid_statement_position(
-            InvalidStatementPositionReason::GenericParameterOutsideDeclarationHeader,
-            span,
-        ),
-
         TokenTag::OF => choices_control_flow::invalid_statement_position(
             InvalidStatementPositionReason::UnexpectedOf,
             span,
