@@ -1449,6 +1449,8 @@ mod windows {
             changes |= GROUP_SECURITY_INFORMATION;
         }
         let expected_control = original.dacl_control()?;
+        #[cfg(test)]
+        let expected_flags = TestDaclFlags::read(&original);
         let entries = original.dacl()?.entries()?;
         if entries != current.dacl()?.entries()? || expected_control != current.dacl_control()? {
             changes |= DACL_SECURITY_INFORMATION;
@@ -1469,6 +1471,8 @@ mod windows {
         if changes == 0 {
             return Ok(());
         }
+        #[cfg(test)]
+        let submitted_flags = TestDaclFlags::read(&original);
         // Set the leaf descriptor as-is rather than asking SetSecurityInfo to recompute inheritance
         // against the private staging parent. The selected fields exclude the SACL.
         // SAFETY: the staged handle and source descriptor are live.
@@ -1491,10 +1495,29 @@ mod windows {
                 "the staged file did not retain the Windows DACL entries",
             ));
         }
+        #[cfg(test)]
+        let report_readback = |outcome: &str| {
+            // Compare the same handle under both query masks without changing the verdict.
+            let policy_view = Descriptor::get(staged, DISCRETIONARY_SECURITY | ACCESS_POLICY)
+                .and_then(|descriptor| TestDaclFlags::read(&descriptor));
+            eprintln!(
+                "Windows staged DACL {outcome}: expected={expected_flags:?} \
+                 before={:?} submitted={submitted_flags:?} observed(discretionary)={:?} \
+                 observed(discretionary+policy)={policy_view:?} changes={changes:#x}",
+                TestDaclFlags::read(current),
+                TestDaclFlags::read(&actual),
+            );
+        };
         if expected_control != actual.dacl_control()? {
+            #[cfg(test)]
+            report_readback("mismatch");
             return Err(unsupported(
                 "the staged file did not retain the Windows DACL protection and inheritance flags",
             ));
+        }
+        #[cfg(test)]
+        if TRACE_DACL_READBACK.get() {
+            report_readback("match");
         }
         Ok(())
     }
@@ -1837,7 +1860,68 @@ mod windows {
     }
 
     #[cfg(test)]
-    pub(super) fn test_discretionary_sddl(path: &Path) -> io::Result<String> {
+    thread_local! {
+        // Only the direct-sibling fixture needs the successful setter's evidence.
+        pub(super) static TRACE_DACL_READBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(test)]
+    #[derive(PartialEq)]
+    struct TestDaclFlags(u16);
+
+    #[cfg(test)]
+    impl TestDaclFlags {
+        fn read(descriptor: &Descriptor) -> io::Result<Self> {
+            let mut control = 0;
+            let mut revision = 0;
+            // SAFETY: the borrowed descriptor is live and both outputs are writable.
+            check(unsafe {
+                GetSecurityDescriptorControl(descriptor.raw(), &mut control, &mut revision)
+            })?;
+            Ok(Self(
+                control & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ),
+            ))
+        }
+    }
+
+    #[cfg(test)]
+    impl std::fmt::Debug for TestDaclFlags {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(
+                formatter,
+                "{:#06x}(P={},AI={},AR={})",
+                self.0,
+                self.0 & SE_DACL_PROTECTED != 0,
+                self.0 & SE_DACL_AUTO_INHERITED != 0,
+                self.0 & SE_DACL_AUTO_INHERIT_REQ != 0,
+            )
+        }
+    }
+
+    // Compare all SDDL fields, but never print the account identifiers in assertion failures.
+    #[cfg(test)]
+    #[derive(PartialEq)]
+    pub(super) struct TestSddl {
+        text: String,
+        flags: TestDaclFlags,
+    }
+
+    #[cfg(test)]
+    impl TestSddl {
+        pub(super) fn contains(&self, fragment: &str) -> bool {
+            self.text.contains(fragment)
+        }
+    }
+
+    #[cfg(test)]
+    impl std::fmt::Debug for TestSddl {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.flags.fmt(formatter)
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_discretionary_sddl(path: &Path) -> io::Result<TestSddl> {
         use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
 
         let file = directory_or_file(path, READ_CONTROL)?;
@@ -1861,7 +1945,10 @@ mod windows {
             LocalFree(text.cast());
             result
         };
-        Ok(result)
+        Ok(TestSddl {
+            text: result,
+            flags: TestDaclFlags::read(&descriptor)?,
+        })
     }
 
     #[cfg(test)]

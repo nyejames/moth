@@ -710,18 +710,18 @@ fn windows_installs_from_private_staging_with_destination_acl() {
     let destination_acl = windows::test_discretionary_sddl(&reference).unwrap();
     assert!(
         destination_acl.contains(";ID;") && destination_acl.contains(";;;WD)"),
-        "{destination_acl}"
+        "direct sibling lacks inherited/Everyone ACEs: {destination_acl:?}"
     );
 
     let private = create_private_directory(temporary.path()).unwrap();
     let private_directory_acl = windows::test_discretionary_sddl(&private).unwrap();
     assert!(
         private_directory_acl.contains("D:P"),
-        "{private_directory_acl}"
+        "private staging directory: {private_directory_acl:?}"
     );
     assert!(
         !private_directory_acl.contains(";;;WD)"),
-        "{private_directory_acl}"
+        "private staging directory: {private_directory_acl:?}"
     );
     let initial = private.join("initial");
     let replacement = private.join("replacement");
@@ -731,13 +731,22 @@ fn windows_installs_from_private_staging_with_destination_acl() {
     let private_acl = windows::test_discretionary_sddl(&initial).unwrap();
     assert_ne!(private_acl, destination_acl);
 
-    prepare_new_file(&destination, &initial).unwrap();
+    windows::TRACE_DACL_READBACK.set(true);
+    let prepared = prepare_new_file(&destination, &initial);
+    windows::TRACE_DACL_READBACK.set(false);
+    prepared.unwrap();
+    let staged = windows::test_discretionary_sddl(&initial).unwrap();
     fs::rename(&initial, &output).unwrap();
     assert_eq!(fs::read(&output).unwrap(), b"first publication");
+    let installed = windows::test_discretionary_sddl(&output).unwrap();
     assert_eq!(
-        windows::test_discretionary_sddl(&output).unwrap(),
-        destination_acl
+        installed,
+        destination_acl,
+        "new file: direct={destination_acl:?} staged={staged:?} installed={installed:?} \
+          unchanged_by_rename={}",
+        staged == installed
     );
+    assert_eq!(staged, destination_acl, "new file before rename");
 
     let wide: Vec<_> = output.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: the file path is NUL-terminated for the duration of the call.
@@ -758,13 +767,16 @@ fn windows_installs_from_private_staging_with_destination_acl() {
         .unwrap();
     fs::write(&replacement, b"second publication").unwrap();
     prepare_replacement(&output, &replacement).unwrap();
+    let staged = windows::test_discretionary_sddl(&replacement).unwrap();
     fs::rename(&output, &backup).unwrap();
     fs::rename(&replacement, &output).unwrap();
     assert_eq!(fs::read(&output).unwrap(), b"second publication");
+    let installed = windows::test_discretionary_sddl(&output).unwrap();
     assert_eq!(
-        windows::test_discretionary_sddl(&output).unwrap(),
-        destination_acl
+        installed, destination_acl,
+        "replacement: direct={destination_acl:?} staged={staged:?} installed={installed:?}"
     );
+    assert_eq!(staged, destination_acl, "replacement before rename");
     assert_eq!(fs::metadata(&output).unwrap().file_attributes(), attributes);
     let mut old_bytes = Vec::new();
     reader.read_to_end(&mut old_bytes).unwrap();
@@ -774,6 +786,17 @@ fn windows_installs_from_private_staging_with_destination_acl() {
 #[cfg(windows)]
 #[test]
 fn windows_replacement_preserves_the_directly_written_leaf_not_its_parent() {
+    check_windows_leaf_replacement(false);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_replacement_preserves_protection_and_refuses_denied_writes() {
+    check_windows_leaf_replacement(true);
+}
+
+#[cfg(windows)]
+fn check_windows_leaf_replacement(protected: bool) {
     use super::windows::{create_test_directory, set_test_dacl, test_discretionary_sddl};
 
     let temporary = tempfile::tempdir().unwrap();
@@ -783,40 +806,54 @@ fn windows_replacement_preserves_the_directly_written_leaf_not_its_parent() {
     let private_acl = test_discretionary_sddl(&private).unwrap();
     let slot = private.join("slot");
 
-    for (name, protected) in [(".moth_manifest", false), ("protected", true)] {
-        // Seed both leaves directly, without going through the publication setter.
-        let output = destination.join(name);
-        fs::write(&output, b"direct").unwrap();
-        if protected {
-            set_test_dacl(&output, "D:P(D;;0x20;;;WD)(A;;FA;;;OW)").unwrap();
-        }
-        let expected = test_discretionary_sddl(&output).unwrap();
-        if protected {
-            assert!(
-                expected.contains("D:P") && expected.contains("(D;"),
-                "{expected}"
-            );
-        } else {
-            assert!(
-                expected.contains("D:AI") && expected.contains(";ID;"),
-                "{expected}"
-            );
-        }
-        let backup = private.join(name);
-        fs::write(&slot, b"replacement").unwrap();
-        assert_ne!(test_discretionary_sddl(&slot).unwrap(), expected);
-        prepare_replacement(&output, &slot).unwrap();
-        assert_eq!(test_discretionary_sddl(&slot).unwrap(), expected);
-        assert_eq!(test_discretionary_sddl(&private).unwrap(), private_acl);
-        fs::rename(&output, &backup).unwrap();
-        fs::rename(&slot, &output).unwrap();
-        assert_eq!(test_discretionary_sddl(&output).unwrap(), expected);
-        assert_eq!(test_discretionary_sddl(&backup).unwrap(), expected);
-        assert_eq!(fs::read(&output).unwrap(), b"replacement");
+    let name = if protected {
+        "protected"
+    } else {
+        ".moth_manifest"
+    };
+    // Seed each leaf directly, without going through the publication setter.
+    let output = destination.join(name);
+    fs::write(&output, b"direct").unwrap();
+    if protected {
+        set_test_dacl(&output, "D:P(D;;0x20;;;WD)(A;;FA;;;OW)").unwrap();
+    }
+    let expected = test_discretionary_sddl(&output).unwrap();
+    if protected {
+        assert!(
+            expected.contains("D:P") && expected.contains("(D;"),
+            "protected seed lacks protection or deny ACE: {expected:?}"
+        );
+    } else {
+        assert!(expected.contains(";ID;"), "no inherited ACE: {expected:?}");
+    }
+    let backup = private.join(name);
+    fs::write(&slot, b"replacement").unwrap();
+    let before = test_discretionary_sddl(&slot).unwrap();
+    assert_ne!(before, expected);
+    eprintln!("replacement protected={protected}: direct={expected:?} before={before:?}");
+    prepare_replacement(&output, &slot).unwrap();
+    let staged = test_discretionary_sddl(&slot).unwrap();
+    assert_eq!(staged, expected, "staged replacement versus direct leaf");
+    assert_eq!(test_discretionary_sddl(&private).unwrap(), private_acl);
+    fs::rename(&output, &backup).unwrap();
+    fs::rename(&slot, &output).unwrap();
+    let installed = test_discretionary_sddl(&output).unwrap();
+    assert_eq!(
+        installed, expected,
+        "installed replacement, staged={staged:?}"
+    );
+    assert_eq!(test_discretionary_sddl(&backup).unwrap(), expected);
+    assert_eq!(fs::read(&output).unwrap(), b"replacement");
+    // An AI-clear direct seed must not hide the setter's readback evidence.
+    if !protected {
+        assert!(
+            expected.contains("D:AI"),
+            "expected direct AI: direct={expected:?} staged={staged:?} installed={installed:?}"
+        );
+        return;
     }
 
     // FILE_WRITE_DATA is refused even though the directory still permits replacement.
-    let output = destination.join("protected");
     set_test_dacl(&output, "D:P(D;;0x2;;;WD)(A;;FA;;;OW)").unwrap();
     let denied = test_discretionary_sddl(&output).unwrap();
     fs::write(&slot, b"forbidden").unwrap();
