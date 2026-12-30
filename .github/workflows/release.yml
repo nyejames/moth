@@ -173,7 +173,7 @@ jobs:
 
           cp README.md VERSION "package/${ARCHIVE_NAME}/"
           cp LICENSE "package/${ARCHIVE_NAME}/" 2>/dev/null || true
-          # Compiler-shipped package files (@core/html, @core/css, @builder/web/site and @builder/web/* assets) live beside the binary.
+          # Compiler-shipped Core and Builder sources and binding assets live beside the binary.
           cp -R packages "package/${ARCHIVE_NAME}/packages"
 
       - name: Create tar.gz package
@@ -192,8 +192,8 @@ jobs:
           $ArchiveName = "${env:BIN_NAME}-${env:GITHUB_REF_NAME}-${{ matrix.target }}"
           Compress-Archive -Path "package/${ArchiveName}" -DestinationPath "${ArchiveName}.zip"
 
-      # Extract the actual packaged archive on every OS and hide the checkout's packages so the
-      # shipped binary must resolve its own adjacent `packages/`.
+      # Run the extracted binary from outside the checkout with only its adjacent package set
+      # available. A broken set must report what is missing, not fall back.
       - name: Smoke test packaged layout
         shell: bash
         run: |
@@ -215,7 +215,9 @@ jobs:
             tar -xzf "${ARCHIVE_NAME}.tar.gz" -C "$EXTRACT_DIR"
           fi
 
-          MOTH="$EXTRACT_DIR/${ARCHIVE_NAME}/${{ matrix.binary }}"
+          INSTALL="$EXTRACT_DIR/$ARCHIVE_NAME"
+          MOTH="$INSTALL/${{ matrix.binary }}"
+          CORE_BYTES_FACADE="$INSTALL/packages/core/bytes/@package.moth"
 
           mv packages packages.__hidden__
           trap 'mv packages.__hidden__ packages' EXIT
@@ -232,33 +234,57 @@ jobs:
           mkdir -p "$SITE"
           printf '[in project_name:smoke]\n' > "$SITE/@config.moth"
           cat > "$SITE/@entry.moth" <<'EOF'
+          @core/bytes align_up
           @core/html p
           @core/css right
           @builder/web/canvas as drawing_api
-          @intro content as intro
 
-          ~[:[intro]]
-          ~[p, right: explicit imports]
+          intro #= @intro.mtf::Content
 
-          draw || -> String, Error!:
+          $runtime
+          [:[intro]]
+          $runtime
+          [p, right: explicit imports]
+
+          draw {
+              -> String, Error!
+          :
               element = drawing_api.get_canvas("game_canvas")!
               drawing ~= drawing_api.context_2d(element)!
               drawing_api.fill_rect(~drawing, 0.0, 0.0, 10.0, 10.0)
               return "drawn"
-          ;
+          }
 
-          status = draw() catch:
+          status = draw() catch {
               then "unavailable"
-          ;
+          }
 
-          io.line([: [status]])
+          aligned_size = align_up(5, 4)!
+          io.line([:[status], aligned size: [aligned_size]])
           EOF
           printf '[p, center: both providers]\n' > "$SITE/intro.mtf"
 
-          "$MOTH" build "$SITE"
-          grep -q "text-align: center;" "$SITE/_dev/index.html"
-          grep -q "text-align: right;" "$SITE/_dev/index.html"
-          test -s "$SITE/_dev/_moth/js/canvas.js"
+          (
+            cd "$SITE"
+            test -f "$CORE_BYTES_FACADE"
+            "$MOTH" build .
+            grep -Fq "text-align: center;" _dev/index.html
+            grep -Fq "text-align: right;" _dev/index.html
+            test -s _dev/_moth/js/canvas.js
+
+            # Remove only the facade so the diagnostic must identify the broken package.
+            rm "$CORE_BYTES_FACADE"
+            status=0
+            report="$("$MOTH" check . --terse 2>&1)" || status=$?
+            printf '%s\n' "$report"
+            if [[ "$status" != 1 ]]; then
+              echo "Expected exit 1 for a missing Core Bytes facade, got $status" >&2
+              exit 1
+            fi
+            grep -Fq "Source package @core/bytes has no '@package.moth' support facade root." <<< "$report"
+            grep -Fq "compiler-shipped package set at" <<< "$report"
+            grep -Fq "is incomplete. Reinstall Moth" <<< "$report"
+          )
 
           mv packages.__hidden__ packages
           trap - EXIT

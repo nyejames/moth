@@ -1,0 +1,10 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+flags = ["release"]
+warnings = "forbid"
+rendered_output_exact = """
+wire=8:3,0,7,8,9,0,0,0, payload=3:7,8,9, padded=3:7,8,9,
+empty=4:0,0,0,0,/0: truncated=0/Invalid byte range
+stream=8:42,3,0,7,8,9,0,0, max=255,255/65540/65535 oversized=65536/242/8:42,3,0,7,8,9,0,0,"""

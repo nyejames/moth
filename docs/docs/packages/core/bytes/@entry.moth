@@ -1,0 +1,46 @@
+@docs_styles navbar,
+    section,
+    language_theme_head,
+    doc_level,
+    doc_pager,
+    sidebar,
+    sync_navigation,
+    sidebar_id
+
+bytes_advanced #= @bytes.mtf::Content
+bytes_basic #= @bytes-basic.mtf::Content
+
+[in title:["Core bytes"]]
+[in description:["Sequential byte reads, appending, alignment and zero padding for growable buffers."]]
+[in head:[language_theme_head]]
+
+[:[navbar]]
+[:[sidebar]]
+listed = sync_navigation(sidebar_id)!
+[section, $md:
+    # Core bytes
+
+    Use `@core/bytes` to read and build packets in a growable byte buffer.
+    The package works on ranges of bytes. The
+    @../../../collections/#collection-operations (language's byte methods)
+    read and write individual numbers in the byte order you choose.
+]
+
+[section:
+    [doc_level:
+        [in key:byte-utilities]
+        [in title:Byte utilities]
+        [in advanced:[bytes_advanced]]
+
+        [bytes_basic]
+    ]
+]
+
+[section:
+    [doc_pager:
+        [in previous_path:../collections/]
+        [in previous_title:Core collections]
+        [in next_path:../math/]
+        [in next_title:Core math]
+    ]
+]

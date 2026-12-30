@@ -149,8 +149,8 @@ When distributing a builder, install those files at a known location and pass
 that location explicitly. An absolute installation path locates bytes. It is
 not the package's semantic identity.
 
-Every builder also compiles the compiler-shipped Core `@core/html` and `@core/css`
-packages. A distributed builder executable needs the compiler's `packages/`
+Every builder registers `@core/html`, `@core/css` and `@core/bytes` as Core
+source packages. A distributed builder executable needs the compiler's `packages/`
 directory beside it, as in the `moth` release archive. When that directory is
 absent, the compiler reads the source checkout that built it, which exists only
 on the build machine.

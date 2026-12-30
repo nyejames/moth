@@ -1,0 +1,22 @@
+@core/bytes read, align_up
+
+$export
+invalid_range {
+    data [Byte], start I32, count I32 -> String
+:
+    offset ~= copy start
+    result = read(data = data, offset = ~offset, count = count) catch |err| {
+        return [:[err.code]/[err.message]:[offset]]
+    }
+    return [:accepted:[result.length()]:[offset]]
+}
+
+$export
+alignment_outcome {
+    offset I32, alignment I32 -> String
+:
+    aligned = align_up(offset = offset, alignment = alignment) catch |err| {
+        return [:[err.code]/[err.message]]
+    }
+    return [:[aligned]]
+}

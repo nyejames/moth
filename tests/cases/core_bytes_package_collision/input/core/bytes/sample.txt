@@ -1,0 +1,1 @@
+This ordinary asset directory has no Moth package facade.

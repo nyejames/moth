@@ -367,11 +367,12 @@ fn template_bearing_packages_order_after_both_prelude_packages() {
         "docs".to_owned(),
         "core/html".to_owned(),
         "core/css".to_owned(),
+        "core/bytes".to_owned(),
     ];
-    let mut dependencies = vec![Vec::new(), Vec::new(), Vec::new()];
+    let mut dependencies = vec![Vec::new(); package_prefixes.len()];
     super::compilation::add_template_prelude_ordering_dependencies(
         &package_prefixes,
-        &[true, false, false],
+        &[true, false, false, false],
         &mut dependencies,
     );
     assert_eq!(
@@ -389,17 +390,18 @@ fn template_bearing_packages_order_after_both_prelude_packages() {
     );
 
     let order = super::compilation::order_packages_by_dependency(&package_prefixes, &dependencies)
-        .expect("the template edges order both prelude packages first");
-    assert_eq!(package_prefixes[order[0]], "core/css");
-    assert_eq!(package_prefixes[order[1]], "core/html");
-    assert_eq!(package_prefixes[order[2]], "docs");
+        .expect("the template edges order both prelude packages before their consumer");
+    assert_eq!(package_prefixes[order[0]], "core/bytes");
+    assert_eq!(package_prefixes[order[1]], "core/css");
+    assert_eq!(package_prefixes[order[2]], "core/html");
+    assert_eq!(package_prefixes[order[3]], "docs");
 
     // A `.mtf` authored inside a prelude package adds no self or sibling prelude edge. The
     // compiler-owned prelude set has no ordering relation of its own.
-    let mut dependencies = vec![Vec::new(), Vec::new(), Vec::new()];
+    let mut dependencies = vec![Vec::new(); package_prefixes.len()];
     super::compilation::add_template_prelude_ordering_dependencies(
         &package_prefixes,
-        &[false, true, true],
+        &[false, true, true, false],
         &mut dependencies,
     );
     assert!(

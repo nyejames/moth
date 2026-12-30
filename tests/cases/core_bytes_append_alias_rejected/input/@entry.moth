@@ -1,0 +1,4 @@
+@core/bytes append
+
+data ~[Byte] = [4, 7]
+append(~data, data)

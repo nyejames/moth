@@ -2,144 +2,42 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Queued for the serial byte work | None | Fixed-width byte methods for the complete packet scenario | Publish and exercise the four source functions |
+| Four source utilities delivered | None | Wasm needs the shared runtime capabilities used by reachable operations | Reuse the packet fixture when those capabilities are available |
 
 ## Role and authority
 
-`@core/bytes` provides sequential reads of byte ranges, appending and
-explicit padding. The language owns endian methods on byte collections.
-The package uses [ordinary Moth source](../../../docs/packages/package-origins-and-backing.mtf).
-The main roadmap sequences this slice separately from the paused package
-programme. Follow its [package gate](./first-party-package-programme.md#mandatory-phase-gate)
-and the current repository validation authority.
+The [Core bytes reference](../../../docs/packages/core/bytes/bytes.mtf) owns the
+four runtime contracts. The [Basic page](../../../docs/packages/core/bytes/bytes-basic.mtf)
+defines the packet example used by the integration scenario. The
+[source facade](../../../../packages/core/bytes/@package.moth) is a mandatory
+shipped Core root and adds no prelude, binding or compiler feature. The
+[package gate](./first-party-package-programme.md#mandatory-phase-gate) governs
+later work. This serial slice did not resume the programme.
 
-## Current surface
+## Implementation rationale
 
-No package ships yet. Publish these four runtime functions through
-`packages/core/bytes/@package.moth`. In the table, arguments appear in
-declaration order. The function names and parameter names are public.
+- `read` checks the range before adding the end offset or allocating. A fresh
+  result and explicit byte copies leave no access to the input. Commit the
+  cursor only after the copy. A mutable `I32` keeps the position explicit
+  without a reader object that retains the buffer.
+- `append` copies elements through ordinary growable pushes. Use ordinary
+  access validation rather than a runtime alias check or an implicit snapshot.
+- `align_up` computes only the extra bytes and uses checked addition. `pad_to`
+  validates the final length before its first push. Writers use the buffer's
+  current length rather than a separately maintained cursor.
+- The language owns fixed-width methods and byte order. Keep this package on
+  growable buffers, without builtin forwarding, fixed-buffer coercions,
+  schemas or retained views.
 
-| Function | Parameters | Results | Behaviour |
-|---|---|---|---|
-| `read` | `data [Byte], offset ~I32, count I32` | `[Byte], Error!` | Copy exactly `count` bytes starting at `offset`, then advance it by `count` |
-| `append` | `destination ~[Byte], source [Byte]` | None | Append independent bytes in source order |
-| `align_up` | `offset I32, alignment I32` | `I32, Error!` | Return the least multiple of `alignment` at or above `offset` |
-| `pad_to` | `data ~[Byte], alignment I32` | `Error!` | Append zeroes until the length reaches the aligned offset |
+## Coverage and next work
 
-### Example
+The [integration cases](../../../../tests/cases/) own the packet, import,
+access and target boundaries. The packet checks the written bytes independently
+before reading. The [installed-layout tests](../../../../crates/moth-cli/tests/installed_layout.rs)
+own relocated package resolution and a missing facade. The first-party
+dependency guard remains shared.
 
-This packet uses a little-endian two-byte length followed by its payload.
-Padding belongs to the packet, outside the length. The caller handles
-conversion failure before changing the destination.
-
-```moth
-@core/bytes as bytes
-
-write_packet {
-    data ~[Byte], payload [Byte] -> Error!
-:
-    size U16 = cast payload.length()
-    ~data.push_le(size)
-    bytes.append(~data, payload)
-    bytes.pad_to(~data, 4)!
-}
-
-read_payload {
-    data [Byte] -> [Byte], Error!
-:
-    size U16 = data.get_le(0)!
-    count I32 = cast size
-    offset ~= 2
-    return bytes.read(data, ~offset, count)!
-}
-```
-
-Starting empty with payload `[7, 8, 9]` gives `[3, 0, 7, 8, 9, 0, 0, 0]`.
-Reading returns three bytes. A packet writer appending to an existing
-stream aligns the total length. This reader starts at byte zero. It
-neither consumes nor validates trailing padding.
-
-## Implementation notes
-
-- `read` rejects negative offsets or counts before testing
-  `offset > data.length() - count`. Allow an empty read at the end.
-  Check before allocating or adding. Use a fresh result and copy each
-  byte from a named binding. Commit the cursor after the whole read
-  succeeds, using `~offset = copy end` for an immutable local end position.
-  Report `Error("Invalid byte range")` with the ordinary default code.
-- `append` loops over the source and pushes `copy item`. Normal borrow
-  rules reject overlapping source and destination. Callers can request
-  a snapshot with `copy`. Keep growable push exhaustion behaviour.
-- `align_up` rejects a negative offset or non-positive alignment with
-  `Error("Invalid alignment")`. Allow every positive alignment, including
-  one and non-powers of two. Compute the extra length as
-  `(alignment - offset % alignment) % alignment`. Use checked addition
-  for the result and propagate overflow through `Error!`.
-- `pad_to` calls `align_up` before the first push. An invalid alignment
-  or overflow leaves the input unchanged. Already aligned lengths add
-  nothing, including zero length. Separate calls never roll each other back.
-
-## Design rationale
-
-An ordinary mutable `I32` keeps the cursor visible and commits only
-on success. Writers use the destination's length. These choices avoid
-retaining a mutable collection in another object. Keep byte order on
-each scalar call. Do not add forwarding functions for builtin methods.
-Growable and fixed collections have distinct types. Keep the utilities
-on growable buffers and use the language methods directly on fixed ones.
-
-## Current work
-
-1. [ ] Implement the source facade. Use `$export` on each function and
-   ordinary calls within the package. No host binding, prelude injection,
-   compiler special case or added external collection ABI.
-2. [ ] Register `core/bytes` alongside the Core source roots in
-   `src/builder_surface/definition.rs`. Trace source package discovery,
-   reserved-path collisions, package inventories and installed distribution
-   checks. Include the facade beside the executable. Verify resolution
-   from an extracted installation outside the checkout and a useful
-   missing-file failure. Keep production and development roots coherent.
-3. [ ] Publish the paired Core Bytes pages under `docs/docs/packages/core/`,
-   route both levels and update the language index, package backing table,
-   build authority's shipped roots and packages progress matrix. Use the
-   same public packet example in documentation and executable coverage.
-4. [ ] Run the package gate. Update the programme tracker, remove the
-   serial roadmap entry and compress completed work here. Retain this
-   living package companion. Keep other paused work paused.
-
-## Known gaps and next extensions
-
-HTML-JS is the first execution target. Check reachable Wasm use against
-the actual collection and failure capabilities. Keep the shared inputs
-for eventual execution. No Wasm, host upload or zero-copy prerequisite.
-
-## Longer-term candidates
-
-None scheduled. Reopen a helper only when a repeated caller needs it.
-Packed views remain in deferred roadmap design.
-
-## Previous blockers and rejected approaches
-
-An ordinary source package cannot attach methods to builtin collections.
-Avoid a second family of width-specific functions, an encoded record
-schema and separate reader or writer types in v1.
-
-## Validation and integration coverage
-
-- [ ] Use `tests/cases/` for namespace and direct imports, including a
-  consumer in another module. Check an unknown export and a conflicting
-  source package path. Exercise the installed package through the release
-  smoke test and retain the first-party dependency guard.
-- [ ] Execute the packet in debug and release. Check bytes independently
-  before reading. Cover empty and oversized payloads, a truncated payload,
-  repeated reads, exact end, negative arguments, maximum `I32` and a
-  failed read followed by a valid retry at the original offset.
-- [ ] Prove independence by mutating the source after reading or appending
-  and checking the result. Exercise empty and repeated appends, alias
-  rejection and an explicit independent copy. Verify alignment 1, 3 and 4,
-  an already aligned length, invalid alignment and near-limit arithmetic
-  without a huge allocation. Assert unchanged bytes on recoverable failure.
-
-## History
-
-No released version.
+HTML-JS is the execution path. Reuse the same inputs for Wasm once cross-module
+calls, runtime byte collections, typed failure and fixed-width encoding are
+supported. No other helper is scheduled. Reopen extensions only when a real caller shows repeated
+work that ordinary Moth and the existing methods do not cover.

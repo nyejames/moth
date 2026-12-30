@@ -4,7 +4,7 @@ Every package has two independent classifications: where it comes from and how t
 
 Origin describes ownership and distribution:
 
-- **Core**: compiler-owned packages such as `@core/html`, `@core/css`, `@core/io` and `@core/math`.
+- **Core**: compiler-owned packages such as `@core/bytes`, `@core/io` and `@core/math`.
 - **Builder**: packages selected by a project builder, including `@builder/web/site` and `@builder/web/canvas`.
 - **ProjectLocal**: scoped `@package.moth` support packages, the project-root package facade and annotated project-local JavaScript files.
 - **Dependency**: external Moth-source packages selected by exact build from the project's package libraries.
@@ -29,7 +29,7 @@ Backing is semantic, not a file-format choice. Precompiling or emitting a `MothS
     ]
 
     [td:
-        [$md:`@core/html`, `@core/css`]
+        [$md:`@core/bytes`, `@core/html`, `@core/css`]
         [$md: Core]
         [$md: MothSource]
     ]
@@ -110,15 +110,15 @@ The prelude is implicit dependency policy, not an origin or backing. The ordinar
 
 Builders provide implementations and additional packages without redefining
 Core semantics. Official browser and native environments provide the canonical
-Core catalogue, including its documented host-capability gates. Custom builders
-may provide a subset or no public Core implementation. Reserved Core identities
-and the `io` prelude keep their meaning even when an operation is unavailable.
+Core catalogue with documented capability gates. Custom builders may provide
+a subset of the optional Core implementations. Reserved Core identities and the
+`io` prelude keep their meaning even when an operation is unavailable.
 
-The mandatory Core source packages `@core/html` and `@core/css` are an exception to
-builder-selected availability. The common builder surface registers both roots
-under every builder, including custom SDK builders, because they supply
-compiler-level template helpers rather than host capabilities. A builder cannot
-replace either root or register a package under its prefix.
+The common builder surface registers the mandatory MothSource packages
+`@core/bytes`, `@core/html` and `@core/css` under every builder, including custom
+SDK builders. A builder cannot replace those roots or register another package
+below `@core/`. Registration makes the source interface available. It does not
+add execution capabilities to a target.
 
 The official package manager classifies managed Moth-source packages as
 no-core or Core-dependent over their complete dependency closure. Official

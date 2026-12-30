@@ -12,7 +12,10 @@ Packages can differ in two ways: who provides them and what backs their implemen
 - Source-backed packages contain ordinary Moth modules.
 - Binding-backed packages expose typed functions, constants and opaque types implemented outside Moth.
 
-`@core/html` and `@core/css` are source-backed Core packages available under every builder. `@core/collections` and `@core/math` are binding-backed Core packages. `@builder/web/canvas` is a binding-backed Builder package.
+`@core/bytes`, `@core/html` and `@core/css` are source-backed Core packages
+registered under every builder. `@core/collections` and `@core/math` are
+binding-backed Core packages. `@builder/web/canvas` is a binding-backed
+Builder package.
 
 Core names live below the reserved `@core` root, Builder names below `@builder`. Neither exact root is importable, and other packages can't claim those roots. Every registered source package publishes through a directly contained `@package.moth`.
 

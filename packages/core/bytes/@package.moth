@@ -1,0 +1,49 @@
+$export
+read {
+    data [Byte], offset ~I32, count I32 -> [Byte], Error!
+:
+    -- Check the range without forming a possibly overflowing end position.
+    if offset < 0 or count < 0 or offset > data.length() - count {
+        return! Error("Invalid byte range")
+    }
+
+    end = offset + count
+    result ~[Byte] = []
+    loop offset to end |index| {
+        item = data.get(index)!
+        ~result.push(copy item)
+    }
+    ~offset = copy end
+    return result
+}
+
+$export
+append {
+    destination ~[Byte], source [Byte]
+:
+    loop source |item| {
+        ~destination.push(copy item)
+    }
+}
+
+$export
+align_up {
+    offset I32, alignment I32 -> I32, Error!
+:
+    if offset < 0 or alignment <= 0 {
+        return! Error("Invalid alignment")
+    }
+    extra = (alignment - offset % alignment) % alignment
+    return offset + extra
+}
+
+$export
+pad_to {
+    data ~[Byte], alignment I32 -> Error!
+:
+    start = data.length()
+    end = align_up(start, alignment)!
+    loop start to end {
+        ~data.push(0)
+    }
+}

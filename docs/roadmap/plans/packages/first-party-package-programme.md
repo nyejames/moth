@@ -223,9 +223,8 @@ identifiers and the MON Rust error-code enum remain unchanged.
 
 A parallel package slice touching these shared owners coordinates its boundary
 and adopts the completed migration. It does not create a temporary cast adapter,
-private numeric evaluator or signed-error compatibility lane. The language owns
-fixed-width byte methods. The main roadmap separately sequences the
-`@core/bytes` source utilities without resuming other package work.
+private numeric evaluator or signed-error compatibility lane. The language owns fixed-width byte methods.
+The serial `@core/bytes` slice uses those methods without resuming this programme.
 Bitwise operations remain undecided.
 
 Structural traits let packages request common fields and public methods on
@@ -512,7 +511,7 @@ materially safer to implement. Record the reason in the tracker rather than sile
 | Order | Work item | Living plan | Current state | High-level v1 target |
 |---|---|---|---|---|
 | 0 | Package foundations | this plan | Implementation merged. The main roadmap owns resumption and each slice retains its capability gates | Remove speculative package kinds, enforce terminology and add the first-party dependency guard |
-| Serial | `@core/bytes` | [core-bytes.md](./core-bytes.md) | Queued directly after fixed-width byte methods under the main roadmap, independent of the programme pause | Read a byte range with a cursor, append independent bytes, align offsets and pad with zeroes in ordinary Moth |
+| Serial | `@core/bytes` | [core-bytes.md](./core-bytes.md) | Four source functions delivered independently of the programme pause. HTML-JS is the runtime path | Read a byte range with a cursor, append independent bytes, align offsets and pad with zeroes in ordinary Moth |
 | 1 | `@core/text` | [core-text.md](./core-text.md) | v1 designed and queued with native result slots and core constant evaluation available; pre-checkpoint hardening of the five shipped functions delivered | Add scalar-aware inspection and slicing, exact location/counting, Unicode-whitespace trimming and literal replacement without temporary ABI-shaped APIs |
 | 2 | `@core/random` | `core-random.md` | TODO: create when activated | Complete common scalar random generation and specify portable observable rules while allowing unpromised generator identity to differ by backend |
 | 3 | `@core/math` | [core-math.md](./core-math.md) | Activated ahead of order 2 because its existing surface needed no new compiler capability. The scalar expansion and four file-backed `NUMERIC` operations are delivered | Preserve the six constants, remaining F64 functions and shared finite-result boundary. Select further generic operations from real package use |

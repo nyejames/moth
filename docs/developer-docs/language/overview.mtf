@@ -295,6 +295,7 @@ Each Core package has a paired Advanced and Basic page:
 - `docs/docs/packages/core/random/random.mtf` / `random-basic.mtf`
 - `docs/docs/packages/core/time/time.mtf` / `time-basic.mtf`
 - `docs/docs/packages/core/collections/collections.mtf` / `collections-basic.mtf`
+- `docs/docs/packages/core/bytes/bytes.mtf` / `bytes-basic.mtf`
 - `docs/docs/packages/core/prelude/prelude.mtf` / `prelude-basic.mtf`
 - `docs/docs/packages/core/html/html-helpers.mtf` / `html-helpers-basic.mtf`
 - `docs/docs/packages/core/css/styles-helpers.mtf` / `styles-helpers-basic.mtf`

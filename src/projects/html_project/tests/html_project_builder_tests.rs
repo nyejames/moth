@@ -254,7 +254,7 @@ fn frontend_surface_registers_core_packages_with_core_binding_metadata() {
         );
     }
 
-    for prefix in ["core/html", "core/css"] {
+    for prefix in crate::builder_surface::definition::CORE_SOURCE_PACKAGE_PREFIXES {
         let core_source = frontend_surface
             .source_packages
             .get_root(prefix)

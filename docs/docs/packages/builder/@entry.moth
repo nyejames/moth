@@ -22,9 +22,9 @@ listed = sync_navigation(sidebar_id)!
     The HTML builder provides static URLs through `@builder/web/site`,
     binding-backed runtime drawing through `@builder/web/canvas`, WebGL2
     rendering through `@builder/web/graphics` and live browser state through
-    `@builder/web/page`. The universal `@core/html` and `@core/css` Core
-    packages are available under every builder and documented in
-    @../core/ (Core packages).
+    `@builder/web/page`. The universal source packages `@core/bytes`,
+    `@core/html` and `@core/css` are registered under every builder.
+    See @../core/ (Core packages).
 
     ## Package pages
 

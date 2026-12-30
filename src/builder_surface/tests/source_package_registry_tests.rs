@@ -336,12 +336,11 @@ fn mandatory_core_registers_official_source_package_roots() {
 
     assert_eq!(
         CORE_SOURCE_PACKAGE_PREFIXES,
-        ["core/html", "core/css"],
-        "the mandatory source namespace is exactly the Core HTML and CSS packages"
+        ["core/html", "core/css", "core/bytes"],
+        "every builder must receive the official Core source packages"
     );
 
     let surface = BuilderSurface::with_mandatory_core();
-    let mut roots = Vec::new();
     for prefix in CORE_SOURCE_PACKAGE_PREFIXES {
         let root = surface
             .source_packages
@@ -367,16 +366,11 @@ fn mandatory_core_registers_official_source_package_roots() {
             "@{prefix} must stay on its official source root"
         );
         assert!(path.join("@package.moth").is_file());
-        roots.push(path.clone());
     }
-    assert_ne!(
-        roots[0], roots[1],
-        "the two mandatory Core packages keep independent filesystem roots"
-    );
     assert_eq!(
         surface.source_packages.iter().count(),
         CORE_SOURCE_PACKAGE_PREFIXES.len(),
-        "the mandatory surface exposes exactly the two Core source packages"
+        "the mandatory surface exposes only Core source packages"
     );
     for removed in ["html", "styles"] {
         assert!(
@@ -405,6 +399,9 @@ fn mandatory_core_roots_reject_replacement_and_nested_overlaps() {
         "core/css",
         "Core/CSS",
         "core/css/docs",
+        "core/bytes",
+        "Core/Bytes",
+        "core/bytes/docs",
     ] {
         let error = surface.source_packages.register_filesystem_root(
             prefix,

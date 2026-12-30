@@ -18,15 +18,13 @@ listed = sync_navigation(sidebar_id)!
     Every registered Core package name sits below the reserved `@core` root.
     The exact root is not importable, and no other origin can claim it.
 
-    `@core/html` and `@core/css` are different. They are mandatory
-    Core/MothSource packages that the common builder surface registers under
-    every builder, including custom SDK builders. Builder configuration never
-    selects them, and `.mtf` templates always see their compile-time constants
-    in the fixed prelude.
+    The common builder surface registers the source-backed `@core/bytes`,
+    `@core/html` and `@core/css` packages under every builder, including custom
+    SDK builders. Import `@core/bytes` explicitly. Only `@core/html` and
+    `@core/css` supply compile-time constants to the fixed `.mtf` prelude.
 
-    Most other Core packages require explicit dependency clauses. Unlike large
-    standard-library preludes, Moth reserves only a small implicit namespace
-    surface such as `io`.
+    Most Core packages require explicit dependency clauses. In ordinary Moth
+    source, `io` is the only implicit Core namespace.
 
     Official environments target the complete Core catalogue with documented
     host-capability gates. Custom builders may supply only the implementations
@@ -42,6 +40,7 @@ listed = sync_navigation(sidebar_id)!
     - @./prelude (Prelude policy)
     - @./io (Core IO)
     - @./collections (Core collections)
+    - @./bytes/ (Core bytes)
     - @./math (Core math)
     - @./text (Core text)
     - @./random (Core random)

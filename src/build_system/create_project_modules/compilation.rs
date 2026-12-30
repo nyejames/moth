@@ -52,7 +52,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 use crate::builder_surface::BuilderSurface;
 use crate::builder_surface::SourceFileKind;
-use crate::builder_surface::definition::CORE_SOURCE_PACKAGE_PREFIXES;
+use crate::builder_surface::definition::TEMPLATE_PRELUDE_PACKAGE_PREFIXES;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::projects::settings::Config;
 
@@ -1161,7 +1161,7 @@ pub(crate) fn build_module_package_dependency_index(
         if !job.prepared.contains_moth_template {
             continue;
         }
-        for prefix in CORE_SOURCE_PACKAGE_PREFIXES {
+        for prefix in TEMPLATE_PRELUDE_PACKAGE_PREFIXES {
             let Some(package_id) = completed_packages.by_prefix(prefix) else {
                 // A Moth template authored inside one installed prelude root cannot bind while
                 // that root is still compiling: its own package is not published yet and the
@@ -1259,7 +1259,7 @@ pub(crate) fn add_template_prelude_ordering_dependencies(
 ) {
     debug_assert_eq!(package_prefixes.len(), contains_moth_template.len());
     debug_assert_eq!(package_prefixes.len(), dependencies.len());
-    let prelude_prefixes = CORE_SOURCE_PACKAGE_PREFIXES
+    let prelude_prefixes = TEMPLATE_PRELUDE_PACKAGE_PREFIXES
         .into_iter()
         .filter(|prelude| package_prefixes.iter().any(|prefix| prefix == prelude))
         .collect::<Vec<_>>();

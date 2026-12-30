@@ -214,6 +214,13 @@ listed = sync_navigation(sidebar_id)!
         ]
 
         [matrix_data:
+            [: Core bytes package]
+            [:[status_partial]]
+            [: Frontend / HTML-JS (debug and release)]
+            [$md: @../../packages/core/bytes/ (@core/bytes) provides sequential reads, independent appends, alignment and zero padding. HTML-Wasm rejects cross-module calls such as `align_up`. The packet also needs byte collections, typed failure and fixed-width encoding.]
+        ]
+
+        [matrix_data:
             [: Scalar WAT imports]
             [:[status_partial]]
             [: Frontend / HTML-JS (direct Wasm rejected)]

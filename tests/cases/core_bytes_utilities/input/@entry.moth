@@ -1,0 +1,71 @@
+@core/bytes read, append, pad_to
+@probes invalid_range, alignment_outcome
+
+show_octet {
+    item Byte -> U8
+:
+    return cast item
+}
+
+show_bytes {
+    data [Byte] -> String
+:
+    return [:[data.length()]:[loop data |item|:[show_octet(item)],]]
+}
+
+source_data ~[Byte] = [4, 5, 6, 7]
+position ~= 1
+first_read = read(source_data, ~position, 1)!
+first_position = copy position
+range_error ~= "accepted"
+failed_read = read(source_data, ~position, 3) catch |err| {
+    ~range_error = [:[err.code]/[err.message]:[position]]
+    then []
+}
+after_failure = show_bytes(source_data)
+retried = read(source_data, ~position, 2)!
+end_position = copy position
+end_read = read(source_data, ~position, 0)!
+
+-- Keep the read results live across edits to the corresponding source bytes.
+~source_data.set(1, 50)!
+~source_data.set(2, 60)!
+$runtime
+[:read=[show_bytes(first_read)]:[first_position] failed=[range_error]/[show_bytes(failed_read)] unchanged=[after_failure] retry=[show_bytes(retried)]:[end_position] end=[show_bytes(end_read)]:[position] source=[show_bytes(source_data)]]
+
+$runtime
+[:ranges=[invalid_range(source_data, -1, 1)];[invalid_range(source_data, 1, -1)];[invalid_range(source_data, 1, -2147483648)];[invalid_range(source_data, 2147483647, 1)];[invalid_range(source_data, 1, 2147483647)];[invalid_range(source_data, 5, 0)]]
+
+$runtime
+[:align=[alignment_outcome(5, 1)]/[alignment_outcome(5, 3)]/[alignment_outcome(5, 4)]/[alignment_outcome(6, 3)]/[alignment_outcome(0, 4)] overflow=[alignment_outcome(2147483647, 2)]]
+$runtime
+[:bad_align=[alignment_outcome(-1, 4)];[alignment_outcome(1, 0)];[alignment_outcome(1, -3)]]
+
+destination_data ~[Byte] = []
+pad_to(data = ~destination_data, alignment = 4)!
+empty_result = show_bytes(destination_data)
+
+append_source ~[Byte] = [10, 20]
+empty_source [Byte] = []
+append(~destination_data, append_source)
+append(destination = ~destination_data, source = empty_source)
+append(~destination_data, append_source)
+~append_source.set(0, 99)!
+append_result = show_bytes(destination_data)
+
+append(~destination_data, copy destination_data)
+pad_to(~destination_data, 1)!
+snapshot_result = show_bytes(destination_data)
+pad_to(~destination_data, 3)!
+padded_result = show_bytes(destination_data)
+pad_to(~destination_data, 3)!
+aligned_result = show_bytes(destination_data)
+
+padding_error ~= "accepted"
+pad_to(~destination_data, 0) catch |err| {
+    ~padding_error = [:[err.code]/[err.message]]
+}
+$runtime
+[:append=[empty_result]/[append_result] source=[show_bytes(append_source)] snapshot=[snapshot_result]]
+$runtime
+[:padding=[padded_result]/[aligned_result] invalid=[padding_error]/[show_bytes(destination_data)]]

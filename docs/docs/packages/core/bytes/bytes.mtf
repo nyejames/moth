@@ -1,0 +1,87 @@
+`@core/bytes` is an ordinary Moth source package registered under every
+builder. Import it explicitly as a namespace (`@core/bytes as bytes`) or
+select the functions by name (`@core/bytes read, append, align_up, pad_to`).
+It adds no prelude names. The functions run at runtime, not at compile time.
+
+### Public functions
+
+The parameter names below are valid named arguments. Use `~` on an existing
+binding only when the parameter requires mutable access. In
+`read(data, ~offset, count)!`, only the cursor needs mutable access.
+
+[table:
+    [th:
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Results]
+    ]
+    [td:
+        [$md: `read`]
+        [$md: `["data [Byte], offset ~I32, count I32"]`]
+        [$md: `["[Byte], Error!"]`]
+    ]
+    [td:
+        [$md: `append`]
+        [$md: `["destination ~[Byte], source [Byte]"]`]
+        [$md: None]
+    ]
+    [td:
+        [$md: `align_up`]
+        [$md: `offset I32, alignment I32`]
+        [$md: `I32, Error!`]
+    ]
+    [td:
+        [$md: `pad_to`]
+        [$md: `["data ~[Byte], alignment I32"]`]
+        [$md: `Error!`]
+    ]
+]
+
+### Reading and appending
+
+`read` copies exactly `count` bytes starting at the zero-based `offset` into
+an independent growable collection, then advances `offset` by `count`. A zero
+count is valid at any offset through the logical length, including the end of
+an empty buffer. A negative offset or count, or a start or end beyond the
+logical length, returns `Error("Invalid byte range")` with code `0`. The
+cursor stays unchanged on error. The result doesn't retain access to the source.
+
+`append` copies the source's bytes to the end of the destination in their
+original order. An empty source appends nothing. Later changes to the source
+don't affect the destination. Ordinary access rules reject overlapping source
+and destination arguments. To append a snapshot of the destination to itself,
+write `bytes.append(~data, copy data)` with the namespace import above.
+
+### Alignment and padding
+
+`align_up` returns the smallest multiple of `alignment` greater than or equal
+to `offset`. It accepts any positive `I32` alignment, not just powers of two.
+An already aligned offset is unchanged, including zero. A negative offset or
+non-positive alignment returns `Error("Invalid alignment")` with code `0`.
+If the next multiple exceeds `I32`'s maximum, the call returns the ordinary
+checked arithmetic error instead of wrapping.
+
+`pad_to` aligns the current logical length and appends zero bytes up to that
+length. It adds nothing to an already aligned buffer, including an empty one.
+An invalid alignment or alignment overflow leaves the buffer unchanged.
+
+### Limits and target support
+
+Handle `read`, `align_up` and `pad_to` with `!` or `catch`. `append` has no
+error channel. Exhausting the growable length limit or failing to allocate
+traps. A recoverable error does not roll back earlier calls. For example, an
+error from `pad_to` leaves any length field and payload that a packet writer
+already appended in the destination.
+
+The byte buffer parameters and results are growable `["[Byte]"]`, not fixed
+`["[N Byte]"]` or `["[U8]"]`. The package does not expose zero-copy views, a record
+schema or host upload operations. For scalar encoding on either growable or
+fixed byte collections, use the
+@../../../collections/#collection-operations (language's byte methods).
+
+The package's behaviour does not depend on host byte order or JavaScript
+number rules. HTML-JS is the execution path for this surface. Source
+registration does not supply cross-module calls, collection operations,
+typed failure or fixed-width byte encoding on Wasm. Reachable operations assigned
+to a target that lacks their capabilities are rejected before lowering. See
+@../../../progress/packages-and-builders/ (Packages and Builders Progress).

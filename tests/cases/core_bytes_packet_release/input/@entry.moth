@@ -1,0 +1,94 @@
+@core/bytes as bytes
+
+write_packet {
+    data ~[Byte], payload [Byte] -> Error!
+:
+    size U16 = cast payload.length()
+    ~data.push_le(size)
+    bytes.append(~data, payload)
+    bytes.pad_to(~data, 4)!
+}
+
+read_payload {
+    data [Byte] -> [Byte], Error!
+:
+    size U16 = data.get_le(0)!
+    count I32 = cast size
+    offset ~= 2
+    return bytes.read(data, ~offset, count)!
+}
+
+show_octet {
+    item Byte -> U8
+:
+    return cast item
+}
+
+show_bytes {
+    data [Byte] -> String
+:
+    return [:[data.length()]:[loop data |item|:[show_octet(item)],]]
+}
+
+payload_outcome {
+    data [Byte] -> String
+:
+    decoded = read_payload(data) catch |err| {
+        return [:[err.code]/[err.message]]
+    }
+    return show_bytes(decoded)
+}
+
+packet_limits {
+    stream_data ~[Byte] -> String, Error!
+:
+    large ~[Byte] = []
+    loop to 65535 {
+        ~large.push(13)
+    }
+    largest_packet ~[Byte] = []
+    write_packet(~largest_packet, large)!
+    low = largest_packet.get(0)!
+    high = largest_packet.get(1)!
+    decoded = read_payload(largest_packet)!
+
+    -- The next byte makes the size unrepresentable. The existing stream must not change.
+    ~large.push(13)
+    size_error ~U32 = 0
+    write_packet(~stream_data, large) catch |err| {
+        ~size_error = copy err.code
+    }
+    return [:max=[show_octet(low)],[show_octet(high)]/[largest_packet.length()]/[decoded.length()] oversized=[large.length()]/[size_error]/[show_bytes(stream_data)]]
+}
+
+payload [Byte] = [7, 8, 9]
+packet_data ~[Byte] = []
+write_packet(~packet_data, payload)!
+wire = show_bytes(packet_data)
+assert(wire is "8:3,0,7,8,9,0,0,0,")
+
+recovered = payload_outcome(packet_data)
+-- Independently supplied bytes with nonzero padding must decode the same way.
+padded [Byte] = [3, 0, 7, 8, 9, 99, 0, 0]
+padded_read = payload_outcome(padded)
+
+empty_packet ~[Byte] = []
+empty_payload [Byte] = []
+write_packet(~empty_packet, empty_payload)!
+empty_wire = show_bytes(empty_packet)
+empty_read = payload_outcome(empty_packet)
+truncated [Byte] = [3, 0, 7, 8]
+truncated_read = payload_outcome(truncated)
+
+stream ~[Byte] = [42]
+write_packet(~stream, payload)!
+stream_before = show_bytes(stream)
+
+limits = packet_limits(~stream)!
+
+$runtime
+[:wire=[wire] payload=[recovered] padded=[padded_read]]
+$runtime
+[:empty=[empty_wire]/[empty_read] truncated=[truncated_read]]
+$runtime
+[:stream=[stream_before] [limits]]

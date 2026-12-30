@@ -37,6 +37,7 @@ Prelude names participate in the ordinary no-shadowing collision model. Same-fil
 `io` is the only Core package in the prelude. It's there for convenience rather than semantic importance: it gathers the common host interactions ordinary programs need immediately. Every other Core package requires an explicit dependency clause, and changing that is a language-wide decision rather than a package-level one:
 
 [codeblock, $code "moth":
+    @core/bytes align_up
     @core/math sin
     @core/time mark_now
     @core/text length
@@ -63,7 +64,7 @@ separate package-admission policy.
 
 - `@core/prelude` lacks validity. No `@core/prelude` package exists.
 - The prelude does not expose a namespace record that can be passed as a runtime value.
-- The prelude does not expose `@core/math`, `@core/text`, `@core/random` or `@core/time` without explicit dependency clauses. `@core/collections` stays implicit and carries no dependency-clause surface at all.
+- Import `@core/bytes`, `@core/math`, `@core/text`, `@core/random` and `@core/time` explicitly. `@core/collections` stays implicit and carries no dependency-clause surface.
 
 ### Related concepts
 

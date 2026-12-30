@@ -7,6 +7,7 @@ use crate::build_system::backend_build_context::BackendBuildContext;
 use crate::build_system::build::{BuildResult, FileKind};
 use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::build_system::create_project_modules::create_project_modules_tests::successful_compilation_value;
+use crate::builder_surface::definition::CORE_SOURCE_PACKAGE_PREFIXES;
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -1019,8 +1020,8 @@ fn registered_support_only_package_compiles_its_external_surface() {
     ));
     assert_eq!(
         frontend.source_packages.len(),
-        3,
-        "directory compilation publishes the imported package plus official @core/html and @core/css"
+        1 + CORE_SOURCE_PACKAGE_PREFIXES.len(),
+        "directory compilation publishes the imported package plus the mandatory Core roots"
     );
     let package = frontend
         .source_packages
@@ -1070,7 +1071,10 @@ fn registered_triple_root_package_keeps_its_entry_dormant() {
         ],
         "@builder/test/triplepkg support_label\n@builder/test/triplepkg/widgets support_value\n\n$runtime\n[:[support_label] [support_value]]\n",
     ));
-    assert_eq!(frontend.source_packages.len(), 3);
+    assert_eq!(
+        frontend.source_packages.len(),
+        1 + CORE_SOURCE_PACKAGE_PREFIXES.len()
+    );
     let package = frontend
         .source_packages
         .iter()
@@ -1653,10 +1657,11 @@ independent_result I32 = independent(42)
                 .map(|counter| counter.value)
                 .unwrap_or(-1.0)
         };
-        // One initial pass per compiled module: the project module plus the single-module
-        // mandatory Core packages `@core/html` and `@core/css`, which every builder surface
-        // compiles.
-        assert_eq!(counter_value("convergence_initial_base_borrow_passes"), 3.0);
+        // One initial pass per compiled module: the project and each single-module Core root.
+        assert_eq!(
+            counter_value("convergence_initial_base_borrow_passes"),
+            1.0 + CORE_SOURCE_PACKAGE_PREFIXES.len() as f64
+        );
         assert_eq!(counter_value("convergence_base_borrow_passes"), 2.0);
         // Four final diagnostic transfers, plus the two allocation refreshes with newly
         // reachable lanes: `mutating_helper` receives `public_helper`, then `caller` receives

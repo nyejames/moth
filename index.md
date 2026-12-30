@@ -10,6 +10,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [crate module surface](src/lib.rs), including the public convenience re-export `moth::mon` for the standalone [moth-mon crate](crates/moth-mon/) (owned values, prepared schemas, literal-only encode/decode)
 - [timing facade](src/timing.rs), [typed timing schema](src/timing/enabled/schema.rs), [collector](src/timing/enabled/collector.rs), and [summary](src/timing/enabled/summary.rs): compile-erasing timing/counter entry points, schema-v1 metric ownership, immutable process configuration, command/raw session channels, aggregate snapshots and inactive fast-path policy.
 - [Moth source packages](packages/): compiler-shipped package files (source-backed packages and Builder binding assets), read from `packages/` beside an installed executable or from this checkout for source builds; the release archive ships this directory. Every registered source package publishes through a directly contained `@package.moth`.
+    - [@core/bytes Core package](packages/core/bytes/@package.moth): runtime byte-range reads with a cursor, independent appends, alignment and zero padding.
     - [@core/html Core package](packages/core/html/@package.moth): compile-time HTML markup helper templates (`canvas`, `p`, `h1`-`h6`, `div`, `table`, etc.). Internal helpers live in [packages/core/html/private_helpers.moth](packages/core/html/private_helpers.moth).
     - [@core/css Core package](packages/core/css/@package.moth): compile-time inline style fragments (`center`, `right`, `left`, `smaller`, `medium`, `larger`) that fill `@core/html` `style` slots.
     - [@builder/web/site Builder package](packages/builder/web/site/@package.moth): static structural site-root URL helpers (`root`, `url`). Its [README](packages/builder/web/site/README.md) holds the package boundary.
@@ -99,7 +100,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [builder SDK fixture crate](crates/moth-builder-fixture/src/lib.rs): external-crate consumer of `moth::builder` and `moth::host` only. Its [workflow test](crates/moth-builder-fixture/tests/whole_workflow.rs) checks the [catalogue entry](crates/moth-builder-fixture/moth/project/@entry.moth), the [facade-only build](crates/moth-builder-fixture/moth/project/@package.moth), artefact publication and the native-Wasm capability error.
 - [builder surface](src/builder_surface/): core packages, external import providers and package metadata.
     - [package_metadata.rs](src/builder_surface/package_metadata.rs): the origin and backing axes, including the `HostBinding` backing that marks an SDK host package a native runtime implements.
-    - [definition.rs](src/builder_surface/definition.rs): the common surface, including root destination registration, the mandatory `@core/html` and `@core/css` Core/MothSource roots and the one compiler-shipped package directory resolution.
+    - [definition.rs](src/builder_surface/definition.rs): the common surface, including root destination registration, the mandatory `@core/bytes`, `@core/html` and `@core/css` Core/MothSource roots and the one compiler-shipped package directory resolution.
     - [config_schema.rs](src/builder_surface/config_schema.rs): the flat catalogue of compiler and builder settings, with their types, defaults, permissions and name collisions.
     - [source_file_kind_registry.rs](src/builder_surface/source_file_kind_registry.rs): compiler-owned `.moth`/`.mtf` classification plus optional builder registrations such as plain Markdown.
     - [core_packages/](src/builder_surface/core_packages/): prelude, io, math, collections, text, random and time.
@@ -378,7 +379,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [memory management design](docs/developer-docs/memory-management/overview.mtf)
 - [codebase style guide](docs/developer-docs/style-guide/style-guide.mtf)
 - [language cheatsheet](docs/docs/cheatsheet/moth-language-cheatsheet.mtf)
-- [Core package pages](docs/docs/packages/core/@entry.moth): [@core/html](docs/docs/packages/core/html/@entry.moth) and [@core/css](docs/docs/packages/core/css/@entry.moth), plus the binding-backed Core packages. [Builder package pages](docs/docs/packages/builder/@entry.moth) hold the opt-in builder packages.
+- [Core package pages](docs/docs/packages/core/@entry.moth): [@core/bytes](docs/docs/packages/core/bytes/@entry.moth), [@core/html](docs/docs/packages/core/html/@entry.moth) and [@core/css](docs/docs/packages/core/css/@entry.moth), plus the binding-backed Core packages. [Builder package pages](docs/docs/packages/builder/@entry.moth) hold the opt-in builder packages.
 - [docs website source](docs/docs/); [developer docs source](docs/developer-docs/); [generated output](docs/_release/)
 - [docs site support package](docs/docs_styles/@package.moth): project-local `@docs_styles` helpers and assets for the docs pages.
 - [language support progress matrix](docs/docs/progress/@entry.moth)

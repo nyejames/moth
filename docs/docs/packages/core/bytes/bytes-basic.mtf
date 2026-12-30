@@ -1,0 +1,39 @@
+This packet starts with a two-byte little-endian length, followed by that
+many payload bytes. Zero padding brings the total length up to a multiple
+of four. The length field counts only the payload.
+
+[codeblock, $code "moth":
+    @core/bytes as bytes
+
+    write_packet {
+        data ~[Byte], payload [Byte] -> Error!
+    :
+        size U16 = cast payload.length()
+        ~data.push_le(size)
+        bytes.append(~data, payload)
+        bytes.pad_to(~data, 4)!
+    }
+
+    read_payload {
+        data [Byte] -> [Byte], Error!
+    :
+        size U16 = data.get_le(0)!
+        count I32 = cast size
+        offset ~= 2
+        return bytes.read(data, ~offset, count)!
+    }
+]
+
+From an empty buffer, a payload of `["[7, 8, 9]"]` produces
+`["[3, 0, 7, 8, 9, 0, 0, 0]"]`. The cast to `U16` rejects a payload longer
+than 65,535 bytes before the writer changes the buffer. When the buffer
+already has bytes, the writer appends and aligns the total length.
+
+The reader starts at byte zero. It returns a copy of the three payload bytes,
+not a view into the packet. A missing length field or truncated payload
+returns an `Error`. The reader neither reads nor validates the trailing
+padding. `read` advances the mutable offset only on success, so you can use
+the same offset across several calls when reading fields in sequence.
+
+Use `align_up(offset, alignment)` when you need the aligned offset without
+changing a buffer. You can import it directly with `@core/bytes align_up`.

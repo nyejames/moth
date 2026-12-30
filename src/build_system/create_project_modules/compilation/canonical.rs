@@ -7,7 +7,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::timing_scope_attributed;
 
 use crate::builder_surface::BuilderSurface;
-use crate::builder_surface::definition::CORE_SOURCE_PACKAGE_PREFIXES;
+use crate::builder_surface::definition::TEMPLATE_PRELUDE_PACKAGE_PREFIXES;
 use crate::builder_surface::external_import_providers::resolution_table::{
     ExternalImportResolutionTable, ExternalImportSourceOwner,
 };
@@ -525,11 +525,11 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
         }
 
         // The flat `.mtf` helper prelude is compiler policy, not a builder capability list. The
-        // constants come from every official Core source package whenever a module contains a
+        // constants come from the fixed prelude providers whenever a module contains a
         // Moth template, so they keep normal provider identity and diagnostics. Canonical order
         // follows the fixed prefix list, so the prelude input order never depends on discovery.
         if prepared.contains_moth_template {
-            for prefix in CORE_SOURCE_PACKAGE_PREFIXES {
+            for prefix in TEMPLATE_PRELUDE_PACKAGE_PREFIXES {
                 let package_id = self
                     .boundary
                     .completed_packages
@@ -629,7 +629,7 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
         }
 
         let prelude_prefixes: &[&str] = if includes_moth_template {
-            &CORE_SOURCE_PACKAGE_PREFIXES
+            &TEMPLATE_PRELUDE_PACKAGE_PREFIXES
         } else {
             &[]
         };

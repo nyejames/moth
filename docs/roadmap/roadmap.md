@@ -40,8 +40,6 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Use the delivered structural field evidence, reusable limits and second builder to test [immutable compositions](../trait-composition-design.md). Runtime selection of a whole composition is the proposed behaviour. Direct specialisation is optional. Later work can proceed if this waits.
 
-- [Core byte utilities](./plans/packages/first-party-package-programme.md#programme-tracker) - **Queued.** Follow the scalar methods with the `@core/bytes` source package for sequential byte reads, appending, alignment and zero padding. This slice runs independently of the paused package programme. Stop at these utilities.
-
 - [Final memory design and Channels compatibility brief](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Reconcile the canonical memory model with accepted Channels V1, consolidate the memory work items and freeze the production semantic/physical handoff before implementation.
 
 - [Memory safety foundations](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Deliver production borrow/last-use, provenance, retention and mandatory local/link lifetime topology proof plus the conservative validated JS memory handoff. Review and validate before Channels activation. Boracle research informs this work; no alternate channel checker. Then deliver callback fields and retained closure handlers on that proof.

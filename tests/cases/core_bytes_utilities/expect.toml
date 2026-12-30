@@ -1,0 +1,12 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+read=1:5,:2 failed=0/Invalid byte range:2/0: unchanged=4:4,5,6,7, retry=2:6,7,:4 end=0::4 source=4:4,50,60,7,
+ranges=0/Invalid byte range:-1;0/Invalid byte range:1;0/Invalid byte range:1;0/Invalid byte range:2147483647;0/Invalid byte range:1;0/Invalid byte range:5
+align=5/6/8/6/0 overflow=301/Integer operation overflowed
+bad_align=0/Invalid alignment;0/Invalid alignment;0/Invalid alignment
+append=0:/4:10,20,10,20, source=2:99,20, snapshot=8:10,20,10,20,10,20,10,20,
+padding=9:10,20,10,20,10,20,10,20,0,/9:10,20,10,20,10,20,10,20,0, invalid=0/Invalid alignment/9:10,20,10,20,10,20,10,20,0,"""

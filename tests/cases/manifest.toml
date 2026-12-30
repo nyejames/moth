@@ -30980,3 +30980,52 @@ path = "byte_encoding_header_folded_invalid_call_rejected"
 tags = ["integration", "collections", "numeric", "fixed-width", "byte-encoding", "diagnostics"]
 contract = "language.collections.byte_encoding_folded_source_validation"
 role = "primary"
+
+[[case]]
+id = "core_bytes_packet"
+path = "core_bytes_packet"
+tags = ["integration", "core-packages", "core-bytes", "source-packages", "runtime", "js-backend", "html-wasm"]
+contract = "language.packages.core_bytes_packet"
+role = "primary"
+
+[[case]]
+id = "core_bytes_packet_release"
+path = "core_bytes_packet_release"
+tags = ["integration", "core-packages", "core-bytes", "source-packages", "runtime", "js-backend", "release"]
+contract = "language.packages.core_bytes_packet"
+role = "boundary"
+
+[[case]]
+id = "core_bytes_utilities"
+path = "core_bytes_utilities"
+tags = ["integration", "core-packages", "core-bytes", "source-packages", "runtime", "js-backend"]
+contract = "language.packages.core_bytes_sequential_utilities"
+role = "primary"
+
+[[case]]
+id = "core_bytes_wasm_call_rejected"
+path = "core_bytes_wasm_call_rejected"
+tags = ["integration", "core-packages", "core-bytes", "source-packages", "runtime", "js-backend", "html-wasm", "diagnostics"]
+contract = "language.packages.core_bytes_sequential_utilities"
+role = "backend"
+
+[[case]]
+id = "core_bytes_append_alias_rejected"
+path = "core_bytes_append_alias_rejected"
+tags = ["integration", "core-packages", "core-bytes", "source-packages", "borrows", "diagnostics"]
+contract = "language.packages.core_bytes_append_overlap_rejected"
+role = "primary"
+
+[[case]]
+id = "core_bytes_unknown_export"
+path = "core_bytes_unknown_export"
+tags = ["integration", "core-packages", "core-bytes", "source-packages", "dependencies", "diagnostics"]
+contract = "language.packages.core_bytes_unknown_export_rejected"
+role = "primary"
+
+[[case]]
+id = "core_bytes_package_collision"
+path = "core_bytes_package_collision"
+tags = ["integration", "core-packages", "core-bytes", "source-packages", "dependencies", "diagnostics"]
+contract = "language.packages.core_bytes_registered_path_collision_rejected"
+role = "primary"

@@ -61,9 +61,7 @@ pub(crate) enum BuilderSurfaceValidationError {
 
 const BUILTIN_PACKAGES_DIR: &str = "packages";
 
-/// Directory holding every compiler-shipped package file for this process: the source packages
-/// (`@core/html`, `@core/css`, `@builder/web/site`) and the `@builder/web/*` binding assets the
-/// HTML builder emits.
+/// Directory holding all shipped source packages and the `@builder/web/*` binding assets.
 ///
 /// WHAT: `packages/` beside the canonical executable when that directory exists, which is the
 ///       release archive layout; otherwise the `packages/` directory of the source checkout that
@@ -105,19 +103,20 @@ pub(crate) fn damaged_package_set_report(membership: PackageSetMembership) -> Op
     })
 }
 
-/// The mandatory Core source roots, which are also the fixed `.mtf` constant prelude providers.
-///
-/// WHAT: every builder surface registers one Core/MothSource root per prefix, and the compiler
-///       merges public compile-time constants from the same roots into the flat `.mtf` prelude.
-/// WHY: one owner keeps the roots a builder cannot replace identical to the packages whose
-///      exported constants a template may name without an import.
-pub const CORE_SOURCE_PACKAGE_PREFIXES: [&str; 2] = ["core/html", "core/css"];
+const CORE_HTML: &str = "core/html";
+const CORE_CSS: &str = "core/css";
+
+/// Every builder registers these compiler-shipped Core/MothSource roots.
+pub const CORE_SOURCE_PACKAGE_PREFIXES: [&str; 3] = [CORE_HTML, CORE_CSS, "core/bytes"];
+
+/// Only these packages supply implicit `.mtf` constants and prelude ordering edges.
+/// Registering another Core source package does not add it to template scope.
+pub(crate) const TEMPLATE_PRELUDE_PACKAGE_PREFIXES: [&str; 2] = [CORE_HTML, CORE_CSS];
 
 impl BuilderSurface {
     /// Builds a builder surface with mandatory compiler core packages.
     ///
-    /// WHAT: the minimal default every builder starts from, including the source-only
-    ///       `@core/html` and `@core/css` packages.
+    /// WHAT: the minimal default every builder starts from, including all Core source roots.
     /// WHY: user-facing optional core packages such as `@core/math` and `@core/text`
     /// must be explicit builder opt-ins.
     pub fn with_mandatory_core() -> Self {

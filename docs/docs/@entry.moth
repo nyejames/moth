@@ -24,7 +24,7 @@ listed = sync_navigation(sidebar_id)!
     5. @./branching/ (Branching) and @./loops/ (Loops)
     6. @./custom-types/ (Custom Types)
     7. @./errors/ (Errors, options and assertions)
-    8. @./collections/ (Collections and maps)
+    8. @./collections/ (Collections and maps) and @./packages/core/bytes/ (Core bytes)
     9. @./templates/ (Templates) and @./template-directives/ (Template directives)
     10. @./constants/ (Constants and compile-time behaviour)
 

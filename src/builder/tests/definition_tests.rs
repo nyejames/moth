@@ -559,11 +559,6 @@ fn minimal_sdk_builder_preserves_official_core_source_roots() {
     use crate::builder_surface::definition::CORE_SOURCE_PACKAGE_PREFIXES;
     use crate::builder_surface::source_package_registry::ProvidedSourceRoot;
 
-    assert_eq!(
-        CORE_SOURCE_PACKAGE_PREFIXES,
-        ["core/html", "core/css"],
-        "every builder receives exactly the Core HTML and CSS source packages"
-    );
     let definition = BuilderDefinition::new("game")
         .finish()
         .expect("a minimal SDK builder should finish");

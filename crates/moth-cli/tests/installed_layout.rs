@@ -1,8 +1,7 @@
 //! WHAT: runs a relocated `moth` executable laid out like the release archive.
-//! WHY: compiler-shipped package files (the `@core/html`, `@core/css` and `@builder/web/site` sources
-//!      and the `@builder/web/*` binding assets) must come from the `packages/` directory beside an
-//!      installed executable, not from the checkout that built it, and a damaged installation
-//!      must say what is missing.
+//! WHY: compiler-shipped Core and Builder sources and binding assets must come from the `packages/`
+//!      directory beside an installed executable, not from the checkout that built it. A damaged
+//!      installation must say what is missing instead of mixing the two sets.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,9 +11,13 @@ use std::process::Output;
 use tempfile::tempdir;
 
 const REPOSITORY_PACKAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages");
+const CORE_BYTES_FACADE: &str = "core/bytes/@package.moth";
 
-/// Only the installed copy of `@core/css` exports this name, so reading it proves which root won.
-const INSTALLED_MARKER: &str = "\n$export\ninstalled_marker #= \"from installed packages\"\n";
+// The checkout's facades do not export these constants. Importing them proves which copy supplied
+// the explicit Core Bytes API and the implicit `.mtf` prelude.
+const INSTALLED_BYTES_MARKER: &str =
+    "\n$export\ninstalled_bytes_marker #= \"from installed Core Bytes\"\n";
+const INSTALLED_CSS_MARKER: &str = "\n$export\ninstalled_marker #= \"from installed packages\"\n";
 
 /// Only the installed copy of `canvas.js` carries this comment, so emitting it proves the HTML
 /// builder copied the shipped asset rather than the checkout's.
@@ -47,9 +50,8 @@ fn install_executable(root: &Path) -> PathBuf {
     executable
 }
 
-/// A directory project using an ordinary entry, explicit `@core/html`/`@core/css` imports, a
-/// reachable `@builder/web/canvas` call and a `.mtf` that reads both implicit prelude providers plus
-/// the installed-only marker.
+/// A directory project using explicit Core and Builder imports and a `.mtf` that reads both
+/// implicit prelude providers. The entry and template each read an installed-only export.
 fn write_project(root: &Path) -> PathBuf {
     let project = root.join("site");
     fs::create_dir_all(&project).expect("project directory should be created");
@@ -60,7 +62,8 @@ fn write_project(root: &Path) -> PathBuf {
     .expect("config should be written");
     fs::write(
         project.join("@entry.moth"),
-        r#"@core/html p
+        r#"@core/bytes align_up, installed_bytes_marker
+@core/html p
 @core/css right
 @builder/web/canvas as drawing_api
 
@@ -70,8 +73,11 @@ $runtime
 [:[intro]]
 $runtime
 [p, right: explicit imports]
+[:[installed_bytes_marker]]
 
-draw {  -> String, Error!:
+draw {
+    -> String, Error!
+:
     element = drawing_api.get_canvas("game_canvas")!
     drawing ~= drawing_api.context_2d(element)!
     drawing_api.fill_rect(~drawing, 0.0, 0.0, 10.0, 10.0)
@@ -82,7 +88,8 @@ status = draw() catch {
     then "unavailable"
 }
 
-io.line([: [status]])
+aligned_size = align_up(5, 4)!
+io.line([:[status], aligned size: [aligned_size]])
 "#,
     )
     .expect("entry should be written");
@@ -94,8 +101,9 @@ io.line([: [status]])
     project
 }
 
-fn run(executable: &Path, arguments: &[&str]) -> (Output, String) {
+fn run(executable: &Path, project: &Path, arguments: &[&str]) -> (Output, String) {
     let output = Command::new(executable)
+        .current_dir(project)
         .args(arguments)
         .env_remove("MOTH_BENCH_STATUS")
         .output()
@@ -108,13 +116,14 @@ fn run(executable: &Path, arguments: &[&str]) -> (Output, String) {
     (output, report)
 }
 
-/// Copies the repository's packages to `<root>/install/packages`, marking the installed copies of
-/// `@core/css` and `canvas.js` so outputs can only come from this installation.
+/// Copies the repository's packages beside the executable and marks files whose installed copies
+/// the test must distinguish from the available checkout copies.
 fn install_marked_packages(root: &Path) -> PathBuf {
     let packages = root.join("install/packages");
     copy_tree(Path::new(REPOSITORY_PACKAGES), &packages);
     for (relative, marker) in [
-        ("core/css/@package.moth", INSTALLED_MARKER),
+        (CORE_BYTES_FACADE, INSTALLED_BYTES_MARKER),
+        ("core/css/@package.moth", INSTALLED_CSS_MARKER),
         ("builder/web/canvas/canvas.js", INSTALLED_CANVAS_MARKER),
     ] {
         let path = packages.join(relative);
@@ -129,29 +138,52 @@ fn install_marked_packages(root: &Path) -> PathBuf {
 fn installed_packages_beside_the_executable_replace_the_source_checkout() {
     let root = tempdir().expect("temporary directory should be created");
     let executable = install_executable(root.path());
-    install_marked_packages(root.path());
+    let packages = install_marked_packages(root.path());
     let project = write_project(root.path());
-    let project_argument = project.to_str().expect("project path should be UTF-8");
 
-    let (output, report) = run(&executable, &["build", project_argument]);
-    assert!(output.status.success(), "installed build failed: {report}");
-    let html = fs::read_to_string(project.join("_dev/index.html"))
-        .expect("built document should be readable");
-    // Page fragments may be mounted from escaped JavaScript strings, so match quote-free text.
-    for expected in [
-        "text-align: center;",
-        "both providers",
-        "from installed packages",
-        "text-align: right;",
-        "explicit imports",
-    ] {
-        assert!(html.contains(expected), "missing {expected:?}: {html}");
+    let builds: [(&[&str], &str); 2] = [
+        (&["build", "."], "_dev"),
+        (&["build", ".", "--release"], "_release"),
+    ];
+    for (arguments, output_directory) in builds {
+        let (output, report) = run(&executable, &project, arguments);
+        assert!(
+            output.status.success(),
+            "installed build for {output_directory} failed: {report}"
+        );
+        let directory = project.join(output_directory);
+        let html = fs::read_to_string(directory.join("index.html"))
+            .expect("built document should be readable");
+        // Runtime fragments may be mounted from escaped JavaScript strings.
+        for expected in [
+            "text-align: center;",
+            "both providers",
+            "from installed packages",
+            "text-align: right;",
+            "explicit imports",
+            "from installed Core Bytes",
+        ] {
+            assert!(
+                html.contains(expected),
+                "missing {expected:?} from {output_directory}: {html}"
+            );
+        }
+        let emitted_canvas = fs::read_to_string(directory.join("_moth/js/canvas.js"))
+            .expect("reachable canvas calls should emit the shipped asset");
+        assert!(
+            emitted_canvas.contains(INSTALLED_CANVAS_MARKER.trim()),
+            "the emitted canvas asset in {output_directory} must be the installed copy"
+        );
     }
-    let emitted_canvas = fs::read_to_string(project.join("_dev/_moth/js/canvas.js"))
-        .expect("reachable canvas calls should emit the shipped asset");
-    assert!(
-        emitted_canvas.contains(INSTALLED_CANVAS_MARKER.trim()),
-        "the emitted canvas asset must be the installed copy"
+
+    // The checkout's facade is still present. Falling back could fail on the unknown marker, so
+    // require the damaged-installation report rather than accepting any failed check.
+    fs::remove_file(packages.join(CORE_BYTES_FACADE)).expect("Bytes facade should be removable");
+    let (output, report) = run(&executable, &project, &["check", ".", "--terse"]);
+    assert_eq!(output.status.code(), Some(1), "report: {report}");
+    assert_damaged_package_set(
+        &report,
+        "Source package @core/bytes has no '@package.moth' support facade root",
     );
 }
 
@@ -159,6 +191,7 @@ fn assert_damaged_package_set(report: &str, missing: &str) {
     assert!(
         report.contains("compiler-shipped package set at")
             && report.contains("is incomplete")
+            && report.contains("Reinstall Moth")
             && report.contains(missing),
         "a damaged installation must name the incomplete package set and {missing:?}: {report}"
     );
@@ -203,13 +236,7 @@ fn incomplete_installation_never_borrows_a_core_package_from_the_checkout() {
         }
         let project = write_project(root.path());
 
-        let (output, report) = run(
-            &executable,
-            &[
-                "check",
-                project.to_str().expect("project path should be UTF-8"),
-            ],
-        );
+        let (output, report) = run(&executable, &project, &["check", "."]);
 
         assert_eq!(output.status.code(), Some(1), "report: {report}");
         // The filesystem spelling may use native separators; the leaf still identifies the
@@ -253,13 +280,7 @@ fn symlinked_installed_package_set_reports_its_own_normal_only_package_as_damage
     .expect("config should be written");
     fs::write(project.join("@entry.moth"), "[:page]\n").expect("entry should be written");
 
-    let (output, report) = run(
-        &executable,
-        &[
-            "check",
-            project.to_str().expect("project path should be UTF-8"),
-        ],
-    );
+    let (output, report) = run(&executable, &project, &["check", "."]);
 
     assert_eq!(output.status.code(), Some(1), "report: {report}");
     assert_damaged_package_set(&report, "html");
@@ -278,13 +299,7 @@ fn incomplete_installation_never_borrows_a_web_asset_from_the_checkout() {
         .expect("canvas asset should be removed");
     let project = write_project(root.path());
 
-    let (output, report) = run(
-        &executable,
-        &[
-            "build",
-            project.to_str().expect("project path should be UTF-8"),
-        ],
-    );
+    let (output, report) = run(&executable, &project, &["build", "."]);
 
     assert_eq!(output.status.code(), Some(1), "report: {report}");
     assert_damaged_package_set(&report, "canvas.js");
