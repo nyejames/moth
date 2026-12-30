@@ -6,6 +6,7 @@ warnings = "forbid"
 rendered_output_exact = """
 body <b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>
 value <b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>
+body_value <b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>
 unfilled <b class="">Hi</b>|<b class="">Hi</b>|<b class="">Hi</b>|<b class="">Hi</b>
 typed_body <i id="7">Hi</i>|<i id="7">Hi</i>|<i id="7">Hi</i>|<i id="7">Hi</i>
 typed_value <i id="7">Hi</i>|<i id="7">Hi</i>|<i id="7">Hi</i>|<i id="7">Hi</i>

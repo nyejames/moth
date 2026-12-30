@@ -209,6 +209,7 @@ fn lower_external_qualified_target(
                 .get_constant_by_id(constant_id)
                 .ok_or_else(missing_external_symbol_failure)?;
             lower_external_constant_expression(
+                generic_call_expected_context,
                 definition,
                 selected_name,
                 token_stream,

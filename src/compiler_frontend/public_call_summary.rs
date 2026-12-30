@@ -29,6 +29,7 @@ pub(crate) enum PublicCallParameterAccess {
 }
 
 /// The mutation effect observed for one parameter's root during borrow validation.
+/// A write can change contents without changing or retaining any reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PublicCallMutationEffect {
     NoWrite,

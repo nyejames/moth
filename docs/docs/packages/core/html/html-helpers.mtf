@@ -80,48 +80,48 @@ Group text in one child, as in `["[td:[:Priya, 24]]"]`, to keep it in a single c
 
 [table:
     [th:
-        [: Helper]
-        [: Produces]
+        [$md: Helper]
+        [$md: Produces]
     ]
 
     [td:
-        [: `p`]
-        [: `<p>` paragraph]
+        [$md: `p`]
+        [$md: `<p>` paragraph]
     ]
 
     [td:
-        [: `h1` through `h6`]
-        [: heading levels]
+        [$md: `h1` through `h6`]
+        [$md: heading levels]
     ]
 
     [td:
-        [: `small`]
-        [: `<small>` text]
+        [$md: `small`]
+        [$md: `<small>` text]
     ]
 
     [td:
-        [: `large`]
-        [: `<large>` text]
+        [$md: `large`]
+        [$md: `<large>` text]
     ]
 
     [td:
-        [: `img`]
-        [: `<img>` with position 1 for `src`, the default slot for `alt` and a named `style` slot]
+        [$md: `img`]
+        [$md: `<img>` with position 1 for `src`, the default slot for `alt` and a named `style` slot]
     ]
 
     [td:
-        [: `div`]
-        [: `<div>` container]
+        [$md: `div`]
+        [$md: `<div>` container]
     ]
 
     [td:
-        [: `span`]
-        [: `<span>` inline container]
+        [$md: `span`]
+        [$md: `<span>` inline container]
     ]
 
     [td:
-        [: `canvas`]
-        [: `<canvas>` with `id` and `style` slots]
+        [$md: `canvas`]
+        [$md: `<canvas>` with `id` and `style` slots]
     ]
 ]
 
@@ -129,28 +129,28 @@ Group text in one child, as in `["[td:[:Priya, 24]]"]`, to keep it in a single c
 
 [table:
     [th:
-        [: Helper]
-        [: Produces]
+        [$md: Helper]
+        [$md: Produces]
     ]
 
     [td:
-        [: `bold`]
-        [: `<b>` bold text]
+        [$md: `bold`]
+        [$md: `<b>` bold text]
     ]
 
     [td:
-        [: `italic`]
-        [: `<i>` italic text]
+        [$md: `italic`]
+        [$md: `<i>` italic text]
     ]
 
     [td:
-        [: `underline`]
-        [: `<u>` underlined text]
+        [$md: `underline`]
+        [$md: `<u>` underlined text]
     ]
 
     [td:
-        [: `strikethrough`]
-        [: `<s>` strikethrough text]
+        [$md: `strikethrough`]
+        [$md: `<s>` strikethrough text]
     ]
 ]
 
@@ -158,28 +158,28 @@ Group text in one child, as in `["[td:[:Priya, 24]]"]`, to keep it in a single c
 
 [table:
     [th:
-        [: Helper]
-        [: Produces]
+        [$md: Helper]
+        [$md: Produces]
     ]
 
     [td:
-        [: `codeblock`]
-        [: `<pre>` code block]
+        [$md: `codeblock`]
+        [$md: `<pre>` code block]
     ]
 
     [td:
-        [: `table`]
-        [: styled `<table>` with a header row in position 1 and one row for each further string]
+        [$md: `table`]
+        [$md: styled `<table>` with a header row in position 1 and one row for each further string]
     ]
 
     [td:
-        [: `th`]
-        [: one `<th scope="col">` header cell for each string]
+        [$md: `th`]
+        [$md: one `<th scope="col">` header cell for each string]
     ]
 
     [td:
-        [: `td`]
-        [: one `<td>` data cell for each string]
+        [$md: `td`]
+        [$md: one `<td>` data cell for each string]
     ]
 ]
 

@@ -19,6 +19,7 @@ pub(crate) use evaluator::expression_from_resolved_items;
 pub(crate) use evaluator::{complete_required_const_calls, complete_required_const_calls_in_scope};
 
 pub(super) use ordering::extract_expression_span;
+pub(crate) use ordering::order_retained_expression_items;
 pub(crate) use typing_error::ExpressionTypingError;
 
 #[cfg(test)]

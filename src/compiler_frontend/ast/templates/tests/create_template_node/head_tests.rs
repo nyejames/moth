@@ -489,7 +489,7 @@ fn parse_runtime_template_without_validation(
     construction_context
         .set_output(crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text);
     let opening_span = Some(token_stream.current_span());
-    let parsed_head = parse_template_head(
+    let body_mode = parse_template_head(
         &mut token_stream,
         TemplateHeadParseRequest {
             context: &context,
@@ -519,11 +519,10 @@ fn parse_runtime_template_without_validation(
             type_interner: &mut type_interner,
             expression_builder,
             const_values,
-            body_mode: parsed_head.body_mode,
+            body_mode,
             control_flow_validation: TemplateControlFlowValidationMode::RuntimeCapable,
             string_table: &mut string_table,
             path_fork: &mut path_fork,
-            default_style: None,
             source_path,
             opening_span,
         },

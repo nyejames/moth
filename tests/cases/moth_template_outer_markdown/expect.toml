@@ -1,0 +1,46 @@
+entry = "."
+
+# Both sources must match literal expectations, not just each other.
+[backends.html]
+mode = "success"
+warnings = "forbid"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_in_order = [
+    '<h1>Ordinary templates</h1>',
+    '<strong>**direct**</strong>',
+    '<div class="format">**plain**|**child**|<p><strong>Guide</strong> <a href="./guide">Read</a></p></div>',
+    '<ul data-flag="**yes**"><li>Priya</li><li>Rob</li></ul><p><strong>Shown</strong></p>',
+    '<label title="&lt;em&gt;&amp;">**Text** &amp; &lt;plain&gt;</label>',
+    '<output>plain *guard*</output>',
+    '<h1 id="outer-md">Implicit <strong>Markdown</strong></h1>',
+    '<strong>**direct**</strong>',
+    '<div class="format">**plain**|**child**|<p><strong>Guide</strong> <a href="./guide">Read</a></p></div>',
+    '<ul data-flag="**yes**"><li>Priya</li><li>Rob</li></ul><p><strong>Shown</strong></p>',
+    '<label title="&lt;em&gt;&amp;">**Text** &amp; &lt;plain&gt;</label>',
+    '<output>plain *guard*</output>',
+]
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+
+[[backends.html_wasm.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_in_order = [
+    '<h1>Ordinary templates</h1>',
+    '<strong>**direct**</strong>',
+    '<div class="format">**plain**|**child**|<p><strong>Guide</strong> <a href="./guide">Read</a></p></div>',
+    '<ul data-flag="**yes**"><li>Priya</li><li>Rob</li></ul><p><strong>Shown</strong></p>',
+    '<label title="&lt;em&gt;&amp;">**Text** &amp; &lt;plain&gt;</label>',
+    '<output>plain *guard*</output>',
+    '<h1 id="outer-md">Implicit <strong>Markdown</strong></h1>',
+    '<strong>**direct**</strong>',
+    '<div class="format">**plain**|**child**|<p><strong>Guide</strong> <a href="./guide">Read</a></p></div>',
+    '<ul data-flag="**yes**"><li>Priya</li><li>Rob</li></ul><p><strong>Shown</strong></p>',
+    '<label title="&lt;em&gt;&amp;">**Text** &amp; &lt;plain&gt;</label>',
+    '<output>plain *guard*</output>',
+]

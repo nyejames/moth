@@ -40,3 +40,22 @@ declaration check because it doesn't guarantee `+`.
 
 `render` can call `display` because its limit requires that method. See
 @../traits/#generic-trait-bounds (Generic trait limits).
+
+### Byte collection calls
+
+You can write a generic value to a byte collection if every type its limit
+admits is a fixed-width integer or binary float. `INTEGER`, `FLOAT` and their
+subsets qualify. `NUMERIC` and `DEC` don't because they include `Dec`.
+
+[codeblock, $code "moth":
+    Word = INTEGER
+
+    append_word {
+        data ~[Byte], value Word
+    :
+        ~data.push_be(value)
+    }
+]
+
+Moth checks the body before any call, so an invalid limit fails even when the
+function is unused. Each call still selects its own concrete type.

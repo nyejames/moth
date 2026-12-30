@@ -55,11 +55,14 @@ function injections(id, registry) {
         inject(formatter("$html"), "html", [valid, text]),
         inject(formatter("$css"), "css", [valid, text]),
         inject(formatter("$md"), "moth-markdown", [valid, markers]),
-        inject(`(construction body: ${body})`, "moth-markdown", [
-            `(#moth-body? @injection.content "${id === "mtf" ? "implicit" : "doc"}")`, markers,
-        ]),
     ];
-    if (id === "mtf") {
+    if (id === "moth") {
+        // Only a documentation template's own body defaults to Moth Markdown.
+        queries.push(inject(`(construction body: ${body})`, "moth-markdown", [
+            '(#moth-body? @injection.content "doc")', markers,
+        ]));
+    } else {
+        // Only the outer .mtf template_file defaults to Moth Markdown.
         queries.push(inject("(template_file) @injection.content", "moth-markdown", [markers]));
     }
     const listing = `(construction

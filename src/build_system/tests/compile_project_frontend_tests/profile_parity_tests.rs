@@ -901,6 +901,129 @@ $runtime
 "#;
 
 #[test]
+fn const_byte_encoding_preserves_config_provenance_on_returned_buffer() {
+    for write in [
+        "~data.push_le(byte_input)",
+        "result = if true {
+            ~data.push_be(byte_input)
+            then 1
+        else:
+            then 0
+        }",
+    ] {
+        assert_byte_config_provenance(&format!(
+            r#"$config
+byte_input #U16 = 513
+
+encode #{{ -> [Byte]:
+    data ~[Byte] = []
+    {write}
+    return data
+}}
+
+report {{ -> [Byte]:
+    return encode()
+}}
+
+$runtime
+[:[report().length()]]
+"#
+        ));
+    }
+}
+
+#[test]
+fn const_byte_encoding_preserves_caught_replacement_dependencies_across_then() {
+    for offset in [0, 1] {
+        assert_byte_config_provenance(&format!(
+            r#"$config
+byte_input #I32 = {offset}
+
+encode #{{ -> [Byte]:
+    data ~[Byte] = [7, 9]
+    word U16 = 513
+    result = if true {{
+        ~data.set_le(byte_input, word) catch {{}}
+        then 1
+    else:
+        then 0
+    }}
+    return data
+}}
+
+report {{ -> [Byte]:
+    return encode()
+}}
+
+$runtime
+[:[report().length()]]
+"#
+        ));
+    }
+}
+
+#[test]
+fn const_byte_encoding_preserves_config_provenance_on_both_catch_paths() {
+    for operation in [
+        "~data.set_le(byte_input, word)",
+        "value U16 = data.get_le(byte_input)",
+    ] {
+        for offset in [0, 1] {
+            let source = format!(
+                r#"$config
+byte_input #I32 = {offset}
+
+classify #{{ -> I32:
+    data ~[Byte] = [7, 9]
+    word U16 = 513
+    {operation} catch {{ return 1 }}
+    return 0
+}}
+
+report {{ -> I32:
+    return classify()
+}}
+
+$runtime
+[:[report()]]
+"#
+            );
+            assert_byte_config_provenance(&source);
+        }
+    }
+}
+
+fn assert_byte_config_provenance(source: &str) {
+    let project = write_project_fixture(&[("@config.moth", CONFIG), ("@entry.moth", source)]);
+    let outcome = build_semantics_with_assertion(
+        project.path(),
+        &[],
+        Vec::new(),
+        |compilation, _, strings| {
+            let entries = compilation.entries();
+            let [entry] = entries.as_slice() else {
+                panic!("expected one entry");
+            };
+            let report = assert_ordinary_local_target(entry, strings, "report", 1);
+            let dependency = SyntheticInterfaceProvenance::from_members(vec![
+                SyntheticInterfaceMemberIdentity::new(
+                    SyntheticInterfaceClass::ProjectContext,
+                    "source-config",
+                    "byte_input",
+                ),
+            ]);
+            assert_eq!(
+                entry.module.executable.hir.function_provenance[&report],
+                dependency
+            );
+        },
+    );
+    if let SemanticOutcome::Diagnosed(reports) = outcome {
+        panic!("const byte provenance fixture should compile:\n{reports}")
+    }
+}
+
+#[test]
 fn const_calls_preserve_structural_resources_and_project_config_provenance() {
     let project = write_project_fixture(&[
         ("@config.moth", CONFIG),

@@ -7,6 +7,7 @@ mod support;
 
 mod assertions;
 mod bindings;
+mod byte_collections;
 mod choices;
 mod control_flow;
 mod emission_policy;

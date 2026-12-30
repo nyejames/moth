@@ -1957,7 +1957,7 @@ fn explicit_file_list_preserves_caller_order() {
 fn in_memory_sources_compile_without_filesystem_output() {
     let output = compile_ok(MothTemplateInput::Sources(vec![MothTemplateSource {
         display_path: PathBuf::from("memory/intro.mtf"),
-        source_text: "[:nested]".to_owned(),
+        source_text: "[$md:nested]".to_owned(),
     }]));
 
     assert_eq!(output.documents.len(), 1);
@@ -2638,20 +2638,20 @@ fn directory_entries(path: &Path) -> Vec<PathBuf> {
 // -----------------------------------------------------------------------------
 
 #[test]
-fn file_input_compiles_bd_markdown_with_nested_template() {
+fn file_input_compiles_outer_markdown_with_unformatted_nested_template_body() {
     let temp_dir = temp_project(&[("intro.mtf", "# [:title]")]);
 
     let output = compile_ok(MothTemplateInput::File(temp_dir.path().join("intro.mtf")));
 
     assert_eq!(output.documents.len(), 1);
-    assert_eq!(output.documents[0].content, "<h1><p>title</p></h1>");
+    assert_eq!(output.documents[0].content, "<h1>title</h1>");
 }
 
 #[test]
-fn source_input_compiles_bd_nested_authored_template() {
+fn source_input_explicit_markdown_formats_nested_authored_template_body() {
     let output = compile_ok(MothTemplateInput::Sources(vec![MothTemplateSource {
         display_path: PathBuf::from("memory/nested.mtf"),
-        source_text: "[:# Nested]".to_owned(),
+        source_text: "[$md:# Nested]".to_owned(),
     }]));
 
     assert_eq!(output.documents.len(), 1);
@@ -2659,12 +2659,12 @@ fn source_input_compiles_bd_nested_authored_template() {
 }
 
 #[test]
-fn source_input_nested_raw_directive_overrides_bd_markdown_default() {
+fn source_input_nested_raw_directive_keeps_literal_body() {
     let output = compile_ok(MothTemplateInput::Sources(vec![MothTemplateSource {
         display_path: PathBuf::from("memory/raw-nested.mtf"),
-        source_text: "[$raw:# Nested]".to_owned(),
+        source_text: "[$raw:  # Nested  ]".to_owned(),
     }]));
 
     assert_eq!(output.documents.len(), 1);
-    assert_eq!(output.documents[0].content, "# Nested");
+    assert_eq!(output.documents[0].content, "  # Nested  ");
 }

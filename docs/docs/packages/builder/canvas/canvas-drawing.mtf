@@ -21,43 +21,43 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Type]
-        [: Description]
+        [$md: Type]
+        [$md: Description]
     ]
 
     [td:
-        [: `CanvasElement`]
-        [: A `<canvas>` DOM element handle]
+        [$md: `CanvasElement`]
+        [$md: A `<canvas>` DOM element handle]
     ]
 
     [td:
-        [: `Canvas2d`]
-        [: A 2D rendering context handle]
+        [$md: `Canvas2d`]
+        [$md: A 2D rendering context handle]
     ]
 
     [td:
-        [: `CanvasGradient`]
-        [: A gradient object handle]
+        [$md: `CanvasGradient`]
+        [$md: A gradient object handle]
     ]
 
     [td:
-        [: `CanvasPattern`]
-        [: A pattern object handle]
+        [$md: `CanvasPattern`]
+        [$md: A pattern object handle]
     ]
 
     [td:
-        [: `CanvasImage`]
-        [: An image element handle]
+        [$md: `CanvasImage`]
+        [$md: An image element handle]
     ]
 
     [td:
-        [: `CanvasImageData`]
-        [: An `ImageData` pixel buffer handle]
+        [$md: `CanvasImageData`]
+        [$md: An `ImageData` pixel buffer handle]
     ]
 
     [td:
-        [: `CanvasTextMetrics`]
-        [: A text measurement result handle]
+        [$md: `CanvasTextMetrics`]
+        [$md: A text measurement result handle]
     ]
 ]
 
@@ -65,122 +65,122 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `get_canvas`]
-        [: `id String`]
-        [: `CanvasElement, Error!`]
-        [: shared]
+        [$md: `get_canvas`]
+        [$md: `id String`]
+        [$md: `CanvasElement, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `create_canvas`]
-        [: `width I32, height I32`]
-        [: `CanvasElement`]
-        [: shared]
+        [$md: `create_canvas`]
+        [$md: `width I32, height I32`]
+        [$md: `CanvasElement`]
+        [$md: shared]
     ]
 
     [td:
-        [: `get_image`]
-        [: `id String`]
-        [: `CanvasImage, Error!`]
-        [: shared]
+        [$md: `get_image`]
+        [$md: `id String`]
+        [$md: `CanvasImage, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `create_image`]
-        [: `src String`]
-        [: `CanvasImage`]
-        [: shared]
+        [$md: `create_image`]
+        [$md: `src String`]
+        [$md: `CanvasImage`]
+        [$md: shared]
     ]
 
     [td:
-        [: `create_image_with_size`]
-        [: `src String, width I32, height I32`]
-        [: `CanvasImage`]
-        [: shared]
+        [$md: `create_image_with_size`]
+        [$md: `src String, width I32, height I32`]
+        [$md: `CanvasImage`]
+        [$md: shared]
     ]
 
     [td:
-        [: `context_2d`]
-        [: `canvas CanvasElement`]
-        [: `Canvas2d, Error!`]
-        [: shared]
+        [$md: `context_2d`]
+        [$md: `canvas CanvasElement`]
+        [$md: `Canvas2d, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `canvas_width`]
-        [: `canvas CanvasElement`]
-        [: `I32`]
-        [: shared]
+        [$md: `canvas_width`]
+        [$md: `canvas CanvasElement`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `canvas_height`]
-        [: `canvas CanvasElement`]
-        [: `I32`]
-        [: shared]
+        [$md: `canvas_height`]
+        [$md: `canvas CanvasElement`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `canvas_client_width`]
-        [: `canvas CanvasElement`]
-        [: `I32`]
-        [: shared]
+        [$md: `canvas_client_width`]
+        [$md: `canvas CanvasElement`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `canvas_client_height`]
-        [: `canvas CanvasElement`]
-        [: `I32`]
-        [: shared]
+        [$md: `canvas_client_height`]
+        [$md: `canvas CanvasElement`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `set_canvas_width`]
-        [: `canvas ~CanvasElement, width I32`]
-        [: void]
-        [: mutable]
+        [$md: `set_canvas_width`]
+        [$md: `canvas ~CanvasElement, width I32`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_canvas_height`]
-        [: `canvas ~CanvasElement, height I32`]
-        [: void]
-        [: mutable]
+        [$md: `set_canvas_height`]
+        [$md: `canvas ~CanvasElement, height I32`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_canvas_size`]
-        [: `canvas ~CanvasElement, width I32, height I32`]
-        [: void]
-        [: mutable]
+        [$md: `set_canvas_size`]
+        [$md: `canvas ~CanvasElement, width I32, height I32`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `to_data_url`]
-        [: `canvas CanvasElement`]
-        [: `String, Error!`]
-        [: shared]
+        [$md: `to_data_url`]
+        [$md: `canvas CanvasElement`]
+        [$md: `String, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `to_data_url_type`]
-        [: `canvas CanvasElement, mime_type String`]
-        [: `String, Error!`]
-        [: shared]
+        [$md: `to_data_url_type`]
+        [$md: `canvas CanvasElement, mime_type String`]
+        [$md: `String, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `to_data_url_quality`]
-        [: `canvas CanvasElement, mime_type String, quality F64`]
-        [: `String, Error!`]
-        [: shared]
+        [$md: `to_data_url_quality`]
+        [$md: `canvas CanvasElement, mime_type String, quality F64`]
+        [$md: `String, Error!`]
+        [$md: shared]
     ]
 ]
 
@@ -188,45 +188,45 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `image_width`]
-        [: `image CanvasImage`]
-        [: `I32`]
-        [: shared]
+        [$md: `image_width`]
+        [$md: `image CanvasImage`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_height`]
-        [: `image CanvasImage`]
-        [: `I32`]
-        [: shared]
+        [$md: `image_height`]
+        [$md: `image CanvasImage`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_natural_width`]
-        [: `image CanvasImage`]
-        [: `I32`]
-        [: shared]
+        [$md: `image_natural_width`]
+        [$md: `image CanvasImage`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_natural_height`]
-        [: `image CanvasImage`]
-        [: `I32`]
-        [: shared]
+        [$md: `image_natural_height`]
+        [$md: `image CanvasImage`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_is_loaded`]
-        [: `image CanvasImage`]
-        [: `Bool`]
-        [: shared]
+        [$md: `image_is_loaded`]
+        [$md: `image CanvasImage`]
+        [$md: `Bool`]
+        [$md: shared]
     ]
 ]
 
@@ -234,38 +234,38 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `save`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `save`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `restore`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `restore`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `reset`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `reset`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `is_context_lost`]
-        [: `ctx Canvas2d`]
-        [: `Bool`]
-        [: shared]
+        [$md: `is_context_lost`]
+        [$md: `ctx Canvas2d`]
+        [$md: `Bool`]
+        [$md: shared]
     ]
 ]
 
@@ -273,31 +273,31 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `clear_rect`]
-        [: `ctx ~Canvas2d, x F64, y F64, width F64, height F64`]
-        [: void]
-        [: mutable]
+        [$md: `clear_rect`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, width F64, height F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `fill_rect`]
-        [: `ctx ~Canvas2d, x F64, y F64, width F64, height F64`]
-        [: void]
-        [: mutable]
+        [$md: `fill_rect`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, width F64, height F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `stroke_rect`]
-        [: `ctx ~Canvas2d, x F64, y F64, width F64, height F64`]
-        [: void]
-        [: mutable]
+        [$md: `stroke_rect`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, width F64, height F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 ]
 
@@ -305,52 +305,52 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `set_fill_style`]
-        [: `ctx ~Canvas2d, color String`]
-        [: void]
-        [: mutable]
+        [$md: `set_fill_style`]
+        [$md: `ctx ~Canvas2d, color String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_stroke_style`]
-        [: `ctx ~Canvas2d, color String`]
-        [: void]
-        [: mutable]
+        [$md: `set_stroke_style`]
+        [$md: `ctx ~Canvas2d, color String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_fill_gradient`]
-        [: `ctx ~Canvas2d, gradient CanvasGradient`]
-        [: void]
-        [: mutable]
+        [$md: `set_fill_gradient`]
+        [$md: `ctx ~Canvas2d, gradient CanvasGradient`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_stroke_gradient`]
-        [: `ctx ~Canvas2d, gradient CanvasGradient`]
-        [: void]
-        [: mutable]
+        [$md: `set_stroke_gradient`]
+        [$md: `ctx ~Canvas2d, gradient CanvasGradient`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_fill_pattern`]
-        [: `ctx ~Canvas2d, pattern CanvasPattern`]
-        [: void]
-        [: mutable]
+        [$md: `set_fill_pattern`]
+        [$md: `ctx ~Canvas2d, pattern CanvasPattern`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_stroke_pattern`]
-        [: `ctx ~Canvas2d, pattern CanvasPattern`]
-        [: void]
-        [: mutable]
+        [$md: `set_stroke_pattern`]
+        [$md: `ctx ~Canvas2d, pattern CanvasPattern`]
+        [$md: void]
+        [$md: mutable]
     ]
 ]
 
@@ -358,24 +358,24 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `set_global_alpha`]
-        [: `ctx ~Canvas2d, alpha F64`]
-        [: void]
-        [: mutable]
+        [$md: `set_global_alpha`]
+        [$md: `ctx ~Canvas2d, alpha F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_global_composite_operation`]
-        [: `ctx ~Canvas2d, operation String`]
-        [: void]
-        [: mutable]
+        [$md: `set_global_composite_operation`]
+        [$md: `ctx ~Canvas2d, operation String`]
+        [$md: void]
+        [$md: mutable]
     ]
 ]
 
@@ -383,59 +383,59 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `set_line_width`]
-        [: `ctx ~Canvas2d, width F64`]
-        [: void]
-        [: mutable]
+        [$md: `set_line_width`]
+        [$md: `ctx ~Canvas2d, width F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_line_cap`]
-        [: `ctx ~Canvas2d, line_cap String`]
-        [: void]
-        [: mutable]
+        [$md: `set_line_cap`]
+        [$md: `ctx ~Canvas2d, line_cap String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_line_join`]
-        [: `ctx ~Canvas2d, line_join String`]
-        [: void]
-        [: mutable]
+        [$md: `set_line_join`]
+        [$md: `ctx ~Canvas2d, line_join String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_miter_limit`]
-        [: `ctx ~Canvas2d, limit F64`]
-        [: void]
-        [: mutable]
+        [$md: `set_miter_limit`]
+        [$md: `ctx ~Canvas2d, limit F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_line_dash`]
-        [: `ctx ~Canvas2d, dash F64, gap F64`]
-        [: void]
-        [: mutable]
+        [$md: `set_line_dash`]
+        [$md: `ctx ~Canvas2d, dash F64, gap F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_line_dash_solid`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `set_line_dash_solid`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_line_dash_offset`]
-        [: `ctx ~Canvas2d, offset F64`]
-        [: void]
-        [: mutable]
+        [$md: `set_line_dash_offset`]
+        [$md: `ctx ~Canvas2d, offset F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 ]
 
@@ -443,87 +443,87 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `set_font`]
-        [: `ctx ~Canvas2d, font String`]
-        [: void]
-        [: mutable]
+        [$md: `set_font`]
+        [$md: `ctx ~Canvas2d, font String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_text_align`]
-        [: `ctx ~Canvas2d, align String`]
-        [: void]
-        [: mutable]
+        [$md: `set_text_align`]
+        [$md: `ctx ~Canvas2d, align String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_text_baseline`]
-        [: `ctx ~Canvas2d, baseline String`]
-        [: void]
-        [: mutable]
+        [$md: `set_text_baseline`]
+        [$md: `ctx ~Canvas2d, baseline String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_direction`]
-        [: `ctx ~Canvas2d, direction String`]
-        [: void]
-        [: mutable]
+        [$md: `set_direction`]
+        [$md: `ctx ~Canvas2d, direction String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_letter_spacing`]
-        [: `ctx ~Canvas2d, spacing String`]
-        [: void]
-        [: mutable]
+        [$md: `set_letter_spacing`]
+        [$md: `ctx ~Canvas2d, spacing String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_word_spacing`]
-        [: `ctx ~Canvas2d, spacing String`]
-        [: void]
-        [: mutable]
+        [$md: `set_word_spacing`]
+        [$md: `ctx ~Canvas2d, spacing String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_font_kerning`]
-        [: `ctx ~Canvas2d, kerning String`]
-        [: void]
-        [: mutable]
+        [$md: `set_font_kerning`]
+        [$md: `ctx ~Canvas2d, kerning String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_font_stretch`]
-        [: `ctx ~Canvas2d, stretch String`]
-        [: void]
-        [: mutable]
+        [$md: `set_font_stretch`]
+        [$md: `ctx ~Canvas2d, stretch String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_font_variant_caps`]
-        [: `ctx ~Canvas2d, caps String`]
-        [: void]
-        [: mutable]
+        [$md: `set_font_variant_caps`]
+        [$md: `ctx ~Canvas2d, caps String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_text_rendering`]
-        [: `ctx ~Canvas2d, rendering String`]
-        [: void]
-        [: mutable]
+        [$md: `set_text_rendering`]
+        [$md: `ctx ~Canvas2d, rendering String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_lang`]
-        [: `ctx ~Canvas2d, lang String`]
-        [: void]
-        [: mutable]
+        [$md: `set_lang`]
+        [$md: `ctx ~Canvas2d, lang String`]
+        [$md: void]
+        [$md: mutable]
     ]
 ]
 
@@ -531,52 +531,52 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `set_image_smoothing_enabled`]
-        [: `ctx ~Canvas2d, enabled Bool`]
-        [: void]
-        [: mutable]
+        [$md: `set_image_smoothing_enabled`]
+        [$md: `ctx ~Canvas2d, enabled Bool`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_image_smoothing_quality`]
-        [: `ctx ~Canvas2d, quality String`]
-        [: void]
-        [: mutable]
+        [$md: `set_image_smoothing_quality`]
+        [$md: `ctx ~Canvas2d, quality String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_filter`]
-        [: `ctx ~Canvas2d, filter String`]
-        [: void]
-        [: mutable]
+        [$md: `set_filter`]
+        [$md: `ctx ~Canvas2d, filter String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_shadow_color`]
-        [: `ctx ~Canvas2d, color String`]
-        [: void]
-        [: mutable]
+        [$md: `set_shadow_color`]
+        [$md: `ctx ~Canvas2d, color String`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_shadow_blur`]
-        [: `ctx ~Canvas2d, blur F64`]
-        [: void]
-        [: mutable]
+        [$md: `set_shadow_blur`]
+        [$md: `ctx ~Canvas2d, blur F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_shadow_offset`]
-        [: `ctx ~Canvas2d, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `set_shadow_offset`]
+        [$md: `ctx ~Canvas2d, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 ]
 
@@ -584,101 +584,101 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `begin_path`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `begin_path`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `move_to`]
-        [: `ctx ~Canvas2d, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `move_to`]
+        [$md: `ctx ~Canvas2d, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `line_to`]
-        [: `ctx ~Canvas2d, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `line_to`]
+        [$md: `ctx ~Canvas2d, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `close_path`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `close_path`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `rect`]
-        [: `ctx ~Canvas2d, x F64, y F64, width F64, height F64`]
-        [: void]
-        [: mutable]
+        [$md: `rect`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, width F64, height F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `round_rect`]
-        [: `ctx ~Canvas2d, x F64, y F64, width F64, height F64, radius F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `round_rect`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, width F64, height F64, radius F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `arc`]
-        [: `ctx ~Canvas2d, x F64, y F64, radius F64, start_angle F64, end_angle F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `arc`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, radius F64, start_angle F64, end_angle F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `arc_counterclockwise`]
-        [: `ctx ~Canvas2d, x F64, y F64, radius F64, start_angle F64, end_angle F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `arc_counterclockwise`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, radius F64, start_angle F64, end_angle F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `arc_to`]
-        [: `ctx ~Canvas2d, x1 F64, y1 F64, x2 F64, y2 F64, radius F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `arc_to`]
+        [$md: `ctx ~Canvas2d, x1 F64, y1 F64, x2 F64, y2 F64, radius F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `quadratic_curve_to`]
-        [: `ctx ~Canvas2d, cpx F64, cpy F64, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `quadratic_curve_to`]
+        [$md: `ctx ~Canvas2d, cpx F64, cpy F64, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `bezier_curve_to`]
-        [: `ctx ~Canvas2d, cp1x F64, cp1y F64, cp2x F64, cp2y F64, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `bezier_curve_to`]
+        [$md: `ctx ~Canvas2d, cp1x F64, cp1y F64, cp2x F64, cp2y F64, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `ellipse`]
-        [: `ctx ~Canvas2d, x F64, y F64, radius_x F64, radius_y F64, rotation F64, start_angle F64, end_angle F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `ellipse`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, radius_x F64, radius_y F64, rotation F64, start_angle F64, end_angle F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `ellipse_counterclockwise`]
-        [: `ctx ~Canvas2d, x F64, y F64, radius_x F64, radius_y F64, rotation F64, start_angle F64, end_angle F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `ellipse_counterclockwise`]
+        [$md: `ctx ~Canvas2d, x F64, y F64, radius_x F64, radius_y F64, rotation F64, start_angle F64, end_angle F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 ]
 
@@ -686,59 +686,59 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `fill`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `fill`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `fill_even_odd`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `fill_even_odd`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `stroke`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `stroke`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `clip`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `clip`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `clip_even_odd`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `clip_even_odd`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `is_point_in_path`]
-        [: `ctx Canvas2d, x F64, y F64`]
-        [: `Bool`]
-        [: shared]
+        [$md: `is_point_in_path`]
+        [$md: `ctx Canvas2d, x F64, y F64`]
+        [$md: `Bool`]
+        [$md: shared]
     ]
 
     [td:
-        [: `is_point_in_stroke`]
-        [: `ctx Canvas2d, x F64, y F64`]
-        [: `Bool`]
-        [: shared]
+        [$md: `is_point_in_stroke`]
+        [$md: `ctx Canvas2d, x F64, y F64`]
+        [$md: `Bool`]
+        [$md: shared]
     ]
 ]
 
@@ -746,52 +746,52 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `translate`]
-        [: `ctx ~Canvas2d, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `translate`]
+        [$md: `ctx ~Canvas2d, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `rotate`]
-        [: `ctx ~Canvas2d, angle F64`]
-        [: void]
-        [: mutable]
+        [$md: `rotate`]
+        [$md: `ctx ~Canvas2d, angle F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `scale`]
-        [: `ctx ~Canvas2d, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `scale`]
+        [$md: `ctx ~Canvas2d, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `transform`]
-        [: `ctx ~Canvas2d, a F64, b F64, c F64, d F64, e F64, f F64`]
-        [: void]
-        [: mutable]
+        [$md: `transform`]
+        [$md: `ctx ~Canvas2d, a F64, b F64, c F64, d F64, e F64, f F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `set_transform`]
-        [: `ctx ~Canvas2d, a F64, b F64, c F64, d F64, e F64, f F64`]
-        [: void]
-        [: mutable]
+        [$md: `set_transform`]
+        [$md: `ctx ~Canvas2d, a F64, b F64, c F64, d F64, e F64, f F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `reset_transform`]
-        [: `ctx ~Canvas2d`]
-        [: void]
-        [: mutable]
+        [$md: `reset_transform`]
+        [$md: `ctx ~Canvas2d`]
+        [$md: void]
+        [$md: mutable]
     ]
 ]
 
@@ -799,45 +799,45 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `fill_text`]
-        [: `ctx ~Canvas2d, text String, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `fill_text`]
+        [$md: `ctx ~Canvas2d, text String, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `fill_text_max_width`]
-        [: `ctx ~Canvas2d, text String, x F64, y F64, max_width F64`]
-        [: void]
-        [: mutable]
+        [$md: `fill_text_max_width`]
+        [$md: `ctx ~Canvas2d, text String, x F64, y F64, max_width F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `stroke_text`]
-        [: `ctx ~Canvas2d, text String, x F64, y F64`]
-        [: void]
-        [: mutable]
+        [$md: `stroke_text`]
+        [$md: `ctx ~Canvas2d, text String, x F64, y F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `stroke_text_max_width`]
-        [: `ctx ~Canvas2d, text String, x F64, y F64, max_width F64`]
-        [: void]
-        [: mutable]
+        [$md: `stroke_text_max_width`]
+        [$md: `ctx ~Canvas2d, text String, x F64, y F64, max_width F64`]
+        [$md: void]
+        [$md: mutable]
     ]
 
     [td:
-        [: `measure_text`]
-        [: `ctx Canvas2d, text String`]
-        [: `CanvasTextMetrics`]
-        [: shared]
+        [$md: `measure_text`]
+        [$md: `ctx Canvas2d, text String`]
+        [$md: `CanvasTextMetrics`]
+        [$md: shared]
     ]
 ]
 
@@ -845,59 +845,59 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `text_width`]
-        [: `metrics CanvasTextMetrics`]
-        [: `F64`]
-        [: shared]
+        [$md: `text_width`]
+        [$md: `metrics CanvasTextMetrics`]
+        [$md: `F64`]
+        [$md: shared]
     ]
 
     [td:
-        [: `text_actual_bounding_box_left`]
-        [: `metrics CanvasTextMetrics`]
-        [: `F64`]
-        [: shared]
+        [$md: `text_actual_bounding_box_left`]
+        [$md: `metrics CanvasTextMetrics`]
+        [$md: `F64`]
+        [$md: shared]
     ]
 
     [td:
-        [: `text_actual_bounding_box_right`]
-        [: `metrics CanvasTextMetrics`]
-        [: `F64`]
-        [: shared]
+        [$md: `text_actual_bounding_box_right`]
+        [$md: `metrics CanvasTextMetrics`]
+        [$md: `F64`]
+        [$md: shared]
     ]
 
     [td:
-        [: `text_actual_bounding_box_ascent`]
-        [: `metrics CanvasTextMetrics`]
-        [: `F64`]
-        [: shared]
+        [$md: `text_actual_bounding_box_ascent`]
+        [$md: `metrics CanvasTextMetrics`]
+        [$md: `F64`]
+        [$md: shared]
     ]
 
     [td:
-        [: `text_actual_bounding_box_descent`]
-        [: `metrics CanvasTextMetrics`]
-        [: `F64`]
-        [: shared]
+        [$md: `text_actual_bounding_box_descent`]
+        [$md: `metrics CanvasTextMetrics`]
+        [$md: `F64`]
+        [$md: shared]
     ]
 
     [td:
-        [: `text_font_bounding_box_ascent`]
-        [: `metrics CanvasTextMetrics`]
-        [: `F64`]
-        [: shared]
+        [$md: `text_font_bounding_box_ascent`]
+        [$md: `metrics CanvasTextMetrics`]
+        [$md: `F64`]
+        [$md: shared]
     ]
 
     [td:
-        [: `text_font_bounding_box_descent`]
-        [: `metrics CanvasTextMetrics`]
-        [: `F64`]
-        [: shared]
+        [$md: `text_font_bounding_box_descent`]
+        [$md: `metrics CanvasTextMetrics`]
+        [$md: `F64`]
+        [$md: shared]
     ]
 ]
 
@@ -905,38 +905,38 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `create_linear_gradient`]
-        [: `ctx Canvas2d, x0 F64, y0 F64, x1 F64, y1 F64`]
-        [: `CanvasGradient, Error!`]
-        [: shared]
+        [$md: `create_linear_gradient`]
+        [$md: `ctx Canvas2d, x0 F64, y0 F64, x1 F64, y1 F64`]
+        [$md: `CanvasGradient, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `create_radial_gradient`]
-        [: `ctx Canvas2d, x0 F64, y0 F64, r0 F64, x1 F64, y1 F64, r1 F64`]
-        [: `CanvasGradient, Error!`]
-        [: shared]
+        [$md: `create_radial_gradient`]
+        [$md: `ctx Canvas2d, x0 F64, y0 F64, r0 F64, x1 F64, y1 F64, r1 F64`]
+        [$md: `CanvasGradient, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `create_conic_gradient`]
-        [: `ctx Canvas2d, start_angle F64, x F64, y F64`]
-        [: `CanvasGradient, Error!`]
-        [: shared]
+        [$md: `create_conic_gradient`]
+        [$md: `ctx Canvas2d, start_angle F64, x F64, y F64`]
+        [$md: `CanvasGradient, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `add_color_stop`]
-        [: `gradient ~CanvasGradient, offset F64, color String`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `add_color_stop`]
+        [$md: `gradient ~CanvasGradient, offset F64, color String`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 ]
 
@@ -944,24 +944,24 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `create_pattern`]
-        [: `ctx Canvas2d, image CanvasImage, repetition String`]
-        [: `CanvasPattern, Error!`]
-        [: shared]
+        [$md: `create_pattern`]
+        [$md: `ctx Canvas2d, image CanvasImage, repetition String`]
+        [$md: `CanvasPattern, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `create_canvas_pattern`]
-        [: `ctx Canvas2d, canvas CanvasElement, repetition String`]
-        [: `CanvasPattern, Error!`]
-        [: shared]
+        [$md: `create_canvas_pattern`]
+        [$md: `ctx Canvas2d, canvas CanvasElement, repetition String`]
+        [$md: `CanvasPattern, Error!`]
+        [$md: shared]
     ]
 ]
 
@@ -969,45 +969,45 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `draw_image`]
-        [: `ctx ~Canvas2d, image CanvasImage, x F64, y F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `draw_image`]
+        [$md: `ctx ~Canvas2d, image CanvasImage, x F64, y F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `draw_image_scaled`]
-        [: `ctx ~Canvas2d, image CanvasImage, x F64, y F64, width F64, height F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `draw_image_scaled`]
+        [$md: `ctx ~Canvas2d, image CanvasImage, x F64, y F64, width F64, height F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `draw_image_cropped`]
-        [: `ctx ~Canvas2d, image CanvasImage, source_x F64, source_y F64, source_width F64, source_height F64, x F64, y F64, width F64, height F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `draw_image_cropped`]
+        [$md: `ctx ~Canvas2d, image CanvasImage, source_x F64, source_y F64, source_width F64, source_height F64, x F64, y F64, width F64, height F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `draw_canvas`]
-        [: `ctx ~Canvas2d, canvas CanvasElement, x F64, y F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `draw_canvas`]
+        [$md: `ctx ~Canvas2d, canvas CanvasElement, x F64, y F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `draw_canvas_scaled`]
-        [: `ctx ~Canvas2d, canvas CanvasElement, x F64, y F64, width F64, height F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `draw_canvas_scaled`]
+        [$md: `ctx ~Canvas2d, canvas CanvasElement, x F64, y F64, width F64, height F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 ]
 
@@ -1017,59 +1017,59 @@ Image drawing functions fail with `Error!` when the image has not finished loadi
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `get_image_data`]
-        [: `ctx Canvas2d, x I32, y I32, width I32, height I32`]
-        [: `CanvasImageData, Error!`]
-        [: shared]
+        [$md: `get_image_data`]
+        [$md: `ctx Canvas2d, x I32, y I32, width I32, height I32`]
+        [$md: `CanvasImageData, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `create_image_data`]
-        [: `ctx Canvas2d, width I32, height I32`]
-        [: `CanvasImageData, Error!`]
-        [: shared]
+        [$md: `create_image_data`]
+        [$md: `ctx Canvas2d, width I32, height I32`]
+        [$md: `CanvasImageData, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `create_image_data_from`]
-        [: `ctx Canvas2d, image_data CanvasImageData`]
-        [: `CanvasImageData, Error!`]
-        [: shared]
+        [$md: `create_image_data_from`]
+        [$md: `ctx Canvas2d, image_data CanvasImageData`]
+        [$md: `CanvasImageData, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `put_image_data`]
-        [: `ctx ~Canvas2d, image_data CanvasImageData, x F64, y F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `put_image_data`]
+        [$md: `ctx ~Canvas2d, image_data CanvasImageData, x F64, y F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `put_image_data_dirty`]
-        [: `ctx ~Canvas2d, image_data CanvasImageData, x F64, y F64, dirty_x F64, dirty_y F64, dirty_width F64, dirty_height F64`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `put_image_data_dirty`]
+        [$md: `ctx ~Canvas2d, image_data CanvasImageData, x F64, y F64, dirty_x F64, dirty_y F64, dirty_width F64, dirty_height F64`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `image_data_width`]
-        [: `image_data CanvasImageData`]
-        [: `I32`]
-        [: shared]
+        [$md: `image_data_width`]
+        [$md: `image_data CanvasImageData`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_data_height`]
-        [: `image_data CanvasImageData`]
-        [: `I32`]
-        [: shared]
+        [$md: `image_data_height`]
+        [$md: `image_data CanvasImageData`]
+        [$md: `I32`]
+        [$md: shared]
     ]
 ]
 
@@ -1077,52 +1077,52 @@ Image drawing functions fail with `Error!` when the image has not finished loadi
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Access]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Access]
     ]
 
     [td:
-        [: `image_data_get_red`]
-        [: `image_data CanvasImageData, x I32, y I32`]
-        [: `I32, Error!`]
-        [: shared]
+        [$md: `image_data_get_red`]
+        [$md: `image_data CanvasImageData, x I32, y I32`]
+        [$md: `I32, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_data_get_green`]
-        [: `image_data CanvasImageData, x I32, y I32`]
-        [: `I32, Error!`]
-        [: shared]
+        [$md: `image_data_get_green`]
+        [$md: `image_data CanvasImageData, x I32, y I32`]
+        [$md: `I32, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_data_get_blue`]
-        [: `image_data CanvasImageData, x I32, y I32`]
-        [: `I32, Error!`]
-        [: shared]
+        [$md: `image_data_get_blue`]
+        [$md: `image_data CanvasImageData, x I32, y I32`]
+        [$md: `I32, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_data_get_alpha`]
-        [: `image_data CanvasImageData, x I32, y I32`]
-        [: `I32, Error!`]
-        [: shared]
+        [$md: `image_data_get_alpha`]
+        [$md: `image_data CanvasImageData, x I32, y I32`]
+        [$md: `I32, Error!`]
+        [$md: shared]
     ]
 
     [td:
-        [: `image_data_set_pixel`]
-        [: `image_data ~CanvasImageData, x I32, y I32, red I32, green I32, blue I32, alpha I32`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `image_data_set_pixel`]
+        [$md: `image_data ~CanvasImageData, x I32, y I32, red I32, green I32, blue I32, alpha I32`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 
     [td:
-        [: `image_data_clear_pixel`]
-        [: `image_data ~CanvasImageData, x I32, y I32`]
-        [: `Error!`]
-        [: mutable]
+        [$md: `image_data_clear_pixel`]
+        [$md: `image_data ~CanvasImageData, x I32, y I32`]
+        [$md: `Error!`]
+        [$md: mutable]
     ]
 ]
 
@@ -1140,33 +1140,33 @@ Fallible canvas functions return builtin `Error` values whose `code` names a hos
 
 [table:
     [th:
-        [: Code]
-        [: Category]
-        [: Canvas failures]
+        [$md: Code]
+        [$md: Category]
+        [$md: Canvas failures]
     ]
 
     [td:
-        [: `400`]
-        [: Invalid host argument]
-        [: Pixel coordinates outside the image data bounds]
+        [$md: `400`]
+        [$md: Invalid host argument]
+        [$md: Pixel coordinates outside the image data bounds]
     ]
 
     [td:
-        [: `404`]
-        [: Host resource not found]
-        [: No `<canvas>` or `<img>` element with the requested id]
+        [$md: `404`]
+        [$md: Host resource not found]
+        [$md: No `<canvas>` or `<img>` element with the requested id]
     ]
 
     [td:
-        [: `409`]
-        [: Host resource unavailable]
-        [: An image that hasn't finished loading or is broken, or a pattern the browser can't create]
+        [$md: `409`]
+        [$md: Host resource unavailable]
+        [$md: An image that hasn't finished loading or is broken, or a pattern the browser can't create]
     ]
 
     [td:
-        [: `500`]
-        [: Host operation failed]
-        [: A missing 2D context or a browser exception. The message is the exception's message when it has one.]
+        [$md: `500`]
+        [$md: Host operation failed]
+        [$md: A missing 2D context or a browser exception. The message is the exception's message when it has one.]
     ]
 ]
 

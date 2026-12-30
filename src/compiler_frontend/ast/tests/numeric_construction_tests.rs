@@ -3,12 +3,12 @@
 //! Real lexer/body-parser drafts expose retained work before completion, while the existing
 //! construction APIs and production counters expose consumption, release and bounded query work.
 
-use crate::compiler_frontend::ast::ast_nodes::NodeKind;
+use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView,
+    AstExpressionBuilder, ExpressionOperationView, ExpressionView,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     AuthoredBindingFacts, EnclosingCallableContract, EnclosingCallableOwner,
@@ -26,17 +26,21 @@ use crate::compiler_frontend::ast::statements::body_dispatch::ParsedBody;
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_body;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{
-    ContextKind, ScopeContext, TopLevelDeclarationTable, function_body_to_ast,
+    Ast, ContextKind, ScopeContext, TopLevelDeclarationTable, function_body_to_ast,
 };
+use crate::compiler_frontend::builtins::{ByteOrder, CollectionBuiltinOp};
 use crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayId;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::InvalidBuiltinCallView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::TypeMismatchView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::render::{
     DiagnosticRenderContext, compact_label_message_text,
 };
-use crate::compiler_frontend::compiler_messages::{DiagnosticBag, TypeMismatchContext};
+use crate::compiler_frontend::compiler_messages::{
+    DiagnosticBag, InvalidBuiltinCallReason, TypeMismatchContext,
+};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -48,6 +52,11 @@ use crate::compiler_frontend::source::{
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::ast_fixture_support::function_body_by_name;
+use crate::compiler_frontend::tests::parse_support::{
+    LayoutSite, ast_error_count, ast_error_primary_span, first_ast_error_view,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
+};
 use crate::compiler_frontend::tokenizer::tokens::{TokenRange, TokenizerEntryMode};
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
@@ -175,6 +184,200 @@ fn assert_released(state: &mut NumericConstructionState) {
             .is_err(),
         "released domains cannot accept new shapes"
     );
+}
+
+fn byte_append_operands<'a>(ast: &'a Ast, body: &[AstNode]) -> Vec<ExpressionView<'a>> {
+    let mut values = Vec::new();
+    let mut expressions = Vec::new();
+    for statement in body.iter().rev() {
+        statement.visit_expression_ids(&mut |id| expressions.push(id));
+    }
+    while let Some(id) = expressions.pop() {
+        let expression = ast.expressions.view(id).expect("fixture expression");
+        if let ExpressionOperationView::CollectionBuiltin {
+            facts, arguments, ..
+        } = expression.operation()
+            && facts.operation == CollectionBuiltinOp::BytePushGrowable(ByteOrder::Little)
+        {
+            values.push(arguments.iter().next().expect("append operand").value());
+        }
+        let next = expressions.len();
+        expression.visit_children(|child| expressions.push(child.id()));
+        expressions[next..].reverse();
+    }
+    values
+}
+
+#[test]
+fn byte_write_requires_width_through_arithmetic_and_aliases() {
+    for (declarations, argument, site) in [
+        ("    seed = 42\n", "seed + 1", LayoutSite::nth("seed", 1)),
+        (
+            "    seed = 42\n    incremented = seed + 1\n",
+            "incremented",
+            LayoutSite::nth("incremented", 1),
+        ),
+        (
+            "    seed = 42\n    first = seed + 1\n    alias = copy first\n",
+            "alias * 2",
+            LayoutSite::nth("alias", 1),
+        ),
+        ("    seed = 42\n", "word + seed", LayoutSite::nth("word", 1)),
+        (
+            "    whole = 20\n    delta = 0.25\n",
+            "(whole / 4) + delta",
+            LayoutSite::nth("whole", 1),
+        ),
+    ] {
+        let source = format!(
+            "write {{data ~[Byte], word U32 -> Error!:\n{declarations}    ~data.push_le({argument})\n}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = first_ast_error_view(&failure);
+        let facts = diagnostic
+            .family_view::<InvalidBuiltinCallView>()
+            .expect("a fallback-dependent write has a typed builtin diagnosis");
+        assert_eq!(
+            facts.reason,
+            InvalidBuiltinCallReason::ByteWriteTypeRequired
+        );
+        assert_eq!(ast_error_count(&failure), 1, "{source}");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(site.span_in(&source))
+        );
+    }
+}
+
+#[test]
+fn byte_write_keeps_fixed_results_and_later_exact_arithmetic_operands() {
+    let source = r#"
+integer_value {input U16 -> U16:
+    return input
+}
+write {data ~[Byte], word U32, delta F64, adjustment F32 -> U16, Error!:
+    n = 42
+    y = n + 1
+    alias = copy y
+    ~data.push_le(n + 2)
+    ~data.push_le(alias * 3)
+    ~data.push_le(word + 1)
+    whole = 20
+    numerator = copy whole
+    ~data.push_le(numerator / 2)
+    quotient = whole / 4
+    ~data.push_le(quotient)
+    ~data.push_le((whole / 4) + delta)
+    ~data.push_le(adjustment + (integer_value(n) + whole) / 4)
+    doubled = whole + whole
+    ~data.push_le((doubled / 4) + delta)
+    return n
+}
+"#;
+    let (ast, paths, strings) = parse_single_file_ast(source);
+    let body = function_body_by_name(&ast, &paths, &strings, "write");
+    let operands = byte_append_operands(&ast, body);
+    let scalars = [
+        FixedScalar::U16,
+        FixedScalar::U16,
+        FixedScalar::U32,
+        FixedScalar::F64,
+        FixedScalar::F64,
+        FixedScalar::F64,
+        FixedScalar::F64,
+        FixedScalar::F64,
+    ];
+    assert_eq!(operands.len(), scalars.len());
+    for (operand, scalar) in operands.iter().zip(scalars) {
+        assert_eq!(
+            operand.success_types(),
+            &[builtin_type_ids::fixed_scalar(scalar)]
+        );
+    }
+}
+
+#[test]
+fn byte_write_generic_literals_see_forward_widths_in_both_argument_orders() {
+    let generic = "T = {}\npick {left T, right T -> T:\n    return left\n}\n";
+    for (type_name, scalar) in [("I32", FixedScalar::I32), ("U16", FixedScalar::U16)] {
+        for (declaration, raw) in [("", "42"), ("    n = 42\n", "n")] {
+            for (raw_first, arguments) in [
+                (true, format!("{raw}, word + 1")),
+                (false, format!("word + 1, {raw}")),
+            ] {
+                let source = format!(
+                    "{generic}write {{data ~[Byte], word {type_name} -> Error!:\n{declaration}    ~data.push_le(pick({arguments}))\n}}\n"
+                );
+                let (ast, paths, strings) = parse_single_file_ast(&source);
+                let body = function_body_by_name(&ast, &paths, &strings, "write");
+                let operands = byte_append_operands(&ast, body);
+                let [operand] = operands.as_slice() else {
+                    panic!("expected one byte append for {source}");
+                };
+                let scalar_id = builtin_type_ids::fixed_scalar(scalar);
+                assert_eq!(operand.success_types(), &[scalar_id], "{source}");
+                let ExpressionOperationView::Call(call) = operand.operation() else {
+                    panic!("the byte write must take the inferred generic result");
+                };
+                let actual: Vec<_> = call.arguments().iter().map(|arg| arg.value()).collect();
+                assert_eq!(actual.len(), 2, "{source}");
+                assert_eq!(actual[0].success_types(), &[scalar_id], "{source}");
+                assert_eq!(actual[1].success_types(), &[scalar_id], "{source}");
+                let is_raw = |expression: ExpressionView<'_>| {
+                    if raw == "42" {
+                        matches!(expression.operation(), ExpressionOperationView::Constant(_))
+                    } else {
+                        matches!(
+                            expression.operation(),
+                            ExpressionOperationView::Reference(_)
+                        )
+                    }
+                };
+                assert_eq!(
+                    [is_raw(actual[0]), is_raw(actual[1])],
+                    [raw_first, !raw_first],
+                    "{source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn byte_write_does_not_treat_generic_forward_fallback_as_width_evidence() {
+    let source = r#"
+T = {}
+pick {left T, right T -> T:
+    return left
+}
+write {data ~[Byte] -> Error!:
+    n = 42
+    ~data.push_le(pick(42, n + 1))
+}
+"#;
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = first_ast_error_view(&failure);
+    let facts = diagnostic
+        .family_view::<InvalidBuiltinCallView>()
+        .expect("a forward computation does not supply evidence from its defaulted operand");
+    assert_eq!(
+        facts.reason,
+        InvalidBuiltinCallReason::ByteWriteTypeRequired
+    );
+    assert_eq!(ast_error_count(&failure), 1);
+
+    let source = source.replace("-> Error!:", "-> U16, Error!:").replace(
+        "    ~data.push_le(pick(42, n + 1))",
+        "    ~data.push_le(pick(42, n + 1))\n    return n",
+    );
+    let (ast, paths, strings) = parse_single_file_ast(&source);
+    let body = function_body_by_name(&ast, &paths, &strings, "write");
+    let operands = byte_append_operands(&ast, body);
+    let [operand] = operands.as_slice() else {
+        panic!("expected one inferred append");
+    };
+    let word = builtin_type_ids::fixed_scalar(FixedScalar::U16);
+    assert_eq!(operand.success_types(), &[word]);
 }
 
 #[test]
@@ -375,6 +578,7 @@ fn recipes_continuations_and_forward_results_are_consumed_once() {
                 None,
                 DeferredExpressionSuffix::None,
             ),
+            NumericPolicy::default(),
         )
         .expect("forward producer should register");
     assert_eq!(

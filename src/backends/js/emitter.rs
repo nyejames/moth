@@ -18,6 +18,7 @@ use crate::compiler_frontend::compiler_messages::{
     CompilerStage, compiler_errors::InfrastructureFailure,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::ids::{
@@ -63,7 +64,9 @@ pub(crate) struct JsEmitter<'hir> {
     pub(crate) out: String,
     pub(crate) indent: usize,
     pub(crate) function_name_by_id: HashMap<FunctionId, String>,
-    pub(crate) local_name_by_id: HashMap<LocalId, String>,
+    /// Emitted name and declared type of each HIR local. Byte reads use the
+    /// success destination's type, not the receiver contents.
+    pub(super) local_symbols: HashMap<LocalId, (String, TypeId)>,
     pub(crate) text_storage: super::value_use::TextStorage,
     pub(crate) field_name_by_id: HashMap<FieldId, String>,
     pub(crate) current_function: Option<&'hir HirFunction>,
@@ -120,7 +123,7 @@ impl<'hir> JsEmitter<'hir> {
             type_environment,
             indent: 0,
             function_name_by_id: HashMap::new(),
-            local_name_by_id: HashMap::new(),
+            local_symbols: HashMap::new(),
             text_storage: super::value_use::TextStorage::default(),
             field_name_by_id: HashMap::new(),
             current_function: None,

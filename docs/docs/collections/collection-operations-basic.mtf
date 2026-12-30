@@ -48,3 +48,26 @@ Get the current number of items with `length()`:
 ]
 
 Operations that can fail must use `!` or `catch`.
+
+Byte collections can encode and decode fixed-width integers and binary floats
+as bytes:
+
+[codeblock, $code "moth":
+    data ~[Byte] = []
+    count U16 = 513
+    ~data.push_le(count)              -- [1, 2]
+    restored U16 = data.get_le(0)!    -- 513
+    ~data.set_be(0, restored)!        -- [2, 1]
+]
+
+Only `Byte` collections supply `get_le`, `get_be`, `set_le`, `set_be`,
+`push_le` and `push_be`. A `U8` collection is a different type and has none
+of them. The suffix selects byte order: `_le` puts the least significant byte
+first and `_be` puts it last. Offsets are zero-based byte positions. The
+scalar's type fixes the width in bytes. A read needs a typed destination, and
+a write uses its argument's exact type rather than choosing a width. A read
+returns an independent value, so later writes do not change it.
+
+Reads, replacements and fixed-capacity appends can fail, so handle them
+with `!` or `catch`. A float read rejects encoded NaN or either infinity.
+Growable appends need no error handler.

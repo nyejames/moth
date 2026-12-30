@@ -3,8 +3,10 @@
 //! WHAT: verifies how call return aliases and host-call access summaries affect borrow facts.
 //! WHY: call boundaries are where alias metadata is easiest to get wrong and hardest to debug.
 
-use super::borrow_checker_fact_tests::check_place_access_source;
-use crate::compiler_frontend::analysis::borrow_checker::problem::{EventKind, from_hir};
+use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
+use crate::compiler_frontend::analysis::borrow_checker::problem::{
+    AccessKind, EventKind, from_hir,
+};
 use crate::compiler_frontend::analysis::borrow_checker::{
     BorrowCheckError, check_borrows, seed_call_summaries, stabilize_call_metadata,
 };
@@ -83,10 +85,11 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use std::sync::Arc;
 
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, ObjectRef, ScalarSource, TypedCallAllocationFacts, ValueSource, lane::Lane,
+    EntryPort, FamilyPost, ObjectRef, Occurrence, ScalarSource, TypedCallAllocationFacts,
+    ValueSource, lane::Lane,
 };
 use crate::compiler_frontend::public_call_summary::{
-    FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
+    CallField, FunctionReturnAliasSummary, PublicCallMutationEffect, PublicCallParameterAccess,
 };
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, OriginFunctionId, StableModuleOriginIdentity, StablePackageIdentity,
@@ -570,6 +573,53 @@ fn allocation_facts(summary: &FunctionReturnAliasSummary) -> &TypedCallAllocatio
         panic!("expected completed call allocation facts, got {summary:?}");
     };
     facts
+}
+
+/// Scalar and allocation members published for one entry parameter's element family.
+fn family_members(
+    facts: &TypedCallAllocationFacts,
+    parameter: usize,
+) -> Vec<(ValueSource, Occurrence)> {
+    use crate::compiler_frontend::public_call_summary::typed::guard::ProjectionCongruence;
+
+    let mut members = Vec::new();
+    facts
+        .success
+        .visit_compatible(
+            ProjectionCongruence::empty(),
+            |_| Ok::<_, std::convert::Infallible>(None),
+            |_, product| {
+                for post in product
+                    .components()
+                    .iter()
+                    .flat_map(|component| &component.alternatives)
+                {
+                    for (family, edit) in &post.families {
+                        let ObjectRef::Entry(port) = &family.receiver else {
+                            continue;
+                        };
+                        let matches_receiver = facts.ports[port.0 as usize]
+                            == EntryPort::Value {
+                                parameter,
+                                path: Box::new([]),
+                            };
+                        if family.selector != CallField::Elem || !matches_receiver {
+                            continue;
+                        }
+                        let (FamilyPost::Extend(rows) | FamilyPost::ReplaceAll(rows)) = edit;
+                        members.extend(
+                            rows.iter()
+                                .map(|(value, occurrence)| (value.source.clone(), *occurrence)),
+                        );
+                    }
+                }
+                Ok(())
+            },
+        )
+        .expect("success lane compatibility should not fail");
+    members.sort_unstable();
+    members.dedup();
+    members
 }
 
 pub(super) fn result_sources(lane: &Lane, slot: usize) -> Vec<ValueSource> {
@@ -1351,6 +1401,283 @@ wrapper {value ~Pair :
     assert_eq!(mutations[0], [PublicCallMutationEffect::Writes]);
     assert_eq!(mutations[1], [PublicCallMutationEffect::NoWrite]);
     assert_eq!(mutations[2], [PublicCallMutationEffect::Writes]);
+}
+
+#[test]
+fn byte_access_public_summaries_publish_mutation_without_retention() {
+    let fixture = PreparedHirFixture::new(
+        r#"
+Packet = (data [Byte])
+
+rewrite {
+    packet ~Packet, word U16 -> Error!
+:
+    ~packet.data.set_be(0, word)!
+}
+
+replace {data ~[Byte], word U8 -> Error!:
+    ~data.set_le(0, word)!
+}
+
+append {
+    data ~[Byte], word U16
+:
+    ~data.push_le(word)
+}
+
+append_fixed {
+    data ~[8 Byte], word U16 -> Error!
+:
+    ~data.push_be(word)!
+}
+
+decode {
+    data [Byte] -> U16, Error!
+:
+    return data.get_le(0)!
+}
+"#,
+    );
+    let report = run_prepared_borrow_checker(&fixture).expect("byte call summaries should settle");
+    for name in ["rewrite", "replace", "append", "append_fixed", "decode"] {
+        let function = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| {
+                fixture.hir.side_table.resolve_function_name(
+                    function.id,
+                    &fixture.paths,
+                    &fixture.strings,
+                ) == Some(name)
+            })
+            .unwrap_or_else(|| panic!("{name} should lower to HIR"));
+        let summary = &report.analysis.public_call_summaries[&function.id];
+        let facts = allocation_facts(&summary.return_alias);
+        if name == "decode" {
+            assert_eq!(
+                summary.parameters[0].mutation,
+                PublicCallMutationEffect::NoWrite
+            );
+            assert_eq!(
+                result_sources(&facts.success, 0),
+                [ValueSource::Scalar(ScalarSource::Independent)]
+            );
+        } else {
+            assert_eq!(
+                summary.parameters[0].mutation,
+                PublicCallMutationEffect::Writes
+            );
+            assert_eq!(
+                summary.parameters[1].mutation,
+                PublicCallMutationEffect::NoWrite
+            );
+            assert!(
+                !facts.executed_may_retain(1),
+                "{name} must not retain the word"
+            );
+            assert!(!facts.may_store_in(1, 0), "{name} must not store the word");
+            if name != "rewrite" {
+                assert_eq!(
+                    family_members(facts, 0),
+                    vec![(
+                        ValueSource::Scalar(ScalarSource::Independent),
+                        Occurrence::MaybeMany
+                    )],
+                    "{name} publishes independent scalar membership"
+                );
+            }
+        }
+
+        let problem = from_hir(
+            &fixture.hir,
+            function,
+            Some(&report.analysis.public_call_summaries),
+            Some(&fixture.packages),
+            Some(&fixture.hir.type_environment),
+        )
+        .expect("normalised call effects");
+        let mut effects = problem
+            .events()
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::CallEffect(effect) => Some(effect),
+                _ => None,
+            })
+            .peekable();
+        assert!(
+            effects.peek().is_some(),
+            "{name} dispatches the byte builtin"
+        );
+        let expected = if name == "decode" {
+            AccessKind::Shared
+        } else {
+            AccessKind::Exclusive
+        };
+        for effect in effects {
+            let call = &problem.calls()[effect.call.index()];
+            assert!(!call.opaque_stores, "{name} does not store a reference");
+            assert_eq!(effect.arguments[0].access, expected, "{name} receiver");
+        }
+    }
+}
+
+#[test]
+fn byte_append_from_empty_family_keeps_later_member_success_lanes() {
+    let fixture = PreparedHirFixture::new(
+        r#"
+append {data ~[Byte], word U16:
+    ~data.push_le(word)
+}
+
+append_small_fixed {data ~[1 Byte], word U16 -> Error!:
+    ~data.push_be(word)!
+}
+
+probe_growable_get {word U16 -> Byte, Error!:
+    data ~[Byte] = []
+    ~data.push_le(word)
+    return data.get(0)!
+}
+
+probe_fixed_get {word U16 -> Byte, Error!:
+    data ~[8 Byte] = []
+    ~data.push_le(word)!
+    return data.get(0)!
+}
+
+probe_growable_remove {word U16 -> Byte, Error!:
+    data ~[Byte] = []
+    ~data.push_be(word)
+    first = ~data.remove(0)!
+    return data.get(0)!
+}
+
+probe_fixed_remove {word U64 -> Byte, Error!:
+    data ~[16 Byte] = []
+    ~data.push_be(word)!
+    first = ~data.remove(0)!
+    return data.get(0)!
+}
+
+probe_via_summary {word U16 -> Byte, Error!:
+    data ~[Byte] = []
+    append(~data, word)
+    return data.get(0)!
+}
+
+probe_failed_fixed_append {word U16 -> Byte, Error!:
+    data ~[1 Byte] = []
+    ~data.push_le(word) catch {
+        return data.get(0)!
+    }
+    return! Error("pushed")
+}
+
+probe_failed_via_summary {word U16 -> Byte, Error!:
+    data ~[1 Byte] = []
+    append_small_fixed(~data, word) catch {
+        return data.get(0)!
+    }
+    return! Error("pushed")
+}
+
+probe_populated_failed_append {word U16 -> Byte, Error!:
+    data ~[1 Byte] = [0]
+    ~data.push_le(word) catch {
+        return data.get(0)!
+    }
+    return! Error("pushed")
+}
+"#,
+    );
+    let summaries = summarize_prepared_call_allocations(&fixture)
+        .expect("byte append summaries should settle")
+        .analysis
+        .public_call_summaries;
+    let summary_for = |name: &str| {
+        let function = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| {
+                fixture.hir.side_table.resolve_function_name(
+                    function.id,
+                    &fixture.paths,
+                    &fixture.strings,
+                ) == Some(name)
+            })
+            .unwrap_or_else(|| panic!("{name} should lower to HIR"));
+        summaries[&function.id].return_alias.clone()
+    };
+
+    for name in [
+        "probe_growable_get",
+        "probe_fixed_get",
+        "probe_growable_remove",
+        "probe_fixed_remove",
+        "probe_via_summary",
+        "probe_populated_failed_append",
+    ] {
+        let summary = summary_for(name);
+        let facts = allocation_facts(&summary);
+        assert!(facts.success.can_return(), "{name}: success lane");
+        assert!(facts.error.can_return(), "{name}: error lane");
+    }
+    let failed = summary_for("probe_failed_fixed_append");
+    assert!(
+        !allocation_facts(&failed).success.can_return(),
+        "a failed fixed append must leave the empty family proven empty"
+    );
+    let failed_summary = summary_for("probe_failed_via_summary");
+    assert!(
+        !allocation_facts(&failed_summary).success.can_return(),
+        "a caller catching a failed fixed append must keep the empty family proven empty"
+    );
+
+    assert_lookup_conflict(
+        r#"
+probe { word U16 -> Byte, Error!:
+    data ~[Byte] = []
+    ~data.push_le(word)
+    value = data.get(0)!
+    ~data.push_be(word)
+    return value
+}
+"#,
+        "~data.push_be(word)",
+    );
+}
+
+#[test]
+fn byte_access_projected_write_requires_authority_through_a_wrapper() {
+    let source = r#"
+Packet = (data [Byte])
+
+write {
+    packet ~Packet, word U16 -> Error!
+:
+    ~packet.data.set_le(0, word)!
+}
+
+relay {
+    packet ~Packet, word U16 -> Error!
+:
+    write(~packet, word)!
+}
+
+send {
+    original [Byte], word U16 -> Error!
+:
+    packet ~= Packet(original)
+    relay(~packet, word)!
+}
+"#;
+    let error = check_place_access_source(source)
+        .expect_err("an exclusive holder cannot mutate its read-only byte collection");
+    assert_retained_call_permission(error, source, "relay(~packet, word)!");
+    check_place_access_source(&source.replace("Packet(original)", "Packet(copy original)"))
+        .expect("a copied field gives the wrapper authority to mutate its bytes");
 }
 
 #[test]

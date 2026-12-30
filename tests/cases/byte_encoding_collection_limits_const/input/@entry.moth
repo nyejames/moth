@@ -1,0 +1,457 @@
+-- Fixed-width byte encoding bounds, capacity and ordering checks. Small collections
+-- carry sentinel bytes around independently supplied payloads. Const functions catch
+-- every fallible byte operation locally, so no runtime byte operation remains.
+
+octet_text #{data [Byte]  -> String:
+    text ~= ""
+    loop data |item| {
+        octet U8 = cast item
+        ~text = [:[text][octet],]
+    }
+    return text
+}
+
+fixed_octet_text_3 #{data [3 Byte]  -> String:
+    text ~= ""
+    loop data |item| {
+        octet U8 = cast item
+        ~text = [:[text][octet],]
+    }
+    return text
+}
+
+fixed_octet_text_4 #{data [4 Byte]  -> String:
+    text ~= ""
+    loop data |item| {
+        octet U8 = cast item
+        ~text = [:[text][octet],]
+    }
+    return text
+}
+
+fixed_octet_text_5 #{data [5 Byte]  -> String:
+    text ~= ""
+    loop data |item| {
+        octet U8 = cast item
+        ~text = [:[text][octet],]
+    }
+    return text
+}
+
+read_codes_u8 #{data [Byte], offset I32  -> String:
+    le_code ~U32 = 0
+    ignored_le U8 = data.get_le(offset) catch |err| {
+        ~le_code = copy err.code
+        then 0
+    }
+    be_code ~U32 = 0
+    ignored_be U8 = data.get_be(offset) catch |err| {
+        ~be_code = copy err.code
+        then 0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+read_codes_u16 #{data [Byte], offset I32  -> String:
+    le_code ~U32 = 0
+    ignored_le U16 = data.get_le(offset) catch |err| {
+        ~le_code = copy err.code
+        then 0
+    }
+    be_code ~U32 = 0
+    ignored_be U16 = data.get_be(offset) catch |err| {
+        ~be_code = copy err.code
+        then 0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+read_codes_u32 #{data [Byte], offset I32  -> String:
+    le_code ~U32 = 0
+    ignored_le U32 = data.get_le(offset) catch |err| {
+        ~le_code = copy err.code
+        then 0
+    }
+    be_code ~U32 = 0
+    ignored_be U32 = data.get_be(offset) catch |err| {
+        ~be_code = copy err.code
+        then 0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+read_codes_u64 #{data [Byte], offset I32  -> String:
+    le_code ~U32 = 0
+    ignored_le U64 = data.get_le(offset) catch |err| {
+        ~le_code = copy err.code
+        then 0
+    }
+    be_code ~U32 = 0
+    ignored_be U64 = data.get_be(offset) catch |err| {
+        ~be_code = copy err.code
+        then 0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+truncated_f16 #{le_input [Byte], be_input [Byte]  -> String:
+    le_code ~U32 = 0
+    ignored_le F16 = le_input.get_le(0) catch |err| {
+        ~le_code = copy err.code
+        then 0.0
+    }
+    be_code ~U32 = 0
+    ignored_be F16 = be_input.get_be(0) catch |err| {
+        ~be_code = copy err.code
+        then 0.0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+truncated_f32 #{le_input [Byte], be_input [Byte]  -> String:
+    le_code ~U32 = 0
+    ignored_le F32 = le_input.get_le(0) catch |err| {
+        ~le_code = copy err.code
+        then 0.0
+    }
+    be_code ~U32 = 0
+    ignored_be F32 = be_input.get_be(0) catch |err| {
+        ~be_code = copy err.code
+        then 0.0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+truncated_f64 #{le_input [Byte], be_input [Byte]  -> String:
+    le_code ~U32 = 0
+    ignored_le F64 = le_input.get_le(0) catch |err| {
+        ~le_code = copy err.code
+        then 0.0
+    }
+    be_code ~U32 = 0
+    ignored_be F64 = be_input.get_be(0) catch |err| {
+        ~be_code = copy err.code
+        then 0.0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+limits_report #{  -> String:
+    pair U16 = 513
+    replacement U16 = 1024
+    byte_push U8 = 255
+    neg_two I16 = -2
+    exact U64 = 9007199254740993
+    nonsymmetric U32 = 16909060
+    bad_u8 U8 = 9
+    bad_u16 U16 = 9
+    bad_u32 U32 = 9
+    bad_u64 U64 = 9
+
+    u8_data [Byte] = [7, 42]
+    u8_last_le U8 = u8_data.get_le(1) catch then 0
+    u8_last_be U8 = u8_data.get_be(1) catch then 0
+    u8_edit ~[Byte] = [7, 42]
+    u8_checks ~= ""
+    u8_set_neg_le ~U32 = 0
+    ~u8_edit.set_le(-1, bad_u8) catch |err| {
+        ~u8_set_neg_le = copy err.code
+    }
+    ~u8_checks = [:[u8_checks]neg_le=[octet_text(u8_edit)]/[u8_edit.length()];]
+    u8_set_after_le ~U32 = 0
+    ~u8_edit.set_le(2, bad_u8) catch |err| {
+        ~u8_set_after_le = copy err.code
+    }
+    ~u8_checks = [:[u8_checks]after_le=[octet_text(u8_edit)]/[u8_edit.length()];]
+    u8_set_max_le ~U32 = 0
+    ~u8_edit.set_le(2147483647, bad_u8) catch |err| {
+        ~u8_set_max_le = copy err.code
+    }
+    ~u8_checks = [:[u8_checks]max_le=[octet_text(u8_edit)]/[u8_edit.length()];]
+    u8_set_neg_be ~U32 = 0
+    ~u8_edit.set_be(-1, bad_u8) catch |err| {
+        ~u8_set_neg_be = copy err.code
+    }
+    ~u8_checks = [:[u8_checks]neg_be=[octet_text(u8_edit)]/[u8_edit.length()];]
+    u8_set_after_be ~U32 = 0
+    ~u8_edit.set_be(2, bad_u8) catch |err| {
+        ~u8_set_after_be = copy err.code
+    }
+    ~u8_checks = [:[u8_checks]after_be=[octet_text(u8_edit)]/[u8_edit.length()];]
+    u8_set_max_be ~U32 = 0
+    ~u8_edit.set_be(2147483647, bad_u8) catch |err| {
+        ~u8_set_max_be = copy err.code
+    }
+    ~u8_checks = [:[u8_checks]max_be=[octet_text(u8_edit)]/[u8_edit.length()];]
+    u8_trunc_data [Byte] = []
+    u8_trunc_edit ~[Byte] = []
+    u8_trunc_set_le ~U32 = 0
+    ~u8_trunc_edit.set_le(0, bad_u8) catch |err| {
+        ~u8_trunc_set_le = copy err.code
+    }
+    ~u8_checks = [:[u8_checks]trunc_le=[octet_text(u8_trunc_edit)]/[u8_trunc_edit.length()];]
+    u8_trunc_set_be ~U32 = 0
+    ~u8_trunc_edit.set_be(0, bad_u8) catch |err| {
+        ~u8_trunc_set_be = copy err.code
+    }
+    ~u8_checks = [:[u8_checks]trunc_be=[octet_text(u8_trunc_edit)]/[u8_trunc_edit.length()];]
+
+    u16_data [Byte] = [7, 1, 2]
+    u16_last_le U16 = u16_data.get_le(1) catch then 0
+    u16_last_be U16 = u16_data.get_be(1) catch then 0
+    u16_edit ~[Byte] = [7, 1, 2]
+    u16_checks ~= ""
+    u16_set_neg_le ~U32 = 0
+    ~u16_edit.set_le(-1, bad_u16) catch |err| {
+        ~u16_set_neg_le = copy err.code
+    }
+    ~u16_checks = [:[u16_checks]neg_le=[octet_text(u16_edit)]/[u16_edit.length()];]
+    u16_set_after_le ~U32 = 0
+    ~u16_edit.set_le(2, bad_u16) catch |err| {
+        ~u16_set_after_le = copy err.code
+    }
+    ~u16_checks = [:[u16_checks]after_le=[octet_text(u16_edit)]/[u16_edit.length()];]
+    u16_set_max_le ~U32 = 0
+    ~u16_edit.set_le(2147483647, bad_u16) catch |err| {
+        ~u16_set_max_le = copy err.code
+    }
+    ~u16_checks = [:[u16_checks]max_le=[octet_text(u16_edit)]/[u16_edit.length()];]
+    u16_set_neg_be ~U32 = 0
+    ~u16_edit.set_be(-1, bad_u16) catch |err| {
+        ~u16_set_neg_be = copy err.code
+    }
+    ~u16_checks = [:[u16_checks]neg_be=[octet_text(u16_edit)]/[u16_edit.length()];]
+    u16_set_after_be ~U32 = 0
+    ~u16_edit.set_be(2, bad_u16) catch |err| {
+        ~u16_set_after_be = copy err.code
+    }
+    ~u16_checks = [:[u16_checks]after_be=[octet_text(u16_edit)]/[u16_edit.length()];]
+    u16_set_max_be ~U32 = 0
+    ~u16_edit.set_be(2147483647, bad_u16) catch |err| {
+        ~u16_set_max_be = copy err.code
+    }
+    ~u16_checks = [:[u16_checks]max_be=[octet_text(u16_edit)]/[u16_edit.length()];]
+    u16_trunc_data [Byte] = [7]
+    u16_trunc_edit ~[Byte] = [7]
+    u16_trunc_set_le ~U32 = 0
+    ~u16_trunc_edit.set_le(0, bad_u16) catch |err| {
+        ~u16_trunc_set_le = copy err.code
+    }
+    ~u16_checks = [:[u16_checks]trunc_le=[octet_text(u16_trunc_edit)]/[u16_trunc_edit.length()];]
+    u16_trunc_set_be ~U32 = 0
+    ~u16_trunc_edit.set_be(0, bad_u16) catch |err| {
+        ~u16_trunc_set_be = copy err.code
+    }
+    ~u16_checks = [:[u16_checks]trunc_be=[octet_text(u16_trunc_edit)]/[u16_trunc_edit.length()];]
+
+    u32_data [Byte] = [7, 1, 2, 3, 4]
+    u32_last_le U32 = u32_data.get_le(1) catch then 0
+    u32_last_be U32 = u32_data.get_be(1) catch then 0
+    u32_edit ~[Byte] = [7, 1, 2, 3, 4]
+    u32_checks ~= ""
+    u32_set_neg_le ~U32 = 0
+    ~u32_edit.set_le(-1, bad_u32) catch |err| {
+        ~u32_set_neg_le = copy err.code
+    }
+    ~u32_checks = [:[u32_checks]neg_le=[octet_text(u32_edit)]/[u32_edit.length()];]
+    u32_set_after_le ~U32 = 0
+    ~u32_edit.set_le(2, bad_u32) catch |err| {
+        ~u32_set_after_le = copy err.code
+    }
+    ~u32_checks = [:[u32_checks]after_le=[octet_text(u32_edit)]/[u32_edit.length()];]
+    u32_set_max_le ~U32 = 0
+    ~u32_edit.set_le(2147483647, bad_u32) catch |err| {
+        ~u32_set_max_le = copy err.code
+    }
+    ~u32_checks = [:[u32_checks]max_le=[octet_text(u32_edit)]/[u32_edit.length()];]
+    u32_set_neg_be ~U32 = 0
+    ~u32_edit.set_be(-1, bad_u32) catch |err| {
+        ~u32_set_neg_be = copy err.code
+    }
+    ~u32_checks = [:[u32_checks]neg_be=[octet_text(u32_edit)]/[u32_edit.length()];]
+    u32_set_after_be ~U32 = 0
+    ~u32_edit.set_be(2, bad_u32) catch |err| {
+        ~u32_set_after_be = copy err.code
+    }
+    ~u32_checks = [:[u32_checks]after_be=[octet_text(u32_edit)]/[u32_edit.length()];]
+    u32_set_max_be ~U32 = 0
+    ~u32_edit.set_be(2147483647, bad_u32) catch |err| {
+        ~u32_set_max_be = copy err.code
+    }
+    ~u32_checks = [:[u32_checks]max_be=[octet_text(u32_edit)]/[u32_edit.length()];]
+    u32_trunc_data [Byte] = [7]
+    u32_trunc_edit ~[Byte] = [7]
+    u32_trunc_set_le ~U32 = 0
+    ~u32_trunc_edit.set_le(0, bad_u32) catch |err| {
+        ~u32_trunc_set_le = copy err.code
+    }
+    ~u32_checks = [:[u32_checks]trunc_le=[octet_text(u32_trunc_edit)]/[u32_trunc_edit.length()];]
+    u32_trunc_set_be ~U32 = 0
+    ~u32_trunc_edit.set_be(0, bad_u32) catch |err| {
+        ~u32_trunc_set_be = copy err.code
+    }
+    ~u32_checks = [:[u32_checks]trunc_be=[octet_text(u32_trunc_edit)]/[u32_trunc_edit.length()];]
+
+    u64_le_data [Byte] = [7, 1, 0, 0, 0, 0, 0, 32, 0]
+    u64_be_data [Byte] = [7, 0, 32, 0, 0, 0, 0, 0, 1]
+    u64_last_le U64 = u64_le_data.get_le(1) catch then 0
+    u64_last_be U64 = u64_be_data.get_be(1) catch then 0
+    u64_edit ~[Byte] = [7, 1, 0, 0, 0, 0, 0, 32, 0]
+    u64_checks ~= ""
+    u64_set_neg_le ~U32 = 0
+    ~u64_edit.set_le(-1, bad_u64) catch |err| {
+        ~u64_set_neg_le = copy err.code
+    }
+    ~u64_checks = [:[u64_checks]neg_le=[octet_text(u64_edit)]/[u64_edit.length()];]
+    u64_set_after_le ~U32 = 0
+    ~u64_edit.set_le(2, bad_u64) catch |err| {
+        ~u64_set_after_le = copy err.code
+    }
+    ~u64_checks = [:[u64_checks]after_le=[octet_text(u64_edit)]/[u64_edit.length()];]
+    u64_set_max_le ~U32 = 0
+    ~u64_edit.set_le(2147483647, bad_u64) catch |err| {
+        ~u64_set_max_le = copy err.code
+    }
+    ~u64_checks = [:[u64_checks]max_le=[octet_text(u64_edit)]/[u64_edit.length()];]
+    u64_set_neg_be ~U32 = 0
+    ~u64_edit.set_be(-1, bad_u64) catch |err| {
+        ~u64_set_neg_be = copy err.code
+    }
+    ~u64_checks = [:[u64_checks]neg_be=[octet_text(u64_edit)]/[u64_edit.length()];]
+    u64_set_after_be ~U32 = 0
+    ~u64_edit.set_be(2, bad_u64) catch |err| {
+        ~u64_set_after_be = copy err.code
+    }
+    ~u64_checks = [:[u64_checks]after_be=[octet_text(u64_edit)]/[u64_edit.length()];]
+    u64_set_max_be ~U32 = 0
+    ~u64_edit.set_be(2147483647, bad_u64) catch |err| {
+        ~u64_set_max_be = copy err.code
+    }
+    ~u64_checks = [:[u64_checks]max_be=[octet_text(u64_edit)]/[u64_edit.length()];]
+    u64_trunc_data [Byte] = [7]
+    u64_trunc_edit ~[Byte] = [7]
+    u64_trunc_set_le ~U32 = 0
+    ~u64_trunc_edit.set_le(0, bad_u64) catch |err| {
+        ~u64_trunc_set_le = copy err.code
+    }
+    ~u64_checks = [:[u64_checks]trunc_le=[octet_text(u64_trunc_edit)]/[u64_trunc_edit.length()];]
+    u64_trunc_set_be ~U32 = 0
+    ~u64_trunc_edit.set_be(0, bad_u64) catch |err| {
+        ~u64_trunc_set_be = copy err.code
+    }
+    ~u64_checks = [:[u64_checks]trunc_be=[octet_text(u64_trunc_edit)]/[u64_trunc_edit.length()];]
+
+    short_le ~[3 Byte] = [170, 85]
+    short_le_code ~U32 = 0
+    ~short_le.push_le(pair) catch |err| {
+        ~short_le_code = copy err.code
+    }
+    short_be ~[3 Byte] = [170, 85]
+    short_be_code ~U32 = 0
+    ~short_be.push_be(pair) catch |err| {
+        ~short_be_code = copy err.code
+    }
+
+    exact_le ~[4 Byte] = [170, 85]
+    exact_le_code ~U32 = 0
+    ~exact_le.push_le(pair) catch |err| {
+        ~exact_le_code = copy err.code
+    }
+    exact_le_full ~U32 = 0
+    ~exact_le.push_le(byte_push) catch |err| {
+        ~exact_le_full = copy err.code
+    }
+    exact_be ~[4 Byte] = [170, 85]
+    exact_be_code ~U32 = 0
+    ~exact_be.push_be(pair) catch |err| {
+        ~exact_be_code = copy err.code
+    }
+    exact_be_full ~U32 = 0
+    ~exact_be.push_be(byte_push) catch |err| {
+        ~exact_be_full = copy err.code
+    }
+
+    spare ~[5 Byte] = [170, 85]
+    spare_set_code ~U32 = 0
+    ~spare.set_le(2, pair) catch |err| {
+        ~spare_set_code = copy err.code
+    }
+    spare_check String = [:set=[fixed_octet_text_5(spare)]/[spare.length()];]
+    spare_read_code ~U32 = 0
+    ignored_spare_read U16 = spare.get_le(2) catch |err| {
+        ~spare_read_code = copy err.code
+        then 0
+    }
+    spare_push_code ~U32 = 0
+    ~spare.push_le(pair) catch |err| {
+        ~spare_push_code = copy err.code
+    }
+    after_push_code ~U32 = 0
+    ~spare.set_le(3, pair) catch |err| {
+        ~after_push_code = copy err.code
+    }
+    after_push_check String = [:after_push=[after_push_code]/[fixed_octet_text_5(spare)]/[spare.length()];]
+    spare_tail_code ~U32 = 0
+    ignored_spare_tail U16 = spare.get_le(4) catch |err| {
+        ~spare_tail_code = copy err.code
+        then 0
+    }
+
+    fixed_le ~[4 Byte] = [7, 170, 85, 9]
+    fixed_le_set_code ~U32 = 0
+    ~fixed_le.set_le(1, pair) catch |err| {
+        ~fixed_le_set_code = copy err.code
+    }
+    fixed_le_read U16 = fixed_le.get_le(1) catch then 0
+    fixed_be ~[4 Byte] = [7, 170, 85, 9]
+    fixed_be_set_code ~U32 = 0
+    ~fixed_be.set_be(1, pair) catch |err| {
+        ~fixed_be_set_code = copy err.code
+    }
+    fixed_be_read U16 = fixed_be.get_be(1) catch then 0
+
+    grown ~[Byte] = []
+    ~grown.push_le(neg_two)
+    ~grown.push_be(pair)
+    ~grown.push_le(exact)
+    grown_from ~[Byte] = [7]
+    ~grown_from.push_be(nonsymmetric)
+
+    replace_le ~[Byte] = [7]
+    ~replace_le.push_le(pair)
+    old_le U16 = replace_le.get_le(1) catch then 0
+    le_set_code ~U32 = 0
+    ~replace_le.set_le(1, replacement) catch |err| {
+        ~le_set_code = copy err.code
+    }
+    replace_be ~[Byte] = [7]
+    ~replace_be.push_be(pair)
+    old_be U16 = replace_be.get_be(1) catch then 0
+    be_set_code ~U32 = 0
+    ~replace_be.set_be(1, replacement) catch |err| {
+        ~be_set_code = copy err.code
+    }
+    supplied [Byte] = [7, 52, 18]
+    supplied_le U16 = supplied.get_le(1) catch then 0
+    supplied_be U16 = supplied.get_be(1) catch then 0
+    mixed ~[Byte] = []
+    ~mixed.push_be(pair)
+    ~mixed.push_le(pair)
+    mixed_le U16 = mixed.get_le(0) catch then 0
+    mixed_be U16 = mixed.get_be(2) catch then 0
+
+    report ~= ""
+    ~report = [:[report]u8 last=[u8_last_le]/[u8_last_be] read=[read_codes_u8(u8_data, -1)],[read_codes_u8(u8_data, 2)],[read_codes_u8(u8_data, 2147483647)] set=[u8_set_neg_le],[u8_set_after_le],[u8_set_max_le],[u8_set_neg_be],[u8_set_after_be],[u8_set_max_be] kept=[octet_text(u8_edit)]/[u8_edit.length()] trunc_read=[read_codes_u8(u8_trunc_data, 0)] trunc_set=[u8_trunc_set_le],[u8_trunc_set_be] trunc_kept=[octet_text(u8_trunc_edit)]/[u8_trunc_edit.length()] checks=[u8_checks]["\n"]]
+    ~report = [:[report]u16 last=[u16_last_le]/[u16_last_be] read=[read_codes_u16(u16_data, -1)],[read_codes_u16(u16_data, 2)],[read_codes_u16(u16_data, 2147483647)] set=[u16_set_neg_le],[u16_set_after_le],[u16_set_max_le],[u16_set_neg_be],[u16_set_after_be],[u16_set_max_be] kept=[octet_text(u16_edit)]/[u16_edit.length()] trunc_read=[read_codes_u16(u16_trunc_data, 0)] trunc_set=[u16_trunc_set_le],[u16_trunc_set_be] trunc_kept=[octet_text(u16_trunc_edit)]/[u16_trunc_edit.length()] checks=[u16_checks]["\n"]]
+    ~report = [:[report]u32 last=[u32_last_le]/[u32_last_be] read=[read_codes_u32(u32_data, -1)],[read_codes_u32(u32_data, 2)],[read_codes_u32(u32_data, 2147483647)] set=[u32_set_neg_le],[u32_set_after_le],[u32_set_max_le],[u32_set_neg_be],[u32_set_after_be],[u32_set_max_be] kept=[octet_text(u32_edit)]/[u32_edit.length()] trunc_read=[read_codes_u32(u32_trunc_data, 0)] trunc_set=[u32_trunc_set_le],[u32_trunc_set_be] trunc_kept=[octet_text(u32_trunc_edit)]/[u32_trunc_edit.length()] checks=[u32_checks]["\n"]]
+    ~report = [:[report]u64 last=[u64_last_le]/[u64_last_be] read=[read_codes_u64(u64_le_data, -1)],[read_codes_u64(u64_le_data, 2)],[read_codes_u64(u64_le_data, 2147483647)] set=[u64_set_neg_le],[u64_set_after_le],[u64_set_max_le],[u64_set_neg_be],[u64_set_after_be],[u64_set_max_be] kept=[octet_text(u64_edit)]/[u64_edit.length()] trunc_read=[read_codes_u64(u64_trunc_data, 0)] trunc_set=[u64_trunc_set_le],[u64_trunc_set_be] trunc_kept=[octet_text(u64_trunc_edit)]/[u64_trunc_edit.length()] checks=[u64_checks]["\n"]]
+    ~report = [:[report]fixed short_le=[short_le_code]/[fixed_octet_text_3(short_le)]/[short_le.length()] short_be=[short_be_code]/[fixed_octet_text_3(short_be)]/[short_be.length()] exact_le=[exact_le_code],[exact_le_full]/[fixed_octet_text_4(exact_le)]/[exact_le.length()] exact_be=[exact_be_code],[exact_be_full]/[fixed_octet_text_4(exact_be)]/[exact_be.length()] spare=[spare_set_code],[spare_read_code],[spare_push_code],[spare_tail_code]/[fixed_octet_text_5(spare)]/[spare.length()] fixed_le=[fixed_le_set_code]/[fixed_le_read]/[fixed_octet_text_4(fixed_le)]/[fixed_le.length()] fixed_be=[fixed_be_set_code]/[fixed_be_read]/[fixed_octet_text_4(fixed_be)]/[fixed_be.length()] spare_check=[spare_check][after_push_check]["\n"]]
+    ~report = [:[report]growth grown=[octet_text(grown)]/[grown.length()] from=[octet_text(grown_from)]/[grown_from.length()]["\n"]]
+    ~report = [:[report]replace le=[octet_text(replace_le)]/[replace_le.length()] old=[old_le] code=[le_set_code] be=[octet_text(replace_be)]/[replace_be.length()] old_be=[old_be] be_code=[be_set_code] count=[pair] supplied=[supplied_le]/[supplied_be] mixed=[octet_text(mixed)]/[mixed.length()] first=[mixed_le]/[mixed_be]["\n"]]
+    ~report = [:[report]floats f16=[truncated_f16([0], [124])] f32=[truncated_f32([0, 0, 128], [127, 128, 0])] f64=[truncated_f64([0, 0, 0, 0, 0, 0, 240], [127, 240, 0, 0, 0, 0, 0])]["\n"]]
+    return report
+}
+
+limits_result #String = limits_report()
+$runtime
+[:[limits_result]]

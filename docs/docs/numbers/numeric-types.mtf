@@ -12,40 +12,40 @@ Each integer name fixes its complete value range:
 
 [table:
     [th:
-        [: Type]
-        [: Range]
+        [$md: Type]
+        [$md: Range]
     ]
     [td:
-        [: I8]
-        [: -128 through 127]
+        [$md: I8]
+        [$md: -128 through 127]
     ]
     [td:
-        [: I16]
-        [: -32768 through 32767]
+        [$md: I16]
+        [$md: -32768 through 32767]
     ]
     [td:
-        [: I32]
-        [: -2147483648 through 2147483647]
+        [$md: I32]
+        [$md: -2147483648 through 2147483647]
     ]
     [td:
-        [: I64]
-        [: -9223372036854775808 through 9223372036854775807]
+        [$md: I64]
+        [$md: -9223372036854775808 through 9223372036854775807]
     ]
     [td:
-        [: U8]
-        [: 0 through 255]
+        [$md: U8]
+        [$md: 0 through 255]
     ]
     [td:
-        [: U16]
-        [: 0 through 65535]
+        [$md: U16]
+        [$md: 0 through 65535]
     ]
     [td:
-        [: U32]
-        [: 0 through 4294967295]
+        [$md: U32]
+        [$md: 0 through 4294967295]
     ]
     [td:
-        [: U64]
-        [: 0 through 18446744073709551615]
+        [$md: U64]
+        [$md: 0 through 18446744073709551615]
     ]
 ]
 

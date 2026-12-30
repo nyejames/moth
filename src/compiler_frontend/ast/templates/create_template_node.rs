@@ -28,8 +28,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     validate_runtime_template_control_flow_slot_artifacts,
 };
 use crate::compiler_frontend::ast::templates::template_head_parser::{
-    ParsedTemplateHead, TemplateHeadLookup, TemplateHeadParseRequest, install_receiver,
-    parse_template_head,
+    TemplateHeadLookup, TemplateHeadParseRequest, install_receiver, parse_template_head,
 };
 use crate::compiler_frontend::ast::templates::template_render_units::{
     ControlFlowRenderUnitRequest, install_formatted_tir_reference_for_linear_template,
@@ -48,7 +47,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 
-use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
@@ -90,8 +88,6 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use crate::compiler_frontend::{
     datatypes::environment::TypeEnvironment, type_coercion::compatibility::TypeCompatibilityCache,
 };
-
-const SYNTHETIC_CONTENT_CONSTANT_NAME: &str = "content";
 
 /// The immediate result of nested template construction.
 ///
@@ -213,15 +209,8 @@ enum TemplateStage {
     HeadDeclarations {
         position: usize,
         mode: TemplateBodyParseMode<ScopeContext<()>>,
-        style: Option<Style>,
-        end: TemplateBodyEndPolicy,
     },
-    Body(BodyStart),
-}
-
-struct BodyStart {
-    style: Option<Style>,
-    end: TemplateBodyEndPolicy,
+    Body,
 }
 
 #[derive(Debug)]
@@ -354,24 +343,6 @@ enum ReplayValue {
     Consumed,
 }
 
-/// Explicit parser facts for a Moth content constant.
-///
-/// The body cursor remains borrowed from the canonical source owner; this entry supplies only the
-/// virtual `$md` head effects and the donor-exhaustion close policy.
-pub(crate) struct MothContentTemplateEntry {
-    style: Style,
-    outer_span: Option<SourceSpan>,
-}
-
-impl MothContentTemplateEntry {
-    pub(crate) fn markdown(outer_span: Option<SourceSpan>) -> Self {
-        Self {
-            style: markdown_default_style(),
-            outer_span,
-        }
-    }
-}
-
 /// Mutable interner tables shared by nested template construction.
 ///
 /// WHAT: groups the string and path tables that every nested-template call needs together.
@@ -388,7 +359,7 @@ pub(crate) struct TemplatePathTables<'a> {
 struct NestedTemplateConstruction<'a> {
     parse_options: NestedTemplateParseOptions<'a>,
     tables: TemplatePathTables<'a>,
-    entry: Option<MothContentTemplateEntry>,
+    end_policy: TemplateBodyEndPolicy,
 }
 
 // -------------------------
@@ -435,8 +406,6 @@ impl Template {
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> PreparedTemplateConstructionResult {
-        let default_style =
-            default_nested_style_for_source_path(source_path, string_table, path_fork);
         Self::new_nested_template(
             token_stream,
             source_path,
@@ -445,7 +414,6 @@ impl Template {
             expression_builder,
             const_values,
             NestedTemplateParseOptions {
-                default_style,
                 position,
                 receiving,
                 ..NestedTemplateParseOptions::runtime_capable()
@@ -479,8 +447,6 @@ impl Template {
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
     ) -> PreparedTemplateConstructionResult {
-        let default_style =
-            default_nested_style_for_source_path(source_path, string_table, path_fork);
         Self::new_nested_template(
             token_stream,
             source_path,
@@ -489,7 +455,6 @@ impl Template {
             expression_builder,
             const_values,
             NestedTemplateParseOptions {
-                default_style,
                 position,
                 receiving,
                 ..NestedTemplateParseOptions::const_required()
@@ -562,7 +527,7 @@ impl Template {
     /// Construct a const-required template whose body is borrowed from a Moth source header.
     #[allow(
         clippy::too_many_arguments,
-        reason = "Moth-content construction keeps cursor, source path and scope, mutable type/expression/constant/string/path owners and outer provenance span separate"
+        reason = "Moth-content construction keeps its cursor, scope, source path and mutable compiler services separate"
     )]
     pub(crate) fn new_moth_content_constant_with_type_interner(
         token_stream: &mut AstCursor<'_>,
@@ -573,7 +538,6 @@ impl Template {
         const_values: &mut ConstValueStore,
         string_table: &mut StringTable,
         path_fork: &mut PathInternerFork,
-        outer_span: Option<SourceSpan>,
     ) -> PreparedTemplateConstructionResult {
         Self::new_nested_template_with_entry(
             token_stream,
@@ -588,7 +552,7 @@ impl Template {
                     string_table,
                     path_fork,
                 },
-                entry: Some(MothContentTemplateEntry::markdown(outer_span)),
+                end_policy: TemplateBodyEndPolicy::DonorExhaustionIsClose,
             },
         )
         .and_then(NestedTemplate::into_prepared)
@@ -619,7 +583,7 @@ impl Template {
             NestedTemplateConstruction {
                 parse_options,
                 tables,
-                entry: None,
+                end_policy: TemplateBodyEndPolicy::RequireClose,
             },
         )
     }
@@ -654,7 +618,7 @@ impl Template {
         let NestedTemplateConstruction {
             parse_options,
             tables,
-            entry,
+            end_policy,
         } = construction;
         let TemplatePathTables {
             string_table,
@@ -663,7 +627,6 @@ impl Template {
         let NestedTemplateParseOptions {
             control_flow_validation,
             preparation_mode,
-            default_style,
             single_expression_child,
             position,
             receiving,
@@ -674,13 +637,11 @@ impl Template {
             text_receiver: receiving.text_receiver || position.is_entry(),
             ..receiving
         };
-        // A Moth-content donor has no authored `[`; ordinary and nested templates enter on one.
-        let opening_span = entry.is_none().then(|| token_stream.current_span());
-
-        let construction_span = entry
-            .as_ref()
-            .and_then(|entry| entry.outer_span)
-            .or_else(|| Some(token_stream.current_span()));
+        // Only the synthetic `.mtf` outer body starts inside a body and closes at donor exhaustion.
+        let synthetic_body = matches!(end_policy, TemplateBodyEndPolicy::DonorExhaustionIsClose);
+        let span = token_stream.current_span();
+        let opening_span = (!synthetic_body).then_some(span);
+        let construction_span = Some(span);
         let slot_intake = receiving.slot_intake.as_ref();
         let insert_target = match receiving.structural_insert {
             Some(super::tir::StructuralInsertOperand::Inline { opening, key })
@@ -770,7 +731,7 @@ impl Template {
                 && named_argument.is_none()
                 && pending_insert.is_none();
             build_state.unbound_named_insert = unknown_insert_target;
-            if entry.is_some()
+            if synthetic_body
                 || unknown_insert_target
                 || construction_context.carrier_insert.is_some() && slot_intake.is_some()
             {
@@ -842,27 +803,22 @@ impl Template {
 
         // A Moth content entry supplies the virtual `$md` directive effects without adding
         // template-head tokens to the donor stream. Ordinary templates still parse their authored head.
-        let (body_mode, start) = if let TemplateStage::Body(start) = stage {
-            (TemplateBodyParseMode::Normal, start)
+        let body_mode = if let TemplateStage::Body = stage {
+            TemplateBodyParseMode::Normal
         } else {
-            let (body_mode, default_style, end_policy) = if let TemplateStage::HeadDeclarations {
-                position,
-                mode,
-                style,
-                end,
-            } = stage
-            {
+            let body_mode = if let TemplateStage::HeadDeclarations { position, mode } = stage {
                 token_stream.set_position(position)?;
-                (mode.map_scope(|scope| scope.resume(context)), style, end)
-            } else if let Some(entry) = entry {
-                build_state.style = entry.style;
-                (
-                    TemplateBodyParseMode::Normal,
-                    Some(markdown_default_style()),
-                    TemplateBodyEndPolicy::DonorExhaustionIsClose,
-                )
+                mode.map_scope(|scope| scope.resume(context))
+            } else if synthetic_body {
+                build_state.style = Style {
+                    id: "markdown",
+                    formatter: Some(markdown_formatter()),
+                    body_whitespace_policy: BodyWhitespacePolicy::StyleDirectiveControlled,
+                    ..Style::default()
+                };
+                TemplateBodyParseMode::Normal
             } else {
-                let parsed_head = match parse_template_head(
+                let body_mode = match parse_template_head(
                     token_stream,
                     TemplateHeadParseRequest {
                         context,
@@ -900,16 +856,7 @@ impl Template {
                     )
                     .into());
                 }
-                apply_default_style_if_needed(
-                    &mut build_state,
-                    &parsed_head,
-                    default_style.as_ref(),
-                );
-                (
-                    parsed_head.body_mode,
-                    default_style,
-                    TemplateBodyEndPolicy::RequireClose,
-                )
+                body_mode
             };
 
             let routed_body_argument = match build_state.kind {
@@ -1009,8 +956,6 @@ impl Template {
                                 stage: TemplateStage::HeadDeclarations {
                                     position: token_stream.position(),
                                     mode: body_mode.map_scope(|scope| scope.suspend()),
-                                    style: default_style,
-                                    end: end_policy,
                                 },
                             })));
                         return Err(TemplateError::DirectiveOperand(wait));
@@ -1064,13 +1009,7 @@ impl Template {
                 }
             }
 
-            (
-                body_mode,
-                BodyStart {
-                    style: default_style,
-                    end: end_policy,
-                },
-            )
+            body_mode
         };
 
         // Stage 2: Parse the template body (strings, nested templates, slots)
@@ -1083,14 +1022,13 @@ impl Template {
                 head_receiver_output: matches!(position, TemplatePosition::Value)
                     .then_some(receiving.enclosing_output)
                     .flatten(),
-                end_policy: start.end,
+                end_policy,
                 type_interner,
                 expression_builder,
                 const_values,
                 body_mode,
                 control_flow_validation,
                 string_table,
-                default_style: start.style.clone(),
                 source_path,
                 path_fork,
                 opening_span,
@@ -1101,7 +1039,7 @@ impl Template {
                     .push(DirectiveFrame::Template(Box::new(TemplateFrame {
                         build: build_state,
                         construction: construction_context,
-                        stage: TemplateStage::Body(start),
+                        stage: TemplateStage::Body,
                     })));
                 return Err(TemplateError::DirectiveOperand(wait));
             }
@@ -2506,78 +2444,6 @@ fn finish_prepared_after_numeric(
         preparation: template_preparation,
         retained_slot_default: build_state.retained_slot_default,
     })
-}
-
-fn default_nested_style_for_source_path(
-    source_path: PathId,
-    string_table: &StringTable,
-    path_fork: &PathInternerFork,
-) -> Option<Style> {
-    if !is_moth_template_content_constant_path(source_path, string_table, path_fork) {
-        return None;
-    }
-
-    Some(markdown_default_style())
-}
-
-pub(crate) fn is_moth_template_content_constant_path(
-    source_path: PathId,
-    string_table: &StringTable,
-    path_fork: &PathInternerFork,
-) -> bool {
-    if path_fork
-        .component(source_path)
-        .is_none_or(|id| string_table.resolve(id) != SYNTHETIC_CONTENT_CONSTANT_NAME)
-    {
-        return false;
-    }
-
-    path_fork
-        .parent(source_path)
-        .and_then(|parent| path_fork.component(parent))
-        .map(|name| string_table.resolve(name).to_owned())
-        .is_some_and(|source_name| {
-            source_name.ends_with(SourceFileKind::MothTemplate.extension_suffix())
-        })
-}
-
-fn markdown_default_style() -> Style {
-    let mut style = Style::default();
-    style.id = "markdown";
-    style.formatter = Some(markdown_formatter());
-    style.body_whitespace_policy = BodyWhitespacePolicy::StyleDirectiveControlled;
-    style
-}
-
-fn apply_default_style_if_needed(
-    build_state: &mut TemplateBuildState,
-    parsed_head: &ParsedTemplateHead,
-    default_style: Option<&Style>,
-) {
-    // An `if from` guard selects a body; it does not choose how that body is formatted.
-    // Its guard template therefore takes the ambient default style like an ordinary nested
-    // control-flow child, unless the head authored its own formatter or style directive.
-    let supplied_guard_uses_default_style = matches!(build_state.kind, TemplateType::Supplied(_))
-        && build_state.style.id.is_empty()
-        && build_state.style.formatter.is_none()
-        && build_state.style.body_whitespace_policy
-            == BodyWhitespacePolicy::DefaultTemplateBehavior
-        && !build_state.style.suppress_child_templates;
-
-    if parsed_head.has_explicit_template_directive && !supplied_guard_uses_default_style {
-        return;
-    }
-
-    if !matches!(
-        build_state.kind,
-        TemplateType::String | TemplateType::StringFunction | TemplateType::Supplied(_)
-    ) {
-        return;
-    }
-
-    if let Some(default_style) = default_style {
-        build_state.style = default_style.to_owned();
-    }
 }
 
 fn reject_ordered_lane_restrictions(

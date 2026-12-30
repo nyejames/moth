@@ -56,7 +56,9 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 use crate::compiler_frontend::ast::statements::declarations::{
     DeclarationLowering, DeclarationLoweringTables, resolve_declaration_syntax,
 };
-use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
+use crate::compiler_frontend::ast::templates::template::{
+    Template, TemplateConstValueKind, TemplateType,
+};
 use crate::compiler_frontend::ast::templates::template_folding::TemplateEmission;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrStore, TemplatePreparationOutcome, TemplateTirPhase, TirView, fold_prepared_template,
@@ -592,8 +594,7 @@ impl ConstantResolutionSession {
                 )))
             })?;
                 let template_context = scope_context.new_template_parsing_context();
-                let construction =
-                crate::compiler_frontend::ast::templates::template::Template::new_moth_content_constant_with_type_interner(
+                let construction = Template::new_moth_content_constant_with_type_interner(
                     &mut donor_cursor,
                     header.declaration_path,
                     &template_context,
@@ -602,7 +603,6 @@ impl ConstantResolutionSession {
                     const_values,
                     string_table,
                     path_fork,
-                    None,
                 )
                 .map_err(ExpressionParseError::from)?;
                 let template = construction.template;

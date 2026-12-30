@@ -21,7 +21,7 @@ use rustc_hash::FxHashMap;
 
 pub(super) struct CallObservationEffects {
     pub user_call: bool,
-    pub reads_map_entries: bool,
+    pub observed_entry_field: Option<FieldKey>,
     /// Builtins and unsummarised calls use the operand graph. Typed calls supply instantiations.
     pub key_writes: Option<Vec<ObservationCheckpoint>>,
     pub defer_writes: bool,
@@ -40,7 +40,7 @@ pub(super) fn record_call_observations(
     }
     let CallObservationEffects {
         user_call,
-        reads_map_entries,
+        observed_entry_field,
         key_writes,
         defer_writes,
     } = effects;
@@ -53,7 +53,7 @@ pub(super) fn record_call_observations(
             &reservation.footprint,
             terminal,
             reservation.actor,
-            reads_map_entries,
+            observed_entry_field,
             |carrier| {
                 observations
                     .tail
@@ -72,7 +72,7 @@ pub(super) fn record_call_observations(
                 reservation.span
             },
             order,
-            Some((tracker, reads_map_entries)),
+            Some((tracker, observed_entry_field)),
             key_writes.is_none(),
         ) {
             if defer_writes {
@@ -84,7 +84,7 @@ pub(super) fn record_call_observations(
     }
     for mut checkpoint in key_writes.into_iter().flatten() {
         checkpoint.pending =
-            pending_reads(state, &checkpoint.candidates, tracker, reads_map_entries);
+            pending_reads(state, &checkpoint.candidates, tracker, observed_entry_field);
         observations.split(ObservationBoundary::Checkpoint(checkpoint));
     }
     if user_call {
@@ -109,7 +109,7 @@ pub(super) fn mutation_checkpoint(
     actor: Option<usize>,
     span: Option<SourceSpan>,
     order: i32,
-    pending: Option<(&StatementAccessTracker, bool)>,
+    pending: Option<(&StatementAccessTracker, Option<FieldKey>)>,
     writes_map_key_values: bool,
 ) -> Option<ObservationCheckpoint> {
     // Acquiring an exclusive alias reserves access but does not change the selected
@@ -167,8 +167,8 @@ pub(super) fn mutation_checkpoint(
     if candidates.is_empty() {
         return None;
     }
-    let reads = pending.map_or_else(ReadDemand::default, |(tracker, reads_map_entries)| {
-        pending_reads(state, &candidates, tracker, reads_map_entries)
+    let reads = pending.map_or_else(ReadDemand::default, |(tracker, observed_entry_field)| {
+        pending_reads(state, &candidates, tracker, observed_entry_field)
     });
     Some(ObservationCheckpoint {
         order,
@@ -183,7 +183,7 @@ fn pending_reads(
     state: &BorrowState,
     candidates: &Demand,
     tracker: &StatementAccessTracker,
-    reads_map_entries: bool,
+    observed_entry_field: Option<FieldKey>,
 ) -> ReadDemand {
     let mut reads = ReadDemand::default();
     for reservation in tracker.reservations().filter(|r| !writable(&r.footprint)) {
@@ -192,7 +192,7 @@ fn pending_reads(
             &reservation.footprint,
             true,
             reservation.actor,
-            reads_map_entries,
+            observed_entry_field,
             |carrier| {
                 if candidates.contains(&carrier) {
                     reads.insert(carrier, reservation.span);
@@ -308,7 +308,7 @@ impl ObservationSegment {
         actor: Option<usize>,
         span: Option<SourceSpan>,
     ) {
-        visit_observed_carriers(state, access, terminal, actor, false, |carrier| {
+        visit_observed_carriers(state, access, terminal, actor, None, |carrier| {
             self.read_at(carrier, span)
         });
     }

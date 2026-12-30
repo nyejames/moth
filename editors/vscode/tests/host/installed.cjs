@@ -85,7 +85,7 @@ async function testStructure(open) {
     assert.deepEqual(rangePair(value.parent.range), [3, 2, 3, 7]);
     const separated = await open("peer-symbols.mtf", "[$md:one] [:[from item]]\n");
     assert.deepEqual(summarize(await symbols(separated)), [["$md", []], ["item", []]]);
-    const multiline = await open("multiline-key.mon", 'entries = [\r\n    "north\r\nsouth" = (flag = true),\r\n]\r\n');
+    const multiline = await open("multiline-key.mon", 'entries = [\r\n    "north\r\nsouth" -> (flag = true),\r\n]\r\n');
     const [entries] = await symbols(multiline);
     const [key] = entries.children;
     assert.equal(key.name, '"north\\r\\nsouth"');

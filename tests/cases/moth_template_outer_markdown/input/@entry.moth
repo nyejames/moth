@@ -1,0 +1,12 @@
+[$html:<h1>Ordinary templates</h1>]
+
+[:<strong>**direct**</strong>]
+
+[$html:
+    <div class="format">[:**plain**]|[$md:[:**child**]]|[$md:**Guide** @./guide (Read)]</div>
+    [[$html:<ul[if from flag: data-flag="**yes**"]>[loop from [String] |item|:<li>[item]</li>]</ul>[$md, if from flag:**Shown**]], ["Priya", "Rob"]:[in flag:]]
+    [[$html:<label[if from hint String? is |hint_text|: title="[$escape_html:[hint_text]]"]>[$escape_html:[from, String]]</label>]:[in hint, [:<em>&]]**Text** & <plain>]
+    <output>[if true:plain *guard*]</output>
+]
+
+[:[@nested.mtf::Content]]

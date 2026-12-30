@@ -26,8 +26,11 @@ pub(crate) struct CoreJsHelper {
 /// Optional `@core/*` helper bodies emitted from `package_bindings`, including unreferenced ones.
 ///
 /// `@core/collections` JavaScript lives with the runtime collection helpers and is inventoried
-/// through [`crate::backends::js::runtime::collection_javascript_helpers`]. Remaining runtime
-/// prelude groups are compiler infrastructure, not this optional-helper inventory.
+/// through [`crate::backends::js::runtime::collection_javascript_helpers`]: base ordered-collection
+/// helpers belong to the runtime prelude, while referenced fixed-width byte helpers are emitted
+/// lazily through [`crate::backends::js::JsEmitter::emit_referenced_collection_byte_helpers`].
+/// Remaining runtime prelude groups are compiler infrastructure, not this optional-helper
+/// inventory.
 pub(crate) fn core_javascript_helpers() -> Vec<CoreJsHelper> {
     let mut helpers: Vec<CoreJsHelper> = Vec::new();
     helpers.extend_from_slice(text::CORE_TEXT_JS_HELPERS);
@@ -55,9 +58,11 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_core_time_helpers();
         self.emit_core_math_helpers();
         self.emit_scalar_helpers();
+        // Collection byte helpers are package helper bodies but only needed by byte calls.
+        self.emit_referenced_collection_byte_helpers();
     }
 
-    pub(super) fn referenced_external_runtime_function(&self, js_name: &str) -> bool {
+    pub(crate) fn referenced_external_runtime_function(&self, js_name: &str) -> bool {
         self.referenced_external_functions.iter().any(|id| {
             self.config
                 .external_package_registry

@@ -1,4 +1,7 @@
-Moth template files use Moth's `$md` Markdown flavour. This is intentionally smaller than full CommonMark.
+The outer body of a Moth template file uses Moth's `$md` Markdown flavour,
+which supports fewer features than CommonMark. An authored nested template
+uses the same formatting rules as in `.moth`. Use `$md` on its own head
+to format its body.
 
 ### Supported Markdown
 
@@ -15,7 +18,9 @@ A heading, paragraph or list item can carry a bare `@#id` marker for an explicit
 
 ### HTML escaping
 
-Moth template files escape HTML characters in Markdown text. Raw HTML tags such as `<div>` are escaped as `&lt;div&gt;` in the output. Use `$raw` or `$html` directives when raw HTML output is needed.
+Markdown text escapes HTML characters. For example, `<div>` in the outer
+body renders as `&lt;div&gt;`. Use an authored `$html` child for trusted markup
+or `$escape_html` when the receiving HTML context needs plain text.
 
 ### Not supported
 
@@ -45,6 +50,14 @@ Because the file body is a template body, `--` is body text, not a Moth comment.
 ### Backslashes follow body behaviour
 
 Backslashes in the template body follow formatter behaviour. They are not escape characters in the same sense as normal Moth source.
+
+### Migrating nested bodies
+
+If a nested body previously relied on automatic Markdown, add `$md` to
+that body to keep its paragraphs, emphasis, links or escaping. Leave
+top-level prose alone. Plain text supplied to a slot doesn't gain HTML
+paragraphs or process entities. Continue to escape it explicitly when it
+enters an HTML text or quoted attribute context.
 
 ### Code examples
 

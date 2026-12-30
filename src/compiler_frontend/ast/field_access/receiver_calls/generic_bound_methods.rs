@@ -12,7 +12,6 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::generic_bounds::{BoundEvidenceSelection, evidence_for_type};
 use crate::compiler_frontend::ast::generic_functions::construction_facts::BoundMethodSlot;
-use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     calls_data, token_lexical,
@@ -87,13 +86,14 @@ fn replayed_requirement<'a>(
         .ok_or_else(|| lost_bound_method("Checked bound method lost its declared requirement"))
 }
 
-/// A concrete builtin replays the template's requirement names, not a builtin naming convention.
-pub(in crate::compiler_frontend::ast::field_access) fn replayed_bound_method_parameters<'a>(
+/// A concrete builtin replays the template's checked requirement, including its argument names.
+/// For byte encoding, the same requirement also fixes the selected scalar.
+pub(in crate::compiler_frontend::ast::field_access) fn replayed_bound_method_contract<'a>(
     scope_context: &'a ScopeContext,
     type_environment: &TypeEnvironment,
     member_name: StringId,
     member_span: Option<SourceSpan>,
-) -> Result<Option<&'a [FunctionParameter]>, InfrastructureFailure> {
+) -> Result<Option<&'a TraitMethodRequirement>, InfrastructureFailure> {
     let Some(slot) = replayed_bound_method_slot(scope_context, member_span) else {
         return Ok(None);
     };
@@ -102,7 +102,7 @@ pub(in crate::compiler_frontend::ast::field_access) fn replayed_bound_method_par
         .and_then(|active| type_environment.generic_parameters(active.parameter_list_id))
         .ok_or_else(|| lost_bound_method("Checked bound method lost its parameter list"))?;
     let bound = replayed_requirement(scope_context, parameters, slot, member_name)?;
-    Ok(Some(&bound.method.parameters))
+    Ok(Some(bound.method))
 }
 
 fn select_symbolic_requirement<'a>(

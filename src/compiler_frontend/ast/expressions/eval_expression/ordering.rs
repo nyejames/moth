@@ -19,6 +19,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::eval_log;
+use std::borrow::Borrow;
 
 /// Order a parsed expression fragment into RPN and return its authored span anchor.
 pub(super) fn order_expression_nodes(
@@ -33,17 +34,32 @@ pub(super) fn order_expression_nodes(
     }
 
     let span = extract_expression_span(expressions, &nodes)?;
+    Ok((order_items(nodes.into_iter(), false)?, span))
+}
+
+/// Inspect a retained fragment's operator structure without consuming or
+/// cloning the operands that body completion will evaluate.
+pub(crate) fn order_retained_expression_items(
+    items: &[ExpressionRpnItem],
+) -> Result<Vec<&ExpressionRpnItem>, InfrastructureFailure> {
+    order_items(items.iter(), true)
+}
+
+fn order_items<T: Borrow<ExpressionRpnItem>>(
+    nodes: impl ExactSizeIterator<Item = T>,
+    retained: bool,
+) -> Result<Vec<T>, InfrastructureFailure> {
     let mut output_queue = Vec::with_capacity(nodes.len());
     let mut operator_stack = Vec::with_capacity(nodes.len() / 2);
     // Each open group saves its parent's operator floor, so group-free fragments never allocate
     // floor storage.
     let mut parent_floors = Vec::new();
     let mut operator_floor = 0;
-    let mut processed_items = 0;
 
     for node in nodes {
-        eval_log!("Evaluating node in expression: ", Pretty node);
-        match node {
+        let item = node.borrow();
+        eval_log!("Evaluating node in expression: ", Pretty item);
+        match item {
             // An open group saves its parent's floor, so its operators cannot pop the parent's.
             ExpressionRpnItem::GroupOpen { .. } => {
                 parent_floors.push(operator_floor);
@@ -61,24 +77,21 @@ pub(super) fn order_expression_nodes(
                 };
                 operator_floor = parent_floor;
             }
-            operand @ (ExpressionRpnItem::Operand(..)
-            | ExpressionRpnItem::PendingNumericLiteral { .. }) => {
-                processed_items += 1;
-                output_queue.push(operand);
+            ExpressionRpnItem::Operand(..) | ExpressionRpnItem::PendingNumericLiteral { .. } => {
+                output_queue.push(node);
             }
-            // Construction-only items are replaced by body completion before evaluation, and
-            // the parser retains every fragment that still contains one. Ordering therefore
-            // reports their presence as the broken compiler invariant it is.
+            // Only a borrowed construction query may see unresolved operands.
             ExpressionRpnItem::PendingNumericBinding { .. }
             | ExpressionRpnItem::PendingNumericCall { .. }
             | ExpressionRpnItem::PendingNumericCast { .. }
             | ExpressionRpnItem::PendingNumericExpression { .. }
             | ExpressionRpnItem::NeverCall(_) => {
-                return Err(pending_expression_item_bug("expression ordering"));
+                if !retained {
+                    return Err(pending_expression_item_bug("expression ordering"));
+                }
+                output_queue.push(node);
             }
-            operator_item @ ExpressionRpnItem::Operator { .. } => {
-                processed_items += 1;
-                let operator = operator_from_item(&operator_item)?;
+            ExpressionRpnItem::Operator { operator, .. } => {
                 pop_higher_precedence(
                     &mut operator_stack,
                     &mut output_queue,
@@ -86,7 +99,7 @@ pub(super) fn order_expression_nodes(
                     operator.is_left_associative(),
                     operator_floor,
                 )?;
-                operator_stack.push(operator_item);
+                operator_stack.push(node);
             }
             ExpressionRpnItem::ResolvedOperator(_) => {
                 return Err(InfrastructureFailure::internal(
@@ -103,16 +116,16 @@ pub(super) fn order_expression_nodes(
         ));
     }
     output_queue.extend(operator_stack.drain(operator_floor..).rev());
-    add_ast_counter(AstCounter::ExpressionOrderingInputItems, processed_items);
+    add_ast_counter(AstCounter::ExpressionOrderingInputItems, output_queue.len());
 
-    Ok((output_queue, span))
+    Ok(output_queue)
 }
 
 // Standard shunting-yard pop rule: earlier operators leave the stack when they bind at least
 // as tightly as the new operator, adjusted for right-associative cases like exponentiation.
-fn pop_higher_precedence(
-    operator_stack: &mut Vec<ExpressionRpnItem>,
-    output_queue: &mut Vec<ExpressionRpnItem>,
+fn pop_higher_precedence<T: Borrow<ExpressionRpnItem>>(
+    operator_stack: &mut Vec<T>,
+    output_queue: &mut Vec<T>,
     current_precedence: u32,
     left_associative: bool,
     operator_floor: usize,
@@ -122,7 +135,7 @@ fn pop_higher_precedence(
         let top_operator = operator_stack
             .last()
             .expect("operator remains above group floor");
-        let existing_precedence = operator_from_item(top_operator)?.precedence();
+        let existing_precedence = operator_from_item(top_operator.borrow())?.precedence();
 
         let should_pop = if left_associative {
             existing_precedence >= current_precedence

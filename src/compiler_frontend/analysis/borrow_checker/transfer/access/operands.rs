@@ -1051,7 +1051,7 @@ pub(super) fn check_call_arguments(
             input.location,
             super::super::observations::CallObservationEffects {
                 user_call: storage.reaches_children(),
-                reads_map_entries: storage.observes_map_keys(),
+                observed_entry_field: storage.observed_entry_field(),
                 key_writes,
                 defer_writes: on_edge && !storage.reaches_children(),
             },

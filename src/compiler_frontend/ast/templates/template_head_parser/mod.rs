@@ -29,7 +29,6 @@ pub(crate) use head_expressions::{
 };
 pub(super) use head_parser::complete_receiver_operand;
 pub(crate) use head_parser::{
-    HeadFrame, ParsedTemplateHead, PrescannedHeadRole, TemplateHeadLookup,
-    TemplateHeadParseRequest, complete_head_operand, parse_template_head,
-    resolve_eager_ordered_constant_reference,
+    HeadFrame, PrescannedHeadRole, TemplateHeadLookup, TemplateHeadParseRequest,
+    complete_head_operand, parse_template_head, resolve_eager_ordered_constant_reference,
 };

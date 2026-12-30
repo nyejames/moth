@@ -30,56 +30,56 @@ domain from the complete declared ranges:
 
 [table:
     [th:
-        [: Operands]
-        [: Result type]
+        [$md: Operands]
+        [$md: Result type]
     ]
     [td:
-        [: I8 + I8]
-        [: I8]
+        [$md: I8 + I8]
+        [$md: I8]
     ]
     [td:
-        [: U8 + U8]
-        [: U8]
+        [$md: U8 + U8]
+        [$md: U8]
     ]
     [td:
-        [: I8 + I16]
-        [: I16]
+        [$md: I8 + I16]
+        [$md: I16]
     ]
     [td:
-        [: U8 + U16]
-        [: U16]
+        [$md: U8 + U16]
+        [$md: U16]
     ]
     [td:
-        [: I8 + U8]
-        [: I16]
+        [$md: I8 + U8]
+        [$md: I16]
     ]
     [td:
-        [: I16 + U8]
-        [: I16]
+        [$md: I16 + U8]
+        [$md: I16]
     ]
     [td:
-        [: I8 + U16]
-        [: I32]
+        [$md: I8 + U16]
+        [$md: I32]
     ]
     [td:
-        [: I16 + U16]
-        [: I32]
+        [$md: I16 + U16]
+        [$md: I32]
     ]
     [td:
-        [: I32 + U32]
-        [: I64]
+        [$md: I32 + U32]
+        [$md: I64]
     ]
     [td:
-        [: I64 + U32]
-        [: I64]
+        [$md: I64 + U32]
+        [$md: I64]
     ]
     [td:
-        [: I64 + U64]
-        [: invalid]
+        [$md: I64 + U64]
+        [$md: invalid]
     ]
     [td:
-        [: I32 + U64]
-        [: invalid]
+        [$md: I32 + U64]
+        [$md: invalid]
     ]
 ]
 
@@ -112,36 +112,36 @@ Unary `-` preserves the type of a fixed signed integer or binary float:
 
 [table:
     [th:
-        [: Negated operand type]
-        [: Result type]
+        [$md: Negated operand type]
+        [$md: Result type]
     ]
     [td:
-        [: -I8]
-        [: I8]
+        [$md: -I8]
+        [$md: I8]
     ]
     [td:
-        [: -I16]
-        [: I16]
+        [$md: -I16]
+        [$md: I16]
     ]
     [td:
-        [: -I32]
-        [: I32]
+        [$md: -I32]
+        [$md: I32]
     ]
     [td:
-        [: -I64]
-        [: I64]
+        [$md: -I64]
+        [$md: I64]
     ]
     [td:
-        [: -F16]
-        [: F16]
+        [$md: -F16]
+        [$md: F16]
     ]
     [td:
-        [: -F32]
-        [: F32]
+        [$md: -F32]
+        [$md: F32]
     ]
     [td:
-        [: -F64]
-        [: F64]
+        [$md: -F64]
+        [$md: F64]
     ]
 ]
 
@@ -158,20 +158,20 @@ domain:
 
 [table:
     [th:
-        [: Operands]
-        [: Result type]
+        [$md: Operands]
+        [$md: Result type]
     ]
     [td:
-        [: F16 + F16]
-        [: F16]
+        [$md: F16 + F16]
+        [$md: F16]
     ]
     [td:
-        [: F16 + F32]
-        [: F32]
+        [$md: F16 + F32]
+        [$md: F32]
     ]
     [td:
-        [: F32 + F64]
-        [: F64]
+        [$md: F32 + F64]
+        [$md: F64]
     ]
 ]
 

@@ -1,189 +1,103 @@
 //! `@core/collections` package registration.
 
-use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::external_packages::external_returns;
+use crate::compiler_frontend::builtins::{ByteOrder, CollectionBuiltinOp};
 use crate::compiler_frontend::external_packages::{
-    COLLECTION_GET_HOST_NAME, COLLECTION_LENGTH_HOST_NAME, COLLECTION_REMOVE_HOST_NAME,
-    COLLECTION_SET_HOST_NAME, ExternalFunctionId,
-};
-use crate::compiler_frontend::external_packages::{
-    ExternalAbiType, ExternalAccessKind, ExternalNumericContract, ExternalParameter,
+    ExternalAbiType, ExternalAccessKind, ExternalFunctionDef, ExternalFunctionLowerings,
+    ExternalJsLowering, ExternalNumericContract, ExternalPackageRegistry, ExternalParameter,
     ExternalReturnAlias, ExternalSignatureType, ExternalSuspension, ExternalSymbolPath,
-};
-use crate::compiler_frontend::external_packages::{
-    ExternalFunctionDef, ExternalFunctionLowerings, ExternalJsLowering, external_success_returns,
+    external_returns, external_success_returns,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
-fn inferred_parameter(access_kind: ExternalAccessKind) -> ExternalParameter {
-    ExternalParameter {
+/// The implicit package supplies erased access and alias metadata. The concrete
+/// scalar and the `Error!` channel belong to the language rule, not a host ABI.
+fn collection_definition(op: CollectionBuiltinOp) -> ExternalFunctionDef {
+    let name = op.external_function_id().name();
+    let rule = op.rule(
+        &ExternalAbiType::Inferred,
+        &ExternalAbiType::Fixed(FixedScalar::I32),
+    );
+    let mut parameters = Vec::with_capacity(1 + rule.arguments.len());
+    parameters.push(ExternalParameter {
         language_type: ExternalSignatureType::Abi(ExternalAbiType::Inferred),
-        access_kind,
+        access_kind: if op.requires_mutable_receiver() {
+            ExternalAccessKind::Mutable
+        } else {
+            ExternalAccessKind::Shared
+        },
+    });
+    for index in 0..rule.arguments.len() {
+        let slot = rule
+            .arguments
+            .get(index)
+            .expect("collection argument in range");
+        parameters.push(ExternalParameter {
+            language_type: ExternalSignatureType::Abi(slot.clone()),
+            access_kind: ExternalAccessKind::Shared,
+        });
     }
-}
-
-fn index_parameter() -> ExternalParameter {
-    ExternalParameter {
-        language_type: ExternalSignatureType::Abi(ExternalAbiType::Fixed(FixedScalar::I32)),
-        access_kind: ExternalAccessKind::Shared,
-    }
-}
-
-fn push_definition(id: ExternalFunctionId) -> ExternalFunctionDef {
-    let name = id.name().to_owned();
+    // Only ordinary get lends an element. Remove keeps its existing erased
+    // void ABI; its detached result is handled by collection transfer.
+    let success = match (op, rule.success) {
+        (CollectionBuiltinOp::Remove, _) | (_, None) => Vec::new(),
+        (CollectionBuiltinOp::Get, Some(ty)) => {
+            external_success_returns(ty.clone(), ExternalReturnAlias::AliasArgs(vec![0]))
+        }
+        (_, Some(ty)) => external_success_returns(ty.clone(), ExternalReturnAlias::Fresh),
+    };
     ExternalFunctionDef {
-        parameters: vec![
-            inferred_parameter(ExternalAccessKind::Mutable),
-            inferred_parameter(ExternalAccessKind::Shared),
-        ],
-        return_contract: external_returns(
-            external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
-            None,
-        ),
+        name: name.to_owned(),
+        parameters,
+        return_contract: external_returns(success, None),
         const_eval: None,
         numeric_contract: ExternalNumericContract::Unknown,
         suspension: ExternalSuspension::Never,
         lowerings: ExternalFunctionLowerings {
-            js: Some(ExternalJsLowering::RuntimeFunction(name.clone())),
+            // Byte-encoding helpers are compiler-owned JS runtime functions. Their exact
+            // scalar, width and byte order reach the helper from typed HIR and its resolved
+            // ExternalFunctionId, never from the erased host ABI.
+            js: Some(ExternalJsLowering::RuntimeFunction(name.to_owned())),
         },
-        name,
     }
 }
 
 pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry) {
-    // Collection callables keep an `Unknown` numeric contract: the language-owned builtin
-    // surface owns each operation's real fallible contract, so these registrations carry
-    // placeholder infallible return shapes. Growable push and length are infallible in that
-    // surface; get, set, remove and fixed push fail through its `Error!` channel. `get`'s slot
-    // uses `Inferred` because the element type is resolved at the call site, and aliases
-    // parameter 0 because its result is a shared alias to stored data, not a fresh value. A
-    // trusted contract must describe the registered return contract, so it cannot certify these
-    // callables without moving the builtin signature first.
-    //
-    // The package is implicit: collection syntax is language-owned, so no source dependency
-    // clause may bind these host functions directly.
+    use ByteOrder::{Big, Little};
+    use CollectionBuiltinOp::{
+        AppendProven, ByteGet, BytePushFixed, BytePushGrowable, ByteSet, Get, Length, PushFixed,
+        PushGrowable, Remove, Set,
+    };
+
     let package_id = registry
         .register_implicit_package(
             "@core/collections",
             crate::builder_surface::PackageOrigin::Core,
         )
         .expect("builtin package registration should not collide");
-
-    // One row per callable so each registered contract stays inspectable in one place.
-    let functions = [
-        (
-            ExternalFunctionId::CollectionGet,
-            ExternalFunctionDef {
-                name: COLLECTION_GET_HOST_NAME.to_owned(),
-                parameters: vec![
-                    inferred_parameter(ExternalAccessKind::Shared),
-                    index_parameter(),
-                ],
-                return_contract: external_returns(
-                    external_success_returns(
-                        ExternalAbiType::Inferred,
-                        ExternalReturnAlias::AliasArgs(vec![0]),
-                    ),
-                    None,
-                ),
-                const_eval: None,
-                numeric_contract: ExternalNumericContract::Unknown,
-                suspension: ExternalSuspension::Never,
-                lowerings: ExternalFunctionLowerings {
-                    js: Some(ExternalJsLowering::RuntimeFunction(
-                        COLLECTION_GET_HOST_NAME.to_owned(),
-                    )),
-                },
-            },
-        ),
-        (
-            ExternalFunctionId::CollectionSet,
-            ExternalFunctionDef {
-                name: COLLECTION_SET_HOST_NAME.to_owned(),
-                parameters: vec![
-                    inferred_parameter(ExternalAccessKind::Mutable),
-                    index_parameter(),
-                    inferred_parameter(ExternalAccessKind::Shared),
-                ],
-                return_contract: external_returns(
-                    external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
-                    None,
-                ),
-                const_eval: None,
-                numeric_contract: ExternalNumericContract::Unknown,
-                suspension: ExternalSuspension::Never,
-                lowerings: ExternalFunctionLowerings {
-                    js: Some(ExternalJsLowering::RuntimeFunction(
-                        COLLECTION_SET_HOST_NAME.to_owned(),
-                    )),
-                },
-            },
-        ),
-        (
-            ExternalFunctionId::CollectionPushGrowable,
-            push_definition(ExternalFunctionId::CollectionPushGrowable),
-        ),
-        (
-            ExternalFunctionId::CollectionPushFixed,
-            push_definition(ExternalFunctionId::CollectionPushFixed),
-        ),
-        (
-            ExternalFunctionId::CollectionAppendProven,
-            push_definition(ExternalFunctionId::CollectionAppendProven),
-        ),
-        (
-            ExternalFunctionId::CollectionRemove,
-            ExternalFunctionDef {
-                name: COLLECTION_REMOVE_HOST_NAME.to_owned(),
-                parameters: vec![
-                    inferred_parameter(ExternalAccessKind::Mutable),
-                    index_parameter(),
-                ],
-                return_contract: external_returns(
-                    external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
-                    None,
-                ),
-                const_eval: None,
-                numeric_contract: ExternalNumericContract::Unknown,
-                suspension: ExternalSuspension::Never,
-                lowerings: ExternalFunctionLowerings {
-                    js: Some(ExternalJsLowering::RuntimeFunction(
-                        COLLECTION_REMOVE_HOST_NAME.to_owned(),
-                    )),
-                },
-            },
-        ),
-        (
-            ExternalFunctionId::CollectionLength,
-            ExternalFunctionDef {
-                name: COLLECTION_LENGTH_HOST_NAME.to_owned(),
-                parameters: vec![inferred_parameter(ExternalAccessKind::Shared)],
-                return_contract: external_returns(
-                    external_success_returns(
-                        ExternalSignatureType::Abi(ExternalAbiType::Fixed(FixedScalar::I32)),
-                        ExternalReturnAlias::Fresh,
-                    ),
-                    None,
-                ),
-                const_eval: None,
-                numeric_contract: ExternalNumericContract::Unknown,
-                suspension: ExternalSuspension::Never,
-                lowerings: ExternalFunctionLowerings {
-                    js: Some(ExternalJsLowering::RuntimeFunction(
-                        COLLECTION_LENGTH_HOST_NAME.to_owned(),
-                    )),
-                },
-            },
-        ),
-    ];
-
-    for (id, function) in functions {
+    for op in [
+        Get,
+        Set,
+        PushGrowable,
+        PushFixed,
+        AppendProven,
+        Remove,
+        Length,
+        ByteGet(Little),
+        ByteGet(Big),
+        ByteSet(Little),
+        ByteSet(Big),
+        BytePushGrowable(Little),
+        BytePushGrowable(Big),
+        BytePushFixed(Little),
+        BytePushFixed(Big),
+    ] {
+        let id = op.external_function_id();
         registry
             .register_official_function(
                 super::OfficialBinding(()),
                 package_id,
                 Some((id, ExternalSymbolPath::from_single(id.name()))),
-                function,
+                collection_definition(op),
             )
             .expect("builtin function registration should not collide");
     }

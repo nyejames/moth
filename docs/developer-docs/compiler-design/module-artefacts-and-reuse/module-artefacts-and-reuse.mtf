@@ -26,33 +26,33 @@ For `greeting.moth`, the constant and function land in the interface when export
 
 [@diagrams diagram:
     [in label: One sealed artefact, four lanes]
-    [in caption: Each fact has exactly one lane. Knowing which lane a fact belongs to answers most questions about who is allowed to read it.]
+    [in caption: Each fact has exactly one lane. Knowing which lane a fact belongs to answers most questions about who is allowed to read it.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Sealed]
             [in title: CompiledModuleArtifact]
             Immutable once published. Later stages graft onto it rather than reopening it.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Who reads which lane]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Who reads which lane][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ../declarations-dependencies-and-ordering/]
                     Interface, read by consumers
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../backend-lowering/]
                     Executable state, read by backends
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../linking-entries-and-reachability/]
                     Link facts, read by link planning
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../html-assembly-and-output/]
                     Metadata, read by the builder
                 ]

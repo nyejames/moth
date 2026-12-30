@@ -290,7 +290,6 @@ pub(crate) fn parse_template_body(
         body_mode,
         control_flow_validation,
         string_table,
-        default_style,
         source_path,
         path_fork,
         end_policy,
@@ -330,7 +329,6 @@ pub(crate) fn parse_template_body(
         newline_id,
         open_bracket_id,
         close_bracket_id,
-        default_style,
         source_path,
         path_fork,
         end_policy: outer_end_policy,
@@ -449,8 +447,6 @@ pub(crate) struct TemplateBodyParseRequest<'a, 'types> {
     pub(crate) body_mode: TemplateBodyParseMode,
     pub(crate) control_flow_validation: TemplateControlFlowValidationMode,
     pub(crate) string_table: &'a mut StringTable,
-    /// Source-kind policy applied to child templates without an explicit formatter.
-    pub(crate) default_style: Option<Style>,
     pub(crate) source_path: PathId,
     pub(crate) path_fork: &'a mut PathInternerFork,
     /// The opening `[` of this template, when the stream owns an authored one.
@@ -459,10 +455,8 @@ pub(crate) struct TemplateBodyParseRequest<'a, 'types> {
 
 /// Options that stay stable for one template node while its head and body are parsed.
 ///
-/// WHAT: groups control-flow validation, preparation and style defaults for recursive template
-///        construction.
-/// WHY: nested template construction preserves source-kind defaults and the owning validation
-/// boundary without inheriting body-parser state.
+/// Nested template construction preserves the owning validation boundary without
+/// inheriting body-parser state.
 #[derive(Clone)]
 pub(crate) struct NestedTemplateParseOptions<'a> {
     pub(crate) control_flow_validation: TemplateControlFlowValidationMode,
@@ -470,7 +464,6 @@ pub(crate) struct NestedTemplateParseOptions<'a> {
     /// const-required parent performs the single authoritative const traversal over its complete
     /// composed view.
     pub(crate) preparation_mode: TemplatePreparationMode,
-    pub(crate) default_style: Option<Style>,
     pub(crate) single_expression_child: bool,
     pub(crate) position: TemplatePosition,
     pub(crate) receiving: TemplateReceivingEvidence,
@@ -484,7 +477,6 @@ impl NestedTemplateParseOptions<'_> {
         Self {
             control_flow_validation: TemplateControlFlowValidationMode::RuntimeCapable,
             preparation_mode: TemplatePreparationMode::Value,
-            default_style: None,
             single_expression_child: false,
             position: TemplatePosition::Value,
             receiving: TemplateReceivingEvidence::infer(),
@@ -497,7 +489,6 @@ impl NestedTemplateParseOptions<'_> {
         Self {
             control_flow_validation: TemplateControlFlowValidationMode::ConstRequired,
             preparation_mode: TemplatePreparationMode::ConstRequired,
-            default_style: None,
             single_expression_child: false,
             position: TemplatePosition::Value,
             receiving: TemplateReceivingEvidence::infer(),
@@ -527,7 +518,6 @@ struct TemplateBodyParser<'a, 'cursor, 'types> {
     newline_id: StringId,
     open_bracket_id: StringId,
     close_bracket_id: StringId,
-    default_style: Option<Style>,
     source_path: PathId,
     path_fork: &'a mut PathInternerFork,
     end_policy: TemplateBodyEndPolicy,
@@ -1183,7 +1173,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             .map(|slot| slot.output())
             .or(construction_context.inherited_slot_output)
             .or(receiving_output);
-        if construction_context.output().is_none() && self.default_style.is_none() {
+        if construction_context.output().is_none() {
             let shares_receiver = if let Some(control) = head.control_body {
                 crate::compiler_frontend::ast::templates::tir::control_shares_receiver(
                     self.token_stream, self.token_stream.position(), control, self.string_table,
@@ -1267,7 +1257,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             wrapper: Some(wrapper),
             control_flow_validation: self.control_flow_validation,
             preparation_mode: TemplatePreparationMode::Value,
-            default_style: self.default_style.clone(),
             single_expression_child,
             position: TemplatePosition::BodyChild {
                 ordered_scalar: matches!(construction_context.output(), Some(ConstructionOutput::Ordered { element_type, .. })
@@ -1677,7 +1666,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         };
         let parsed = (|| -> BodyParseResult<_> {
             let mode = if matches!(stage, ChildStage::Head) {
-                let head = parse_template_head(
+                let mode = parse_template_head(
                     self.token_stream,
                     TemplateHeadParseRequest {
                         context: scope,
@@ -1714,7 +1703,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                     }
                 }
                 stage = ChildStage::Body;
-                head.body_mode
+                mode
             } else {
                 TemplateBodyParseMode::Normal
             };

@@ -78,13 +78,13 @@ no name.
 
 [table:
     [th:
-        [: How you reach the file]
-        [: Eligible files]
-        [: Access]
+        [$md: How you reach the file]
+        [$md: Eligible files]
+        [$md: Access]
     ]
 
     [td:
-        [: Within its owning module, with or without a marker]
+        [$md: Within its owning module, with or without a marker]
         [$md: Ordinary assets and documents. Semantic `.moth` files have no file value.]
         [$md: Ordinary file views, including `Content` for supported documents.]
     ]
@@ -92,13 +92,13 @@ no name.
     [td:
         [$md: Through a marked directory with neither a module root nor `@config.moth`]
         [$md: Ordinary files, including `.moth`, `.mtf` and `.md` examples.]
-        [: Raw only.]
+        [$md: Raw only.]
     ]
 
     [td:
         [$md: Through a shared resource name beside `@mod.moth`, `@entry.moth`, `@package.moth` or `@config.moth`]
         [$md: Ordinary assets only. `.moth`, `.mtf` and `.md` are protected, even from metadata lookup.]
-        [: Raw only.]
+        [$md: Raw only.]
     ]
 ]
 

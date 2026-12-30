@@ -28,28 +28,28 @@ type that holds both complete input ranges:
 
 [table:
     [th:
-        [: Operands]
-        [: Result type]
+        [$md: Operands]
+        [$md: Result type]
     ]
     [td:
-        [: I8 + I8]
-        [: I8]
+        [$md: I8 + I8]
+        [$md: I8]
     ]
     [td:
-        [: U8 + U8]
-        [: U8]
+        [$md: U8 + U8]
+        [$md: U8]
     ]
     [td:
-        [: I8 + U8]
-        [: I16]
+        [$md: I8 + U8]
+        [$md: I16]
     ]
     [td:
-        [: I8 + U16]
-        [: I32]
+        [$md: I8 + U16]
+        [$md: I32]
     ]
     [td:
-        [: I64 + U64]
-        [: invalid]
+        [$md: I64 + U64]
+        [$md: invalid]
     ]
 ]
 

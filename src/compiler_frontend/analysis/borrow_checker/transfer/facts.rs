@@ -136,7 +136,7 @@ pub(super) fn visit_observed_carriers(
     access: &AccessFootprint,
     terminal: bool,
     actor: Option<usize>,
-    reads_map_entries: bool,
+    observed_entry_field: Option<FieldKey>,
     mut visit: impl FnMut(Carrier),
 ) {
     if !state.has_dependency_carriers() {
@@ -158,9 +158,9 @@ pub(super) fn visit_observed_carriers(
             PlaceUse::Read | PlaceUse::Mutate { deep: true }
         ) && (!content.ids.is_empty() || content.coverage == Coverage::Partial)
     });
-    let entries = content.filter(|_| {
-        reads_map_entries && matches!(access.usage, PlaceUse::ReadEntries | PlaceUse::WriteEntries)
-    });
+    let entries = content
+        .zip(observed_entry_field)
+        .filter(|_| matches!(access.usage, PlaceUse::ReadEntries | PlaceUse::WriteEntries));
     let mut observe = |cell, values: &[ValueAlt], refine: bool| {
         for value in values {
             if let Some(carrier) = Carrier::stored_matching(cell, value, |_| {
@@ -179,14 +179,16 @@ pub(super) fn visit_observed_carriers(
             }
         }
     };
-    let partial_entries = entries.is_some_and(|content| content.coverage == Coverage::Partial);
+    let partial_entries = entries
+        .filter(|(content, _)| content.coverage == Coverage::Partial)
+        .map(|(_, field)| field);
     let partial_deep = deep.is_some_and(|content| content.coverage == Coverage::Partial);
-    if partial_prefix || partial_terminal || partial_deep || partial_entries {
+    if partial_prefix || partial_terminal || partial_deep || partial_entries.is_some() {
         for (cell, values) in state.value_cells() {
             let all = partial_prefix
                 || partial_terminal
                 || access.traversal.as_slice().contains(&cell)
-                || partial_entries && matches!(cell, CellId::Projected(_, FieldKey::MapKey))
+                || matches!(cell, CellId::Projected(_, field) if Some(field) == partial_entries)
                 || partial_deep && matches!(cell, CellId::Projected(..));
             if all || terminal && access.address.cells().contains(&cell) {
                 observe(cell, values, !all);
@@ -207,8 +209,8 @@ pub(super) fn visit_observed_carriers(
             }
         }
     }
-    if let Some(entries) = entries.filter(|_| !partial_entries) {
-        state.visit_shared_family_cells(&entries.ids, &entries.views, FieldKey::MapKey, |cell| {
+    if let Some((entries, field)) = entries.filter(|_| partial_entries.is_none()) {
+        state.visit_shared_family_cells(&entries.ids, &entries.views, field, |cell| {
             observe(cell, state.value_cell(cell), false);
         });
     }

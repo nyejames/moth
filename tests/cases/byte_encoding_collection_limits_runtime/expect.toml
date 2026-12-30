@@ -1,0 +1,15 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+u8 last=42/42 read=101/101,101/101,101/101 set=101,101,101,101,101,101 kept=7,42,/2 trunc_read=101/101 trunc_set=101,101 trunc_kept=/0 checks=neg_le=7,42,/2;after_le=7,42,/2;max_le=7,42,/2;neg_be=7,42,/2;after_be=7,42,/2;max_be=7,42,/2;trunc_le=/0;trunc_be=/0;
+u16 last=513/258 read=101/101,101/101,101/101 set=101,101,101,101,101,101 kept=7,1,2,/3 trunc_read=101/101 trunc_set=101,101 trunc_kept=7,/1 checks=neg_le=7,1,2,/3;after_le=7,1,2,/3;max_le=7,1,2,/3;neg_be=7,1,2,/3;after_be=7,1,2,/3;max_be=7,1,2,/3;trunc_le=7,/1;trunc_be=7,/1;
+u32 last=67305985/16909060 read=101/101,101/101,101/101 set=101,101,101,101,101,101 kept=7,1,2,3,4,/5 trunc_read=101/101 trunc_set=101,101 trunc_kept=7,/1 checks=neg_le=7,1,2,3,4,/5;after_le=7,1,2,3,4,/5;max_le=7,1,2,3,4,/5;neg_be=7,1,2,3,4,/5;after_be=7,1,2,3,4,/5;max_be=7,1,2,3,4,/5;trunc_le=7,/1;trunc_be=7,/1;
+u64 last=9007199254740993/9007199254740993 read=101/101,101/101,101/101 set=101,101,101,101,101,101 kept=7,1,0,0,0,0,0,32,0,/9 trunc_read=101/101 trunc_set=101,101 trunc_kept=7,/1 checks=neg_le=7,1,0,0,0,0,0,32,0,/9;after_le=7,1,0,0,0,0,0,32,0,/9;max_le=7,1,0,0,0,0,0,32,0,/9;neg_be=7,1,0,0,0,0,0,32,0,/9;after_be=7,1,0,0,0,0,0,32,0,/9;max_be=7,1,0,0,0,0,0,32,0,/9;trunc_le=7,/1;trunc_be=7,/1;
+fixed short_le=102/170,85,/2 short_be=102/170,85,/2 exact_le=0,102/170,85,1,2,/4 exact_be=0,102/170,85,2,1,/4 spare=101,101,0,101/170,85,1,2,/4 fixed_le=0/513/7,1,2,9,/4 fixed_be=0/513/7,2,1,9,/4 spare_check=set=170,85,/2;after_push=101/170,85,1,2,/4;
+growth grown=254,255,2,1,1,0,0,0,0,0,32,0,/12 from=7,1,2,3,4,/5
+replace le=7,0,4,/3 old=513 code=0 be=7,4,0,/3 old_be=513 be_code=0 count=513 supplied=4660/13330 mixed=2,1,1,2,/4 first=258/258
+floats f16=101/101 f32=101/101 f64=101/101
+"""

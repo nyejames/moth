@@ -1,0 +1,299 @@
+-- Independent fixed-width byte encoding scalar vectors. Expected bytes come from
+-- the reviewed vectors table; decode inputs are supplied as separate byte literals.
+-- Const functions catch every fallible byte operation locally, so no runtime byte
+-- operation remains in the published program.
+
+octet_text #{data [Byte]  -> String:
+    text ~= ""
+    first ~= true
+    loop data |item| {
+        octet U8 = cast item
+        if first {
+            ~first = false
+        else:
+            ~text = [:[text],]
+        }
+        ~text = [:[text][octet]]
+    }
+    return text
+}
+
+vector_i8 #{value I8, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le I8 = le_input.get_le(0) catch then 1
+    read_be I8 = be_input.get_be(0) catch then 1
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[read_le]/[read_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_u8 #{value U8, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le U8 = le_input.get_le(0) catch then 1
+    read_be U8 = be_input.get_be(0) catch then 1
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[read_le]/[read_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_i16 #{value I16, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le I16 = le_input.get_le(0) catch then 1
+    read_be I16 = be_input.get_be(0) catch then 1
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[read_le]/[read_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_u16 #{value U16, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le U16 = le_input.get_le(0) catch then 1
+    read_be U16 = be_input.get_be(0) catch then 1
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[read_le]/[read_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_i32 #{value I32, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le I32 = le_input.get_le(0) catch then 1
+    read_be I32 = be_input.get_be(0) catch then 1
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[read_le]/[read_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_u32 #{value U32, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le U32 = le_input.get_le(0) catch then 1
+    read_be U32 = be_input.get_be(0) catch then 1
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[read_le]/[read_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_i64 #{value I64, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le I64 = le_input.get_le(0) catch then 1
+    read_be I64 = be_input.get_be(0) catch then 1
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[read_le]/[read_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_u64 #{value U64, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le U64 = le_input.get_le(0) catch then 1
+    read_be U64 = be_input.get_be(0) catch then 1
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[read_le]/[read_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_f16 #{value F16, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le F16 = le_input.get_le(0) catch then 1.0
+    read_be F16 = be_input.get_be(0) catch then 1.0
+    same_le = read_le is value
+    same_be = read_be is value
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[same_le]/[same_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_f32 #{value F32, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le F32 = le_input.get_le(0) catch then 1.0
+    read_be F32 = be_input.get_be(0) catch then 1.0
+    same_le = read_le is value
+    same_be = read_be is value
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[same_le]/[same_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+vector_f64 #{value F64, le_input [Byte], be_input [Byte]  -> String:
+    le_out ~[Byte] = []
+    be_out ~[Byte] = []
+    ~le_out.push_le(value)
+    ~be_out.push_be(value)
+    read_le F64 = le_input.get_le(0) catch then 1.0
+    read_be F64 = be_input.get_be(0) catch then 1.0
+    same_le = read_le is value
+    same_be = read_be is value
+    re_le ~[Byte] = []
+    re_be ~[Byte] = []
+    ~re_le.push_le(read_le)
+    ~re_be.push_be(read_be)
+    return [:[octet_text(le_out)]|[octet_text(be_out)]|[same_le]/[same_be]|[octet_text(re_le)]|[octet_text(re_be)]]
+}
+
+nonfinite_f16 #{le_input [Byte], be_input [Byte]  -> String:
+    le_code ~U32 = 0
+    ignored_le F16 = le_input.get_le(0) catch |err| {
+        ~le_code = copy err.code
+        then 0.0
+    }
+    be_code ~U32 = 0
+    ignored_be F16 = be_input.get_be(0) catch |err| {
+        ~be_code = copy err.code
+        then 0.0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+nonfinite_f32 #{le_input [Byte], be_input [Byte]  -> String:
+    le_code ~U32 = 0
+    ignored_le F32 = le_input.get_le(0) catch |err| {
+        ~le_code = copy err.code
+        then 0.0
+    }
+    be_code ~U32 = 0
+    ignored_be F32 = be_input.get_be(0) catch |err| {
+        ~be_code = copy err.code
+        then 0.0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+nonfinite_f64 #{le_input [Byte], be_input [Byte]  -> String:
+    le_code ~U32 = 0
+    ignored_le F64 = le_input.get_le(0) catch |err| {
+        ~le_code = copy err.code
+        then 0.0
+    }
+    be_code ~U32 = 0
+    ignored_be F64 = be_input.get_be(0) catch |err| {
+        ~be_code = copy err.code
+        then 0.0
+    }
+    return [:[le_code]/[be_code]]
+}
+
+scalar_report #{  -> String:
+    rows [String] = [:
+        [:i8_min=[vector_i8(-128, [128], [128])]["\n"]]
+        [:i8_max=[vector_i8(127, [127], [127])]["\n"]]
+        [:i8_negative=[vector_i8(-2, [254], [254])]["\n"]]
+        [:i8_decode=[vector_i8(-106, [150], [150])]["\n"]]
+        [:u8_zero=[vector_u8(0, [0], [0])]["\n"]]
+        [:u8_max=[vector_u8(255, [255], [255])]["\n"]]
+        [:u8_decode=[vector_u8(165, [165], [165])]["\n"]]
+        [:i16_min=[vector_i16(-32768, [0, 128], [128, 0])]["\n"]]
+        [:i16_max=[vector_i16(32767, [255, 127], [127, 255])]["\n"]]
+        [:i16_negative=[vector_i16(-2, [254, 255], [255, 254])]["\n"]]
+        [:i16_decode=[vector_i16(-28381, [35, 145], [145, 35])]["\n"]]
+        [:u16_zero=[vector_u16(0, [0, 0], [0, 0])]["\n"]]
+        [:u16_max=[vector_u16(65535, [255, 255], [255, 255])]["\n"]]
+        [:u16_header=[vector_u16(513, [1, 2], [2, 1])]["\n"]]
+        [:u16_replace=[vector_u16(1024, [0, 4], [4, 0])]["\n"]]
+        [:u16_decode=[vector_u16(13398, [86, 52], [52, 86])]["\n"]]
+        [:i32_min=[vector_i32(-2147483648, [0, 0, 0, 128], [128, 0, 0, 0])]["\n"]]
+        [:i32_max=[vector_i32(2147483647, [255, 255, 255, 127], [127, 255, 255, 255])]["\n"]]
+        [:i32_negative=[vector_i32(-2, [254, 255, 255, 255], [255, 255, 255, 254])]["\n"]]
+        [:i32_decode=[vector_i32(-1859959449, [103, 69, 35, 145], [145, 35, 69, 103])]["\n"]]
+        [:u32_zero=[vector_u32(0, [0, 0, 0, 0], [0, 0, 0, 0])]["\n"]]
+        [:u32_max=[vector_u32(4294967295, [255, 255, 255, 255], [255, 255, 255, 255])]["\n"]]
+        [:u32_nonsymmetric=[vector_u32(16909060, [4, 3, 2, 1], [1, 2, 3, 4])]["\n"]]
+        [:u32_decode=[vector_u32(2309737967, [239, 205, 171, 137], [137, 171, 205, 239])]["\n"]]
+        [:i64_min=[vector_i64(-9223372036854775808, [0, 0, 0, 0, 0, 0, 0, 128], [128, 0, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:i64_max=[vector_i64(9223372036854775807, [255, 255, 255, 255, 255, 255, 255, 127], [127, 255, 255, 255, 255, 255, 255, 255])]["\n"]]
+        [:i64_negative=[vector_i64(-2, [254, 255, 255, 255, 255, 255, 255, 255], [255, 255, 255, 255, 255, 255, 255, 254])]["\n"]]
+        [:i64_decode=[vector_i64(-7988465003031441937, [239, 205, 171, 137, 103, 69, 35, 145], [145, 35, 69, 103, 137, 171, 205, 239])]["\n"]]
+        [:u64_zero=[vector_u64(0, [0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:u64_max=[vector_u64(18446744073709551615, [255, 255, 255, 255, 255, 255, 255, 255], [255, 255, 255, 255, 255, 255, 255, 255])]["\n"]]
+        [:u64_exact=[vector_u64(9007199254740993, [1, 0, 0, 0, 0, 0, 32, 0], [0, 32, 0, 0, 0, 0, 0, 1])]["\n"]]
+        [:u64_decode=[vector_u64(18364758544493064720, [16, 50, 84, 118, 152, 186, 220, 254], [254, 220, 186, 152, 118, 84, 50, 16])]["\n"]]
+        [:f16_positive_zero=[vector_f16(0.0, [0, 0], [0, 0])]["\n"]]
+        [:f16_negative_zero=[vector_f16(-0.0, [0, 128], [128, 0])]["\n"]]
+        [:f16_normal=[vector_f16(1.5, [0, 62], [62, 0])]["\n"]]
+        [:f16_min_subnormal=[vector_f16(5.960464477539063e-8, [1, 0], [0, 1])]["\n"]]
+        [:f16_min_normal=[vector_f16(0.00006103515625, [0, 4], [4, 0])]["\n"]]
+        [:f16_max_finite=[vector_f16(65504.0, [255, 123], [123, 255])]["\n"]]
+        [:f16_min_finite=[vector_f16(-65504.0, [255, 251], [251, 255])]["\n"]]
+        [:f16_decode=[vector_f16(-2.75, [128, 193], [193, 128])]["\n"]]
+        [:f32_positive_zero=[vector_f32(0.0, [0, 0, 0, 0], [0, 0, 0, 0])]["\n"]]
+        [:f32_negative_zero=[vector_f32(-0.0, [0, 0, 0, 128], [128, 0, 0, 0])]["\n"]]
+        [:f32_normal=[vector_f32(1.5, [0, 0, 192, 63], [63, 192, 0, 0])]["\n"]]
+        [:f32_min_subnormal=[vector_f32(1.401298464324817e-45, [1, 0, 0, 0], [0, 0, 0, 1])]["\n"]]
+        [:f32_min_normal=[vector_f32(1.1754943508222875e-38, [0, 0, 128, 0], [0, 128, 0, 0])]["\n"]]
+        [:f32_max_finite=[vector_f32(3.4028234663852886e38, [255, 255, 127, 127], [127, 127, 255, 255])]["\n"]]
+        [:f32_min_finite=[vector_f32(-3.4028234663852886e38, [255, 255, 127, 255], [255, 127, 255, 255])]["\n"]]
+        [:f32_decode=[vector_f32(-2.75, [0, 0, 48, 192], [192, 48, 0, 0])]["\n"]]
+        [:f64_positive_zero=[vector_f64(0.0, [0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:f64_negative_zero=[vector_f64(-0.0, [0, 0, 0, 0, 0, 0, 0, 128], [128, 0, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:f64_normal=[vector_f64(1.5, [0, 0, 0, 0, 0, 0, 248, 63], [63, 248, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:f64_min_subnormal=[vector_f64(5e-324, [1, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 1])]["\n"]]
+        [:f64_min_normal=[vector_f64(2.2250738585072014e-308, [0, 0, 0, 0, 0, 0, 16, 0], [0, 16, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:f64_max_finite=[vector_f64(1.7976931348623157e308, [255, 255, 255, 255, 255, 255, 239, 127], [127, 239, 255, 255, 255, 255, 255, 255])]["\n"]]
+        [:f64_min_finite=[vector_f64(-1.7976931348623157e308, [255, 255, 255, 255, 255, 255, 239, 255], [255, 239, 255, 255, 255, 255, 255, 255])]["\n"]]
+        [:f64_decode=[vector_f64(-2.75, [0, 0, 0, 0, 0, 0, 6, 192], [192, 6, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:f16_positive_infinity=[nonfinite_f16([0, 124], [124, 0])]["\n"]]
+        [:f16_negative_infinity=[nonfinite_f16([0, 252], [252, 0])]["\n"]]
+        [:f16_quiet_nan=[nonfinite_f16([1, 126], [126, 1])]["\n"]]
+        [:f16_signaling_nan=[nonfinite_f16([1, 124], [124, 1])]["\n"]]
+        [:f32_positive_infinity=[nonfinite_f32([0, 0, 128, 127], [127, 128, 0, 0])]["\n"]]
+        [:f32_negative_infinity=[nonfinite_f32([0, 0, 128, 255], [255, 128, 0, 0])]["\n"]]
+        [:f32_quiet_nan=[nonfinite_f32([1, 0, 192, 127], [127, 192, 0, 1])]["\n"]]
+        [:f32_signaling_nan=[nonfinite_f32([1, 0, 128, 127], [127, 128, 0, 1])]["\n"]]
+        [:f64_positive_infinity=[nonfinite_f64([0, 0, 0, 0, 0, 0, 240, 127], [127, 240, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:f64_negative_infinity=[nonfinite_f64([0, 0, 0, 0, 0, 0, 240, 255], [255, 240, 0, 0, 0, 0, 0, 0])]["\n"]]
+        [:f64_quiet_nan=[nonfinite_f64([1, 0, 0, 0, 0, 0, 248, 127], [127, 248, 0, 0, 0, 0, 0, 1])]["\n"]]
+        [:f64_signaling_nan=[nonfinite_f64([1, 0, 0, 0, 0, 0, 240, 127], [127, 240, 0, 0, 0, 0, 0, 1])]["\n"]]
+    ]
+    return [:[loop rows |row|:[row]]]
+}
+
+scalar_result #String = scalar_report()
+$runtime
+[:[scalar_result]]

@@ -33,7 +33,7 @@ use crate::compiler_frontend::ast::fixed_capacity::{
 };
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations;
 use crate::compiler_frontend::ast::generic_functions::waiting::{
-    WaitingQueue, missing_call, receive_linked_result, waiting_call, waiting_call_mut,
+    WaitingCall, WaitingQueue, missing_call, receive_linked_result, waiting_call, waiting_call_mut,
 };
 use crate::compiler_frontend::ast::generic_functions::{
     GenericCallExpectedContext, WaitingElementContext,
@@ -543,7 +543,7 @@ fn register_waiting_entry_receiver<'a>(
             let waits_for_value_result = matches!(end, EntryEnd::Value)
                 && matches!(
                     waiting_call(&fragment.items),
-                    Some(DeferredCall::Generic(_))
+                    Some(WaitingCall::Call(DeferredCall::Generic(_)))
                 );
             if waits_for_application || waits_for_value_result {
                 let (call, propagates_option) =
@@ -757,7 +757,9 @@ fn infer_waiting_entry(
         }
         DeferredLiteralValue::WaitingFieldFragment { fragment, .. } => {
             // A differently shaped field did not supply an immediate map-value slot.
-            if let Some(call @ DeferredCall::Generic(_)) = waiting_call(&fragment.items) {
+            if let Some(call @ WaitingCall::Call(DeferredCall::Generic(_))) =
+                waiting_call(&fragment.items)
+            {
                 return Err(missing_call(
                     call,
                     services.type_interner.environment(),
@@ -1757,6 +1759,10 @@ fn parse_literal_entry(
         };
         input =
             input.with_generic_call_receiver(GenericCallExpectedContext::WaitingElement(receiver));
+    } else if matches!(end, EntryEnd::ItemOrKey)
+        && let [slot] = expectation.expected_types.as_slice()
+    {
+        input = input.with_generic_call_receiver(GenericCallExpectedContext::PostfixResult(*slot));
     }
     // The literal owns each complete entry. Nested producers must retain their own syntax before
     // the entry can retain the whole value, so a non-owning child deferral still propagates.
@@ -2438,9 +2444,12 @@ fn settle_side_value(
                     let mut typed_errors =
                         fragment_typed_error_summary(expression_builder, &fragment.items)?;
                     typed_errors.record_suffix(fragment.suffix);
-                    let producer = context
-                        .numeric_state_mut()
-                        .register_forward_producer(class, incoming, fragment)?;
+                    let producer = context.numeric_state_mut().register_forward_producer(
+                        class,
+                        incoming,
+                        fragment,
+                        context.numeric_policy.get(),
+                    )?;
                     Ok(DeferredLiteralValue::Forward {
                         producer,
                         typed_errors,
@@ -3831,6 +3840,10 @@ fn build_map_expression(
         value_mode,
     )?)
 }
+
+#[cfg(test)]
+#[path = "tests/byte_encoding_tests.rs"]
+mod byte_encoding_tests;
 
 #[cfg(test)]
 #[path = "tests/collections_tests.rs"]

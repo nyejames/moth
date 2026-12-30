@@ -3,9 +3,9 @@ character buffer still needs a proven bound. Any other element type conflicts
 with the formatter. Choose one formatter per head. Each formatter applies
 to its own body.
 
-In a `.mtf` file the outer body, ordinary nested bodies, `if from` guards
-and slot loops default to `$md`. An `in` insert doesn't. Use `in name, $md`
-to request Markdown there. See @../moth-templates/#template-scope (Template scope).
+Only a `.mtf` file's synthetic outer body defaults to `$md`. Every authored
+child selects its own formatter under ordinary template rules, even inside
+a formatted parent. See @../moth-templates/#template-scope (Template scope).
 
 ### Whitespace and Markdown
 

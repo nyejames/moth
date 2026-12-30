@@ -8,38 +8,38 @@ Every export is a compile-time `#String`. The value is one styled template fragm
 
 [table:
     [th:
-        [: Constant]
-        [: CSS]
+        [$md: Constant]
+        [$md: CSS]
     ]
 
     [td:
-        [: `center`]
-        [: `text-align: center;`]
+        [$md: `center`]
+        [$md: `text-align: center;`]
     ]
 
     [td:
-        [: `right`]
-        [: `text-align: right;`]
+        [$md: `right`]
+        [$md: `text-align: right;`]
     ]
 
     [td:
-        [: `left`]
-        [: `text-align: left;`]
+        [$md: `left`]
+        [$md: `text-align: left;`]
     ]
 
     [td:
-        [: `smaller`]
-        [: `font-size: smaller;`]
+        [$md: `smaller`]
+        [$md: `font-size: smaller;`]
     ]
 
     [td:
-        [: `medium`]
-        [: `font-size: medium;`]
+        [$md: `medium`]
+        [$md: `font-size: medium;`]
     ]
 
     [td:
-        [: `larger`]
-        [: `font-size: larger;`]
+        [$md: `larger`]
+        [$md: `font-size: larger;`]
     ]
 ]
 

@@ -30,9 +30,9 @@ pub(crate) use receiver_calls::{
     complete_deferred_receiver_call, resume_deferred_receiver_call,
 };
 pub(crate) use retained_postfix::{
-    GenericSuccessSlots, NumericPostfixFrame, PendingCaptureMember, RetainedMemberTarget,
-    RetainedOperandContinuation, RetainedOperandInput, RetainedOperandResult, RetainedPostfixFrame,
-    RetainedPostfixResultReceiver, RetainedPostfixStep, RetainedTerminalCall,
+    GenericSuccessSlots, NumericPostfixFrame, PendingCaptureMember, RetainedBuiltinStep,
+    RetainedMemberTarget, RetainedOperandContinuation, RetainedOperandInput, RetainedOperandResult,
+    RetainedPostfixFrame, RetainedPostfixResultReceiver, RetainedPostfixStep, RetainedTerminalCall,
     complete_retained_operand_continuation, grouped_evaluation_expected, prepare_capture_member,
     resume_retained_operand_continuation, resume_retained_operand_member_access,
     retain_operand_call_propagation, retain_operand_handling_suffix,
@@ -43,7 +43,10 @@ pub(crate) use retained_postfix::{
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
+use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::generic_call_receiver_boundary;
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::{DiagnosticDraft, InvalidFieldAccessReason};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -104,15 +107,69 @@ pub(crate) struct PostfixChainAccess {
     pub(crate) mode: ReceiverAccessMode,
     pub(crate) authored_marker_span: Option<SourceSpan>,
     pub(super) preserve_place: bool,
+    pub(super) result_receiver: Option<PostfixResultReceiver>,
+}
+
+/// A whole call argument may wait for a sibling to supply its type. It must not
+/// become a numeric origin or take a width from a later use of the outer call.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PostfixResult {
+    Known(TypeId),
+    WaitingArgument,
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PostfixResultReceiver {
+    result: PostfixResult,
+    enclosing_groups: usize,
+}
+
+impl PostfixResultReceiver {
+    fn new(context: GenericCallExpectedContext<'_>, enclosing_groups: usize) -> Option<Self> {
+        let result = match context {
+            GenericCallExpectedContext::ImmediateResult([first, ..]) => {
+                PostfixResult::Known(*first)
+            }
+            GenericCallExpectedContext::ArgumentResult(receiver)
+            | GenericCallExpectedContext::PostfixResult(receiver) => PostfixResult::Known(receiver),
+            GenericCallExpectedContext::WaitingArgument
+            | GenericCallExpectedContext::WaitingField(_) => PostfixResult::WaitingArgument,
+            _ => return None,
+        };
+        Some(Self {
+            result,
+            enclosing_groups,
+        })
+    }
+
+    fn at_boundary(self, cursor: &AstCursor<'_>) -> Option<PostfixResult> {
+        let (boundary, propagates_option) =
+            generic_call_receiver_boundary(cursor, self.enclosing_groups, true)?;
+        if propagates_option
+            || (matches!(self.result, PostfixResult::WaitingArgument)
+                && !GenericCallExpectedContext::WaitingArgument.accepts_waiting_result(boundary))
+        {
+            return None;
+        }
+        Some(self.result)
+    }
 }
 
 impl PostfixChainAccess {
+    pub(crate) fn with_result(
+        mut self,
+        context: GenericCallExpectedContext<'_>,
+        groups: usize,
+    ) -> Self {
+        self.result_receiver = PostfixResultReceiver::new(context, groups);
+        self
+    }
     /// Shared access with no authored mutable marker.
     pub(crate) fn shared() -> Self {
         PostfixChainAccess {
             mode: ReceiverAccessMode::Shared,
             authored_marker_span: None,
             preserve_place: false,
+            result_receiver: None,
         }
     }
 
@@ -130,6 +187,7 @@ impl PostfixChainAccess {
             mode: ReceiverAccessMode::Mutable,
             authored_marker_span: marker_span,
             preserve_place: true,
+            result_receiver: None,
         }
     }
 }
@@ -146,5 +204,6 @@ pub(super) struct MemberStepContext<'a> {
     /// access. Authored-marker receiver diagnostics point here instead of the method boundary.
     pub(crate) authored_marker_span: Option<SourceSpan>,
     pub(super) preserve_place: bool,
+    pub(super) result_receiver: Option<PostfixResultReceiver>,
     pub scope_context: &'a ScopeContext,
 }

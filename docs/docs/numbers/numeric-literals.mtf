@@ -151,6 +151,35 @@ one type across `count`'s initializer, update and later use. Both examples
 resolve to `U64` from the direct parameter receiver; source order does not
 choose a different type.
 
+### Width evidence for byte writes
+
+The value argument to `set_le`, `set_be`, `push_le` or `push_be` determines
+how many bytes to write. These methods supply no exact type for that
+argument. If it uses an unresolved numeric origin, the origin must have
+independent type evidence before ordinary fallback defaulting. The
+operation doesn't pick `I32` or `F64`, even for values that fit.
+
+[codeblock, $code "moth":
+    data ~[Byte] = []
+    count U16 = 42
+    ~data.push_le(count)
+
+    -- Rejected: no independent type evidence for either write.
+    -- ~data.push_le(42)
+    -- pending_count = 42
+    -- ~data.push_le(pending_count)
+]
+
+An eligible exact use elsewhere in the same body can resolve a named origin,
+even after the write. Conflicting exact uses still produce `MOTH-TYPE-0001`.
+An already typed argument, including an arithmetic result typed under
+ordinary rules, keeps its exact type. Numeric coercion doesn't apply. The
+offset slot still receives `I32` under ordinary rules, and defaulting outside
+the unresolved write value is unchanged.
+
+Open @../collections/#collection-operations (Collection operations) and select
+Advanced for the eligible types and byte order.
+
 ### Literal families in collections
 
 A non-empty numeric collection can retain one unresolved numeric element type
@@ -270,14 +299,14 @@ peer context. Explicit cast operands resolve independently.
 
 [table:
     [th:
-        [: Base]
-        [: Exponent type]
-        [: Result]
+        [$md: Base]
+        [$md: Exponent type]
+        [$md: Result]
     ]
     [td:
-        [: DecN]
-        [: I32]
-        [: DecN]
+        [$md: DecN]
+        [$md: I32]
+        [$md: DecN]
     ]
 ]
 

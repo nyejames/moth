@@ -99,11 +99,11 @@ elseif missing == 'syntax-off' then
   local buf = api.nvim_get_current_buf()
   vim.bo[buf].syntax = 'moth_test_hook'
   vim.bo[buf].spelloptions = 'camel'
-  api.nvim_buf_set_lines(buf, 0, -1, false, { 'display |this Label| -> String {', 'return "x"', '}' })
+  api.nvim_buf_set_lines(buf, 0, -1, false, { 'display {', 'this Label -> String', ':', 'return "x"', '}' })
   vim.bo[buf].shiftwidth = 2
   vim.bo[buf].filetype = 'moth'
   vim.cmd('normal! gg=G')
-  eq('  return "x"', api.nvim_buf_get_lines(buf, 1, 2, false)[1], 'syntax off preserves native indentation')
+  eq('  return "x"', api.nvim_buf_get_lines(buf, 3, 4, false)[1], 'syntax off preserves native indentation')
   assert(not ts.highlighter.active[buf], 'syntax off did not prevent automatic highlighting')
   eq(nil, vim.g.syntax_on, 'attach changed global syntax state')
   eq(0, loader_calls, 'attach sourced the global syntax loader')
@@ -213,8 +213,8 @@ local parser = parse(buf, 'moth_template')
 eq({
   '1:7–1:23 1:35–1:53 1:60–1:69 1:76–1:81 1:142–1:152',
   '2:7–2:54',
-  '5:7–5:16 5:116–5:126',
-  '5:80–5:115',
+  '5:68–5:103',
+  '5:7–5:16 5:104–5:114',
   '6:7–6:10',
   '7:7–7:15 7:21–7:30',
 }, ranges(buf, parser, html), 'multi-node HTML and separate sibling regions')
@@ -394,6 +394,7 @@ assert(grouped_bodies['`b [] z`']:find('(expression_anchor)', 1, true), 'call wi
 -- host CST to distinguish Markdown parser markers from authored text.
 local policy_languages = {
   moth_guest_html = 'html', moth_guest_css = 'css', moth_guest_moth_markdown = 'moth-markdown',
+  moth_guest_moth = 'moth',
 }
 local function policy_sort(units)
   table.sort(units, function(a, b)
@@ -520,7 +521,7 @@ local mixed_indent = scratch('.mtf', {
 })
 parse(mixed_indent, 'moth_template')
 enable_folds()
-eq(2, vim.fn.foldclosed(3), 'nested unformatted construction folds under implicit Markdown')
+eq(-1, vim.fn.foldclosed(3), 'nested unformatted construction has no implicit Markdown fold')
 eq(0, vim.fn.foldlevel(1), 'its HTML parent is not a Markdown fold')
 vim.wo.foldmethod = 'manual'
 vim.bo[mixed_indent].shiftwidth = 2

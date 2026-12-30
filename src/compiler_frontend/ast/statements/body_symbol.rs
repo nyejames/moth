@@ -31,12 +31,14 @@ use crate::compiler_frontend::ast::field_access::{
     ParsedPostfixExpression, PostfixChainAccess, RetainedMemberTarget, RetainedOperandInput,
     parse_field_access, retain_pending_operand_member_access, retained_member_target,
 };
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::numeric_construction::{
     AssignmentContinuation, BodyDraft, CompoundAssignmentContinuation, DeferredAssignmentTarget,
     DeferredExpressionSuffix, ExpressionStatementContinuation, NumericBindingId,
-    NumericContinuation, PendingPlaceTarget, StatementExpression, binding_reference_shape,
-    deferred_numeric_expression, numeric_witness_type, register_binding_witness,
-    single_direct_pending_reference, union_alias_classes,
+    NumericContinuation, PendingPlaceTarget, StatementExpression, binding_class,
+    binding_reference_shape, deferred_numeric_expression, merged_receiver_type,
+    numeric_witness_type, register_binding_witness, single_direct_pending_reference,
+    union_alias_classes,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     exact_shape_type, project_exact_shape, register_shape_witness, union_shape_classes,
@@ -323,8 +325,9 @@ fn pending_binding_reference_item(
 ///
 /// WHAT: an unselected target (a pending binding, or a member whose type is still open) keeps an
 ///       authored fragment whenever the value holds literal leaves (which the completed target type
-///       types) or unresolved origins. A selected target (a plain member assignment to a concrete
-///       type) parses under that type's ordinary receiving contract.
+///       types) or unresolved origins. A selected target parses under its concrete shape.
+///       A prior witness on an open binding can select a terminal byte read but must not
+///       turn that binding into an annotation for ordinary literal or generic inference.
 /// WHY: materialising a raw literal at the language default before the target's receiving context
 ///      is known would select the wrong domain; a selected type already is that receiving context.
 #[allow(
@@ -339,6 +342,7 @@ fn parse_pending_mutation_rhs(
     const_values: &mut ConstValueStore,
     value_mode: &ValueMode,
     selected_target: Option<TypeId>,
+    prior_witness: Option<TypeId>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<StatementExpression, ExpressionParseError> {
@@ -437,6 +441,13 @@ fn parse_pending_mutation_rhs(
         },
         false,
     )
+    .with_generic_call_receiver(match selected_target.as_ref() {
+        Some(target) => GenericCallExpectedContext::ImmediateResult(std::slice::from_ref(target)),
+        None => prior_witness.map_or(
+            GenericCallExpectedContext::None,
+            GenericCallExpectedContext::PostfixResult,
+        ),
+    })
     .with_numeric_deferral_owner()
     .with_retained_pending_numeric_fragment();
     match create_expression_with_trailing_newline_policy(input) {
@@ -524,20 +535,22 @@ fn retain_pending_mutation(
     });
 
     if operator_tag == TokenTag::ASSIGN {
-        let reference_shape = {
-            let state = context.numeric_state();
-            binding_reference_shape(&state, binding)
-        };
-        let selected_target = match reference_shape {
-            Some(shape) => {
-                let mut state = context.numeric_state_mut();
-                exact_shape_type(
-                    &mut state,
-                    type_interner.environment_mut_for_derived_types(),
-                    shape,
-                )?
+        let (selected_target, prior_witness) = {
+            let mut state = context.numeric_state_mut();
+            match binding_reference_shape(&state, binding) {
+                Some(shape) => (
+                    exact_shape_type(
+                        &mut state,
+                        type_interner.environment_mut_for_derived_types(),
+                        shape,
+                    )?,
+                    None,
+                ),
+                None => {
+                    let class = binding_class(&state, binding);
+                    (None, merged_receiver_type(&mut state, class)?)
+                }
             }
-            None => None,
         };
 
         token_stream.advance();
@@ -549,6 +562,7 @@ fn retain_pending_mutation(
             const_values,
             &value_mode,
             selected_target,
+            prior_witness,
             string_table,
             path_fork,
         )?;
@@ -602,6 +616,7 @@ fn retain_pending_mutation(
         expression_builder,
         const_values,
         &value_mode,
+        None,
         None,
         string_table,
         path_fork,
@@ -736,6 +751,7 @@ fn retain_pending_member_mutation(
         const_values,
         &value_mode,
         selected_target,
+        None,
         string_table,
         path_fork,
     )?;

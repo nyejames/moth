@@ -65,40 +65,40 @@ Assuming named calls below cannot fail:
 
 [table:
     [th:
-        [: Expression]
-        [: Safety catch]
+        [$md: Expression]
+        [$md: Safety catch]
     ]
     [td:
-        [: `source.first().second()`]
-        [: Eligible: two receiver-chain calls]
+        [$md: `source.first().second()`]
+        [$md: Eligible: two receiver-chain calls]
     ]
     [td:
-        [: `left() is right()`]
-        [: Eligible: two calls in separate operands]
+        [$md: `left() is right()`]
+        [$md: Eligible: two calls in separate operands]
     ]
     [td:
-        [: `outer(inner())`]
-        [: Ineligible by call count: one outer-level call]
+        [$md: `outer(inner())`]
+        [$md: Ineligible by call count: one outer-level call]
     ]
     [td:
-        [: `outer(inner())`, with fallible `inner`]
-        [: Eligible through the actual failure producer]
+        [$md: `outer(inner())`, with fallible `inner`]
+        [$md: Eligible through the actual failure producer]
     ]
     [td:
-        [: `left is right`]
-        [: Ineligible unless evaluation contains another qualifying operation]
+        [$md: `left is right`]
+        [$md: Ineligible unless evaluation contains another qualifying operation]
     ]
     [td:
-        [: `-value` for a valid signed numeric type]
-        [: Eligible: authored arithmetic]
+        [$md: `-value` for a valid signed numeric type]
+        [$md: Eligible: authored arithmetic]
     ]
     [td:
-        [: A supported infallible cast]
-        [: Eligible: authored cast]
+        [$md: A supported infallible cast]
+        [$md: Eligible: authored cast]
     ]
     [td:
-        [: A literal or one infallible call]
-        [: Ineligible without another qualifying operation]
+        [$md: A literal or one infallible call]
+        [$md: Ineligible without another qualifying operation]
     ]
 ]
 

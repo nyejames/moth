@@ -28,51 +28,51 @@ If a fact is missing, an upstream owner failed. The builder should not open `gre
 
 [@diagrams diagram:
     [in label: Everything converges, nothing is rediscovered]
-    [in caption: Harvest time. Every input arrived as a record from an owner upstream, which is why the builder never has to open a source file.]
+    [in caption: Harvest time. Every input arrived as a record from an owner upstream, which is why the builder never has to open a source file.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../linking-entries-and-reachability/]
             [in eyebrow: From the compiler]
             [in title: Semantic records]
             Entry assembly, activated entry-root work, folded fragments with insertion indexes and reachable resource uses.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../backend-lowering/]
             [in eyebrow: From the backends]
             [in title: Emitted code]
             JavaScript, Wasm and physical variants, runtime helpers, shared runtime modules, external glue and import maps.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Builder]
             [in title: One document and one output plan]
             Placement, conflict resolution and URL contexts settle here. This is the only stage that makes physical decisions.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Written under one owned root]
-                [@diagrams fanout:
-                [@diagrams detail:
+                [in label: Written under one owned root][
+                @diagrams fanout:
+                [@diagrams detail, $md:
                     [in href: ./]
                     HTML document
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     JavaScript and Wasm
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Runtime assets
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Output manifest
                 ]
@@ -130,39 +130,39 @@ Manifests remember what this builder produced. Incremental builds compare record
 
 [@diagrams diagram:
     [in label: Nobody writes a file until the whole set is agreed]
-    [in caption: Backends hand over records rather than writing directly, so conflicts surface before any byte lands and cleanup knows exactly what it owns.]
+    [in caption: Backends hand over records rather than writing directly, so conflicts surface before any byte lands and cleanup knows exactly what it owns.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../backend-lowering/]
             [in eyebrow: Backends]
             [in title: Emit records]
             Each backend describes what it produced. None of them opens an output directory of its own.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Build system]
             [in title: Validate the whole set]
             Every declared path is checked together. A conflicting manifest is rejected here, before writing rather than after.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Build system]
             [in title: Write and record]
             Unchanged bytes are skipped. Everything written is recorded in the manifest.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Cleanup, keyed by builder and profile]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Cleanup, keyed by builder and profile][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ./]
                     A debug build never tidies up after a release build
                 ]

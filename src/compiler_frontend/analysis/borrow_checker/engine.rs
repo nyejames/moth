@@ -61,7 +61,7 @@ use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::public_call_summary::typed::guard::{GuardFacts, Role};
 use crate::compiler_frontend::public_call_summary::typed::{
-    EntryPort, EntryStore, PermissionTarget, PortId, TypedCallAllocationFacts,
+    EntryPort, EntryStore, PermissionTarget, PortId, ReachKind, TypedCallAllocationFacts,
 };
 use crate::compiler_frontend::public_call_summary::{
     PublicCallMutationEffect, PublicCallParameterAccess, PublicCallSummary,
@@ -71,6 +71,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 #[cfg(feature = "detailed_timers")]
 use crate::timing::TimingMetric;
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 #[cfg(test)]
@@ -624,26 +625,38 @@ impl<'a> BorrowChecker<'a> {
     ) -> bool {
         let starts_here = |port: PortId| port.parameter(&body.ports) == capture;
         let character = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char);
-
-        // Shrinking text stores nothing, so only its permission shows that the text changed.
-        let edits_text = body
-            .permissions
-            .iter()
-            .any(|requirement| match &requirement.target {
-                PermissionTarget::Cell(_) => false,
-                PermissionTarget::Referent(port) => {
-                    starts_here(*port)
-                        && self
-                            .port_type(function, &body.ports, *port)
-                            .and_then(|ty| self.type_environment.collection_element_type(ty))
-                            == Some(builtin_type_ids::CHAR)
+        let byte =
+            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(FixedScalar::Byte));
+        let byte_type = builtin_type_ids::fixed_scalar(FixedScalar::Byte);
+        // Shrinking text or encoding bytes need not store a reference. In that case
+        // the body's permission is the only evidence of an edit through a capture.
+        let mut is_published = body.permissions.iter().all(|requirement| {
+            match &requirement.target {
+                PermissionTarget::Referent(port) if starts_here(*port) => {
+                    match self.port_type(function, &body.ports, *port)
+                        .and_then(|ty| self.type_environment.collection_element_type(ty))
+                    {
+                        Some(builtin_type_ids::CHAR) => written.contains(&&character),
+                        Some(element) if element == byte_type => written.contains(&&byte),
+                        _ => true,
+                    }
                 }
-                target @ PermissionTarget::Reach(bound) => {
-                    bound.roots.iter().copied().any(starts_here)
-                        && permission_may_edit_map_key(target)
+                target @ PermissionTarget::Reach(bound)
+                    if bound.roots.iter().copied().any(starts_here) =>
+                {
+                    let edits_bytes = match bound.region {
+                        ReachKind::Cell => false,
+                        ReachKind::Referent => bound.types.iter().any(|ty| {
+                            matches!(ty, CanonicalTypeIdentity::Collection { element, .. } if **element == byte)
+                        }),
+                        ReachKind::EntryStructure => bound.types.contains(&byte),
+                    };
+                    (!edits_bytes || written.contains(&&byte))
+                        && (!permission_may_edit_map_key(target) || written.contains(&&character))
                 }
-            });
-        let mut is_published = !edits_text || written.contains(&&character);
+                _ => true,
+            }
+        });
         body.visit_entry_stores(&mut |store| {
             is_published &= match store {
                 EntryStore::Cell(port, field) => {

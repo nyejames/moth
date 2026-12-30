@@ -76,7 +76,7 @@
           (unless has-expression (throw 'opaque nil))))
       first-close)))
 
-(defun moth-ts--body-guest-language (body construction implicit-markdown)
+(defun moth-ts--body-guest-language (body construction)
   (when (and construction (equal (treesit-node-type construction) "construction")
              (treesit-node-eq body (treesit-node-child-by-field-name construction "body")))
     (let ((open (treesit-node-child-by-field-name construction "open"))
@@ -101,22 +101,22 @@
               ("$html" 'moth-guest-html)
               ("$css" 'moth-guest-css)
               ("$md" 'moth-guest-moth-markdown)))
-           ;; A presence guard changes composition, not formatting. An insert
-           ;; does not inherit the default.
-           ((and (not (and head
+           ;; Presentation default for the documentation template only, not
+           ;; its descendants. A presence guard changes composition, not
+           ;; formatting; an insert does not inherit the default.
+           ((and (equal (treesit-node-type (treesit-node-parent construction))
+                        "documentation_comment")
+                 (not (and head
                            (cl-some (lambda (child)
                                       (let ((type (treesit-node-type child)))
                                         (or (string-suffix-p "_directive" type)
                                             (equal type "slot_insert"))))
-                                    (treesit-node-children head t))))
-                 (or implicit-markdown
-                     (equal (treesit-node-type (treesit-node-parent construction))
-                            "documentation_comment")))
+                                    (treesit-node-children head t)))))
             'moth-guest-moth-markdown)))))))
 
 (defun moth-ts--generic-listing-p (body)
   "Return non-nil for an authored `$code' BODY with no operand."
-  (eq (moth-ts--body-guest-language body (treesit-node-parent body) nil) 'generic))
+  (eq (moth-ts--body-guest-language body (treesit-node-parent body)) 'generic))
 
 (defun moth-ts--markdown-opaque-open (error-node)
   (let* ((first (treesit-node-child error-node 0))
@@ -398,14 +398,13 @@
 
 (defun moth-ts--collect-guests (reusable next)
   (let* ((language (treesit-parser-language treesit-primary-parser))
-         (implicit-markdown (eq language 'moth-ts-mtf))
          (root (treesit-parser-root-node treesit-primary-parser)))
     (dolist (capture (treesit-query-capture root (moth-ts--guest-query language)))
       (let* ((body (cdr capture))
              (file-body (equal (treesit-node-type body) "template_file"))
              (owner (unless file-body (treesit-node-parent body)))
              (guest-language (if file-body 'moth-guest-moth-markdown
-                               (moth-ts--body-guest-language body owner implicit-markdown))))
+                               (moth-ts--body-guest-language body owner))))
         (when (and guest-language (not (eq guest-language 'generic)))
           (pcase-let ((`(,included . ,content) (moth-ts--body-guest-ranges body guest-language)))
             (when included

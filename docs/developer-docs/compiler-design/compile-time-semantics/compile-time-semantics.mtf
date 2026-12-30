@@ -46,48 +46,48 @@ Stage 4 resolves the condition from the folded value. The choice neither changes
 
 [@diagrams diagram:
     [in label: What leaves the runtime program entirely]
-    [in caption: Folding is deletion as much as evaluation. Work finished at Stage 4 has no runtime cost and no second chance to disagree with itself.]
+    [in caption: Folding is deletion as much as evaluation. Work finished at Stage 4 has no runtime cost and no second chance to disagree with itself.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../ast-semantics-and-types/]
             [in eyebrow: Authored]
             [in title: greeting_prefix #= "Hello"]
             A compile-time declaration with a value that fully folds.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Also settled here]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Also settled here][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ./]
                     Known-Bool branches selected
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Concrete source and binding targets selected
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Trait evidence resolved
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../module-artefacts-and-reuse/]
             [in eyebrow: Folded]
             [in title: A backend-neutral value]
             Copied into the immutable module interface. Consumers read the answer instead of re-folding the source.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../hir/]
             [in eyebrow: Completed]
             [in title: Values cross the boundary]

@@ -18,6 +18,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::fixed_capacity::{construct_fixed_chars, fixed_char_receiver};
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompileTimeEvaluationErrorReason;
@@ -184,6 +185,7 @@ pub(super) fn parse_literal_expression(
                     string_table,
                     state.expression,
                     state.allow_boundary_catch,
+                    GenericCallExpectedContext::None,
                     expression,
                     path_fork,
                 )?;
@@ -236,6 +238,7 @@ pub(super) fn parse_literal_expression(
                 string_table,
                 state.expression,
                 state.allow_boundary_catch,
+                GenericCallExpectedContext::None,
                 string_expr,
                 path_fork,
             )?;
@@ -265,6 +268,7 @@ pub(super) fn parse_literal_expression(
                 string_table,
                 state.expression,
                 state.allow_boundary_catch,
+                GenericCallExpectedContext::None,
                 bool_expr,
                 path_fork,
             )?;
@@ -294,6 +298,7 @@ pub(super) fn parse_literal_expression(
                 string_table,
                 state.expression,
                 state.allow_boundary_catch,
+                GenericCallExpectedContext::None,
                 char_expr,
                 path_fork,
             )?;
@@ -348,6 +353,7 @@ pub(super) fn parse_literal_expression(
                 string_table,
                 state.expression,
                 state.allow_boundary_catch,
+                GenericCallExpectedContext::None,
                 none_expr,
                 path_fork,
             )?;

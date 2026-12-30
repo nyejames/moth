@@ -463,3 +463,55 @@ fn a_capture_passes_on_the_loans_stored_inside_it() {
     check_callback(&source("~other.child.title = \"changed\""))
         .expect("neither callback captured the other owner");
 }
+
+const BYTE_CAPTURE: &str = r#"
+Packet = (
+    count U16,
+    data [Byte],
+)
+Holder = (
+    data [Byte],
+)
+
+run {action {}:
+    action()
+}
+
+probe {:
+    packet ~= Packet(0, [0, 0])
+    run({:
+        ~packet.count = 1
+        word U16 = 3
+        BODY
+    })
+}
+"#;
+
+#[test]
+fn byte_access_indirect_capture_edit_requires_a_published_write() {
+    let source = BYTE_CAPTURE.replace(
+        "BODY",
+        "holder ~= Holder(packet.data)\n        ~holder.data.push_le(word)",
+    );
+    check_rejection_at(
+        check_source(&source),
+        &source,
+        "run({:",
+        InvalidMutableAccessReason::EditedIndirectlyByClosure,
+    );
+}
+
+#[test]
+fn byte_access_direct_capture_edit_publishes_the_write() {
+    let source = BYTE_CAPTURE.replace("BODY", "~packet.data.push_le(word)");
+    check_source(&source).expect("a direct byte edit publishes its capture");
+}
+
+#[test]
+fn byte_access_unrelated_edit_needs_no_capture_write() {
+    let source = BYTE_CAPTURE.replace(
+        "BODY",
+        "scratch ~[Byte] = [0, 0]\n        ~scratch.push_le(word)\n        holder ~= Holder(copy packet.data)\n        ~holder.data.push_le(word)",
+    );
+    check_source(&source).expect("unrelated and copied byte edits leave the capture alone");
+}

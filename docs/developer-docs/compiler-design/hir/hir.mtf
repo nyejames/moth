@@ -91,29 +91,29 @@ Those facts are the linking authority later stages consume.
 
 [@diagrams diagram:
     [in label: Link facts sit beside HIR, never inside it]
-    [in caption: Later stages read the facts on the right without touching the control flow on the left. Analysis writes side tables; it never rewrites the IR to taste.]
+    [in caption: Later stages read the facts on the right without touching the control flow on the left. Analysis writes side tables; it never rewrites the IR to taste.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Validated]
             [in title: HIR control flow]
             Blocks, statements, terminators and locals. Final HIR and its side tables agree when the module is published.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Recorded alongside, per function]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Recorded alongside, per function][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ../linking-entries-and-reachability/]
                     Call edges to explicit identities
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../target-planning-and-validation/]
                     Helper and capability needs
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../html-assembly-and-output/]
                     Resource uses
                 ]

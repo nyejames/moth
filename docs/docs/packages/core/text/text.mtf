@@ -21,39 +21,39 @@ through shared access.
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
     ]
 
     [td:
-        [: `length(text)`]
-        [: `String`]
-        [: `I32`]
+        [$md: `length(text)`]
+        [$md: `String`]
+        [$md: `I32`]
     ]
 
     [td:
-        [: `is_empty(text)`]
-        [: `String`]
-        [: `Bool`]
+        [$md: `is_empty(text)`]
+        [$md: `String`]
+        [$md: `Bool`]
     ]
 
     [td:
-        [: `contains(text, substring)`]
-        [: `String, String`]
-        [: `Bool`]
+        [$md: `contains(text, substring)`]
+        [$md: `String, String`]
+        [$md: `Bool`]
     ]
 
     [td:
-        [: `starts_with(text, prefix)`]
-        [: `String, String`]
-        [: `Bool`]
+        [$md: `starts_with(text, prefix)`]
+        [$md: `String, String`]
+        [$md: `Bool`]
     ]
 
     [td:
-        [: `ends_with(text, suffix)`]
-        [: `String, String`]
-        [: `Bool`]
+        [$md: `ends_with(text, suffix)`]
+        [$md: `String, String`]
+        [$md: `Bool`]
     ]
 ]
 

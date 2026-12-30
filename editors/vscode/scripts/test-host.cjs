@@ -1,4 +1,5 @@
 const { execFileSync, spawn } = require("node:child_process");
+const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const { createServer } = require("node:net");
 const os = require("node:os");
@@ -80,7 +81,15 @@ async function main() {
     const product = JSON.parse(fs.readFileSync(path.join(app, "product.json"), "utf8"));
     if ("target" in product) throw new Error("Use a stock VS Code installation that supports portable mode.");
 
-    const profile = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "moth-vscode-"));
+    const temp = fs.realpathSync(os.tmpdir());
+    // Portable Code fixes the `user-data` subdirectory name. Reserve a shorter
+    // private name when the usual profile would overflow a macOS IPC address.
+    const shortProfile = process.platform === "darwin" &&
+        Buffer.byteLength(path.join(temp, "moth-vscode-XXXXXX", "user-data", "1.15-main.sock")) > 103;
+    const profile = shortProfile
+        ? path.join(temp, randomBytes(3).toString("base64url"))
+        : fs.mkdtempSync(path.join(temp, "moth-vscode-"));
+    if (shortProfile) fs.mkdirSync(profile, { mode: 0o700 });
     let keepProfile = false;
     try {
         const userData = path.join(profile, "user-data");

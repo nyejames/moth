@@ -29,5 +29,9 @@ An exact receiver can also type unresolved literal arithmetic:
 
 The `U8` operation checks its own narrow result. A bound value keeps its type:
 receiving context can type a raw literal beside it, but cannot retype that
-named value or a completed operation. See @./#numeric-literals (Numeric
-literals) for body-local inference, peer priority and barriers.
+named value or a completed operation.
+
+Byte writes need an exact width. `~data.push_le(42)` doesn't say how many
+bytes to write. Bind `count U16 = 42` first, then `~data.push_le(count)`
+writes two bytes. See @./#numeric-literals (Numeric literals) for body-local
+inference, peer priority and barriers.

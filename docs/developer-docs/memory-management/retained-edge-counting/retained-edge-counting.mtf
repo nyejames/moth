@@ -80,43 +80,43 @@ The table describes the successful semantic path. Fallible operations publish th
 
 [table:
     [th:
-        [: **Operation**]
-        [: **Retained-edge effect**]
+        [$md: **Operation**]
+        [$md: **Retained-edge effect**]
     ]
 
     [td:
-        [: `get`]
-        [: creates a statically bounded temporary alias. It adds no persistent obligation.]
+        [$md: `get`]
+        [$md: creates a statically bounded temporary alias. It adds no persistent obligation.]
     ]
 
     [td:
-        [: `push`]
-        [: adds the inserted element's retained-edge obligations]
+        [$md: `push`]
+        [$md: adds the inserted element's retained-edge obligations]
     ]
 
     [td:
-        [: `set`]
-        [: removes the replaced element's obligations and adds the new element's obligations]
+        [$md: `set`]
+        [$md: removes the replaced element's obligations and adds the new element's obligations]
     ]
 
     [td:
-        [: `remove`]
-        [: removes the stored element's obligations and returns the existing value as a detached stored result]
+        [$md: `remove`]
+        [$md: removes the stored element's obligations and returns the existing value as a detached stored result]
     ]
 
     [td:
-        [: `clear`]
-        [: removes the obligations contributed by every stored element]
+        [$md: `clear`]
+        [$md: removes the obligations contributed by every stored element]
     ]
 
     [td:
-        [: collection destruction]
-        [: removes all element obligations and destroys the backing-storage domain]
+        [$md: collection destruction]
+        [$md: removes all element obligations and destroys the backing-storage domain]
     ]
 
     [td:
-        [: growth or reallocation]
-        [: replaces backing storage while preserving logical element summaries]
+        [$md: growth or reallocation]
+        [$md: replaces backing storage while preserving logical element summaries]
     ]
 ]
 
@@ -174,38 +174,38 @@ Maps retain both stored keys and stored values. Replacing an existing key keeps 
 
 [table:
     [th:
-        [: **Operation**]
-        [: **Retained-edge effect**]
+        [$md: **Operation**]
+        [$md: **Retained-edge effect**]
     ]
 
     [td:
-        [: `get` or `contains`]
-        [: creates a temporary lookup alias and adds no persistent obligation]
+        [$md: `get` or `contains`]
+        [$md: creates a temporary lookup alias and adds no persistent obligation]
     ]
 
     [td:
-        [: new-key `set`]
-        [: adds the stored key's obligations and the new value's obligations]
+        [$md: new-key `set`]
+        [$md: adds the stored key's obligations and the new value's obligations]
     ]
 
     [td:
-        [: existing-key `set`]
-        [: keeps the existing stored key, removes the old value's obligations and adds the new value's obligations. The incoming lookup key is not retained]
+        [$md: existing-key `set`]
+        [$md: keeps the existing stored key, removes the old value's obligations and adds the new value's obligations. The incoming lookup key is not retained]
     ]
 
     [td:
-        [: `remove`]
-        [: removes the stored key's and stored value's obligations. The value becomes a detached stored result, but the stored key does not]
+        [$md: `remove`]
+        [$md: removes the stored key's and stored value's obligations. The value becomes a detached stored result, but the stored key does not]
     ]
 
     [td:
-        [: `clear`]
-        [: removes all stored key and value obligations]
+        [$md: `clear`]
+        [$md: removes all stored key and value obligations]
     ]
 
     [td:
-        [: map destruction]
-        [: removes all stored key and value obligations and destroys the backing-storage domain]
+        [$md: map destruction]
+        [$md: removes all stored key and value obligations and destroys the backing-storage domain]
     ]
 ]
 
@@ -336,28 +336,28 @@ Full-memory-control backends use a two-bit tagged allocation-family handle for h
 
 [table:
     [th:
-        [: **Bits**]
-        [: **Meaning**]
+        [$md: **Bits**]
+        [$md: **Meaning**]
     ]
 
     [td:
-        [: `00`]
-        [: uncounted borrowed handle]
+        [$md: `00`]
+        [$md: uncounted borrowed handle]
     ]
 
     [td:
-        [: `01`]
-        [: uncounted affine-owned handle]
+        [$md: `01`]
+        [$md: uncounted affine-owned handle]
     ]
 
     [td:
-        [: `10`]
-        [: REC-managed borrowed handle or counted persistent edge]
+        [$md: `10`]
+        [$md: REC-managed borrowed handle or counted persistent edge]
     ]
 
     [td:
-        [: `11`]
-        [: REC-managed affine-owned handle]
+        [$md: `11`]
+        [$md: REC-managed affine-owned handle]
     ]
 ]
 
@@ -550,87 +550,87 @@ This table is a shorthand for the planner's normalised per-family transitions. `
 
 [table:
     [th:
-        [: **Operation**]
-        [: **Counter effect**]
-        [: **Handle effect**]
+        [$md: **Operation**]
+        [$md: **Counter effect**]
+        [$md: **Handle effect**]
     ]
 
     [td:
-        [: ordinary local alias]
-        [: `0`]
-        [: borrowed alias, no new obligation]
+        [$md: ordinary local alias]
+        [$md: `0`]
+        [$md: borrowed alias, no new obligation]
     ]
 
     [td:
-        [: borrowed function call]
-        [: `0`]
-        [: callee receives owned bit clear]
+        [$md: borrowed function call]
+        [$md: `0`]
+        [$md: callee receives owned bit clear]
     ]
 
     [td:
-        [: affine root transfer]
-        [: `0`]
-        [: `11` moves to the new path]
+        [$md: affine root transfer]
+        [$md: `0`]
+        [$md: `11` moves to the new path]
     ]
 
     [td:
-        [: persistent insertion while affine root remains]
-        [: `+N` created edges]
-        [: stored edge obligations use `10`, the root stays `11`]
+        [$md: persistent insertion while affine root remains]
+        [$md: `+N` created edges]
+        [$md: stored edge obligations use `10`, the root stays `11`]
     ]
 
     [td:
-        [: final-use insertion]
-        [: `+(N - 1)`, because one root is reclassified into at most one edge]
-        [: one root obligation becomes a stored `10` edge, any further edges are new obligations]
+        [$md: final-use insertion]
+        [$md: `+(N - 1)`, because one root is reclassified into at most one edge]
+        [$md: one root obligation becomes a stored `10` edge, any further edges are new obligations]
     ]
 
     [td:
-        [: `get()`]
-        [: `0`]
-        [: returns a temporary `10` borrow]
+        [$md: `get()`]
+        [$md: `0`]
+        [$md: returns a temporary `10` borrow]
     ]
 
     [td:
-        [: persistent removal with no returned root]
-        [: `-N`]
-        [: obligations disappear]
+        [$md: persistent removal with no returned root]
+        [$md: `-N`]
+        [$md: obligations disappear]
     ]
 
     [td:
-        [: detachment producing an affine root]
-        [: `1 - N`, because at most one removed edge is reclassified into the returned root]
-        [: one removed obligation becomes an `11` result, any further removed obligations disappear]
+        [$md: detachment producing an affine root]
+        [$md: `1 - N`, because at most one removed edge is reclassified into the returned root]
+        [$md: one removed obligation becomes an `11` result, any further removed obligations disappear]
     ]
 
     [td:
-        [: detachment while an affine root already remains]
-        [: `-N`]
-        [: returned value is borrowed `10`]
+        [$md: detachment while an affine root already remains]
+        [$md: `-N`]
+        [$md: returned value is borrowed `10`]
     ]
 
     [td:
-        [: affine root discharge]
-        [: `-1`]
-        [: owned path discharged, family destroyed only if the count reaches zero]
+        [$md: affine root discharge]
+        [$md: `-1`]
+        [$md: owned path discharged, family destroyed only if the count reaches zero]
     ]
 
     [td:
-        [: overwrite]
-        [: planner computes one atomic per-family before/after delta]
-        [: old summary disappears, new summary appears]
+        [$md: overwrite]
+        [$md: planner computes one atomic per-family before/after delta]
+        [$md: old summary disappears, new summary appears]
     ]
 
     [td:
-        [: whole-domain clear]
-        [: one release per surviving external counted-edge obligation unless region elision applies]
-        [: domain obligations disappear]
+        [$md: whole-domain clear]
+        [$md: one release per surviving external counted-edge obligation unless region elision applies]
+        [$md: domain obligations disappear]
     ]
 
     [td:
-        [: count reaches zero]
-        [: destroy exactly once]
-        [: no usable handles remain]
+        [$md: count reaches zero]
+        [$md: destroy exactly once]
+        [$md: no usable handles remain]
     ]
 ]
 

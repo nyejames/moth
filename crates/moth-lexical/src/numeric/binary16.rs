@@ -57,6 +57,68 @@ pub fn round_f64_to_f16(value: f64) -> f64 {
     if negative { -rounded } else { rounded }
 }
 
+/// Round `value` to the exact binary16 bit pattern under IEEE round-to-nearest, ties to even.
+///
+/// Non-finite inputs use the canonical binary16 quiet NaN or the signed infinity. This entry point
+/// is the one encoding path shared by numeric parsing and fixed-scalar byte encoding.
+pub fn round_f64_to_f16_bits(value: f64) -> u16 {
+    let sign = if value.is_sign_negative() { 0x8000 } else { 0 };
+    if value.is_nan() {
+        return sign | 0x7E00;
+    }
+    if value.is_infinite() {
+        return sign | 0x7C00;
+    }
+    let rounded = round_f64_to_f16(value);
+    if rounded == 0.0 {
+        return sign;
+    }
+    if rounded.is_infinite() {
+        return sign | 0x7C00;
+    }
+    sign | exact_f16_magnitude_bits(rounded.abs())
+}
+
+/// Expand one binary16 bit pattern to the `f64` with the same exact value.
+///
+/// Non-finite patterns remain non-finite so callers that require finite values can reject them.
+/// Signed zero, subnormals and every normal binade retain their exact sign and magnitude.
+pub fn f16_bits_to_f64(bits: u16) -> f64 {
+    let sign = (bits & 0x8000) != 0;
+    let exponent = (bits >> 10) & 0x1F;
+    let fraction = u64::from(bits & 0x03FF);
+    let magnitude = match exponent {
+        0x1F if fraction != 0 => {
+            return f64::from_bits(((sign as u64) << 63) | (0x7FFu64 << 52) | (fraction << 42));
+        }
+        0x1F => f64::INFINITY,
+        0 if fraction == 0 => 0.0,
+        0 => scale_pow2(fraction, F16_SUBNORMAL_ULP_EXPONENT),
+        _ => scale_pow2(1024 + fraction, i32::from(exponent) - 25),
+    };
+    if sign { -magnitude } else { magnitude }
+}
+
+/// Binary16 magnitude bits for a positive finite value already rounded to binary16 precision.
+fn exact_f16_magnitude_bits(magnitude: f64) -> u16 {
+    if magnitude == 0.0 {
+        return 0;
+    }
+    let bits = magnitude.to_bits();
+    let raw_exponent = ((bits >> F64_MANTISSA_BITS) & F64_EXPONENT_MASK) as i32;
+    let fraction = bits & F64_MANTISSA_MASK;
+    let unbiased = raw_exponent - F64_EXPONENT_BIAS;
+    if unbiased >= -14 {
+        let biased = (unbiased + 15) as u16;
+        let mantissa = ((fraction >> 42) & 0x03FF) as u16;
+        (biased << 10) | mantissa
+    } else {
+        let shift = 1051 - raw_exponent;
+        let significand = ((1u64 << F64_MANTISSA_BITS) | fraction) >> shift as u32;
+        significand as u16
+    }
+}
+
 /// The nearest binary16 magnitude for an authored unsigned decimal magnitude.
 ///
 /// WHAT: parses the normalized magnitude text once as `f64`, rounds that to binary16, and re-checks

@@ -5,7 +5,7 @@
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionSuffix, ForwardProducerId, NumericClassId, NumericConstructionState,
-    NumericFamily, NumericPin, deferred_numeric_expression, merged_receiver_type,
+    NumericFamily, NumericPin, NumericPolicy, deferred_numeric_expression, merged_receiver_type,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeBinding, KnownShapeBindingRange, KnownShapeId, pin_numeric_shape,
@@ -570,6 +570,7 @@ fn register_test_forward_producer(
                 None,
                 DeferredExpressionSuffix::None,
             ),
+            NumericPolicy::default(),
         )
         .expect("register forward producer")
 }

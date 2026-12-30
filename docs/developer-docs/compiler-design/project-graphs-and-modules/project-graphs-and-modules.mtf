@@ -18,44 +18,44 @@ Not every `@` clause makes an edge between modules, though. In the running examp
 
 [@diagrams diagram:
     [in label: A directory becomes one module, not one module per file]
-    [in caption: The root marks the boundary. Everything beside it in the same directory is owned source, which is why the walkthrough compiles one module rather than two.]
+    [in caption: The root marks the boundary. Everything beside it in the same directory is owned source, which is why the walkthrough compiles one module rather than two.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: One directory]
             [in title: Project root rooted by @entry.moth]
             A directory forms at most one structural module. At least one present root among `@mod.moth`, `@package.moth` and `@entry.moth` defines one compilation and visibility unit.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Owned by that root]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Owned by that root][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ./]
                     `@entry.moth`, the root itself
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     `greeting.moth`, ordinary owned source
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../declarations-dependencies-and-ordering/]
             [in eyebrow: Inside]
             [in title: @greeting greet binds a sibling]
             Same module, so no provider edge and no waiting. The clause resolves within one compilation.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Across]
             [in title: A real provider edge]

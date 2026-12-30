@@ -51,7 +51,7 @@ impl HirValidator<'_> {
             if !self.function_ids.contains(&site.owner) {
                 return Err(call_operand_error("site has no function owner"));
             }
-            self.validate_operand_callee(site)?;
+            let collection = self.validate_operand_callee(site)?;
             let mut previous_rank = None;
             let authored_rank: FxHashMap<_, _> = site
                 .authored_slots()
@@ -71,6 +71,25 @@ impl HirValidator<'_> {
                     return Err(call_operand_error(
                         "stages are not in distinct authored slots",
                     ));
+                }
+                if let Some(op) = collection {
+                    let exclusive = slot == 0 && op.requires_mutable_receiver();
+                    let compatible = if exclusive {
+                        matches!(
+                            stage.kind,
+                            CallOperandStageKind::Whole | CallOperandStageKind::ProjectedPin
+                        )
+                    } else {
+                        matches!(
+                            stage.kind,
+                            CallOperandStageKind::SharedPin | CallOperandStageKind::Value
+                        )
+                    };
+                    if !compatible {
+                        return Err(call_operand_error(
+                            "collection stage access disagrees with the builtin operand",
+                        ));
+                    }
                 }
                 previous_rank = Some(rank);
                 stage_order.insert(stage.statement, stage_count);
@@ -240,7 +259,16 @@ impl HirValidator<'_> {
         Ok(())
     }
 
-    fn validate_operand_callee(&self, site: &CallOperandSite) -> Result<(), InfrastructureFailure> {
+    fn validate_operand_callee(
+        &self,
+        site: &CallOperandSite,
+    ) -> Result<Option<CollectionBuiltinOp>, InfrastructureFailure> {
+        let collection = match &site.callee {
+            CallOperandCallee::Callable(CallTarget::External(id)) => {
+                CollectionBuiltinOp::from_external_function_id(*id)
+            }
+            _ => None,
+        };
         let arity = match &site.callee {
             CallOperandCallee::Map(op) => {
                 if site
@@ -254,7 +282,7 @@ impl HirValidator<'_> {
                 Some(map_builtin_op(*op).rule((), (), (), ()).arguments.len() + 1)
             }
             CallOperandCallee::Callable(CallTarget::External(id)) => {
-                if let Some(op) = CollectionBuiltinOp::from_external_function_id(*id) {
+                if let Some(op) = collection {
                     if site
                         .authored_slots()
                         .is_some_and(|slots| slots.first() != Some(&0))
@@ -297,7 +325,7 @@ impl HirValidator<'_> {
                 "callee arity disagrees with scheduled arity",
             ));
         }
-        Ok(())
+        Ok(collection)
     }
 
     fn validate_operand_dispatch(

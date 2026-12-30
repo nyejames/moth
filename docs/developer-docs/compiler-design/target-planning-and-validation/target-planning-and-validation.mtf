@@ -36,28 +36,28 @@ Requirements **propagate backwards** along call edges. If a callee needs the DOM
 
 [@diagrams diagram:
     [in label: A capability requirement travels backwards along call edges]
-    [in caption: The helper needs the DOM, so anything that must reach it inherits the requirement. Constraints climb towards callers, which is why a caller can be moved by a decision made three calls away.]
+    [in caption: The helper needs the DOM, so anything that must reach it inherits the requirement. Constraints climb towards callers, which is why a caller can be moved by a decision made three calls away.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Callee]
             [in title: Touches the DOM]
             This helper can only run where a DOM exists, so it is JavaScript-bound.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Caller]
             [in title: Inherits the requirement]
             A caller that must reach the helper picks up the same constraint.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../linking-entries-and-reachability/]
             [in eyebrow: Root]
             [in title: start lands in JavaScript]

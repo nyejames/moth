@@ -323,6 +323,7 @@ pub(super) fn link_one(
         | GenericCallExpectedContext::WaitingField(_)
         | GenericCallExpectedContext::WaitingElement(_)
         | GenericCallExpectedContext::ArgumentResult(_)
+        | GenericCallExpectedContext::PostfixResult(_)
         | GenericCallExpectedContext::None => GenericTypeBindings::new(),
     };
     if context.generic_template_validation {
@@ -391,7 +392,7 @@ pub(super) fn link_one(
             };
             let Some(slot) = slot else {
                 return Err(super::waiting::missing_call(
-                    call,
+                    call.as_ref(),
                     linker.environment,
                     path_fork,
                 ));
@@ -421,7 +422,7 @@ pub(super) fn link_one(
                     ));
                 }
                 return Err(super::waiting::missing_call(
-                    call,
+                    call.as_ref(),
                     linker.environment,
                     path_fork,
                 ));

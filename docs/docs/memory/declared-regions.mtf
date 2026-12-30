@@ -28,28 +28,28 @@ Put `$region` immediately above a runtime statement that owns a body.
 
 [table:
     [th:
-        [: Target]
-        [: Region lifetime]
+        [$md: Target]
+        [$md: Region lifetime]
     ]
     [td:
-        [: Plain scope]
-        [: One activation when the scope runs]
+        [$md: Plain scope]
+        [$md: One activation when the scope runs]
     ]
     [td:
-        [: Statement loop]
-        [: Fresh activation for each entered iteration]
+        [$md: Statement loop]
+        [$md: Fresh activation for each entered iteration]
     ]
     [td:
-        [: Binary statement `if`]
-        [: The selected branch only]
+        [$md: Binary statement `if`]
+        [$md: The selected branch only]
     ]
     [td:
-        [: Statement `if` with `case` arms]
-        [: The selected arm only]
+        [$md: Statement `if` with `case` arms]
+        [$md: The selected arm only]
     ]
     [td:
-        [: Statement `if` with `when` arms]
-        [: The chosen offer's arm or the `else:` body]
+        [$md: Statement `if` with `when` arms]
+        [$md: The chosen offer's arm or the `else:` body]
     ]
 ]
 

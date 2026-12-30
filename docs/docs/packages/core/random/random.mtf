@@ -19,21 +19,21 @@ Bind individual symbols or the whole namespace:
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
     ]
 
     [td:
-        [: `random_float()`]
-        [: none]
-        [: `F64`]
+        [$md: `random_float()`]
+        [$md: none]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `random_int(min, max)`]
-        [: `I32, I32`]
-        [: `I32`]
+        [$md: `random_int(min, max)`]
+        [$md: `I32, I32`]
+        [$md: `I32`]
     ]
 ]
 

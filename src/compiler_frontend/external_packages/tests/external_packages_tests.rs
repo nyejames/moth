@@ -608,6 +608,37 @@ fn collection_helpers_keep_receiver_parameter_access_modes() {
 }
 
 #[test]
+fn byte_encoding_helpers_return_fresh_scalars_and_take_shared_inputs() {
+    use crate::compiler_frontend::builtins::{ByteOrder, CollectionBuiltinOp};
+    let registry = ExternalPackageRegistry::new();
+    for order in [ByteOrder::Little, ByteOrder::Big] {
+        let read = registry
+            .get_function_by_id(ExternalFunctionId::CollectionByteGet(order))
+            .unwrap();
+        assert_eq!(read.parameters[0].access_kind, ExternalAccessKind::Shared);
+        assert_eq!(
+            ordinary_returns(read).success,
+            external_success_returns(ExternalAbiType::Inferred, ExternalReturnAlias::Fresh)
+        );
+        for (operation, value_index) in [
+            (CollectionBuiltinOp::BytePushGrowable(order), 1),
+            (CollectionBuiltinOp::BytePushFixed(order), 1),
+            (CollectionBuiltinOp::ByteSet(order), 2),
+        ] {
+            let write = registry
+                .get_function_by_id(operation.external_function_id())
+                .unwrap();
+            assert_eq!(write.parameters[0].access_kind, ExternalAccessKind::Mutable);
+            assert_eq!(
+                write.parameters[value_index].access_kind,
+                ExternalAccessKind::Shared
+            );
+            assert!(ordinary_returns(write).success.is_empty());
+        }
+    }
+}
+
+#[test]
 fn same_symbol_name_across_packages_is_allowed() {
     let registry = ExternalPackageRegistry::new().with_test_packages_for_integration();
 

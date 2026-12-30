@@ -10,7 +10,8 @@ A `.mtf` file is Markdown that lives inside Moth's template world.
     [p: This paragraph uses the Core HTML p helper.]
 ]
 
-No dependency clauses, no declarations, no frontmatter. Content only.
+No dependency clauses, no declarations, no frontmatter. Only the outer
+body gets Markdown by default.
 
 ### Display the result
 

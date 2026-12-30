@@ -6,15 +6,15 @@ The prelude registers one namespace alias:
 
 [table:
     [th:
-        [: Bare name]
-        [: Alias target]
-        [: Exposes]
+        [$md: Bare name]
+        [$md: Alias target]
+        [$md: Exposes]
     ]
 
     [td:
-        [: `io`]
-        [: `@core/io`]
-        [: Core IO console and input helpers]
+        [$md: `io`]
+        [$md: `@core/io`]
+        [$md: Core IO console and input helpers]
     ]
 ]
 

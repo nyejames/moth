@@ -20,8 +20,8 @@
 
 - A `.mtf` file is parsed as Moth template syntax. A `.md` file is not.
 - A `.mtf` file can access compile-time constants and use nested templates. A `.md` file cannot.
-- A `.mtf` file uses the `$md` renderer. A `.md` file uses the plain Markdown renderer (CommonMark-compatible with GFM extensions).
-- A `.mtf` file escapes raw HTML. A `.md` file preserves raw HTML.
+- The outer `.mtf` body uses `$md`. A `.md` file uses the plain Markdown renderer (CommonMark-compatible with GFM extensions).
+- The `.mtf` Markdown body escapes authored HTML. A nested Moth template can supply markup. A `.md` file preserves raw HTML.
 
 ### When to choose normal `.moth` code
 

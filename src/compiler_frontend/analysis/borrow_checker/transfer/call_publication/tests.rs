@@ -474,7 +474,7 @@ fn typed_scalar_matcher_expresses_all_seven_receiver_dependency_probes() {
                 None,
                 CallObservationEffects {
                     user_call: false,
-                    reads_map_entries: false,
+                    observed_entry_field: None,
                     key_writes: None,
                     defer_writes: true,
                 },

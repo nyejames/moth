@@ -31,6 +31,7 @@ use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expressions::HirMapOp;
 use crate::compiler_frontend::hir::ids::HirValueId;
 use crate::compiler_frontend::hir::statements::{CallOperandSiteId, HirLocalDestination};
+use crate::compiler_frontend::public_call_summary::CallField;
 
 pub(super) fn map_call_arguments(
     op: HirMapOp,
@@ -58,8 +59,12 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum CallStorage {
     User,
     Plain,
     Native,
-    /// A builtin edits only its receiver's own contents.
+    /// No reference is stored or returned from the receiver.
     Builtin,
+    /// Encoding writes fresh scalar members and retains no part of the argument.
+    EncodeBytes,
+    /// Decode stored scalar values without returning a loan of their storage.
+    ReadScalarEntries,
     MapContains,
     /// A builtin stores these argument positions into its receiver, argument 0.
     Store(&'static [(usize, FieldKey)]),
@@ -84,12 +89,15 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn call_member_result
     .then_some(0)
 }
 
+/// Member cells whose stored contents or family membership may change, not every write
+/// to entry storage.
 pub(in crate::compiler_frontend::analysis::borrow_checker) fn call_member_writes(
     target: &CallTarget,
-) -> &'static [crate::compiler_frontend::public_call_summary::CallField] {
-    use crate::compiler_frontend::public_call_summary::CallField;
+) -> &'static [CallField] {
     match CallStorage::for_target(target) {
-        CallStorage::Store(_) | CallStorage::Remove { .. } => &[CallField::Elem],
+        CallStorage::Store(_) | CallStorage::Remove { .. } | CallStorage::EncodeBytes => {
+            &[CallField::Elem]
+        }
         _ => &[],
     }
 }
@@ -110,7 +118,13 @@ impl CallStorage {
             Some(CollectionBuiltinOp::Set) => Self::Store(&[(2, FieldKey::Elem)]),
             Some(CollectionBuiltinOp::Remove) => Self::Remove { map: false },
             Some(CollectionBuiltinOp::Get) => Self::Get { map: false },
-            Some(_) => Self::Builtin,
+            Some(CollectionBuiltinOp::ByteGet(_)) => Self::ReadScalarEntries,
+            Some(
+                CollectionBuiltinOp::BytePushGrowable(_)
+                | CollectionBuiltinOp::BytePushFixed(_)
+                | CollectionBuiltinOp::ByteSet(_),
+            ) => Self::EncodeBytes,
+            Some(CollectionBuiltinOp::Length) => Self::Builtin,
             None => Self::Native,
         }
     }
@@ -127,11 +141,17 @@ impl CallStorage {
         }
     }
 
-    pub(super) fn observes_map_keys(self) -> bool {
+    /// Receiver entries observed at dispatch, independently of what a call keeps or returns.
+    pub(super) fn observed_entry_field(self) -> Option<FieldKey> {
         match self {
-            Self::MapContains | Self::Get { map: true } | Self::Remove { map: true } => true,
-            Self::Store(positions) => positions.iter().any(|&(_, key)| key == FieldKey::MapKey),
-            _ => false,
+            Self::ReadScalarEntries => Some(FieldKey::Elem),
+            Self::MapContains | Self::Get { map: true } | Self::Remove { map: true } => {
+                Some(FieldKey::MapKey)
+            }
+            Self::Store(positions) if positions.iter().any(|&(_, key)| key == FieldKey::MapKey) => {
+                Some(FieldKey::MapKey)
+            }
+            _ => None,
         }
     }
 
@@ -146,7 +166,11 @@ impl CallStorage {
     ) -> PlaceUse {
         let receiver = slot == 0 && !matches!(self, Self::User | Self::Native | Self::Plain);
         match (writes, receiver) {
-            (false, false) if slot == 1 && self.observes_map_keys() => PlaceUse::ReadValue,
+            (false, false)
+                if slot == 1 && self.observed_entry_field() == Some(FieldKey::MapKey) =>
+            {
+                PlaceUse::ReadValue
+            }
             (false, false) => PlaceUse::Read,
             (false, true) => PlaceUse::ReadEntries,
             (true, true) => PlaceUse::WriteEntries,
@@ -210,6 +234,38 @@ pub(super) fn capture_builtin_store(
         }));
     }
     Ok(ops)
+}
+
+/// One write can supply several independent bytes. As for ordinary `set`, the
+/// unindexed family cannot prove which old members were replaced, so join them.
+pub(super) fn capture_encoded_bytes(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    actuals: &mut CallActuals<'_>,
+) -> Result<Vec<CapturedEdit>, BorrowCheckError> {
+    let Some(holders) = call_receiver_allocs(input, actuals)? else {
+        return Ok(Vec::new());
+    };
+    if holders.ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tracked = input.stats.sparse
+        || holders
+            .ids
+            .iter()
+            .any(|&holder| input.state.alloc_group_is_explicit(holder, FieldKey::Elem));
+    if !tracked {
+        return Ok(Vec::new());
+    }
+    let member = FamilyMember {
+        // The family publisher supplies a plain scalar for a member with no sources.
+        value: CapturedValue::default(),
+        at_most_once: false,
+    };
+    Ok(vec![CapturedEdit::Cell(TypedStore::Family {
+        receivers: holders.ids.iter().copied().collect(),
+        coverage: holders.holder_coverage(),
+        update: FamilyUpdate::Extend(FieldKey::Elem, member),
+    })])
 }
 
 #[derive(Default)]

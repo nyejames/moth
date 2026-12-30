@@ -143,6 +143,9 @@ pub(crate) struct GenericFunctionCallParseInput<'a, 'b, 'tokens> {
 pub(crate) enum GenericCallExpectedContext<'a> {
     ImmediateResult(&'a [TypeId]),
     ArgumentResult(TypeId),
+    /// A known entry type can select a scalar member without enabling generic
+    /// result inference or boundary recovery in a nested collection expression.
+    PostfixResult(TypeId),
     WaitingArgument,
     /// A generic field of an as-yet unapplied constructor. It can also own
     /// incomplete literals that will receive the enclosing application.
@@ -161,7 +164,7 @@ pub(crate) enum WaitingElementContext {
 }
 
 impl GenericCallExpectedContext<'_> {
-    fn accepts_waiting_result(self, boundary: TokenTag) -> bool {
+    pub(crate) fn accepts_waiting_result(self, boundary: TokenTag) -> bool {
         match self {
             Self::WaitingArgument | Self::WaitingField(_) => {
                 matches!(boundary, TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS)
@@ -463,6 +466,7 @@ fn retain_generic_call(
         | GenericCallExpectedContext::WaitingField(_)
         | GenericCallExpectedContext::WaitingElement(_)
         | GenericCallExpectedContext::ArgumentResult(_)
+        | GenericCallExpectedContext::PostfixResult(_)
         | GenericCallExpectedContext::None => None,
     };
     if template.signature.return_contract.is_never() {
@@ -1699,6 +1703,7 @@ impl<'a> GenericCallExpectedContext<'a> {
             | GenericCallExpectedContext::WaitingField(_)
             | GenericCallExpectedContext::WaitingElement(_)
             | GenericCallExpectedContext::ArgumentResult(_)
+            | GenericCallExpectedContext::PostfixResult(_)
             | GenericCallExpectedContext::None => None,
         }
     }

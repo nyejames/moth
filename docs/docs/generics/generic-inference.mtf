@@ -109,6 +109,48 @@ constructor identity and nonnumeric types stay fixed. This doesn't infer
 anonymous structure, work backwards through arithmetic on named operands
 or turn an empty collection into a numeric origin.
 
+### Scalar types in byte collection calls
+
+A fixed-width byte read takes its scalar type from its immediate expected
+success type. It doesn't create a numeric origin that a later use can resolve.
+A byte write takes its scalar type from its exact value argument. The
+builtin doesn't constrain a pending numeric origin to one type or let
+ordinary defaulting choose its width.
+
+Any scalar position in a read or write can use a symbolic parameter if every
+member of its limit is an eligible scalar. `INTEGER`, `FLOAT` and their
+subsets qualify. `NUMERIC` and `DEC` don't because they include `Dec`. Moth
+checks the body against its declared limit before specialisation, even when
+nobody calls it. There is no separate byte encoding limit.
+
+[codeblock, $code "moth":
+    Word = INTEGER
+
+    read_word {
+        data [Byte] -> Word, Error!
+    :
+        return data.get_be(0)!
+    }
+
+    append_word {
+        data ~[Byte], value Word
+    :
+        ~data.push_be(value)
+    }
+]
+
+The return slot supplies `Word` to `get_be`. The parameter supplies it to
+`push_be`. These two functions select their concrete types independently.
+Both orders work even when an instance selects a one-byte integer.
+
+A concrete trait requirement uses
+@../traits/#conformance (ordinary structural member matching). For example,
+`push_be {~This, value U16 -> Error!}` matches a fixed byte collection,
+not a growable one, because growable append has no error slot. User methods
+with the same name keep their own signatures and behaviour. Open
+@../collections/#collection-operations (Collection operations) and select
+Advanced for the byte encoding contract.
+
 ### Generic constructors and declared children
 
 [codeblock, $code "moth":

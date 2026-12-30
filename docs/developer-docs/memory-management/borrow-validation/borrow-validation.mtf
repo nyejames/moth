@@ -169,48 +169,48 @@ Borrow validation supplies facts. Lifetime analysis and memory planning own the 
 
 [table:
     [th:
-        [: Fact]
-        [: Consumer]
+        [$md: Fact]
+        [$md: Consumer]
     ]
 
     [td:
-        [: a shared or exclusive access may still be used]
-        [: borrow conflict validation]
+        [$md: a shared or exclusive access may still be used]
+        [$md: borrow conflict validation]
     ]
 
     [td:
-        [: no later source use exists on every relevant path]
-        [: optional affine transfer]
+        [$md: no later source use exists on every relevant path]
+        [$md: optional affine transfer]
     ]
 
     [td:
-        [: no capable source alias survives]
-        [: cleanup-frontier proof]
+        [$md: no capable source alias survives]
+        [$md: cleanup-frontier proof]
     ]
 
     [td:
-        [: a final-use persistent store commits]
-        [: affine root to persistent edge reclassification]
+        [$md: a final-use persistent store commits]
+        [$md: affine root to persistent edge reclassification]
     ]
 
     [td:
-        [: a stored value is detached into an owned result]
-        [: persistent edge to affine root reclassification]
+        [$md: a stored value is detached into an owned result]
+        [$md: persistent edge to affine root reclassification]
     ]
 
     [td:
-        [: a final loop iteration is statically known]
-        [: final-iteration responsibility transfer]
+        [$md: a final loop iteration is statically known]
+        [$md: final-iteration responsibility transfer]
     ]
 
     [td:
-        [: no observer or recreating source survives an epoch]
-        [: inferred-region epoch completion]
+        [$md: no observer or recreating source survives an epoch]
+        [$md: inferred-region epoch completion]
     ]
 
     [td:
-        [: edge sets are mutually exclusive across paths or epochs]
-        [: avoid a false cycle coexistence result]
+        [$md: edge sets are mutually exclusive across paths or epochs]
+        [$md: avoid a false cycle coexistence result]
     ]
 ]
 

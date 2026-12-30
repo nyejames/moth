@@ -12,9 +12,8 @@ use crate::compiler_frontend::ast::statements::functions::{
     CallbackContract, CallbackMismatchKind, FunctionParameter, FunctionSignature,
 };
 use crate::compiler_frontend::ast::{ReceiverMethodCatalog, ReceiverMethodEntry};
-use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
-use crate::compiler_frontend::builtins::member_rules::BuiltinMemberRule;
+use crate::compiler_frontend::builtins::{CollectionBuiltinOp, is_byte_encoding_scalar};
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
@@ -26,7 +25,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
 };
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::environment::{MapShape, TypeEnvironment};
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::SourceSpan;
@@ -285,10 +284,9 @@ pub(crate) fn first_unmet<'a>(
     })
 }
 
-struct BuiltinMethod {
-    member: SelectedMember,
-    mutable: bool,
-    rule: BuiltinMemberRule<TypeId>,
+enum BuiltinMethod {
+    Collection(CollectionBuiltinOp, TypeId),
+    Map(MapBuiltinOp, MapShape),
 }
 
 fn public_builtin_method(
@@ -298,27 +296,26 @@ fn public_builtin_method(
     strings: &StringTable,
 ) -> Option<BuiltinMethod> {
     let name = strings.resolve(name);
-    let index = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     if let Some(shape) = types.collection_shape(receiver) {
         let op = CollectionBuiltinOp::from_source_name(name, shape.fixed_capacity)?;
-        return Some(BuiltinMethod {
-            member: SelectedMember::Collection(op),
-            mutable: op.requires_mutable_receiver(),
-            rule: op.rule(shape.element_type, index),
-        });
+        return op
+            .accepts_element_type(shape.element_type)
+            .then_some(BuiltinMethod::Collection(op, shape.element_type));
     }
     let shape = types.map_shape(receiver)?;
     let op = MapBuiltinOp::from_source_name(name)?;
-    Some(BuiltinMethod {
-        member: SelectedMember::Map(op),
-        mutable: op.requires_mutable_receiver(),
-        rule: op.rule(
-            shape.key_type,
-            shape.value_type,
-            types.builtins().bool,
-            index,
-        ),
-    })
+    Some(BuiltinMethod::Map(op, shape))
+}
+
+impl TraitMethodRequirement {
+    /// Matching and concrete replay must select the same scalar. Only the scalar slot
+    /// is needed here; the ordinary method comparison checks the full return contract.
+    pub(crate) fn byte_encoding_scalar(&self, op: CollectionBuiltinOp) -> Option<TypeId> {
+        match op.byte_value_slot() {
+            Some(slot) => Some(self.parameters.get(slot)?.type_id),
+            None => self.return_contract.ordinary()?.success().first().copied(),
+        }
+    }
 }
 
 /// Reuse the public operation, not a synthetic receiver signature. The same exact
@@ -330,11 +327,36 @@ pub(crate) fn builtin_member(
     strings: &StringTable,
 ) -> Option<Result<SelectedMember, InvalidTraitConformanceReason>> {
     let required = requirement.method()?;
-    let BuiltinMethod {
-        member,
-        mutable,
-        rule,
-    } = public_builtin_method(receiver, requirement.name, types, strings)?;
+    let index = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let (member, mutable, rule) =
+        match public_builtin_method(receiver, requirement.name, types, strings)? {
+            BuiltinMethod::Collection(op, element) => {
+                let element_or_scalar = if op.is_byte_encoding() {
+                    let scalar = required.byte_encoding_scalar(op)?;
+                    if !is_byte_encoding_scalar(scalar, types) {
+                        return None;
+                    }
+                    scalar
+                } else {
+                    element
+                };
+                (
+                    SelectedMember::Collection(op),
+                    op.requires_mutable_receiver(),
+                    op.rule(element_or_scalar, index),
+                )
+            }
+            BuiltinMethod::Map(op, shape) => (
+                SelectedMember::Map(op),
+                op.requires_mutable_receiver(),
+                op.rule(
+                    shape.key_type,
+                    shape.value_type,
+                    types.builtins().bool,
+                    index,
+                ),
+            ),
+        };
     let error = if rule.fallible {
         Some(
             types

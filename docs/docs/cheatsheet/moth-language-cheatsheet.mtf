@@ -284,7 +284,26 @@ Unicode scalar. Strings compare by content. A fixed buffer such as
 
 Maps keep insertion order. Keys can be text, `Char`, `Bool`, `Byte` or
 fixed-width integers. A stored key must stay unchanged while the map can
-read it. See @../collections (Collections and maps).
+read it.
+
+On `Byte` collections, `_le` puts the least significant byte first and
+`_be` puts it last. Offsets count bytes from zero.
+
+[codeblock, $code "moth":
+    data ~[Byte] = []
+    kind U8 = 7
+    count U16 = 513
+    ~data.push(cast kind)
+    ~data.push_le(count)              -- [7, 1, 2]
+    word U16 = data.get_le(1)!        -- 513
+    ~data.set_be(1, word)!            -- [7, 2, 1]
+]
+
+Both suffixes work with `get`, `set` and `push` for fixed-width integers
+and binary floats. A read needs an immediate target type, such as `word U16`
+above. A write uses its argument's exact type. Reads, replacements and fixed
+appends need `!` or `catch`. Growable appends need neither.
+See @../collections/#collection-operations (Collection operations).
 
 ## Templates and slots @#templates
 

@@ -43,63 +43,63 @@ Guest code trusts fields the host adapter writes, because the adapter validates 
 
 [table:
     [th:
-        [: Moth]
-        [: Wasm carrier]
-        [: Canonical value]
+        [$md: Moth]
+        [$md: Wasm carrier]
+        [$md: Canonical value]
     ]
 
     [td:
-        [: `Bool`]
-        [: `i32`]
-        [: Exactly `0` or `1`]
+        [$md: `Bool`]
+        [$md: `i32`]
+        [$md: Exactly `0` or `1`]
     ]
 
     [td:
-        [: `Char`]
-        [: `i32`]
-        [: Unicode scalar value, no surrogate]
+        [$md: `Char`]
+        [$md: `i32`]
+        [$md: Unicode scalar value, no surrogate]
     ]
 
     [td:
-        [: `I8`, `I16`, `I32`]
-        [: `i32`]
-        [: Value in the exact signed range, canonically sign-extended]
+        [$md: `I8`, `I16`, `I32`]
+        [$md: `i32`]
+        [$md: Value in the exact signed range, canonically sign-extended]
     ]
 
     [td:
-        [: `U8`, `U16`]
-        [: `i32`]
-        [: Value in the exact unsigned range, canonically zero-extended]
+        [$md: `U8`, `U16`]
+        [$md: `i32`]
+        [$md: Value in the exact unsigned range, canonically zero-extended]
     ]
 
     [td:
-        [: `U32`]
-        [: `i32`]
-        [: All 32 bits, reinterpreted as unsigned]
+        [$md: `U32`]
+        [$md: `i32`]
+        [$md: All 32 bits, reinterpreted as unsigned]
     ]
 
     [td:
-        [: `Byte`]
-        [: `i32`]
-        [: `0` through `255`, canonically zero-extended]
+        [$md: `Byte`]
+        [$md: `i32`]
+        [$md: `0` through `255`, canonically zero-extended]
     ]
 
     [td:
-        [: `I64`, `U64`]
-        [: `i64`]
-        [: All 64 bits with the declared signedness]
+        [$md: `I64`, `U64`]
+        [$md: `i64`]
+        [$md: All 64 bits with the declared signedness]
     ]
 
     [td:
-        [: `F32`]
-        [: `f32`]
-        [: Finite, except a raw host import result]
+        [$md: `F32`]
+        [$md: `f32`]
+        [$md: Finite, except a raw host import result]
     ]
 
     [td:
-        [: `F64`]
-        [: `f64`]
-        [: Finite, except a raw host import result]
+        [$md: `F64`]
+        [$md: `f64`]
+        [$md: Finite, except a raw host import result]
     ]
 ]
 
@@ -165,39 +165,39 @@ A frame field starts with a `u32` tag at offset zero, followed by the payload at
 
 [table:
     [th:
-        [: Frame payload]
-        [: Size]
-        [: Layout]
+        [$md: Frame payload]
+        [$md: Size]
+        [$md: Layout]
     ]
 
     [td:
-        [: `U32?` and other 4-byte scalars]
-        [: 8]
-        [: tag @0, value @4]
+        [$md: `U32?` and other 4-byte scalars]
+        [$md: 8]
+        [$md: tag @0, value @4]
     ]
 
     [td:
-        [: `I64?` and other 8-byte scalars]
-        [: 16]
-        [: tag @0, padding @4, value @8]
+        [$md: `I64?` and other 8-byte scalars]
+        [$md: 16]
+        [$md: tag @0, padding @4, value @8]
     ]
 
     [td:
-        [: `String?` as `AbiSpan`]
-        [: 12]
-        [: tag @0, span @4]
+        [$md: `String?` as `AbiSpan`]
+        [$md: 12]
+        [$md: tag @0, span @4]
     ]
 
     [td:
-        [: `String?` as `AbiStagedText`]
-        [: 24]
-        [: tag @0, padding @4, staged record @8]
+        [$md: `String?` as `AbiStagedText`]
+        [$md: 24]
+        [$md: tag @0, padding @4, staged record @8]
     ]
 
     [td:
-        [: Opaque resource `?`, layout only]
-        [: 16]
-        [: tag @0, padding @4, token @8]
+        [$md: Opaque resource `?`, layout only]
+        [$md: 16]
+        [$md: tag @0, padding @4, token @8]
     ]
 ]
 
@@ -302,27 +302,27 @@ An export accepts the V1 parameter families on this page, including resource tok
 
 [table:
     [th:
-        [: Helper]
-        [: Signature]
-        [: Behaviour]
+        [$md: Helper]
+        [$md: Signature]
+        [$md: Behaviour]
     ]
 
     [td:
-        [: `moth_abi_v1_scope_open`]
-        [: `() -> ()`]
-        [: Opens the instance's single scope. Traps if a scope is open]
+        [$md: `moth_abi_v1_scope_open`]
+        [$md: `() -> ()`]
+        [$md: Opens the instance's single scope. Traps if a scope is open]
     ]
 
     [td:
-        [: `moth_abi_v1_scope_reserve`]
-        [: `(size i32, align i32) -> i32`]
-        [: Returns scope-owned storage. Traps on a size of zero, an alignment other than 4 or 8, allocation failure or no open scope]
+        [$md: `moth_abi_v1_scope_reserve`]
+        [$md: `(size i32, align i32) -> i32`]
+        [$md: Returns scope-owned storage. Traps on a size of zero, an alignment other than 4 or 8, allocation failure or no open scope]
     ]
 
     [td:
-        [: `moth_abi_v1_scope_close`]
-        [: `() -> ()`]
-        [: Releases every scope-owned allocation. Traps with no open scope]
+        [$md: `moth_abi_v1_scope_close`]
+        [$md: `() -> ()`]
+        [$md: Releases every scope-owned allocation. Traps with no open scope]
     ]
 ]
 
@@ -344,75 +344,75 @@ A faulted instance therefore keeps any open scope and can't take another export 
 
 [table:
     [th:
-        [: Path]
-        [: Outcome]
-        [: Cleanup owner]
+        [$md: Path]
+        [$md: Outcome]
+        [$md: Cleanup owner]
     ]
 
     [td:
-        [: Text argument to Rust]
-        [: Rust receives a call-scoped `&str`, borrowed or copied]
-        [: The adapter drops any copy when the call ends]
+        [$md: Text argument to Rust]
+        [$md: Rust receives a call-scoped `&str`, borrowed or copied]
+        [$md: The adapter drops any copy when the call ends]
     ]
 
     [td:
-        [: Rust returns a string]
-        [: Ticket staged, frame written]
-        [: Guest takes the ticket]
+        [$md: Rust returns a string]
+        [$md: Ticket staged, frame written]
+        [$md: Guest takes the ticket]
     ]
 
     [td:
-        [: Rust returns builtin Error]
-        [: Status `1`, message staged]
-        [: Same as a staged string]
+        [$md: Rust returns builtin Error]
+        [$md: Status `1`, message staged]
+        [$md: Same as a staged string]
     ]
 
     [td:
-        [: Invalid argument, span, token or frame]
-        [: Boundary fault before Rust runs]
-        [: Nothing to release. Lappet's fault handling applies]
+        [$md: Invalid argument, span, token or frame]
+        [$md: Boundary fault before Rust runs]
+        [$md: Nothing to release. Lappet's fault handling applies]
     ]
 
     [td:
-        [: Rust panics or the adapter faults]
-        [: Host fault, never status `1`]
-        [: Lappet's fault handling discards the call's staged entries]
+        [$md: Rust panics or the adapter faults]
+        [$md: Host fault, never status `1`]
+        [$md: Lappet's fault handling discards the call's staged entries]
     ]
 
     [td:
-        [: Guest allocation fails while taking text]
-        [: Guest trap]
-        [: Lappet's fault handling discards the ticket]
+        [$md: Guest allocation fails while taking text]
+        [$md: Guest trap]
+        [$md: Lappet's fault handling discards the ticket]
     ]
 
     [td:
-        [: Ticket outstanding at entry return or another import]
-        [: Boundary fault]
-        [: Lappet's fault handling discards the ticket]
+        [$md: Ticket outstanding at entry return or another import]
+        [$md: Boundary fault]
+        [$md: Lappet's fault handling discards the ticket]
     ]
 
     [td:
-        [: Export call succeeds]
-        [: Host copies results to Rust values]
-        [: Scope close releases scope storage]
+        [$md: Export call succeeds]
+        [$md: Host copies results to Rust values]
+        [$md: Scope close releases scope storage]
     ]
 
     [td:
-        [: Export returns `Error!`]
-        [: Host copies `AbiGuestError`]
-        [: Scope close releases scope storage]
+        [$md: Export returns `Error!`]
+        [$md: Host copies `AbiGuestError`]
+        [$md: Scope close releases scope storage]
     ]
 
     [td:
-        [: Export status or result frame is noncanonical]
-        [: Boundary fault]
-        [: No guest call runs. Lappet's fault handling applies]
+        [$md: Export status or result frame is noncanonical]
+        [$md: Boundary fault]
+        [$md: No guest call runs. Lappet's fault handling applies]
     ]
 
     [td:
-        [: Export or scope helper traps]
-        [: Guest trap. Guest state may be partial]
-        [: No guest call runs. Lappet's fault handling applies]
+        [$md: Export or scope helper traps]
+        [$md: Guest trap. Guest state may be partial]
+        [$md: No guest call runs. Lappet's fault handling applies]
     ]
 ]
 
@@ -438,78 +438,78 @@ The manifest is a compiler-owned value. A serialised form is deferred until pers
 
 [table:
     [th:
-        [: Family]
-        [: V1 status]
+        [$md: Family]
+        [$md: V1 status]
     ]
 
     [td:
-        [: Exact scalars except `F16`]
-        [: Supported]
+        [$md: Exact scalars except `F16`]
+        [$md: Supported]
     ]
 
     [td:
-        [: `F16`, `Dec`]
-        [: Deferred]
+        [$md: `F16`, `Dec`]
+        [$md: Deferred]
     ]
 
     [td:
-        [: `String` inputs and results]
-        [: Supported]
+        [$md: `String` inputs and results]
+        [$md: Supported]
     ]
 
     [td:
-        [: One `T?` layer over a supported scalar or string]
-        [: Supported]
+        [$md: One `T?` layer over a supported scalar or string]
+        [$md: Supported]
     ]
 
     [td:
-        [: Builtin `Error!` channel]
-        [: Supported]
+        [$md: Builtin `Error!` channel]
+        [$md: Supported]
     ]
 
     [td:
-        [: Custom `E!` on host bindings or exports]
-        [: Deferred. Map in Moth source]
+        [$md: Custom `E!` on host bindings or exports]
+        [$md: Deferred. Map in Moth source]
     ]
 
     [td:
-        [: Opaque resource parameters `&T`, `&mut T`]
-        [: Supported]
+        [$md: Opaque resource parameters `&T`, `&mut T`]
+        [$md: Supported]
     ]
 
     [td:
-        [: Resource results, optional resources, guest-side close]
-        [: Carrier fixed. No V1 Rust mapping]
+        [$md: Resource results, optional resources, guest-side close]
+        [$md: Carrier fixed. No V1 Rust mapping]
     ]
 
     [td:
-        [: Zero or one success slot on host imports]
-        [: Supported]
+        [$md: Zero or one success slot on host imports]
+        [$md: Supported]
     ]
 
     [td:
-        [: Several ordered success slots on host imports]
-        [: Layout fixed. Registration rejects them in V1]
+        [$md: Several ordered success slots on host imports]
+        [$md: Layout fixed. Registration rejects them in V1]
     ]
 
     [td:
-        [: Several ordered success slots on exports]
-        [: Supported. Lappet's Rust call API is later runtime design]
+        [$md: Several ordered success slots on exports]
+        [$md: Supported. Lappet's Rust call API is later runtime design]
     ]
 
     [td:
-        [: Byte buffers]
-        [: Deferred]
+        [$md: Byte buffers]
+        [$md: Deferred]
     ]
 
     [td:
-        [: Named and anonymous Custom Types, collections other than `String` and maps]
-        [: Deferred]
+        [$md: Named and anonymous Custom Types, collections other than `String` and maps]
+        [$md: Deferred]
     ]
 
     [td:
-        [: Callbacks, async calls, re-entry]
-        [: Excluded from V1]
+        [$md: Callbacks, async calls, re-entry]
+        [$md: Excluded from V1]
     ]
 ]
 

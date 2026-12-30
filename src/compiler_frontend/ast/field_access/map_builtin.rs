@@ -54,7 +54,7 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 ///      member through this one rule.
 pub(super) struct MapBuiltinMemberRule {
     /// The authored argument slots in order: the key, then the value for `set`.
-    pub(super) expected_argument_shapes: BuiltinArgumentSlots<KnownShapeId>,
+    pub(super) expected_argument_shapes: BuiltinArgumentSlots<Option<KnownShapeId>>,
     /// The separate success slot an authored `!` propagates. `None` when the operation
     /// produces no value.
     pub(super) success_shape: Option<KnownShapeId>,
@@ -127,7 +127,12 @@ pub(super) fn resolve_map_builtin_member(
         builtin_type_ids::fixed_scalar(FixedScalar::I32),
     )?;
 
-    let semantic_rule = op.rule(key_shape, value_shape, bool_shape, int_shape);
+    let semantic_rule = op.rule(
+        Some(key_shape),
+        Some(value_shape),
+        Some(bool_shape),
+        Some(int_shape),
+    );
     let error_return_type_id = if semantic_rule.fallible {
         Some(resolve_builtin_error_type_typed(scope_context, member_span, string_table)?.type_id)
     } else {
@@ -135,7 +140,7 @@ pub(super) fn resolve_map_builtin_member(
     };
     let rule = MapBuiltinMemberRule {
         expected_argument_shapes: semantic_rule.arguments,
-        success_shape: semantic_rule.success,
+        success_shape: semantic_rule.success.flatten(),
         error_return_type_id,
     };
 

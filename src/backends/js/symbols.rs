@@ -105,16 +105,16 @@ impl<'hir> JsEmitter<'hir> {
                     .map(|leaf_name| self.build_symbol_raw("l", local.id.0, leaf_name))
                     .unwrap_or_else(|| self.build_symbol_raw("l", local.id.0, "local"));
 
-                local_specs.push((local.id, raw_name));
+                local_specs.push((local.id, local.ty, raw_name));
             }
         }
 
-        local_specs.sort_by_key(|(local_id, _)| local_id.0);
-        local_specs.dedup_by_key(|(local_id, _)| local_id.0);
+        local_specs.sort_by_key(|(local_id, _, _)| local_id.0);
+        local_specs.dedup_by_key(|(local_id, _, _)| local_id.0);
 
-        for (local_id, raw_name) in local_specs {
+        for (local_id, ty, raw_name) in local_specs {
             let js_name = self.assign_unique_identifier(&raw_name);
-            self.local_name_by_id.insert(local_id, js_name);
+            self.local_symbols.insert(local_id, (js_name, ty));
         }
     }
 

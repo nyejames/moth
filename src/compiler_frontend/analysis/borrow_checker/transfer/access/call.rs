@@ -16,8 +16,8 @@ use super::call_match::{account_permissions, match_call_actuals};
 use super::call_opaque::{CallLane, Inputs, capture_native_post};
 use super::call_sparse::{SparseCall, prepare_sparse_actuals};
 use super::collection::{
-    CallStorage, call_receiver_allocs, capture_builtin_store, capture_typed_builtin_element_batch,
-    map_call_arguments,
+    CallStorage, call_receiver_allocs, capture_builtin_store, capture_encoded_bytes,
+    capture_typed_builtin_element_batch, map_call_arguments,
 };
 use super::operands::{
     CallArgumentTransfer, call_argument_value_roots, call_check_context, check_call_arguments,
@@ -336,6 +336,10 @@ pub(super) fn transfer_call_arguments_and_result(
             edits: capture_builtin_store(input, &mut actuals, positions)?,
             ..CapturedPost::default()
         },
+        CallStorage::EncodeBytes => CapturedPost {
+            edits: capture_encoded_bytes(input, &mut actuals)?,
+            ..CapturedPost::default()
+        },
         CallStorage::ClearMap => {
             let mut post = CapturedPost::default();
             if let Some(receiver) = call_receiver_allocs(input, &mut actuals)?
@@ -356,6 +360,7 @@ pub(super) fn transfer_call_arguments_and_result(
         | CallStorage::Native
         | CallStorage::Plain
         | CallStorage::Builtin
+        | CallStorage::ReadScalarEntries
         | CallStorage::MapContains => capture_native_post(
             input,
             &mut actuals,

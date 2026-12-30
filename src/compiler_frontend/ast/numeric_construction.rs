@@ -28,6 +28,7 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
 };
 use crate::compiler_frontend::ast::expressions::call_validation::ParameterExpectation;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::eval_expression::order_retained_expression_items;
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand,
@@ -36,6 +37,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::TypedErrorProducer;
+use crate::compiler_frontend::ast::field_access::{RetainedOperandResult, retained_operand_result};
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::GenericErrorReturn;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionTemplate, GenericRequestTicket,
@@ -52,13 +54,18 @@ use crate::compiler_frontend::ast::templates::tir::TemplateTirReference;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::TypeMismatchContext;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::type_mismatch;
+use crate::compiler_frontend::compiler_messages::{InvalidBuiltinCallReason, TypeMismatchContext};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId, builtin_type_ids};
+use crate::compiler_frontend::datatypes::numeric_operators::{
+    binary_operation_domain, negation_domain,
+};
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::instrumentation::ast_counters::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -167,6 +174,7 @@ struct ForwardProducer {
     class: NumericClassId,
     shape: KnownShapeId,
     authored_order: u64,
+    policy: NumericPolicy,
     state: ForwardProducerState,
 }
 
@@ -507,6 +515,23 @@ impl ClassRow {
             NumericPin::Bound => self.family,
             NumericPin::LoopItem => Some(NumericFamily::Whole),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ByteWriteWidth {
+    member: StringId,
+    span: Option<SourceSpan>,
+}
+
+impl ByteWriteWidth {
+    fn missing_width(self) -> ExpressionParseError {
+        calls_data::invalid_builtin_call(
+            InvalidBuiltinCallReason::ByteWriteTypeRequired,
+            Some(self.member),
+            self.span,
+        )
+        .into()
     }
 }
 
@@ -2002,6 +2027,8 @@ pub(crate) struct NumericConstructionState {
     continuations: Vec<Option<RetainedContinuation>>,
     /// Forward results held until their first consumer or a connected class completes them.
     forward_producers: Vec<ForwardProducer>,
+    /// Byte arguments' initial demands, before alias and signature links have all settled.
+    byte_width_origins: Vec<(NumericClassId, ByteWriteWidth)>,
     /// Edges of declared-substitution nodes, addressed by the ranges those nodes hold.
     declared_bindings: Vec<KnownShapeBinding>,
     template_literal_constraints: Vec<TemplateLiteralConstraint>,
@@ -2035,6 +2062,7 @@ impl NumericConstructionState {
             binding_authored_order: Vec::new(),
             continuations: Vec::new(),
             forward_producers: Vec::new(),
+            byte_width_origins: Vec::new(),
             declared_bindings: Vec::new(),
             template_literal_constraints: Vec::new(),
             capture_preflight: Vec::new(),
@@ -2623,6 +2651,13 @@ impl NumericConstructionState {
         }
     }
 
+    fn class_root(&self, mut class: NumericClassId) -> NumericClassId {
+        while self.classes[class.as_usize()].parent != class.0 {
+            class = NumericClassId(self.classes[class.as_usize()].parent);
+        }
+        class
+    }
+
     /// The leading exact or provisional symbolic receiver, read through a shared borrow.
     ///
     /// WHAT: follows parent links to the class root without path compression and returns the
@@ -2630,14 +2665,12 @@ impl NumericConstructionState {
     /// WHY: handler discovery reads numeric state while it is borrowed immutably, whereas
     ///      `first_receiver_witness` compresses paths through `&mut self`.
     pub(crate) fn first_receiver_type(&self, class: NumericClassId) -> Option<TypeId> {
-        let mut root = class.as_usize();
-        while self.classes[root].parent as usize != root {
-            root = self.classes[root].parent as usize;
-        }
-        self.classes[root].first_receiver.map(|witness| {
-            increment_ast_counter(AstCounter::NumericReceiverWitnessesInspected);
-            witness.type_id
-        })
+        self.classes[self.class_root(class).as_usize()]
+            .first_receiver
+            .map(|witness| {
+                increment_ast_counter(AstCounter::NumericReceiverWitnessesInspected);
+                witness.type_id
+            })
     }
 
     /// The leading receiver, including its span and parse-time provenance.
@@ -2733,11 +2766,7 @@ impl NumericConstructionState {
     /// Whether a merged class carries a named forward fragment's natural result. Walks to the root
     /// without path compression, so every member of a union reports the same fact.
     pub(crate) fn class_is_forward(&self, class: NumericClassId) -> bool {
-        let mut root = class.as_usize();
-        while self.classes[root].parent as usize != root {
-            root = self.classes[root].parent as usize;
-        }
-        self.classes[root].forward
+        self.classes[self.class_root(class).as_usize()].forward
     }
 
     // --------------------------
@@ -3090,6 +3119,7 @@ impl NumericConstructionState {
         self.binding_authored_order = Vec::new();
         self.continuations = Vec::new();
         self.forward_producers = Vec::new();
+        self.byte_width_origins = Vec::new();
         self.declared_bindings = Vec::new();
         self.template_literal_constraints = Vec::new();
         self.capture_preflight = Vec::new();
@@ -3112,6 +3142,7 @@ impl NumericConstructionState {
         class: NumericClassId,
         shape: KnownShapeId,
         fragment: DeferredNumericExpression,
+        policy: NumericPolicy,
     ) -> Result<ForwardProducerId, InfrastructureFailure> {
         self.ensure_live("a forward producer")?;
         let id = ForwardProducerId::from_dense_index(self.forward_producers.len())?;
@@ -3120,6 +3151,7 @@ impl NumericConstructionState {
             class,
             shape,
             authored_order,
+            policy,
             state: ForwardProducerState::Pending(fragment),
         });
         let root = self.find_root(class);
@@ -3131,6 +3163,10 @@ impl NumericConstructionState {
 
     pub(crate) fn forward_producer_authored_order(&self, producer: ForwardProducerId) -> u64 {
         self.forward_producers[producer.as_usize()].authored_order
+    }
+
+    pub(crate) fn forward_producer_policy(&self, producer: ForwardProducerId) -> NumericPolicy {
+        self.forward_producers[producer.as_usize()].policy
     }
 
     pub(crate) fn pending_forward_producer_fragment(
@@ -3500,7 +3536,10 @@ pub(crate) fn merged_receiver_type(
     class: NumericClassId,
 ) -> ConstructionResult<Option<TypeId>> {
     let root = state.find_root(class).as_usize();
-    let row = &state.classes[root];
+    class_receiver_type(&state.classes[root])
+}
+
+fn class_receiver_type(row: &ClassRow) -> ConstructionResult<Option<TypeId>> {
     if row.pin == NumericPin::LoopItem
         && let Some(offender) = row.loop_ineligible_receiver
     {
@@ -3561,6 +3600,483 @@ pub(crate) fn single_direct_pending_reference(
             span: *span,
             is_copy: *is_copy,
         }),
+        _ => None,
+    }
+}
+
+/// A write takes the existing result type, not a type chosen for the encoding operation.
+pub(crate) fn require_byte_write_width(
+    expression: &DeferredNumericExpression,
+    member: StringId,
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    expression_builder: &AstExpressionBuilder,
+) -> ConstructionResult<()> {
+    let write = ByteWriteWidth {
+        member,
+        span: expression.span,
+    };
+    let mut origins = Vec::new();
+    byte_write_fragment_origins(
+        &expression.items,
+        expression.suffix,
+        context,
+        environment,
+        expression_builder,
+        &mut origins,
+    )?;
+    if origins.is_empty()
+        && matches!(expression.suffix, DeferredExpressionSuffix::None)
+        && expression.items.iter().all(item_is_literal_recipe_shape)
+        && items_contain_pending(&expression.items)
+        && !raw_fragment_result_is_independently_fixed(
+            &expression.items,
+            NumericFamily::of_items(&expression.items),
+        )
+    {
+        // An inline literal recipe has no other use that could supply its width.
+        return Err(write.missing_width());
+    }
+    if !origins.is_empty() {
+        context
+            .numeric_state_mut()
+            .byte_width_origins
+            .extend(origins.into_iter().map(|origin| (origin, write)));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ByteWidthPreflight {
+    Binding(NumericBindingId),
+    Producer(ForwardProducerId),
+}
+
+/// A shared generic slot needs ONE independent result. A computation needs ALL of
+/// its width-determining inputs. Propagate readiness over the reachable classes
+/// before materialising anything: an earlier fallback-only sibling must neither
+/// reject a later witness nor get a chance to default before that witness.
+pub(crate) fn prepare_byte_write_widths(
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    expression_builder: &AstExpressionBuilder,
+) -> ConstructionResult<Vec<ByteWidthPreflight>> {
+    let mut origins = std::mem::take(&mut context.numeric_state_mut().byte_width_origins);
+    if origins.is_empty() {
+        return Ok(Vec::new());
+    }
+    let state = context.numeric_state();
+    let mut pending = Vec::new();
+    for (class, _) in &mut origins {
+        *class = state.class_root(*class);
+        if class_receiver_type(&state.classes[class.as_usize()])?.is_none() {
+            pending.push(*class);
+        }
+    }
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Raw bindings are consumers, not witnesses. Aliases already share their source root.
+    let mut bindings = FxHashMap::<NumericClassId, Vec<NumericBindingId>>::default();
+    for (index, row) in state.bindings.iter().enumerate() {
+        let natural = match &row.recipe {
+            Some(
+                NumericRecipe::Directed { shape: None, .. } | NumericRecipe::RangeCounter { .. },
+            ) => true,
+            Some(NumericRecipe::Raw { items, family }) => {
+                raw_fragment_result_is_independently_fixed(items, *family)
+            }
+            Some(NumericRecipe::MultiBindSlot { producers, .. }) => producers
+                .iter()
+                .any(|p| matches!(p.kind, PendingMultiBindProducerKind::Forward)),
+            _ => false,
+        };
+        if natural && !row.policy.pending_catch {
+            bindings
+                .entry(state.class_root(row.class))
+                .or_default()
+                .push(NumericBindingId::from_dense_index(index)?);
+        }
+    }
+
+    struct Candidate {
+        root: NumericClassId,
+        source: ByteWidthPreflight,
+        remaining: usize,
+    }
+    let mut candidates = Vec::new();
+    let mut waiting = FxHashMap::<NumericClassId, Vec<usize>>::default();
+    let mut ready = Vec::new();
+    let mut visited = FxHashSet::default();
+    let mut inputs = Vec::new();
+    let mut producers = Vec::new();
+    while let Some(root) = pending.pop() {
+        if !visited.insert(root) {
+            continue;
+        }
+        producers.extend(
+            state.classes[root.as_usize()]
+                .forward_producers
+                .iter()
+                .map(|id| id.0),
+        );
+        producers.sort_unstable();
+        let named = bindings
+            .get(&root)
+            .into_iter()
+            .flatten()
+            .copied()
+            .map(ByteWidthPreflight::Binding);
+        let inline = producers
+            .drain(..)
+            .map(|index| ByteWidthPreflight::Producer(ForwardProducerId(index)));
+        for source in named.chain(inline) {
+            let mut collect = |items: &[ExpressionRpnItem], suffix| {
+                byte_write_fragment_origins(
+                    items,
+                    suffix,
+                    context,
+                    environment,
+                    expression_builder,
+                    &mut inputs,
+                )
+            };
+            match source {
+                ByteWidthPreflight::Producer(id) => {
+                    let Some(fragment) = state.pending_forward_producer_fragment(id) else {
+                        continue;
+                    };
+                    collect(&fragment.items, fragment.suffix)?;
+                }
+                ByteWidthPreflight::Binding(id) => match &state.binding(id).recipe {
+                    Some(NumericRecipe::Directed { items, .. }) => {
+                        collect(items, DeferredExpressionSuffix::None)?
+                    }
+                    Some(NumericRecipe::RangeCounter { range }) => {
+                        // Only the bounds select the promoted counter type, not the step.
+                        for bound in range.start.iter().chain(std::iter::once(&range.end)) {
+                            if let StatementExpression::Retained(fragment) = bound {
+                                collect(&fragment.items, fragment.suffix)?;
+                            }
+                        }
+                    }
+                    Some(NumericRecipe::MultiBindSlot { producers, .. }) => {
+                        use crate::compiler_frontend::ast::statements::value_production::ThenValueSlot;
+                        for producer in producers {
+                            if matches!(producer.kind, PendingMultiBindProducerKind::Forward)
+                                && let Some(ThenValueSlot::Pending(StatementExpression::Retained(
+                                    fragment,
+                                ))) = state
+                                    .continuation_then_values(producer.continuation)
+                                    .and_then(|values| values.values.get(producer.value_index))
+                            {
+                                collect(&fragment.items, fragment.suffix)?;
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            let mut remaining = 0;
+            for input in inputs.drain(..) {
+                let input = state.class_root(input);
+                if class_receiver_type(&state.classes[input.as_usize()])?.is_none() {
+                    pending.push(input);
+                    waiting.entry(input).or_default().push(candidates.len());
+                    remaining += 1;
+                }
+            }
+            if remaining == 0 {
+                ready.push(candidates.len());
+            }
+            candidates.push(Candidate {
+                root,
+                source,
+                remaining,
+            });
+        }
+    }
+
+    // Select the first independent provider per root. Other producers still
+    // complete at their normal sites and must match the selected type.
+    let mut ordered = Vec::new();
+    let mut next = 0;
+    while let Some(&index) = ready.get(next) {
+        next += 1;
+        let provider = &candidates[index];
+        if !visited.remove(&provider.root) {
+            continue;
+        }
+        ordered.push(provider.source);
+        if let Some(consumers) = waiting.remove(&provider.root) {
+            for consumer in consumers {
+                candidates[consumer].remaining -= 1;
+                if candidates[consumer].remaining == 0 {
+                    ready.push(consumer);
+                }
+            }
+        }
+    }
+    for (root, write) in origins {
+        if visited.contains(&root) {
+            return Err(write.missing_width());
+        }
+    }
+    Ok(ordered)
+}
+
+fn byte_write_fragment_origins(
+    mut items: &[ExpressionRpnItem],
+    mut suffix: DeferredExpressionSuffix,
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    expression_builder: &AstExpressionBuilder,
+    origins: &mut Vec<NumericClassId>,
+) -> ConstructionResult<()> {
+    // Recovery doesn't choose a width. A protected literal already owns a
+    // shape, but retained arithmetic still needs its ordinary input walk.
+    while let Some(ExpressionRpnItem::PendingNumericExpression { expression, .. }) =
+        single_operand(items)
+        && let DeferredExpression::CatchHandler(handler) = expression.as_ref()
+        && handler.protected_shape.is_none()
+        && let StatementExpression::Retained(protected) = &handler.handled
+    {
+        items = &protected.items;
+        suffix = protected.suffix;
+    }
+    let state = context.numeric_state();
+    let operand_origin = |item| {
+        byte_write_operand_origin(
+            item,
+            suffix,
+            context,
+            environment,
+            expression_builder,
+            &state,
+        )
+    };
+    if let Some(item) = single_operand(items) {
+        origins.extend(operand_origin(item));
+        return Ok(());
+    }
+
+    // A comparison or logical result fixes Bool without using its operand widths.
+    if raw_fragment_result_is_independently_fixed(items, NumericFamily::Decimal) {
+        return Ok(());
+    }
+    if !raw_fragment_result_is_independently_fixed(items, NumericFamily::Whole) {
+        origins.extend(items.iter().filter_map(operand_origin));
+        return Ok(());
+    }
+
+    struct WidthOperand {
+        first_origin: usize,
+        whole: bool,
+    }
+
+    let mut operands = Vec::<WidthOperand>::new();
+    for item in order_retained_expression_items(items)? {
+        if let ExpressionRpnItem::Operator { operator, .. } = item {
+            let Some(start) = operands.len().checked_sub(operator.required_values()) else {
+                // Ordinary expression typing diagnoses the malformed operator.
+                continue;
+            };
+            let inputs = &operands[start..];
+            let first_origin = inputs[0].first_origin;
+            let domain = if inputs.iter().all(|operand| operand.whole) {
+                whole_operation_domain(operator)
+            } else {
+                None
+            };
+            if domain.is_some_and(NumericScalar::is_binary_float) {
+                // This division's result width ignores its input widths. Width evidence
+                // from other subexpressions, including outer arithmetic, still matters.
+                origins.truncate(first_origin);
+            }
+            operands.truncate(start);
+            operands.push(WidthOperand {
+                first_origin,
+                whole: domain.is_some_and(NumericScalar::is_integer),
+            });
+        } else {
+            let first_origin = origins.len();
+            origins.extend(operand_origin(item));
+            operands.push(WidthOperand {
+                first_origin,
+                whole: byte_write_operand_is_whole(
+                    item,
+                    context,
+                    &state,
+                    environment,
+                    expression_builder,
+                )?,
+            });
+        }
+    }
+    Ok(())
+}
+
+// Every valid fixed-integer pair agrees on whether an operator preserves the
+// integer domain. The exemplar never supplies an origin's width or default.
+fn whole_operation_domain(operator: &Operator) -> Option<NumericScalar> {
+    const WHOLE: NumericScalar = NumericScalar::Fixed(FixedScalar::I8);
+    let operator = operator.numeric_operator()?;
+    if operator.is_unary() {
+        negation_domain(WHOLE)
+    } else {
+        binary_operation_domain(operator, WHOLE, WHOLE)
+    }
+}
+
+/// A named integer expression and its inline spelling provide the same domain
+/// evidence. Walk each contributing binding once, without resolving its width.
+fn byte_write_operand_is_whole(
+    item: &ExpressionRpnItem,
+    context: &ScopeContext,
+    state: &NumericConstructionState,
+    environment: &TypeEnvironment,
+    expression_builder: &AstExpressionBuilder,
+) -> ConstructionResult<bool> {
+    let whole_type = |type_id| {
+        environment.fixed_scalar(type_id).is_some_and(|scalar| {
+            matches!(
+                scalar.class(),
+                FixedScalarClass::SignedInteger | FixedScalarClass::UnsignedInteger
+            )
+        })
+    };
+    let check = |item: &ExpressionRpnItem,
+                 pending: &mut Vec<NumericBindingId>|
+     -> ConstructionResult<bool> {
+        Ok(match item {
+            ExpressionRpnItem::PendingNumericLiteral { token, .. } => {
+                token.kind == NumericLiteralKind::WholeNumber
+            }
+            ExpressionRpnItem::PendingNumericBinding { binding, .. } => {
+                pending.push(*binding);
+                true
+            }
+            ExpressionRpnItem::GroupOpen { .. } | ExpressionRpnItem::GroupClose { .. } => true,
+            ExpressionRpnItem::Operator { operator, .. } => {
+                whole_operation_domain(operator).is_some_and(NumericScalar::is_integer)
+            }
+            ExpressionRpnItem::Operand(id) => {
+                matches!(expression_builder.view(*id)?.success_types(), [type_id] if whole_type(*type_id))
+            }
+            _ => {
+                // As for width origins, inspect the protected success even
+                // when the enclosing expression handles the error.
+                match retained_operand_result(item, context, environment, true, expression_builder)
+                {
+                    Some(RetainedOperandResult::Type(type_id)) => whole_type(type_id),
+                    Some(RetainedOperandResult::Shape(shape)) => match state.shape(shape) {
+                        KnownShape::Concrete { type_id, .. } => whole_type(type_id),
+                        KnownShape::Numeric(class) => {
+                            // A generic result can forward a bound integer origin
+                            // without fixing its width. An unpinned literal cannot.
+                            let root = &state.classes[state.class_root(class).as_usize()];
+                            match root.first_receiver {
+                                Some(receiver) => whole_type(receiver.type_id),
+                                None => root.pinned_family() == Some(NumericFamily::Whole),
+                            }
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                }
+            }
+        })
+    };
+    let mut pending = Vec::new();
+    if !check(item, &mut pending)? {
+        return Ok(false);
+    }
+    let mut visited = FxHashSet::default();
+    while let Some(binding) = pending.pop() {
+        if !visited.insert(binding) {
+            continue;
+        }
+        let row = state.binding(binding);
+        let class = &state.classes[state.class_root(row.class).as_usize()];
+        if let Some(id) = binding_annotation_type(state, binding)
+            .or(class.first_receiver.map(|receiver| receiver.type_id))
+        {
+            if !whole_type(id) {
+                return Ok(false);
+            }
+            continue;
+        }
+        match &row.recipe {
+            Some(NumericRecipe::Alias { source, .. }) => pending.push(*source),
+            Some(NumericRecipe::Directed { items, .. } | NumericRecipe::Raw { items, .. }) => {
+                for item in items {
+                    if !check(item, &mut pending)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            _ if class.family == Some(NumericFamily::Whole) => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn byte_write_operand_origin(
+    item: &ExpressionRpnItem,
+    suffix: DeferredExpressionSuffix,
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    expression_builder: &AstExpressionBuilder,
+    state: &NumericConstructionState,
+) -> Option<NumericClassId> {
+    let optional_propagation = matches!(suffix, DeferredExpressionSuffix::OptionalPropagate { .. });
+    if let ExpressionRpnItem::PendingNumericBinding { binding, .. } = item {
+        return match binding_reference_shape(state, *binding) {
+            Some(shape) => byte_write_shape_class(state, shape, optional_propagation),
+            None if matches!(suffix, DeferredExpressionSuffix::None) => {
+                Some(binding_class(state, *binding))
+            }
+            None => None,
+        };
+    }
+    if item_is_literal_recipe_shape(item) {
+        return None;
+    }
+    let shape =
+        retained_known_shape(std::slice::from_ref(item)).or_else(
+            || match retained_operand_result(
+                item,
+                context,
+                environment,
+                // Inspect the success type even when an enclosing catch
+                // handles this operand. Error discharge is checked separately.
+                true,
+                expression_builder,
+            )? {
+                RetainedOperandResult::Shape(shape) => Some(shape),
+                RetainedOperandResult::Type(_) => None,
+            },
+        )?;
+    byte_write_shape_class(state, shape, optional_propagation)
+}
+
+fn byte_write_shape_class(
+    state: &NumericConstructionState,
+    shape: KnownShapeId,
+    optional_propagation: bool,
+) -> Option<NumericClassId> {
+    let shape = if optional_propagation {
+        let KnownShape::Optional { inner } = state.shape(shape) else {
+            return None;
+        };
+        inner
+    } else {
+        shape
+    };
+    match state.shape(shape) {
+        KnownShape::Numeric(class) => Some(class),
         _ => None,
     }
 }
@@ -4065,16 +4581,16 @@ pub(crate) fn resolve_raw_binding(
     fixed_result: bool,
 ) -> ConstructionResult<Option<TypeId>> {
     let class = binding_class(state, binding);
-    let Some(type_id) = merged_receiver_type(state, class)? else {
-        return Ok(None);
-    };
     // The fragment's own operator fixes the result domain (comparison -> Bool, real division ->
     // F64): the receiver constrains that completed result, never the literal leaves, so the
     // leaf-family acceptance check does not run and the leaves keep their authored family default.
     // The receiver is validated against the computed result by `accept_forward_binding_result`.
     if fixed_result {
-        return Ok(None);
+        return merged_receiver_type(state, class).map(|_| None);
     }
+    let Some(type_id) = merged_receiver_type(state, class)? else {
+        return Ok(None);
+    };
     // A non-numeric receiver (for example an explicit `Bool` annotation on a comparison) must
     // never become the literal destination of the numeric leaves and must never be reported as a
     // family rejection: the completed result decides, one step later.

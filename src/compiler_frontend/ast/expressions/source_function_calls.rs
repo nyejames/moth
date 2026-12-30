@@ -171,6 +171,7 @@ pub(super) fn parse_source_callable_member(
                     string_table,
                     expression,
                     allow_boundary_catch,
+                    generic_call_expected_context,
                     function_call_expression,
                     path_fork,
                 )?;
@@ -221,6 +222,7 @@ pub(super) fn parse_source_callable_member(
                 string_table,
                 expression,
                 allow_boundary_catch,
+                generic_call_expected_context,
                 function_call_expression,
                 path_fork,
             )?;

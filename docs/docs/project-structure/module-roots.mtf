@@ -6,35 +6,35 @@ The build-only `@config.moth` is a reserved compiler filename outside those role
 
 [table:
     [th:
-        [: Root file]
-        [: Structural role]
-        [: Publishes API]
-        [: Implicit `start`]
-        [: Top-level runtime and fragments]
+        [$md: Root file]
+        [$md: Structural role]
+        [$md: Publishes API]
+        [$md: Implicit `start`]
+        [$md: Top-level runtime and fragments]
     ]
 
     [td:
-        [: `@mod.moth`]
-        [: Normal public facade]
-        [: Yes]
-        [: No]
-        [: Rejected]
+        [$md: `@mod.moth`]
+        [$md: Normal public facade]
+        [$md: Yes]
+        [$md: No]
+        [$md: Rejected]
     ]
 
     [td:
-        [: `@package.moth`]
-        [: Scoped support or external project package facade]
-        [: Yes]
-        [: No]
-        [: Rejected]
+        [$md: `@package.moth`]
+        [$md: Scoped support or external project package facade]
+        [$md: Yes]
+        [$md: No]
+        [$md: Rejected]
     ]
 
     [td:
-        [: `@entry.moth`]
-        [: Executable entry root]
-        [: No]
-        [: Yes]
-        [: Permitted]
+        [$md: `@entry.moth`]
+        [$md: Executable entry root]
+        [$md: No]
+        [$md: Yes]
+        [$md: Permitted]
     ]
 ]
 

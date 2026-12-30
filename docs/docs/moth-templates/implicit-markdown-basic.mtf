@@ -1,4 +1,5 @@
-Moth template files use a small Markdown subset, not full CommonMark.
+The outer body of a `.mtf` file uses a small Markdown subset, not full
+CommonMark. A nested template needs its own `$md` to render Markdown.
 
 ### What works
 
@@ -14,4 +15,4 @@ Moth template files use a small Markdown subset, not full CommonMark.
 
 - Fenced code blocks (triple backticks). Use `codeblock` helpers instead.
 - Pipe tables. Use structured lists instead.
-- Raw HTML is escaped. Use `$raw` or `$html` directives for raw output.
+- Markdown escapes HTML. Use a nested `$html` template for trusted markup.

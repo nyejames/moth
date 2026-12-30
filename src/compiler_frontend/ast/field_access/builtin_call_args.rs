@@ -4,7 +4,7 @@
 //! Direct calls are positional. A replayed bound call uses its checked requirement's names
 //! while keeping the concrete operation's argument and receiver contract.
 
-use super::receiver_calls::replayed_bound_method_parameters;
+use super::receiver_calls::replayed_bound_method_contract;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
@@ -110,14 +110,11 @@ pub(super) fn builtin_argument_expectations(
     path_fork: &PathInternerFork,
     member_name: StringId,
     member_span: Option<SourceSpan>,
-    shapes: BuiltinArgumentSlots<KnownShapeId>,
+    shapes: BuiltinArgumentSlots<Option<KnownShapeId>>,
 ) -> Result<(Vec<ParameterExpectation>, CallArgumentSyntax), ExpressionParseError> {
-    let requirement_parameters = replayed_bound_method_parameters(
-        scope_context,
-        type_environment,
-        member_name,
-        member_span,
-    )?;
+    let requirement_parameters =
+        replayed_bound_method_contract(scope_context, type_environment, member_name, member_span)?
+            .map(|method| method.parameters.as_slice());
     let slot_count = shapes.len();
     if requirement_parameters.is_some_and(|parameters| parameters.len() != slot_count) {
         return Err(InfrastructureFailure::internal(
@@ -147,9 +144,14 @@ pub(super) fn builtin_argument_expectations(
     for (slot, shape) in shape_iter.enumerate() {
         let name =
             requirement_parameters.and_then(|parameters| path_fork.component(parameters[slot].id));
-        let expected_type = match state.shape(shape) {
-            KnownShape::Concrete { type_id, .. } => ExpectedParameterType::Known(type_id),
-            _ => ExpectedParameterType::ConstructionShape(shape),
+        let expected_type = match shape {
+            // Only a byte write takes its exact type from the supplied value. A replayed
+            // structural method instead has the already checked requirement's concrete slot.
+            None => ExpectedParameterType::ByteScalar(member_name),
+            Some(shape) => match state.shape(shape) {
+                KnownShape::Concrete { type_id, .. } => ExpectedParameterType::Known(type_id),
+                _ => ExpectedParameterType::ConstructionShape(shape),
+            },
         };
         expectations.push(ParameterExpectation {
             name,

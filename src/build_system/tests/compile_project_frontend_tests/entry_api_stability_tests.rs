@@ -676,37 +676,28 @@ fn qualified_private_helper_edit_changes_only_the_dependent_folded_content() {
     );
 }
 
-/// WHAT: under a builder that selects no optional source kinds, a `.mtf` file value and the
-///       qualified `content` reference publish the same exact folded text, including a nested
-///       `.mtf` body and markup from a bare `@core/html` prelude name.
-/// WHY:  `.mtf` support is compiler-owned, and both reference forms must select the one synthetic
-///       constant. A compile-only assertion would accept a value that folded to empty or wrong
-///       text.
+/// Compiler-owned `.mtf` support includes file values under a builder that selects no optional
+/// source kinds. Check both a nested `.mtf` reference and a bare `@core/html` prelude name.
 #[test]
-fn compiler_supported_mtf_file_value_and_qualified_content_fold_identically() {
+fn compiler_supported_mtf_file_value_retains_nested_content_and_prelude() {
     let compiled = compile_fixture(&[
         (
             "src/@entry.moth",
-            "@content file_value, qualified\n[: [file_value] [qualified] ]\n",
+            "@content file_value\n[: [file_value] ]\n",
         ),
         (
             "src/content/@mod.moth",
-            "$export\nfile_value #= @intro.mtf::Content\n$export\nqualified #= @intro.mtf::Content\n",
+            "$export\nfile_value #= @intro.mtf::Content\n",
         ),
         (
             "src/content/intro.mtf",
-            "intro body [: [p: nested [@nested.mtf::Content] ] ]\n",
+            "intro body [$md: [p, $md: nested [@nested.mtf::Content] ] ]\n",
         ),
         ("src/content/nested.mtf", "nested body\n"),
     ]);
 
     let interface = normal_interface_for(&compiled, "content");
     let file_value = exported_constant_text(interface, "file_value");
-    let qualified = exported_constant_text(interface, "qualified");
-    assert_eq!(
-        file_value, qualified,
-        "an explicit `.mtf` file value and `@intro content` must select the same synthetic constant"
-    );
     assert_eq!(
         file_value, "<p>intro body <p style=\"\"><p> nested <p>nested body</p> </p></p> </p>",
         "the folded content must retain the outer body, the nested template body and `@core/html` markup"

@@ -343,6 +343,7 @@ pub enum UnsupportedBackendFeatureReason {
     CustomTypeEquality,
     ReverseTextIteration,
     RuntimeHtmlEscaping,
+    ByteEncoding,
 }
 
 impl UnsupportedBackendFeatureReason {
@@ -382,6 +383,7 @@ impl UnsupportedBackendFeatureReason {
             Self::CustomTypeEquality => "comparing Custom Type values for equality",
             Self::ReverseTextIteration => "reverse text iteration",
             Self::RuntimeHtmlEscaping => "runtime `$escape_html`",
+            Self::ByteEncoding => "fixed-width byte encoding",
         }
     }
 }
@@ -1651,6 +1653,12 @@ pub enum InvalidBuiltinCallReason {
     ExpressionPositionNotAllowed,
 
     ScalarTypeCalledAsFunction,
+
+    ByteReadTypeRequired,
+    ByteWriteTypeRequired,
+    InvalidByteScalar,
+    ByteReceiverRequired,
+    ByteReadNotWritable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

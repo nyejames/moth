@@ -20,6 +20,7 @@ name { -> String:
 
 body #= [:[panel_local:[in style:red]Hi]|[panel_part:[in style:red]Hi]|[panel:[in style:red]Hi]|[lib.panel:[in style:red]Hi]]
 value #= [:[panel_local, [in style, red]:Hi]|[panel_part, [in style, red]:Hi]|[panel, [in style, red]:Hi]|[lib.panel, [in style, red]:Hi]]
+body_value #= [:[panel_local:[in style, red]Hi]|[panel_part:[in style, red]Hi]|[panel:[in style, red]Hi]|[lib.panel:[in style, red]Hi]]
 unfilled #= [:[panel_local:Hi]|[panel_part:Hi]|[panel:Hi]|[lib.panel:Hi]]
 typed_body #= [:[typed_local:[in id:[7]]Hi]|[typed_part:[in id:[7]]Hi]|[typed:[in id:[7]]Hi]|[lib.typed:[in id:[7]]Hi]]
 typed_value #= [:[typed_local, [in id, 7]:Hi]|[typed_part, [in id, 7]:Hi]|[typed, [in id, 7]:Hi]|[lib.typed, [in id, 7]:Hi]]
@@ -35,6 +36,9 @@ $runtime
 ]
 $runtime
 [:value [value]
+]
+$runtime
+[:body_value [body_value]
 ]
 $runtime
 [:unfilled [unfilled]

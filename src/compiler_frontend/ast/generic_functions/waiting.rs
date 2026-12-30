@@ -20,7 +20,9 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand, single_operand_mut,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::field_access::RetainedOperandContinuation;
+use crate::compiler_frontend::ast::field_access::{
+    RetainedBuiltinStep, RetainedOperandContinuation, RetainedPostfixStep,
+};
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredCall, DeferredCallArgument, DeferredExpression, DeferredExpressionSuffix,
     StatementExpression, binding_known_shape, register_ordered_direct_reference_witness,
@@ -49,6 +51,25 @@ pub(crate) struct WaitingArgument {
     pub(super) error_shape: Option<KnownShapeId>,
 }
 
+/// Only a whole unresolved argument can consume a slot. Keep the operation on
+/// its original owner rather than turning a byte read into a generic function.
+pub(crate) enum WaitingCall<C, B> {
+    Call(C),
+    ByteRead(B),
+}
+
+type WaitingRef<'a> = WaitingCall<&'a DeferredCall, &'a RetainedBuiltinStep>;
+type WaitingMut<'a> = WaitingCall<&'a mut DeferredCall, &'a mut RetainedBuiltinStep>;
+
+impl WaitingMut<'_> {
+    pub(super) fn as_ref(&self) -> WaitingRef<'_> {
+        match self {
+            Self::Call(call) => WaitingCall::Call(call),
+            Self::ByteRead(step) => WaitingCall::ByteRead(step),
+        }
+    }
+}
+
 fn waiting(call: &DeferredCall) -> bool {
     match call {
         DeferredCall::Generic(call) => call.waiting.is_some(),
@@ -67,7 +88,7 @@ fn is_option_propagation(payload: &RetainedOperandContinuation) -> bool {
         && payload.invalid_member.is_none()
 }
 
-pub(crate) fn waiting_call(items: &[ExpressionRpnItem]) -> Option<&DeferredCall> {
+pub(crate) fn waiting_call(items: &[ExpressionRpnItem]) -> Option<WaitingRef<'_>> {
     let mut operand = single_operand(items)?;
     if let ExpressionRpnItem::PendingNumericExpression { expression, .. } = operand {
         operand = match expression.as_ref() {
@@ -80,18 +101,32 @@ pub(crate) fn waiting_call(items: &[ExpressionRpnItem]) -> Option<&DeferredCall>
             DeferredExpression::OperandContinuation(payload) if is_option_propagation(payload) => {
                 single_operand(&payload.operand)?
             }
+            DeferredExpression::OperandContinuation(_) => operand,
             _ => return None,
         };
     }
-    let ExpressionRpnItem::PendingNumericCall { call, .. } = operand else {
-        return None;
-    };
-    waiting(call).then_some(call.as_ref())
+    match operand {
+        ExpressionRpnItem::PendingNumericCall { call, .. } if waiting(call) => {
+            Some(WaitingCall::Call(call))
+        }
+        ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
+            let DeferredExpression::OperandContinuation(payload) = expression.as_ref() else {
+                return None;
+            };
+            match payload.steps.last()? {
+                RetainedPostfixStep::Builtin(step) if step.waiting_byte_read() => {
+                    Some(WaitingCall::ByteRead(step))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn dependent(
     argument: &mut DeferredCallArgument,
-) -> Option<(Option<ParameterSlot>, &mut DeferredCall, bool)> {
+) -> Option<(Option<ParameterSlot>, WaitingMut<'_>, bool)> {
     let DeferredCallArgument::Retained { shape, expression } = argument else {
         return None;
     };
@@ -101,35 +136,54 @@ pub(super) fn dependent(
 
 /// Only the protected success operand can receive a slot, never its catch fallback.
 fn success_operand_mut(items: &mut [ExpressionRpnItem]) -> Option<(&mut ExpressionRpnItem, bool)> {
-    match single_operand_mut(items)? {
-        ExpressionRpnItem::PendingNumericExpression { expression, .. } => match expression.as_mut()
-        {
-            DeferredExpression::CatchHandler(handler) => {
-                let StatementExpression::Retained(protected) = &mut handler.handled else {
-                    return None;
-                };
-                Some((single_operand_mut(&mut protected.items)?, false))
-            }
-            DeferredExpression::OperandContinuation(payload) if is_option_propagation(payload) => {
-                Some((single_operand_mut(&mut payload.operand)?, true))
-            }
-            _ => None,
-        },
-        operand => Some((operand, false)),
+    let operand = single_operand_mut(items)?;
+    let wrapped = matches!(&*operand, ExpressionRpnItem::PendingNumericExpression { expression, .. }
+        if matches!(expression.as_ref(), DeferredExpression::CatchHandler(_))
+        || matches!(expression.as_ref(), DeferredExpression::OperandContinuation(payload) if is_option_propagation(payload)));
+    if !wrapped {
+        return Some((operand, false));
+    }
+    let ExpressionRpnItem::PendingNumericExpression { expression, .. } = operand else {
+        return None;
+    };
+    match expression.as_mut() {
+        DeferredExpression::CatchHandler(handler) => {
+            let StatementExpression::Retained(protected) = &mut handler.handled else {
+                return None;
+            };
+            Some((single_operand_mut(&mut protected.items)?, false))
+        }
+        DeferredExpression::OperandContinuation(payload) => {
+            Some((single_operand_mut(&mut payload.operand)?, true))
+        }
+        _ => None,
     }
 }
 
-pub(crate) fn waiting_call_mut(
-    items: &mut [ExpressionRpnItem],
-) -> Option<(&mut DeferredCall, bool)> {
+pub(crate) fn waiting_call_mut(items: &mut [ExpressionRpnItem]) -> Option<(WaitingMut<'_>, bool)> {
     let (operand, propagates_option) = success_operand_mut(items)?;
-    let ExpressionRpnItem::PendingNumericCall { call, .. } = operand else {
-        return None;
+    let call = match operand {
+        ExpressionRpnItem::PendingNumericCall { call, .. } if waiting(call) => {
+            WaitingCall::Call(call.as_mut())
+        }
+        ExpressionRpnItem::PendingNumericExpression { expression, .. } => {
+            let DeferredExpression::OperandContinuation(payload) = expression.as_mut() else {
+                return None;
+            };
+            let RetainedPostfixStep::Builtin(step) = payload.steps.last_mut()? else {
+                return None;
+            };
+            if !step.waiting_byte_read() {
+                return None;
+            }
+            WaitingCall::ByteRead(step.as_mut())
+        }
+        _ => return None,
     };
-    waiting(call).then_some((call.as_mut(), propagates_option))
+    Some((call, propagates_option))
 }
 
-pub(super) fn waiting_argument_call(argument: &DeferredCallArgument) -> Option<&DeferredCall> {
+pub(super) fn waiting_argument_call(argument: &DeferredCallArgument) -> Option<WaitingRef<'_>> {
     match argument {
         DeferredCallArgument::Retained { expression, .. } => waiting_call(&expression.items),
         _ => None,
@@ -139,16 +193,17 @@ pub(super) fn waiting_argument_call(argument: &DeferredCallArgument) -> Option<&
 /// Blame the first producer that still needs a receiving slot. A constructor
 /// owns that requirement independently of anything inside its payload.
 pub(crate) fn missing_call(
-    mut call: &DeferredCall,
+    mut call: WaitingRef<'_>,
     environment: &TypeEnvironment,
     paths: &PathInternerFork,
 ) -> ExpressionParseError {
     loop {
         match call {
-            DeferredCall::Custom(constructor) => {
+            WaitingCall::ByteRead(step) => return step.missing_read_type(),
+            WaitingCall::Call(DeferredCall::Custom(constructor)) => {
                 return constructor.missing_receiver(environment, paths);
             }
-            DeferredCall::Generic(generic) => {
+            WaitingCall::Call(DeferredCall::Generic(generic)) => {
                 let waiting = generic.waiting.as_ref().expect("unresolved success slot");
                 if let Some(index) = waiting.blocking_argument {
                     call = waiting_argument_call(&generic.arguments[index])
@@ -169,7 +224,7 @@ pub(crate) fn missing_call(
 
 /// Visit each retained edge only after its parent has exact argument slots.
 /// Copy the receiving type, not the expression: evaluation stays in source order.
-pub(crate) type WaitingQueue<'a> = VecDeque<(&'a mut DeferredCall, TypeId, bool)>;
+pub(crate) type WaitingQueue<'a> = VecDeque<(WaitingMut<'a>, TypeId, bool)>;
 
 fn enqueue<'a>(
     queue: &mut WaitingQueue<'a>,
@@ -183,7 +238,7 @@ fn enqueue<'a>(
             .and_then(|s| expectations.get(s.index()))
             .map(|p| &p.expected_type)
         else {
-            return Err(missing_call(call, environment, paths));
+            return Err(missing_call(call.as_ref(), environment, paths));
         };
         queue.push_back((call, *receiver, propagates));
     }
@@ -228,6 +283,13 @@ pub(crate) fn resume_arguments(
     )?;
     while let Some((call, receiver, propagates_option)) = queue.pop_front() {
         increment_ast_counter(AstCounter::GenericArgumentWakeups);
+        let call = match call {
+            WaitingCall::ByteRead(step) => {
+                step.supply_read_type(receiver, context, type_interner)?;
+                continue;
+            }
+            WaitingCall::Call(call) => call,
+        };
         if let DeferredCall::Custom(constructor) = call {
             let environment = type_interner.environment_mut_for_derived_types();
             constructor.supply_receiver(receiver, context, environment, path_fork)?;

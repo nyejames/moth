@@ -1510,17 +1510,24 @@ fn simple_markdown_body_folds_like_markdown_template() {
 }
 
 #[test]
-fn nested_moth_template_defaults_to_markdown_formatting() {
-    let (ast, string_table, path_fork) = ast_from_moth_template_source("[:# Nested]");
-
+fn nested_moth_template_formats_markdown_only_with_explicit_formatter() {
+    let (implicit_ast, implicit_string_table, implicit_path_fork) =
+        ast_from_moth_template_source("[:# Nested]");
     assert_eq!(
-        folded_content_value(&ast, &string_table, &path_fork),
+        folded_content_value(&implicit_ast, &implicit_string_table, &implicit_path_fork),
+        "# Nested"
+    );
+
+    let (explicit_ast, explicit_string_table, explicit_path_fork) =
+        ast_from_moth_template_source("[$md:# Nested]");
+    assert_eq!(
+        folded_content_value(&explicit_ast, &explicit_string_table, &explicit_path_fork),
         "<h1>Nested</h1>"
     );
 }
 
 #[test]
-fn explicit_nested_raw_directive_overrides_moth_template_markdown_default() {
+fn explicit_nested_raw_directive_keeps_literal_body() {
     let (ast, string_table, path_fork) = ast_from_moth_template_source("[$raw:# Nested]");
 
     assert_eq!(

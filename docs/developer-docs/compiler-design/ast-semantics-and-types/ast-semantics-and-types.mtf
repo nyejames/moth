@@ -21,52 +21,52 @@ Before checking, the page call is unresolved shape. After checking, it is a fact
 
 [@diagrams diagram:
     [in label: The same call, before and after checking]
-    [in caption: Parsing refuses to invent any of the facts on the right. Each one needs a rule and a source of truth, which is exactly what this stage supplies.]
+    [in caption: Parsing refuses to invent any of the facts on the right. Each one needs a rule and a source of truth, which is exactly what this stage supplies.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../declarations-dependencies-and-ordering/]
             [in eyebrow: Before]
             [in title: greet(visitor) as shape]
             A call expression with an argument list. Grouping is known. Meaning is not.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: After]
             [in title: greet(visitor) as fact]
             A call with a known callee, a checked argument contract and a return type.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Facts added here]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Facts added here][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ./]
                     Which symbol `greet` names
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Which local `visitor` names
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Argument and return `TypeId` values
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../diagnostics/]
                     Whether the call is legal here
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../hir/]
             [in eyebrow: Downstream]
             [in title: Lowered without reopening]

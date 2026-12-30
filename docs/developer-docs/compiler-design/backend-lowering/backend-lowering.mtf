@@ -52,44 +52,44 @@ For the walkthrough, target-labelled entry, `greet` and template work arrive rea
 
 [@diagrams diagram:
     [in label: One validated input, two target paths]
-    [in caption: Everything before the split is decided once. After it, each backend only chooses how to spell the result.]
+    [in caption: Everything before the split is decided once. After it, each backend only chooses how to spell the result.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../hir/]
             [in eyebrow: Shared]
             [in title: Validated HIR and its plans]
             Meaning, borrow facts, link facts and the memory plan for this variant. Settled before any backend looks.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../target-planning-and-validation/]
             [in eyebrow: Assignment]
             [in title: Per-function target labels]
             Target planning already decided which function runs where.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Target-native spelling]
-                [@diagrams fanout:
-                [@diagrams detail:
+                [in label: Target-native spelling][
+                @diagrams fanout:
+                [@diagrams detail, $md:
                     [in href: ./]
                     JavaScript values, functions and host GC
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Wasm structured LIR, ABI and handles
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../html-assembly-and-output/]
             [in eyebrow: Output]
             [in title: Records for the builder]

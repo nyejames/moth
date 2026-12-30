@@ -20,23 +20,23 @@ The package exposes three opaque types. Get these values from the package functi
 
 [table:
     [th:
-        [: Type]
-        [: Purpose]
+        [$md: Type]
+        [$md: Purpose]
     ]
 
     [td:
-        [: `Duration`]
-        [: Signed elapsed amount]
+        [$md: `Duration`]
+        [$md: Signed elapsed amount]
     ]
 
     [td:
-        [: `TimeMark`]
-        [: Monotonic clock mark for deltas and frame timing]
+        [$md: `TimeMark`]
+        [$md: Monotonic clock mark for deltas and frame timing]
     ]
 
     [td:
-        [: `Timestamp`]
-        [: UTC wall-clock instant for logs, storage and system boundaries]
+        [$md: `Timestamp`]
+        [$md: UTC wall-clock instant for logs, storage and system boundaries]
     ]
 ]
 
@@ -46,31 +46,31 @@ All three use the handle ABI. They carry no source-visible fields.
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Error]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Error]
     ]
 
     [td:
-        [: `mark_now()`]
-        [: none]
-        [: `TimeMark`]
-        [: no]
+        [$md: `mark_now()`]
+        [$md: none]
+        [$md: `TimeMark`]
+        [$md: no]
     ]
 
     [td:
-        [: `elapsed_since(start)`]
-        [: `TimeMark`]
-        [: `Duration`]
-        [: no]
+        [$md: `elapsed_since(start)`]
+        [$md: `TimeMark`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 
     [td:
-        [: `duration_between(start, end)`]
-        [: `TimeMark, TimeMark`]
-        [: `Duration`]
-        [: no]
+        [$md: `duration_between(start, end)`]
+        [$md: `TimeMark, TimeMark`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 ]
 
@@ -80,38 +80,38 @@ All three use the handle ABI. They carry no source-visible fields.
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Error]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Error]
     ]
 
     [td:
-        [: `timestamp_now()`]
-        [: none]
-        [: `Timestamp`]
-        [: no]
+        [$md: `timestamp_now()`]
+        [$md: none]
+        [$md: `Timestamp`]
+        [$md: no]
     ]
 
     [td:
-        [: `timestamp_from_unix_seconds(seconds)`]
-        [: `F64`]
-        [: `Timestamp`]
-        [: no]
+        [$md: `timestamp_from_unix_seconds(seconds)`]
+        [$md: `F64`]
+        [$md: `Timestamp`]
+        [$md: no]
     ]
 
     [td:
-        [: `timestamp_from_unix_milliseconds(milliseconds)`]
-        [: `F64`]
-        [: `Timestamp`]
-        [: no]
+        [$md: `timestamp_from_unix_milliseconds(milliseconds)`]
+        [$md: `F64`]
+        [$md: `Timestamp`]
+        [$md: no]
     ]
 
     [td:
-        [: `timestamp_from_iso_string(text)`]
-        [: `String`]
-        [: `Timestamp, Error!`]
-        [: yes]
+        [$md: `timestamp_from_iso_string(text)`]
+        [$md: `String`]
+        [$md: `Timestamp, Error!`]
+        [$md: yes]
     ]
 ]
 
@@ -129,80 +129,80 @@ All three use the handle ABI. They carry no source-visible fields.
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Error]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Error]
     ]
 
     [td:
-        [: `duration_from_seconds(seconds)`]
-        [: `F64`]
-        [: `Duration`]
-        [: no]
+        [$md: `duration_from_seconds(seconds)`]
+        [$md: `F64`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 
     [td:
-        [: `duration_from_milliseconds(milliseconds)`]
-        [: `F64`]
-        [: `Duration`]
-        [: no]
+        [$md: `duration_from_milliseconds(milliseconds)`]
+        [$md: `F64`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 
     [td:
-        [: `as_seconds(duration)`]
-        [: `Duration`]
-        [: `F64`]
-        [: no]
+        [$md: `as_seconds(duration)`]
+        [$md: `Duration`]
+        [$md: `F64`]
+        [$md: no]
     ]
 
     [td:
-        [: `as_milliseconds(duration)`]
-        [: `Duration`]
-        [: `F64`]
-        [: no]
+        [$md: `as_milliseconds(duration)`]
+        [$md: `Duration`]
+        [$md: `F64`]
+        [$md: no]
     ]
 
     [td:
-        [: `is_negative(duration)`]
-        [: `Duration`]
-        [: `Bool`]
-        [: no]
+        [$md: `is_negative(duration)`]
+        [$md: `Duration`]
+        [$md: `Bool`]
+        [$md: no]
     ]
 
     [td:
-        [: `abs(duration)`]
-        [: `Duration`]
-        [: `Duration`]
-        [: no]
+        [$md: `abs(duration)`]
+        [$md: `Duration`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 
     [td:
-        [: `clamp(duration, min, max)`]
-        [: `Duration, Duration, Duration`]
-        [: `Duration`]
-        [: no]
+        [$md: `clamp(duration, min, max)`]
+        [$md: `Duration, Duration, Duration`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 
     [td:
-        [: `duration_add(left, right)`]
-        [: `Duration, Duration`]
-        [: `Duration`]
-        [: no]
+        [$md: `duration_add(left, right)`]
+        [$md: `Duration, Duration`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 
     [td:
-        [: `duration_subtract(left, right)`]
-        [: `Duration, Duration`]
-        [: `Duration`]
-        [: no]
+        [$md: `duration_subtract(left, right)`]
+        [$md: `Duration, Duration`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 
     [td:
-        [: `duration_scale(duration, factor)`]
-        [: `Duration, F64`]
-        [: `Duration`]
-        [: no]
+        [$md: `duration_scale(duration, factor)`]
+        [$md: `Duration, F64`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 ]
 
@@ -212,45 +212,45 @@ All three use the handle ABI. They carry no source-visible fields.
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
-        [: Error]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
+        [$md: Error]
     ]
 
     [td:
-        [: `unix_seconds(timestamp)`]
-        [: `Timestamp`]
-        [: `F64`]
-        [: no]
+        [$md: `unix_seconds(timestamp)`]
+        [$md: `Timestamp`]
+        [$md: `F64`]
+        [$md: no]
     ]
 
     [td:
-        [: `unix_milliseconds(timestamp)`]
-        [: `Timestamp`]
-        [: `F64`]
-        [: no]
+        [$md: `unix_milliseconds(timestamp)`]
+        [$md: `Timestamp`]
+        [$md: `F64`]
+        [$md: no]
     ]
 
     [td:
-        [: `to_iso_string(timestamp)`]
-        [: `Timestamp`]
-        [: `String, Error!`]
-        [: yes]
+        [$md: `to_iso_string(timestamp)`]
+        [$md: `Timestamp`]
+        [$md: `String, Error!`]
+        [$md: yes]
     ]
 
     [td:
-        [: `timestamp_offset(timestamp, duration)`]
-        [: `Timestamp, Duration`]
-        [: `Timestamp`]
-        [: no]
+        [$md: `timestamp_offset(timestamp, duration)`]
+        [$md: `Timestamp, Duration`]
+        [$md: `Timestamp`]
+        [$md: no]
     ]
 
     [td:
-        [: `timestamp_difference(start, end)`]
-        [: `Timestamp, Timestamp`]
-        [: `Duration`]
-        [: no]
+        [$md: `timestamp_difference(start, end)`]
+        [$md: `Timestamp, Timestamp`]
+        [$md: `Duration`]
+        [$md: no]
     ]
 ]
 

@@ -18,20 +18,20 @@ operations can overflow or underflow in that narrow domain:
 
 [table:
     [th:
-        [: Operands]
-        [: Selected result type]
+        [$md: Operands]
+        [$md: Selected result type]
     ]
     [td:
-        [: I8 + I8]
-        [: I8]
+        [$md: I8 + I8]
+        [$md: I8]
     ]
     [td:
-        [: U8 + U8]
-        [: U8]
+        [$md: U8 + U8]
+        [$md: U8]
     ]
     [td:
-        [: F16 + F16]
-        [: F16]
+        [$md: F16 + F16]
+        [$md: F16]
     ]
 ]
 

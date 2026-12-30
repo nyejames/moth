@@ -119,7 +119,9 @@ listed = sync_navigation(sidebar_id)!
       and `$md` text (`MOTH-RULE-0095`) and fixed `.mtf` content assets
       (`@page.mtf::Content` values that name nothing, must fully fold, flat
       `@core/html` and `@core/css` facade-root prelude only with nested routes,
-      local packages, runtime values, types and root-locals excluded). See @../templates/ (Templates),
+      local packages, runtime values, types and root-locals excluded).
+      Implicit `$md` is limited to the synthetic outer body. Authored children
+      use ordinary template rules. See @../templates/ (Templates),
       @../template-directives/ (Template directives) and @../moth-templates/
       (Moth template files).
       `$escape_html` encodes composed text, including imported slots and
@@ -266,6 +268,13 @@ listed = sync_navigation(sidebar_id)!
             [:[status_partial]]
             [: HTML-JS, HTML-Wasm (selected scalars/infallible casts)]
             [$md: Exact scalar, `Dec`, `Byte` and single `cast` contracts live on Frontend and HTML-JS (including total float negation, proven ops and `Dec` add/subtract/negate/multiply). Const `Error` materialisation and branching const `catch` stay deferred. See @../numbers/ (Numbers), @../numbers/#checked-arithmetic (checked arithmetic) and @../casts/ (Casts).]
+        ]
+
+        [matrix_data:
+            [: Fixed-width byte encoding]
+            [:[status_partial]]
+            [: Const functions, HTML-JS (debug and release)]
+            [$md: Read, replace or append fixed-width integers and binary floats in either byte order. A decoded value survives later mutation. Failed writes leave contents and length unchanged. HTML-Wasm rejects reachable calls before lowering (`MOTH-RULE-0064`, `unsupported_backend_feature.byte_encoding`). Open @../collections/#collection-operations (Collection operations) and select Advanced for the byte encoding contract.]
         ]
 
         [matrix_data:

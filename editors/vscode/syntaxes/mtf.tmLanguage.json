@@ -16,27 +16,7 @@
   "injections": {
     "L:meta.template.body.moth - (meta.template.code | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
       "patterns": [
-        { "include": "source.moth#template-slot" },
-        { "include": "#mtf-template" }
-      ]
-    }
-  },
-  "repository": {
-    "mtf-template": {
-      "name": "meta.template.moth",
-      "begin": "\\[",
-      "beginCaptures": {
-        "0": { "name": "punctuation.section.template.begin.moth" }
-      },
-      "end": "\\]",
-      "endCaptures": {
-        "0": { "name": "punctuation.section.template.end.moth" }
-      },
-      "patterns": [
-        { "include": "source.moth#template-head-comment" },
-        { "include": "source.moth#template-head-until-formatter" },
-        { "include": "source.moth#template-formatters" },
-        { "include": "source.moth#template-body-markdown" }
+        { "include": "source.moth#template-nested" }
       ]
     }
   }

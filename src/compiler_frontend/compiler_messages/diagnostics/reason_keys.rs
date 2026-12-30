@@ -258,6 +258,7 @@ define_stable_reason_keys! {
     &UnsupportedBackendFeatureReason::CustomTypeEquality => "unsupported_backend_feature.custom_type_equality",
     &UnsupportedBackendFeatureReason::ReverseTextIteration => "unsupported_backend_feature.reverse_text_iteration",
     &UnsupportedBackendFeatureReason::RuntimeHtmlEscaping => "unsupported_backend_feature.runtime_html_escaping",
+    &UnsupportedBackendFeatureReason::ByteEncoding => "unsupported_backend_feature.byte_encoding",
     &UnsupportedBackendFeatureReason::PayloadFreeVariantValues => "unsupported_backend_feature.payload_free_variant_values",
     },
 
@@ -891,6 +892,12 @@ define_stable_reason_keys! {
     &InvalidBuiltinCallReason::ExpressionPositionNotAllowed => "invalid_builtin_call.expression_position_not_allowed",
 
     &InvalidBuiltinCallReason::ScalarTypeCalledAsFunction => "invalid_builtin_call.scalar_type_called_as_function",
+
+    &InvalidBuiltinCallReason::ByteReadTypeRequired => "invalid_builtin_call.byte_read_type_required",
+    &InvalidBuiltinCallReason::ByteWriteTypeRequired => "invalid_builtin_call.byte_write_type_required",
+    &InvalidBuiltinCallReason::InvalidByteScalar => "invalid_builtin_call.invalid_byte_scalar",
+    &InvalidBuiltinCallReason::ByteReceiverRequired => "invalid_builtin_call.byte_receiver_required",
+    &InvalidBuiltinCallReason::ByteReadNotWritable => "invalid_builtin_call.byte_read_not_writable",
     },
 
     InvalidCastReason => {

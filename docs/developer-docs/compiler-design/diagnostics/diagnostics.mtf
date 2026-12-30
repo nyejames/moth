@@ -16,53 +16,53 @@ Each stage owns the failures it is uniquely equipped to see.
 
 [table:
     [th:
-        [: Stage]
-        [: Example failure]
+        [$md: Stage]
+        [$md: Example failure]
     ]
 
     [td:
-        [: Stage 0, graph and config]
-        [: unresolved provider, invalid root role, or a command-required entry missing]
+        [$md: Stage 0, graph and config]
+        [$md: unresolved provider, invalid root role, or a command-required entry missing]
     ]
 
     [td:
-        [: Stage 1, tokenizer]
-        [: bad escape, broken delimiter]
+        [$md: Stage 1, tokenizer]
+        [$md: bad escape, broken delimiter]
     ]
 
     [td:
-        [: Stage 2, headers and interface binding]
-        [: malformed shell, dependency symbol not visible]
+        [$md: Stage 2, headers and interface binding]
+        [$md: malformed shell, dependency symbol not visible]
     ]
 
     [td:
-        [: Stage 3, local declaration ordering]
-        [: a declaration cycle inside one module]
+        [$md: Stage 3, local declaration ordering]
+        [$md: a declaration cycle inside one module]
     ]
 
     [td:
-        [: Stage 4, AST]
-        [: unknown name, type mismatch, bad template slot]
+        [$md: Stage 4, AST]
+        [$md: unknown name, type mismatch, bad template slot]
     ]
 
     [td:
-        [: Stage 5, HIR validation]
-        [: broken lowering invariant, malformed control flow]
+        [$md: Stage 5, HIR validation]
+        [$md: broken lowering invariant, malformed control flow]
     ]
 
     [td:
-        [: Stage 6, borrow validation]
-        [: conflicting exclusive access]
+        [$md: Stage 6, borrow validation]
+        [$md: conflicting exclusive access]
     ]
 
     [td:
-        [: Lifetime analysis, after Stage 6 and unnumbered]
-        [: a retained edge into shorter-lived storage]
+        [$md: Lifetime analysis, after Stage 6 and unnumbered]
+        [$md: a retained edge into shorter-lived storage]
     ]
 
     [td:
-        [: Target validation]
-        [: unsupported capability on a reachable function]
+        [$md: Target validation]
+        [$md: unsupported capability on a reachable function]
     ]
 ]
 
@@ -72,44 +72,44 @@ A single global "parser error" funnel would throw away context. The type checker
 
 [@diagrams diagram:
     [in label: Three failure lanes that never merge]
-    [in caption: The split is about who should act. One lane asks the author to change their code. One reports that the build could not run. One says the compiler broke and later results cannot be trusted.]
+    [in caption: The split is about who should act. One lane asks the author to change their code. One reports that the build could not run. One says the compiler broke and later results cannot be trusted.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Lane one]
             [in title: DiagnosticDraft]
             Source, syntax, import, config, type, rule, borrow and target-contract problems. The author fixes these.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Rendered later, from the same event]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Rendered later, from the same event][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ../starting-a-build/]
                     CLI output
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../starting-a-build/]
                     Dev server and tooling views
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Lane two]
             [in title: InfrastructureFailure]
             Filesystem, tooling, provider, output and dev-server failures, plus internal failures not yet proven impossible. Nobody renames a variable to fix one of these.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Lane three]
             [in title: compiler_bug!]

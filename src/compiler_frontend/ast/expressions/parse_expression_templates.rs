@@ -21,9 +21,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpression, DeferredExpressionServices, DeferredExpressionSuffix,
 };
 use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_initializer;
-use crate::compiler_frontend::ast::templates::create_template_node::{
-    TemplatePosition, is_moth_template_content_constant_path,
-};
+use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
@@ -84,7 +82,6 @@ pub(super) fn parse_template_expression(
             Some(TokenTag::RAW_STRING_LITERAL | TokenTag::STRING_SLICE_LITERAL)
         )
         && tag(3) == Some(TokenTag::TEMPLATE_CLOSE)
-        && !is_moth_template_content_constant_path(context.scope, string_table, path_fork)
         && let Some(text) =
             token_stream.token_string_id_at_in(token_stream.position() + 2, string_table)?
         && !string_table.resolve(text).contains('\n')

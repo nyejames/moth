@@ -15,23 +15,23 @@ infrastructure or auditing the complete gate policy.
 
 [table:
     [th:
-        [: **Task**]
-        [: **Read**]
+        [$md: **Task**]
+        [$md: **Read**]
     ]
 
     [td:
-        [: Select checks for a branch commit or merge checkpoint]
-        [: `Choose the final gate by scope`]
+        [$md: Select checks for a branch commit or merge checkpoint]
+        [$md: `Choose the final gate by scope`]
     ]
 
     [td:
-        [: Choose direct compiler or Cargo invocation]
-        [: `Compiler invocation` and `Shared Cargo defaults`]
+        [$md: Choose direct compiler or Cargo invocation]
+        [$md: `Compiler invocation` and `Shared Cargo defaults`]
     ]
 
     [td:
-        [: Complete or review code-bearing work]
-        [:
+        [$md: Complete or review code-bearing work]
+        [$md:
             - `Code-bearing final gate`
             - `Formatting`
             - `Manual architecture audits` when its trigger applies
@@ -43,8 +43,8 @@ infrastructure or auditing the complete gate policy.
     ]
 
     [td:
-        [: Complete or review documentation-only work]
-        [:
+        [$md: Complete or review documentation-only work]
+        [$md:
             - `Documentation-only release-build gate`
             - `Generated documentation`
             - `Failure handling`
@@ -53,52 +53,52 @@ infrastructure or auditing the complete gate policy.
     ]
 
     [td:
-        [: Add or change a Cargo feature, or a feature-gated test]
-        [: `Feature lanes`]
+        [$md: Add or change a Cargo feature, or a feature-gated test]
+        [$md: `Feature lanes`]
     ]
 
     [td:
-        [: Add or change a broad-source architecture ban]
-        [: `Source audit`]
+        [$md: Add or change a broad-source architecture ban]
+        [$md: `Source audit`]
     ]
 
     [td:
-        [: Add or change the first-party package dependency guard]
-        [: `First-party dependency audit`]
+        [$md: Add or change the first-party package dependency guard]
+        [$md: `First-party dependency audit`]
     ]
 
     [td:
-        [: Read, change or interpret a CI gate]
-        [:
+        [$md: Read, change or interpret a CI gate]
+        [$md:
             - `CI gates`
             - `Platform policy`
         ]
     ]
 
     [td:
-        [: Pick a targeted iteration command]
-        [: `Fast iteration commands`]
+        [$md: Pick a targeted iteration command]
+        [$md: `Fast iteration commands`]
     ]
 
     [td:
-        [: Performance or benchmark validation]
-        [:
+        [$md: Performance or benchmark validation]
+        [$md:
             - `Benchmark safety`
             - `Code-bearing final gate` when the slice is being completed
         ]
     ]
 
     [td:
-        [: Review a failed gate or a validation claim]
-        [:
+        [$md: Review a failed gate or a validation claim]
+        [$md:
             - `Failure handling`
             - the checklist for the selected final gate
         ]
     ]
 
     [td:
-        [: Manage build reuse or target disk usage]
-        [: `Shared Cargo defaults` and `Cache maintenance`]
+        [$md: Manage build reuse or target disk usage]
+        [$md: `Shared Cargo defaults` and `Cache maintenance`]
     ]
 ]
 
@@ -181,39 +181,39 @@ A commit or slice on a feature branch is not automatically a merge checkpoint.
 
 [table:
     [th:
-        [: **Checkpoint**]
-        [: **Required validation**]
+        [$md: **Checkpoint**]
+        [$md: **Required validation**]
     ]
 
     [td:
-        [: Feature-branch iteration or intermediate commit]
-        [: Targeted Cargo checks, filtered tests, selected integration cases or affected feature lanes]
+        [$md: Feature-branch iteration or intermediate commit]
+        [$md: Targeted Cargo checks, filtered tests, selected integration cases or affected feature lanes]
     ]
 
     [td:
-        [: Important feature-branch boundary or broader integration checkpoint]
-        [: `just validate`, plus affected checks the routine gate does not cover]
+        [$md: Important feature-branch boundary or broader integration checkpoint]
+        [$md: `just validate`, plus affected checks the routine gate does not cover]
     ]
 
     [td:
-        [: Completed plan or feature in final preparation for merge into main]
-        [: `just validate-full` on the final integrated tree]
+        [$md: Completed plan or feature in final preparation for merge into main]
+        [$md: `just validate-full` on the final integrated tree]
     ]
 
     [td:
-        [: Tagged release]
-        [: `just validate-full` and the full executing feature matrix as separate blocking
+        [$md: Tagged release]
+        [$md: `just validate-full` and the full executing feature matrix as separate blocking
         release jobs before package builds, with Windows remaining non-blocking]
     ]
 
     [td:
-        [: Every commit landing on main, including documentation-only commits]
-        [: Passing `just validate-full` evidence for the resulting tree]
+        [$md: Every commit landing on main, including documentation-only commits]
+        [$md: Passing `just validate-full` evidence for the resulting tree]
     ]
 
     [td:
-        [: Documentation-only checkpoint on a feature branch]
-        [: The documentation gate below, without unrelated compiler suites]
+        [$md: Documentation-only checkpoint on a feature branch]
+        [$md: The documentation gate below, without unrelated compiler suites]
     ]
 ]
 
@@ -296,54 +296,54 @@ require that full run.
 
 [table:
     [th:
-        [: **Gate**]
-        [: **Current command**]
-        [: **Purpose**]
+        [$md: **Gate**]
+        [$md: **Current command**]
+        [$md: **Purpose**]
     ]
 
     [td:
-        [: Formatting check]
-        [: `just fmt-check`]
-        [: Formatting for `moth`, `moth-builder-fixture`, `moth-cli`, `moth-host`,
+        [$md: Formatting check]
+        [$md: `just fmt-check`]
+        [$md: Formatting for `moth`, `moth-builder-fixture`, `moth-cli`, `moth-host`,
         `moth-lexical` and `moth-mon`, without writing source]
     ]
 
     [td:
-        [: Clippy]
-        [: `just clippy`]
-        [: Default features and targets for the same six packages]
+        [$md: Clippy]
+        [$md: `just clippy`]
+        [$md: Default features and targets for the same six packages]
     ]
 
     [td:
-        [: Feature lane coverage]
-        [: `just feature-lane-check`]
-        [: Proves every declared Cargo feature has an executing lane, and that no `cfg` names
+        [$md: Feature lane coverage]
+        [$md: `just feature-lane-check`]
+        [$md: Proves every declared Cargo feature has an executing lane, and that no `cfg` names
         a feature that does not exist]
     ]
 
     [td:
-        [: **Rust unit tests**]
-        [: `just validate-unit-tests`]
-        [: Rust unit and subsystem tests across the complete workspace, using
+        [$md: **Rust unit tests**]
+        [$md: `just validate-unit-tests`]
+        [$md: Rust unit and subsystem tests across the complete workspace, using
         the shared Cargo defaults and workspace-unified feature configuration]
     ]
 
     [td:
-        [: Compiler integration tests]
-        [: `cargo run --quiet -- tests --terse`]
-        [: Canonical suite policy followed by end-to-end compiler cases]
+        [$md: Compiler integration tests]
+        [$md: `cargo run --quiet -- tests --terse`]
+        [$md: Canonical suite policy followed by end-to-end compiler cases]
     ]
 
     [td:
-        [: Documentation check]
-        [: `cargo run --quiet -p moth-cli --bin moth -- check docs --terse`]
-        [: Moth docs-source checking inside the routine gate]
+        [$md: Documentation check]
+        [$md: `cargo run --quiet -p moth-cli --bin moth -- check docs --terse`]
+        [$md: Moth docs-source checking inside the routine gate]
     ]
 
     [td:
-        [: Source audit]
-        [: `just source-audit`]
-        [: The one broad-source architecture audit: `cfg!` timer checks, direct
+        [$md: Source audit]
+        [$md: `just source-audit`]
+        [$md: The one broad-source architecture audit: `cfg!` timer checks, direct
         clocks, collector and runtime calls outside the facade, closure
         wrappers, unguarded timer-only fields, obsolete timer macros,
         provisional and hard-coded metric names, and the removed-name
@@ -351,9 +351,9 @@ require that full run.
     ]
 
     [td:
-        [: First-party dependency audit]
-        [: `just first-party-deps`]
-        [: Scoped first-party package and runtime roots must contain no package-manager manifests,
+        [$md: First-party dependency audit]
+        [$md: `just first-party-deps`]
+        [$md: Scoped first-party package and runtime roots must contain no package-manager manifests,
         vendored dependency directories or unapproved lexical JavaScript module-loading forms.
         Cargo metadata also enforces the extracted Rust libraries' dependency direction.
         Invalid runtime imports from a registered module are a distinct rule. Host-driven script
@@ -361,9 +361,9 @@ require that full run.
     ]
 
     [td:
-        [: Cache maintenance]
-        [: `just cache-maintain`]
-        [: After successful checks, prune old timing reports and report a soft
+        [$md: Cache maintenance]
+        [$md: `just cache-maintain`]
+        [$md: After successful checks, prune old timing reports and report a soft
         disk budget while preserving build artifacts and current test reports]
     ]
 ]
@@ -647,63 +647,63 @@ summary, so one failure never stops another from reporting:
 
 [table:
     [th:
-        [: **Gate**]
-        [: **Command**]
+        [$md: **Gate**]
+        [$md: **Command**]
     ]
 
     [td:
-        [: `format`]
-        [: `just ci-gate-format`]
+        [$md: `format`]
+        [$md: `just ci-gate-format`]
     ]
 
     [td:
-        [: `clippy`]
-        [: `just ci-gate-clippy`]
+        [$md: `clippy`]
+        [$md: `just ci-gate-clippy`]
     ]
 
     [td:
-        [: `unit-tests`]
-        [: `just ci-gate-unit-tests`]
+        [$md: `unit-tests`]
+        [$md: `just ci-gate-unit-tests`]
     ]
 
     [td:
-        [: `integration`]
-        [: `just ci-gate-integration`]
+        [$md: `integration`]
+        [$md: `just ci-gate-integration`]
     ]
 
     [td:
-        [: `docs`]
-        [: `just ci-gate-docs`]
+        [$md: `docs`]
+        [$md: `just ci-gate-docs`]
     ]
 
     [td:
-        [: `benchmarks`]
-        [: `just ci-gate-benchmarks`]
+        [$md: `benchmarks`]
+        [$md: `just ci-gate-benchmarks`]
     ]
 
     [td:
-        [: `scaling`]
-        [: `just ci-gate-scaling`]
+        [$md: `scaling`]
+        [$md: `just ci-gate-scaling`]
     ]
 
     [td:
-        [: `timers-erasure`]
-        [: `just ci-gate-timers-erasure`]
+        [$md: `timers-erasure`]
+        [$md: `just ci-gate-timers-erasure`]
     ]
 
     [td:
-        [: `source-audit`]
-        [: `just ci-gate-source-audit`]
+        [$md: `source-audit`]
+        [$md: `just ci-gate-source-audit`]
     ]
 
     [td:
-        [: `first-party-deps`]
-        [: `just ci-gate-first-party-deps`]
+        [$md: `first-party-deps`]
+        [$md: `just ci-gate-first-party-deps`]
     ]
 
     [td:
-        [: `honesty-audit`]
-        [: `just ci-gate-honesty-audit`]
+        [$md: `honesty-audit`]
+        [$md: `just ci-gate-honesty-audit`]
     ]
 ]
 
@@ -815,158 +815,158 @@ the intended cases. A pass with zero selected tests proves nothing.
 
 [table:
     [th:
-        [: **Task**]
-        [: **Command**]
+        [$md: **Task**]
+        [$md: **Command**]
     ]
 
     [td:
-        [: Compile-check one package]
-        [: `cargo check -p <package>`]
+        [$md: Compile-check one package]
+        [$md: `cargo check -p <package>`]
     ]
 
     [td:
-        [: Focused Rust test iteration]
-        [: `cargo test -p <package> <filter>`]
+        [$md: Focused Rust test iteration]
+        [$md: `cargo test -p <package> <filter>`]
     ]
 
     [td:
-        [: Shared identifier and numeric-text rules]
-        [: `cargo test -p moth-lexical`]
+        [$md: Shared identifier and numeric-text rules]
+        [$md: `cargo test -p moth-lexical`]
     ]
 
     [td:
-        [: Standalone MON codec and public API]
-        [: `cargo test -p moth-mon`]
+        [$md: Standalone MON codec and public API]
+        [$md: `cargo test -p moth-mon`]
     ]
 
     [td:
-        [: MON crate documentation examples]
-        [: `cargo test -p moth-mon --doc`]
+        [$md: MON crate documentation examples]
+        [$md: `cargo test -p moth-mon --doc`]
     ]
 
     [td:
-        [: Shared lexical crate documentation examples]
-        [: `cargo test -p moth-lexical --doc`]
+        [$md: Shared lexical crate documentation examples]
+        [$md: `cargo test -p moth-lexical --doc`]
     ]
 
     [td:
-        [: Real-source Moth/MON syntax parity]
-        [: `cargo test -p moth --lib mon_syntax_parity`]
+        [$md: Real-source Moth/MON syntax parity]
+        [$md: `cargo test -p moth --lib mon_syntax_parity`]
     ]
 
     [td:
-        [: Focused feature-gated tests]
-        [: `cargo test -p moth --features <features> <filter>`]
+        [$md: Focused feature-gated tests]
+        [$md: `cargo test -p moth --features <features> <filter>`]
     ]
 
     [td:
-        [: Complete workspace tests when needed]
-        [: `just validate-unit-tests`]
+        [$md: Complete workspace tests when needed]
+        [$md: `just validate-unit-tests`]
     ]
 
     [td:
-        [: One integration case]
-        [: `cargo run --quiet -- tests --case <id> --terse`]
+        [$md: One integration case]
+        [$md: `cargo run --quiet -- tests --case <id> --terse`]
     ]
 
     [td:
-        [: An affected integration family]
-        [: `cargo run --quiet -- tests --tag <tag> --terse`]
+        [$md: An affected integration family]
+        [$md: `cargo run --quiet -- tests --tag <tag> --terse`]
     ]
 
     [td:
-        [: Complete integration suite when needed]
-        [: `moth tests`]
+        [$md: Complete integration suite when needed]
+        [$md: `moth tests`]
     ]
 
     [td:
-        [: Clippy iteration]
-        [: `cargo clippy` or `just clippy`]
+        [$md: Clippy iteration]
+        [$md: `cargo clippy` or `just clippy`]
     ]
 
     [td:
-        [: Standard-feature Clippy]
-        [: `just clippy-features`]
+        [$md: Standard-feature Clippy]
+        [$md: `just clippy-features`]
     ]
 
     [td:
-        [: Feature lane coverage]
-        [: `just feature-lane-check`]
+        [$md: Feature lane coverage]
+        [$md: `just feature-lane-check`]
     ]
 
     [td:
-        [: Every standard feature lane]
-        [: `just test-feature-matrix`]
+        [$md: Every standard feature lane]
+        [$md: `just test-feature-matrix`]
     ]
 
     [td:
-        [: Boracle feature lane]
-        [: `just boracle`]
+        [$md: Boracle feature lane]
+        [$md: `just boracle`]
     ]
 
     [td:
-        [: Boracle campaign lane]
-        [: `just boracle-campaign`]
+        [$md: Boracle campaign lane]
+        [$md: `just boracle-campaign`]
     ]
 
     [td:
-        [: Broad-source architecture audit]
-        [: `just source-audit`]
+        [$md: Broad-source architecture audit]
+        [$md: `just source-audit`]
     ]
 
     [td:
-        [: First-party dependency audit]
-        [: `just first-party-deps`]
+        [$md: First-party dependency audit]
+        [$md: `just first-party-deps`]
     ]
 
     [td:
-        [: Test honesty audit and inventory]
-        [: `just test-honesty-audit`]
+        [$md: Test honesty audit and inventory]
+        [$md: `just test-honesty-audit`]
     ]
 
     [td:
-        [: Durable honesty evidence refresh]
-        [: `just test-honesty-evidence`]
+        [$md: Durable honesty evidence refresh]
+        [$md: `just test-honesty-evidence`]
     ]
 
     [td:
-        [: Docs-source iteration]
-        [: `moth check docs --terse`]
+        [$md: Docs-source iteration]
+        [$md: `moth check docs --terse`]
     ]
 
     [td:
-        [: Bounded benchmark sanity]
-        [: `just bench-ci`]
+        [$md: Bounded benchmark sanity]
+        [$md: `just bench-ci`]
     ]
 
     [td:
-        [: Benchmark-only preflight]
-        [: `just bench-validate`]
+        [$md: Benchmark-only preflight]
+        [$md: `just bench-validate`]
     ]
 
     [td:
-        [: Full CLI benchmark check]
-        [: `just bench-check`]
+        [$md: Full CLI benchmark check]
+        [$md: `just bench-check`]
     ]
 
     [td:
-        [: Full frontend benchmark check]
-        [: `just bench-frontend-check`]
+        [$md: Full frontend benchmark check]
+        [$md: `just bench-frontend-check`]
     ]
 
     [td:
-        [: Documentation release-build iteration]
-        [: `moth build docs --release`]
+        [$md: Documentation release-build iteration]
+        [$md: `moth build docs --release`]
     ]
 
     [td:
-        [: Important feature-branch boundary]
-        [: `just validate`]
+        [$md: Important feature-branch boundary]
+        [$md: `just validate`]
     ]
 
     [td:
-        [: Final merge preparation or a main commit]
-        [: `just validate-full`]
+        [$md: Final merge preparation or a main commit]
+        [$md: `just validate-full`]
     ]
 ]
 

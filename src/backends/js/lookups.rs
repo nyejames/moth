@@ -12,6 +12,7 @@ use crate::backends::js::JsEmitter;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, compiler_errors::InfrastructureFailure,
 };
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::ids::{BlockId, FieldId, FunctionId, LocalId};
 
@@ -32,15 +33,20 @@ impl<'hir> JsEmitter<'hir> {
     }
 
     pub(crate) fn local_name(&self, local_id: LocalId) -> Result<&str, InfrastructureFailure> {
-        self.local_name_by_id
-            .get(&local_id)
-            .map(String::as_str)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::BackendLowering,
-                    format!("JavaScript backend: missing local symbol for {local_id:?}"),
-                )
-            })
+        self.local_symbol(local_id).map(|(name, _)| name.as_str())
+    }
+
+    pub(super) fn local_type(&self, local_id: LocalId) -> Result<TypeId, InfrastructureFailure> {
+        self.local_symbol(local_id).map(|(_, ty)| *ty)
+    }
+
+    fn local_symbol(&self, local_id: LocalId) -> Result<&(String, TypeId), InfrastructureFailure> {
+        self.local_symbols.get(&local_id).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::BackendLowering,
+                format!("JavaScript backend: missing local symbol for {local_id:?}"),
+            )
+        })
     }
 
     pub(crate) fn field_name(&self, field_id: FieldId) -> Result<&str, InfrastructureFailure> {

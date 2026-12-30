@@ -45,28 +45,28 @@ A dependency-bound declaration is never a node in the consumer's local declarati
 
 [@diagrams diagram:
     [in label: Four kinds of edge, four owners]
-    [in caption: One authored path has exactly one role. When a design discussion gets confusing, it is usually because two of these four are being called the same thing.]
+    [in caption: One authored path has exactly one role. When a design discussion gets confusing, it is usually because two of these four are being called the same thing.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../project-graphs-and-modules/]
             [in eyebrow: Stage 0]
             [in title: Structural references]
             Provider references ask which module must exist first. File references ask which file on disk a path points at.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../ast-semantics-and-types/]
             [in eyebrow: Visibility and AST]
             [in title: Dependency symbol bindings]
             Which public names from a provider become usable here, and under which local spellings.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Stage 3]
             [in title: Local ordering edges]

@@ -133,28 +133,28 @@ body receives a separate declared region:
 
 [table:
     [th:
-        [: Target]
-        [: Region activation]
+        [$md: Target]
+        [$md: Region activation]
     ]
     [td:
-        [: Plain `{ ... }` scope]
-        [: One activation when the scope runs]
+        [$md: Plain `{ ... }` scope]
+        [$md: One activation when the scope runs]
     ]
     [td:
-        [: Statement loop]
-        [: Fresh activation for each entered iteration]
+        [$md: Statement loop]
+        [$md: Fresh activation for each entered iteration]
     ]
     [td:
-        [: Binary statement `if`]
-        [: The selected branch only]
+        [$md: Binary statement `if`]
+        [$md: The selected branch only]
     ]
     [td:
-        [: Statement `if` with `case` arms]
-        [: The selected arm only]
+        [$md: Statement `if` with `case` arms]
+        [$md: The selected arm only]
     ]
     [td:
-        [: Statement `if` with `when` arms]
-        [: The selected offer or fallback body only]
+        [$md: Statement `if` with `when` arms]
+        [$md: The selected offer or fallback body only]
     ]
 ]
 
@@ -404,33 +404,33 @@ For a child declared region nested in a parent declared region:
 
 [table:
     [th:
-        [: Retained edge]
-        [: Rule]
+        [$md: Retained edge]
+        [$md: Rule]
     ]
 
     [td:
-        [: child value -> parent value]
-        [: valid]
+        [$md: child value -> parent value]
+        [$md: valid]
     ]
 
     [td:
-        [: child value -> same-child value]
-        [: valid]
+        [$md: child value -> same-child value]
+        [$md: valid]
     ]
 
     [td:
-        [: parent value -> child value]
-        [: invalid]
+        [$md: parent value -> child value]
+        [$md: invalid]
     ]
 
     [td:
-        [: sibling value -> value owned by a sibling declared region]
-        [: invalid]
+        [$md: sibling value -> value owned by a sibling declared region]
+        [$md: invalid]
     ]
 
     [td:
-        [: child value -> unrelated shorter-lived value]
-        [: invalid]
+        [$md: child value -> unrelated shorter-lived value]
+        [$md: invalid]
     ]
 ]
 

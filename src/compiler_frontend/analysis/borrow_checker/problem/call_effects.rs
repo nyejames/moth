@@ -330,7 +330,12 @@ impl<'a> FunctionProblemBuilder<'a> {
                 _ => unknown,
             };
             let opaque_stores = match CollectionBuiltinOp::from_external_function_id(*id) {
-                Some(operation) => success && operation.requires_mutable_receiver(),
+                // Encoding writes bytes, not edges to any of the operands.
+                Some(operation) => {
+                    success
+                        && operation.requires_mutable_receiver()
+                        && !operation.is_byte_encoding()
+                }
                 None => accesses.contains(&AccessKind::Exclusive),
             };
             return Ok((accesses, provenance, opaque_stores));

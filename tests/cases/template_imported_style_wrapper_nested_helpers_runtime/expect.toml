@@ -1,13 +1,12 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
+rendered_output_exact = """
+template_imported_style_wrapper_nested_helpers_runtime <table style=" border-collapse: collapse; border: 1px solid;">
+        \n<tr><td>A</td></tr><tr><td>B</td></tr>
+</table>"""
 
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = [
-    "<div id=\"moth-slot-0\"></div>",
-    "template_imported_style_wrapper_nested_helpers_runtime",
-    "border-collapse: collapse;",
-    "<td>",
-]
+must_contain = ["<div id=\"moth-slot-0\"></div>"]

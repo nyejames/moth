@@ -158,7 +158,8 @@ Do not rely on pipe-table text rendering as a table.
 
 ### Related content formats
 
-Moth template `.mtf` files use an implicit compile-time `$md` template.
+A Moth template `.mtf` file uses implicit compile-time `$md` for its
+synthetic outer body only. In an authored child, request `$md` explicitly.
 
 Plain `.md` files use the separate raw Markdown content path and do not understand `@#id` section markers.
 

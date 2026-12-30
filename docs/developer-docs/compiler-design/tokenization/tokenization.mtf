@@ -20,18 +20,18 @@ A lexer might emit a sequence in this spirit:
 
 [table:
     [th:
-        [: Spelling]
-        [: Kind family]
+        [$md: Spelling]
+        [$md: Kind family]
     ]
 
     [td:
-        [: `@greeting`]
-        [: `Path`, a handle into the file's path table]
+        [$md: `@greeting`]
+        [$md: `Path`, a handle into the file's path table]
     ]
 
     [td:
-        [: `greet`]
-        [: `Symbol`, a handle into the string table]
+        [$md: `greet`]
+        [$md: `Symbol`, a handle into the string table]
     ]
 
 ]
@@ -71,48 +71,48 @@ The greeting project uses `.moth` files. Document kinds still matter because the
 
 [@diagrams diagram:
     [in label: Three source kinds, one semantic pipeline]
-    [in caption: Each source kind gets its own way in. After preparation they all look like ordinary declarations, so no later stage needs a document dialect.]
+    [in caption: Each source kind gets its own way in. After preparation they all look like ordinary declarations, so no later stage needs a document dialect.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Entry]
             [in title: Three ways in]
             Each source kind starts in the lexical mode that suits it.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Entry preparation]
-                [@diagrams fanout:
-                [@diagrams detail:
+                [in label: Entry preparation][
+                @diagrams fanout:
+                [@diagrams detail, $md:
                     [in href: ./]
                     `.moth` starts in code mode
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../templates-and-tir/]
                     `.mtf` starts inside a template body
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     `.md` is prepared before tokenizing
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../declarations-dependencies-and-ordering/]
             [in eyebrow: Converged]
             [in title: One ordinary declaration]
             Both document kinds supply a private `content #String` constant.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../ast-semantics-and-types/]
             [in eyebrow: Shared]
             [in title: The same later stages]

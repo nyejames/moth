@@ -290,53 +290,53 @@ The component may use any private allocation or garbage-collection strategy. Tha
 
 [table:
     [th:
-        [: Fact]
-        [: WIT value-only V1]
+        [$md: Fact]
+        [$md: WIT value-only V1]
     ]
 
     [td:
-        [: Parameter source access]
-        [: Shared read]
+        [$md: Parameter source access]
+        [$md: Shared read]
     ]
 
     [td:
-        [: Boundary crossing]
-        [: Independent semantic value]
+        [$md: Boundary crossing]
+        [$md: Independent semantic value]
     ]
 
     [td:
-        [: Retained Moth reference]
-        [: Never]
+        [$md: Retained Moth reference]
+        [$md: Never]
     ]
 
     [td:
-        [: Result provenance]
-        [: Independent result graph]
+        [$md: Result provenance]
+        [$md: Independent result graph]
     ]
 
     [td:
-        [: Result aliases an argument]
-        [: Never]
+        [$md: Result aliases an argument]
+        [$md: Never]
     ]
 
     [td:
-        [: Source call consumes argument]
-        [: Never]
+        [$md: Source call consumes argument]
+        [$md: Never]
     ]
 
     [td:
-        [: Destruction responsibility crosses]
-        [: Never]
+        [$md: Destruction responsibility crosses]
+        [$md: Never]
     ]
 
     [td:
-        [: External lifetime owner]
-        [: Component-private]
+        [$md: External lifetime owner]
+        [$md: Component-private]
     ]
 
     [td:
-        [: Cross-runtime allocation cycle]
-        [: Impossible by contract]
+        [$md: Cross-runtime allocation cycle]
+        [$md: Impossible by contract]
     ]
 ]
 

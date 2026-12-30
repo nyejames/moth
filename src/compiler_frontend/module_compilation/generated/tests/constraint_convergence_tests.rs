@@ -851,6 +851,44 @@ ordered = compare(true, [1, 2], 1, 2)
 }
 
 #[test]
+fn byte_encoding_preserves_collection_evidence_through_recovery() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = r#"
+decode {must NOT_SUSPEND, data [Byte] -> U16:
+    return data.get_le(0) catch then 0
+}
+answer = decode([1, 2])
+"#;
+    if let CompilationOutcome::Diagnosed(reports) = compile_handler_proof_fixture(source) {
+        panic!("an immediate collection read does not suspend: {reports:?}");
+    }
+    // Recovery handles the typed error. Like ordinary get, the erased collection
+    // registration still supplies no proof about traps or fast arithmetic.
+    for (constraint, reason) in [
+        (
+            "NOT_FAIL",
+            "invalid_source_constraint.unknown_trap_evidence",
+        ),
+        (
+            "NOT_USE_FAST_MATH",
+            "invalid_source_constraint.unknown_fast_evidence",
+        ),
+    ] {
+        let constrained = source.replace("NOT_SUSPEND", constraint);
+        let CompilationOutcome::Diagnosed(reports) = compile_handler_proof_fixture(&constrained)
+        else {
+            panic!("the collection contract cannot establish {constraint}");
+        };
+        assert_eq!(reports.counts().errors, 1, "{reports:?}");
+        let (_, diagnostic) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .unwrap();
+        assert_eq!(diagnostic.reason_key(), Some(reason), "{reports:?}");
+    }
+}
+
+#[test]
 fn plain_unknown_external_call_is_fast_and_trapping_but_not_failing() {
     let mut module = HirModule::new();
     module.regions = vec![HirRegion::lexical(RegionId(0), None)];

@@ -49,6 +49,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_places::{
     place_expression_is_mutable, root_binding_name_of_place,
 };
 use crate::compiler_frontend::ast::field_access::{ParsedPostfixExpression, parse_field_access};
+use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext;
 use crate::compiler_frontend::ast::numeric_construction::{
     AssignmentContinuation, CompoundAssignmentContinuation, DeferredAssignmentTarget,
     NumericContinuation, NumericContinuationId, StatementExpression, deferred_numeric_expression,
@@ -603,6 +604,11 @@ fn build_mutation_from_target(
                     },
                     false,
                 )
+                // The assignment target, not the enclosing function's return contract,
+                // supplies the immediate result type of a contextual call on the RHS.
+                .with_generic_call_receiver(GenericCallExpectedContext::ImmediateResult(
+                    std::slice::from_ref(&target_type_id),
+                ))
                 .with_numeric_deferral_owner();
                 create_expression_with_trailing_newline_policy(input)
             };

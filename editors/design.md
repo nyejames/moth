@@ -61,7 +61,7 @@ Prefer the grammar DSL. Use a small external C scanner only where tests demonstr
 
 Moth syntax owns all outer delimiters, even when a formatter body contains another language. In ordinary code, `--` begins a line comment. An adjacent `--[` that starts a code line opens a documentation template instead. In a template head, `--` always begins a comment, which ends at the line break or before the bracket that closes the head. In a template body `--` is content. Braces, strings, backticks and colons obey the active mode. A quoted Moth string can contribute literal bracket characters. Raw text must not be retokenized as expressions because of a receiving type.
 
-Recognise a formatter in its authored head, including a head with a wrapper, insert or control suffix. The formatter applies to its own body, not the head or arbitrary descendants. In an `.mtf` file, the implicit outer body and nested constructions with no explicit formatter default to Moth Markdown. Explicit nested formatters override that default. Outside that file kind, do not infer inherited formatting beyond the canonical contract.
+Recognise a formatter in its authored head, including a head with a wrapper, insert or control suffix. The formatter applies to its own body, not the head or descendants. Only the implicit outer `.mtf` body defaults to Moth Markdown. Nested constructions select guests by the same rules as `.moth`; they don't inherit a formatter.
 
 V1 classification:
 

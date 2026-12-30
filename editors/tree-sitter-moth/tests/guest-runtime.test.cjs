@@ -607,6 +607,46 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
         } finally { incremental.delete(); fresh.delete(); root.delete(); }
     });
 
+    await t.test("removing a guard or loop formatter matches a fresh parse and clears its markup", () => {
+        let source = "# Outer @#outer\n[$md, if from title:Guard @#guard]\n" +
+            "[$md, loop from [String] |item|:Loop @#loop]";
+        let root = host.parser.parse(source);
+        const incremental = new GuestSession(assets);
+        const fresh = new GuestSession(assets);
+
+        function compare(labels, edits) {
+            const baseline = host.parser.parse(source);
+            try {
+                assert.equal(baseline.rootNode.hasError, false, baseline.rootNode.toString());
+                assert.equal(root.rootNode.toString(), baseline.rootNode.toString());
+                assert.equal(probe(host.native, registry.mtf.symbol, source).tree, baseline.rootNode.toString());
+                const current = incremental.update([...guestUnits(root.rootNode)], source, edits);
+                const reference = fresh.update([...guestUnits(baseline.rootNode)], source);
+                assert.deepEqual(concreteSnapshot(current), concreteSnapshot(reference));
+                assert.deepEqual(current.captures.filter(({ name }) => name === "label").map(({ range }) =>
+                    source.slice(range.startIndex, range.endIndex)), labels);
+            } finally { baseline.delete(); }
+        }
+
+        try {
+            compare(["@#outer", "@#guard", "@#loop"]);
+            for (const [before, after, labels] of [
+                ["$md, if from", "if from", ["@#outer", "@#loop"]],
+                ["$md, loop from", "loop from", ["@#outer"]],
+                ["if from", "$md, if from", ["@#outer", "@#guard"]],
+                ["loop from", "$md, loop from", ["@#outer", "@#guard", "@#loop"]],
+            ]) {
+                const [next, edit] = oneEdit(source, before, after);
+                const old = root;
+                old.edit(edit);
+                root = host.parser.parse(next, old);
+                old.delete();
+                source = next;
+                compare(labels, [edit]);
+            }
+        } finally { incremental.delete(); fresh.delete(); root.delete(); }
+    });
+
     await t.test("a failed guest query releases old and partial new trees", () => {
         const source = '[$md:**heading**][$css:color: red;][$html:<b>guest</b>]';
         const root = host.parser.parse(source);

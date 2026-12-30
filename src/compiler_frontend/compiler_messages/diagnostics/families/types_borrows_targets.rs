@@ -158,6 +158,7 @@ unit_code! {
         CustomTypeEquality = 29,
         ReverseTextIteration = 30,
         RuntimeHtmlEscaping = 31,
+        ByteEncoding = 32,
     }
 }
 

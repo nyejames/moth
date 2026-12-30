@@ -74,3 +74,21 @@ the literal's type:
 This works because the type of `1` can still be chosen. It doesn't let a
 later use type an otherwise unresolved `empty()` call. Moth never
 searches function bodies, matching traits or backends for a type.
+
+### Typing a byte read
+
+A byte collection read takes its scalar type from an immediate destination,
+such as a typed binding or return slot. A later use cannot choose the width:
+
+[codeblock, $code "moth":
+    read_count {
+        data [Byte] -> U16, Error!
+    :
+        count U16 = data.get_le(0)!
+        return count
+    }
+]
+
+The binding gives `count` its type and supplies the read width. Without a
+typed destination, `count = data.get_le(0)!` is rejected even when the
+enclosing function returns `U16`.

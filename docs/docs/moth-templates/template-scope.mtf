@@ -75,24 +75,27 @@ The qualified expression inserts the helper's string.
 
 ### Nested templates
 
-In a `.mtf` file, ordinary nested bodies, `if from` guards and `loop from`
-slot loops default to `$md` even inside a `$html` template. An explicit
-formatter such as `$raw` overrides the default for its own body.
+Only the synthetic outer body gets `$md` automatically. Every authored
+template, including an `if from` guard or `loop from` slot loop, follows
+ordinary `.moth` rules. A parent formatter doesn't apply to the child's
+authored body. Give the child its own `$md` when it needs Markdown.
 
 [codeblock, $code "text":
     [$raw: <div>Raw HTML output</div>]
 ]
 
-An `in` insert doesn't inherit Markdown. For example, if a wrapper has a
-`summary` slot, these inserts supply different text:
+Here `$raw` preserves whitespace. It isn't needed to turn Markdown off.
+An `in` insert or typed value slot doesn't change the formatting rule.
+For a wrapper with a `summary` slot, these inserts supply different text:
 
 [codeblock, $code "text":
     [in summary:**bold**]
     [in summary, $md:**bold**]
 ]
 
-The first supplies the literal `**bold**`. The second requests Markdown
-and supplies `<p><strong>bold</strong></p>`.
+The first supplies the literal `**bold**`. The second supplies
+`<p><strong>bold</strong></p>`. A whole-value insert such as `["[in summary, text]"]`
+passes the value without formatting it.
 
 ### Constants versus runtime values
 

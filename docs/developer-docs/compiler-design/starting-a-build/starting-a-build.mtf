@@ -42,61 +42,61 @@ The three commands also differ in how far they run:
 
 [@diagrams diagram:
     [in label: What is already decided before @config.moth opens]
-    [in caption: Each step narrows what the project is allowed to be. By the time any page source is read, the set of legal source kinds, packages and targets is already fixed.]
+    [in caption: Each step narrows what the project is allowed to be. By the time any page source is read, the set of legal source kinds, packages and targets is already fixed.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: First]
             [in title: The command]
             `build`, `dev` or `check` picks the artefact builder, the build profile, tooling overlays, explicit inputs and target intent.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Second]
             [in title: The capability surface]
             The selected builder publishes what this project may use.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Published before any source is read]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Published before any source is read][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ./]
                     Config schemas
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../project-graphs-and-modules/]
                     Available packages
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../tokenization/]
                     Supported source kinds
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../target-planning-and-validation/]
                     Target affinity metadata
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Third]
             [in title: Bootstrap facts]
             Only now does `@config.moth` compile through the single config service, producing folded project and builder facts plus separate bootstrap input-contract results.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../project-graphs-and-modules/]
             [in eyebrow: Then]
             [in title: Stage 0 discovery]
@@ -211,23 +211,23 @@ Draw the line early and keep it sharp.
 
 [table:
     [th:
-        [: Owner]
-        [: Responsibility]
+        [$md: Owner]
+        [$md: Responsibility]
     ]
 
     [td:
-        [: Build system]
-        [: discovers source, builds graphs, schedules modules, plans entries, writes outputs]
+        [$md: Build system]
+        [$md: discovers source, builds graphs, schedules modules, plans entries, writes outputs]
     ]
 
     [td:
-        [: Compiler]
-        [: prepares syntax, binds interfaces, checks semantics, lowers HIR, validates access and target contracts over explicit inputs]
+        [$md: Compiler]
+        [$md: prepares syntax, binds interfaces, checks semantics, lowers HIR, validates access and target contracts over explicit inputs]
     ]
 
     [td:
-        [: Builder]
-        [: assembles successful artefacts into project-shaped outputs after compilation succeeds and maps stable source semantics to platform-specific artefacts]
+        [$md: Builder]
+        [$md: assembles successful artefacts into project-shaped outputs after compilation succeeds and maps stable source semantics to platform-specific artefacts]
     ]
 ]
 

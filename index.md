@@ -40,6 +40,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [identifier.rs](crates/moth-lexical/src/identifier.rs): Unicode identifier shape and reserved user-name checks.
     - [words.rs](crates/moth-lexical/src/words.rs): shared source-word identities, presentation categories and reservation inventory.
     - [numeric module map](crates/moth-lexical/src/numeric/mod.rs): [grammar.rs](crates/moth-lexical/src/numeric/grammar.rs) spelling and normalisation, [parse.rs](crates/moth-lexical/src/numeric/parse.rs) destination materialisation, [format.rs](crates/moth-lexical/src/numeric/format.rs) precision-aware formatting and [binary16.rs](crates/moth-lexical/src/numeric/binary16.rs) finite F16 conversion.
+    - [byte_encoding.rs](crates/moth-lexical/src/numeric/byte_encoding.rs): fixed-width scalar encoding and finite decoding in either byte order.
     - [precision.rs](crates/moth-lexical/src/numeric/precision.rs), [fixed_scalar.rs](crates/moth-lexical/src/numeric/fixed_scalar.rs) and [decimal.rs](crates/moth-lexical/src/numeric/decimal.rs): exact binary precision and fixed scalar identities, plus borrowed Dec scale/text facts. Compiler typing and arbitrary-precision arithmetic stay in `moth`.
 - [moth-mon entry](crates/moth-mon/src/lib.rs): standalone literal-data codec and canonical Rust API documentation, depending on `moth-lexical` rather than the compiler.
     - [reader.rs](crates/moth-mon/src/reader.rs), [writer.rs](crates/moth-mon/src/writer.rs): literal decoding and completed encoding for records, contextual variants, bracket sequences and maps.
@@ -152,7 +153,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [external_packages](src/compiler_frontend/external_packages/): virtual package registry, external IDs. kw: @core, @builder, opaque.
     - [scalar_bindings.rs](src/compiler_frontend/external_packages/scalar_bindings.rs): trusted semantic signatures, concrete numeric tuples and checked JS and Wasm adapters.
 - [builtins](src/compiler_frontend/builtins/): compiler-owned types/ops/casts/runtime error metadata.
-    - [member_rules.rs](src/compiler_frontend/builtins/member_rules.rs): shared allocation-free collection/map argument, success-slot and fallibility rules for AST construction and HIR validation.
+    - [member_rules.rs](src/compiler_frontend/builtins/member_rules.rs): shared collection/map arguments, success slots and fallibility for AST construction and HIR validation. Owns scalar eligibility and width for byte encoding.
 - [style_directives](src/compiler_frontend/style_directives/): frontend-owned template and source directive registry, operand capture, statement constraints, region labels and runtime fragment attachment.
 - [datatypes](src/compiler_frontend/datatypes/): TypeEnvironment/TypeId semantic identity; authored type syntax lives in [parsed.rs](src/compiler_frontend/datatypes/parsed.rs).
     - [generic_parameters.rs](src/compiler_frontend/datatypes/generic_parameters.rs): reusable limits, closed numeric families, named signature parameters and occurrence-only direct trait inputs.
@@ -262,6 +263,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [required_calls.rs](src/compiler_frontend/ast/const_values/required_calls.rs) discovers resolved source const calls in typed expressions, including template payloads, for initializer and default preparation.
     - [binding.rs](src/compiler_frontend/ast/const_values/binding.rs): binds constant initialisers and publishes completed values separately from open template contracts.
     - [const_execution](src/compiler_frontend/ast/const_values/const_execution/): Stage 4 const body preparation, frame execution and required-call replacement. [storage.rs](src/compiler_frontend/ast/const_values/const_execution/storage.rs) separates attempt-local binding cells, aggregate allocations, projection locations and mutation permissions. [tests/](src/compiler_frontend/ast/const_values/const_execution/tests/) covers storage, publication and result accounting.
+        - [places.rs](src/compiler_frontend/ast/const_values/const_execution/places.rs): const collection access and mutation, including whole-scalar byte reads and writes.
 - [generic_bounds.rs](src/compiler_frontend/ast/generic_bounds.rs): checks selected arguments against closed families and static trait evidence.
 
 ## HIR + analysis
@@ -308,6 +310,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [value_use.rs](src/backends/js/value_use.rs): pre-emission text storage planning and value transport across Moth and host boundaries.
     - [runtime/numeric.rs](src/backends/js/runtime/numeric.rs): demand-emitted numeric helpers, including explicit-precision external binary-float validation with carrier rejection before rounding.
     - [runtime](src/backends/js/runtime/): helpers for strings/maps/casts.
+        - [collections.rs](src/backends/js/runtime/collections.rs): demand-emitted collection helpers, including typed byte access and shared scalar scratch storage.
         - [float_power.js](src/backends/js/runtime/float_power.js): demand-emitted fdlibm binary64 power shared by checked Float32/Float64 operations.
     - [package_bindings/core](src/backends/js/package_bindings/core/mod.rs): demand-emitted Core package helpers and their first-party inventory. [math.rs](src/backends/js/package_bindings/core/math.rs) holds the sequential `fast_hypot` body.
 - [Wasm backend](src/backends/wasm/): experimental core Wasm. kw — HIR→LIR, linear memory, emit.

@@ -2717,6 +2717,82 @@ fn builtin_cast_shape_diagnostic_preserves_stable_code_and_rendering() {
 }
 
 #[test]
+fn byte_encoding_diagnostics_distinguish_source_repairs() {
+    let mut string_table = StringTable::new();
+    for (reason, method, key, repair) in [
+        (
+            InvalidBuiltinCallReason::ByteReadTypeRequired,
+            "get_be",
+            "invalid_builtin_call.byte_read_type_required",
+            "`x U16 = data.get_be(0)!`",
+        ),
+        (
+            InvalidBuiltinCallReason::ByteWriteTypeRequired,
+            "push_le",
+            "invalid_builtin_call.byte_write_type_required",
+            "`~data.push_le(n)`",
+        ),
+        (
+            InvalidBuiltinCallReason::ByteWriteTypeRequired,
+            "push_be",
+            "invalid_builtin_call.byte_write_type_required",
+            "`~data.push_be(n)`",
+        ),
+        (
+            InvalidBuiltinCallReason::ByteWriteTypeRequired,
+            "set_le",
+            "invalid_builtin_call.byte_write_type_required",
+            "`~data.set_le(offset, n)!`",
+        ),
+        (
+            InvalidBuiltinCallReason::ByteWriteTypeRequired,
+            "set_be",
+            "invalid_builtin_call.byte_write_type_required",
+            "`~data.set_be(offset, n)!`",
+        ),
+        (
+            InvalidBuiltinCallReason::ByteReadNotWritable,
+            "get_le",
+            "invalid_builtin_call.byte_read_not_writable",
+            "`~data.set_le(offset, value)!`",
+        ),
+        (
+            InvalidBuiltinCallReason::ByteReadNotWritable,
+            "get_be",
+            "invalid_builtin_call.byte_read_not_writable",
+            "`~data.set_be(offset, value)!`",
+        ),
+        (
+            InvalidBuiltinCallReason::InvalidByteScalar,
+            "set_le",
+            "invalid_builtin_call.invalid_byte_scalar",
+            "Use ordinary `get`, `set` or `push` for raw `Byte` values.",
+        ),
+        (
+            InvalidBuiltinCallReason::ByteReceiverRequired,
+            "get_le",
+            "invalid_builtin_call.byte_receiver_required",
+            "requires a `[Byte]` or `[N Byte]` receiver",
+        ),
+    ] {
+        let method_name = string_table.intern(method);
+        let draft = calls_data::invalid_builtin_call(reason, Some(method_name), None);
+        let compact = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let view = compact.first().expect("byte call draft compacts");
+        assert_eq!(view.descriptor().code, "MOTH-RULE-0046");
+        assert_eq!(view.reason_key(), Some(key));
+        let rendered =
+            format_terse_diagnostic_view(view, DiagnosticRenderContext::new(&string_table));
+        assert!(rendered.contains(method), "{rendered}");
+        assert!(rendered.contains(repair), "{rendered}");
+        if reason == InvalidBuiltinCallReason::ByteWriteTypeRequired {
+            assert!(rendered.contains("`n U16 = 42`"), "{rendered}");
+            assert!(rendered.contains("`n F32 = 1.25`"), "{rendered}");
+        }
+    }
+}
+
+#[test]
 fn extra_positional_argument_renders_counts_and_removal_guidance() {
     let mut string_table = StringTable::new();
     let callee = string_table.intern("add");

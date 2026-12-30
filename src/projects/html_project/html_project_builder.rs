@@ -411,18 +411,7 @@ impl HtmlProjectBuilder {
         runtime_plan: &mut HtmlExternalRuntimeEmissionPlan,
     ) -> Result<Vec<OutputFile>, PreparedFailure> {
         let HtmlModuleCompileContext {
-            entry:
-                ProjectEntry {
-                    module,
-                    reachability,
-                    external_imports,
-                    linked_modules,
-                    source_function_names,
-                    module_private_function_names,
-                    generated_function_names,
-                    all_generated_function_names,
-                    ..
-                },
+            entry,
             slot_plan,
             route,
             structural_url_renderer,
@@ -432,7 +421,8 @@ impl HtmlProjectBuilder {
             wasm_enabled,
         } = context;
 
-        let entry_metadata = module
+        let entry_metadata = entry
+            .module
             .metadata
             .require_entry("HTML module artefact compilation")?;
 
@@ -444,91 +434,22 @@ impl HtmlProjectBuilder {
         } else {
             BackendTarget::Js
         };
-        {
-            let mut diagnostic_strings = backend_context.diagnostic_strings();
-            validate_hir_external_package_support(
-                reachability,
-                module.link_facts.external_package_registry.as_ref(),
-                external_imports,
-                backend_target,
-                &mut diagnostic_strings,
-            )
-            .map_err(|diagnostic| {
-                capture_module_diagnostic(
-                    diagnostic,
-                    None,
-                    &module.executable.type_environment,
-                    &module.executable.path_table,
-                    diagnostic_strings.strings(),
-                )
-            })?;
-        }
-
-        {
-            let mut diagnostic_strings = backend_context.diagnostic_strings();
-            validate_hir_backend_feature_support(
-                BackendFeatureValidationInput {
-                    hir: &module.executable.hir,
-                    reachability,
-                    target: backend_target,
-                    type_environment: Some(&module.executable.type_environment),
-                },
-                &mut diagnostic_strings,
-            )
-            .map_err(|diagnostic| {
-                capture_module_diagnostic(
-                    diagnostic,
-                    None,
-                    &module.executable.type_environment,
-                    &module.executable.path_table,
-                    diagnostic_strings.strings(),
-                )
-            })?;
-        }
-
-        for linked in &linked_modules {
-            {
-                let mut diagnostic_strings = backend_context.diagnostic_strings();
-                validate_hir_external_package_support(
-                    linked.reachability,
-                    linked.module.link_facts.external_package_registry.as_ref(),
-                    external_imports,
-                    backend_target,
-                    &mut diagnostic_strings,
-                )
-                .map_err(|diagnostic| {
-                    capture_module_diagnostic(
-                        diagnostic,
-                        linked.diagnostic_source_owner(),
-                        &linked.module.executable.type_environment,
-                        &linked.module.executable.path_table,
-                        diagnostic_strings.strings(),
-                    )
-                })?;
-            }
-
-            {
-                let mut diagnostic_strings = backend_context.diagnostic_strings();
-                validate_hir_backend_feature_support(
-                    BackendFeatureValidationInput {
-                        hir: &linked.module.executable.hir,
-                        reachability: linked.reachability,
-                        target: backend_target,
-                        type_environment: Some(&linked.module.executable.type_environment),
-                    },
-                    &mut diagnostic_strings,
-                )
-                .map_err(|diagnostic| {
-                    capture_module_diagnostic(
-                        diagnostic,
-                        linked.diagnostic_source_owner(),
-                        &linked.module.executable.type_environment,
-                        &linked.module.executable.path_table,
-                        diagnostic_strings.strings(),
-                    )
-                })?;
-            }
-        }
+        validate_entry_support(
+            &entry,
+            backend_target,
+            &mut backend_context.diagnostic_strings(),
+        )?;
+        let ProjectEntry {
+            module,
+            reachability,
+            external_imports,
+            linked_modules,
+            source_function_names,
+            module_private_function_names,
+            generated_function_names,
+            all_generated_function_names,
+            ..
+        } = entry;
 
         // Call-target gate: runs after every linked module passed its own shape validation, so a
         // callee's specific diagnostic keeps precedence over this call-site rejection.
@@ -593,7 +514,52 @@ impl HtmlProjectBuilder {
     }
 }
 
-/// Check the outputs which every build of these entries shares.
+/// Check entry and linked calls in build order, retaining each diagnostic's source owner.
+fn validate_entry_support(
+    entry: &ProjectEntry<'_>,
+    target: BackendTarget,
+    strings: &mut DiagnosticStringBuilder,
+) -> Result<(), PreparedFailure> {
+    let modules = std::iter::once((entry.module, entry.reachability, None)).chain(
+        entry
+            .linked_modules
+            .iter()
+            .map(|linked| (linked.module, linked.reachability, Some(linked))),
+    );
+    for (module, reachability, linked) in modules {
+        let executable = &module.executable;
+        let result = validate_hir_external_package_support(
+            reachability,
+            module.link_facts.external_package_registry.as_ref(),
+            entry.external_imports,
+            target,
+            strings,
+        )
+        .and_then(|()| {
+            validate_hir_backend_feature_support(
+                BackendFeatureValidationInput {
+                    hir: &executable.hir,
+                    reachability,
+                    target,
+                    type_environment: Some(&executable.type_environment),
+                },
+                strings,
+            )
+        });
+        if let Err(diagnostic) = result {
+            return Err(capture_module_diagnostic(
+                diagnostic,
+                linked.and_then(|owner| owner.diagnostic_source_owner()),
+                &executable.type_environment,
+                &executable.path_table,
+                strings.strings(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Check the outputs shared by both HTML targets without choosing a backend.
 fn check_html_site(
     compilation: &ProjectCompilation,
     config: &Config,

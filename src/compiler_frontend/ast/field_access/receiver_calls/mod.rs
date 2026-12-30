@@ -22,7 +22,7 @@ mod shared;
 mod source_methods;
 
 pub(super) use generic_bound_methods::{
-    replayed_bound_method_parameters, replayed_bound_receiver_type, replays_bound_method,
+    replayed_bound_method_contract, replayed_bound_receiver_type, replays_bound_method,
 };
 pub(super) use shared::{finish_pending_receiver_call_expression, recover_pending_producer};
 pub(crate) use source_methods::{

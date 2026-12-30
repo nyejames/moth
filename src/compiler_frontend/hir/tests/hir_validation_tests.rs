@@ -9,6 +9,7 @@ use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, No
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::builtins::ByteOrder;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -28,7 +29,9 @@ use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::datatypes::numeric_operators::{NumericOperator, NumericSemantics};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
-use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::external_packages::{
+    CallTarget, ExternalFunctionId, ExternalPackageRegistry,
+};
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirProjection;
 use crate::compiler_frontend::hir::expressions::{
@@ -37,6 +40,9 @@ use crate::compiler_frontend::hir::expressions::{
 };
 use crate::compiler_frontend::hir::functions::{HirFunctionOrigin, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::hir_builder::validate_module_for_tests;
+use crate::compiler_frontend::hir::hir_side_table::{
+    CallOperandCallee, CallOperandDispatch, CallOperandStage, CallOperandStageKind,
+};
 use crate::compiler_frontend::hir::ids::{
     BlockId, ChoiceId, FieldId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId, StructId,
 };
@@ -52,7 +58,7 @@ use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern, HirRelati
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::regions::HirRegion;
 use crate::compiler_frontend::hir::statements::{
-    HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
+    CallOperandKey, HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
 };
 use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
 use crate::compiler_frontend::hir::terminators::{
@@ -1085,7 +1091,6 @@ fn validator_accepts_rvalue_load_and_checks_load_copy_place_types() {
 
 #[test]
 fn validator_requires_proven_append_bound_type_and_private_receiver() {
-    use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
     use crate::compiler_frontend::hir::expression_store::HirValueRange;
     use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
 
@@ -1187,6 +1192,356 @@ fn validator_requires_proven_append_bound_type_and_private_receiver() {
             assert!(error.message.contains(expected), "{}", error.message);
         } else {
             result.expect("private, correctly typed and bounded append is valid");
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CollectionCallDelivery {
+    Statement,
+    Invoke(Option<TypeId>),
+    Never,
+}
+
+#[derive(Clone, Copy)]
+struct ByteCollectionCall<'a> {
+    operation: ExternalFunctionId,
+    element: TypeId,
+    capacity: Option<usize>,
+    receiver_kind: ValueKind,
+    arguments: &'a [TypeId],
+    success: Option<TypeId>,
+    delivery: CollectionCallDelivery,
+}
+
+/// Construct direct typed HIR so incorrect slots reach validation without AST rejecting them.
+fn byte_collection_call_fixture(
+    call: ByteCollectionCall<'_>,
+) -> (StringTable, HirModule, TypeEnvironment) {
+    let (strings, mut module, mut types) = minimal_lowered_hir_module();
+    let entry_index = start_entry_block_index(&module);
+    let entry = module.blocks[entry_index].id;
+    let region = module.blocks[entry_index].region;
+    let receiver_type = types.intern_collection(call.element, call.capacity);
+    let mut operands = vec![];
+    for (slot, ty) in std::iter::once(receiver_type)
+        .chain(call.arguments.iter().copied())
+        .enumerate()
+    {
+        let local = LocalId(9010 + slot as u32);
+        add_entry_parameter(&mut module, local, ty, true);
+        let kind = if slot == 0 {
+            call.receiver_kind
+        } else {
+            // Shared arguments can load existing places. Their slot, not the load kind,
+            // prevents the schedule from reserving them for exclusive access.
+            ValueKind::Place
+        };
+        operands.push(append_hir_expression(
+            &mut module,
+            HirExpressionKind::Load(HirPlace::local(local)),
+            ty,
+            region,
+            kind,
+        ));
+    }
+    let args = module.expressions.append_values(&operands, None).unwrap();
+    let target = CallTarget::External(call.operation);
+    let result = LocalId(9000);
+    match call.delivery {
+        CollectionCallDelivery::Statement => {
+            if let Some(ty) = call.success {
+                add_local(&mut module, entry, result, ty);
+            }
+            append_entry_statement(
+                &mut module,
+                entry,
+                HirStatementKind::Call {
+                    target,
+                    args,
+                    results: call
+                        .success
+                        .map(|_| HirLocalDestination::Define(result))
+                        .into_iter()
+                        .collect(),
+                },
+            );
+        }
+        CollectionCallDelivery::Invoke(error_override) => {
+            let success = append_failure_block(&mut module, region, vec![]);
+            if let Some(ty) = call.success {
+                add_local(&mut module, success, result, ty);
+            }
+            let failure = append_failure_block(&mut module, region, vec![]);
+            let error_result = LocalId(9001);
+            let builtin_error = builtin_error_type_id(&mut types);
+            add_local(
+                &mut module,
+                failure,
+                error_result,
+                error_override.unwrap_or(builtin_error),
+            );
+            module.blocks[entry_index].terminator = HirTerminator::Invoke {
+                id: HirNodeId(9000),
+                span: None,
+                operation: HirFallibleOperation::Call { target, args },
+                success,
+                success_results: call.success.map(|_| result).into_iter().collect(),
+                failure,
+                error_result,
+            };
+        }
+        CollectionCallDelivery::Never => {
+            module.blocks[entry_index].terminator = HirTerminator::NeverCall { target, args };
+        }
+    }
+    (strings, module, types)
+}
+
+fn assert_byte_collection_channels(call: ByteCollectionCall<'_>, expected: Option<&str>) {
+    let (strings, module, types) = byte_collection_call_fixture(call);
+    let result =
+        validate_module_for_tests(&module, &strings, &types, &ExternalPackageRegistry::new());
+    if let Some(expected) = expected {
+        let error = result.expect_err(expected);
+        assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
+        assert!(error.message.contains(expected), "{}", error.message);
+    } else {
+        result.expect("well-typed byte collection call must validate");
+    }
+}
+
+#[test]
+fn validator_checks_byte_collection_read_channels() {
+    let read = ByteCollectionCall {
+        operation: ExternalFunctionId::CollectionByteGet(ByteOrder::Little),
+        element: fixed_type(FixedScalar::Byte),
+        capacity: None,
+        receiver_kind: ValueKind::RValue,
+        arguments: &[fixed_type(FixedScalar::I32)],
+        success: Some(fixed_type(FixedScalar::F16)),
+        delivery: CollectionCallDelivery::Invoke(None),
+    };
+    assert_byte_collection_channels(read, None);
+    for (call, expected) in [
+        (
+            ByteCollectionCall {
+                element: fixed_type(FixedScalar::U8),
+                ..read
+            },
+            "requires a Byte collection receiver",
+        ),
+        (
+            ByteCollectionCall {
+                arguments: &[fixed_type(FixedScalar::U32)],
+                ..read
+            },
+            "argument type does not match semantic signature",
+        ),
+        (
+            ByteCollectionCall {
+                success: Some(fixed_type(FixedScalar::Byte)),
+                ..read
+            },
+            "result type does not match semantic signature",
+        ),
+        (
+            ByteCollectionCall {
+                success: None,
+                ..read
+            },
+            "argument/result slot arity does not match semantic signature",
+        ),
+        (
+            ByteCollectionCall {
+                delivery: CollectionCallDelivery::Invoke(Some(builtin_type_ids::BOOL)),
+                ..read
+            },
+            "Invoke error destination type does not match",
+        ),
+        (
+            ByteCollectionCall {
+                delivery: CollectionCallDelivery::Statement,
+                ..read
+            },
+            "channel compatibility does not match semantic signature",
+        ),
+        (
+            ByteCollectionCall {
+                delivery: CollectionCallDelivery::Never,
+                ..read
+            },
+            "NeverCall targets an ordinary external binding contract",
+        ),
+    ] {
+        assert_byte_collection_channels(call, Some(expected));
+    }
+}
+
+#[test]
+fn validator_checks_byte_collection_write_channels() {
+    let set = ByteCollectionCall {
+        operation: ExternalFunctionId::CollectionByteSet(ByteOrder::Big),
+        element: fixed_type(FixedScalar::Byte),
+        capacity: Some(1),
+        receiver_kind: ValueKind::Place,
+        arguments: &[fixed_type(FixedScalar::I32), fixed_type(FixedScalar::U64)],
+        success: None,
+        delivery: CollectionCallDelivery::Invoke(None),
+    };
+    let push_fixed = ByteCollectionCall {
+        operation: ExternalFunctionId::CollectionBytePushFixed(ByteOrder::Big),
+        arguments: &[fixed_type(FixedScalar::U64)],
+        ..set
+    };
+    let push_growable = ByteCollectionCall {
+        operation: ExternalFunctionId::CollectionBytePushGrowable(ByteOrder::Little),
+        capacity: None,
+        delivery: CollectionCallDelivery::Statement,
+        ..push_fixed
+    };
+    for valid in [set, push_fixed, push_growable] {
+        // Less fixed capacity than the scalar width is still a valid fallible call.
+        assert_byte_collection_channels(valid, None);
+    }
+    for (call, expected) in [
+        (
+            ByteCollectionCall {
+                receiver_kind: ValueKind::RValue,
+                ..set
+            },
+            "requires an existing receiver place",
+        ),
+        (
+            ByteCollectionCall {
+                arguments: &[fixed_type(FixedScalar::I32), builtin_type_ids::BOOL],
+                ..set
+            },
+            "argument type does not match semantic signature",
+        ),
+        (
+            ByteCollectionCall {
+                arguments: &[fixed_type(FixedScalar::I32)],
+                ..set
+            },
+            "argument/result slot arity does not match semantic signature",
+        ),
+        (
+            ByteCollectionCall {
+                success: Some(fixed_type(FixedScalar::U64)),
+                ..set
+            },
+            "argument/result slot arity does not match semantic signature",
+        ),
+        (
+            ByteCollectionCall {
+                capacity: None,
+                ..push_fixed
+            },
+            "push operation does not match receiver capacity",
+        ),
+        (
+            ByteCollectionCall {
+                capacity: Some(1),
+                ..push_growable
+            },
+            "push operation does not match receiver capacity",
+        ),
+        (
+            ByteCollectionCall {
+                delivery: CollectionCallDelivery::Invoke(None),
+                ..push_growable
+            },
+            "channel compatibility does not match semantic signature",
+        ),
+    ] {
+        assert_byte_collection_channels(call, Some(expected));
+    }
+}
+
+#[test]
+fn validator_checks_byte_collection_scheduled_access_and_exact_callee() {
+    let push = ByteCollectionCall {
+        operation: ExternalFunctionId::CollectionBytePushGrowable(ByteOrder::Little),
+        element: fixed_type(FixedScalar::Byte),
+        capacity: None,
+        receiver_kind: ValueKind::Place,
+        arguments: &[fixed_type(FixedScalar::U16)],
+        success: None,
+        delivery: CollectionCallDelivery::Statement,
+    };
+    for (scheduled_operation, arity, slot, expected) in [
+        (push.operation, 2, 0, None),
+        (
+            push.operation,
+            3,
+            0,
+            Some("callee arity disagrees with scheduled arity"),
+        ),
+        (
+            push.operation,
+            2,
+            1,
+            Some("collection stage access disagrees with the builtin operand"),
+        ),
+        (
+            ExternalFunctionId::CollectionBytePushGrowable(ByteOrder::Big),
+            2,
+            0,
+            Some("dispatch callee or ABI arity disagrees with site"),
+        ),
+    ] {
+        let (strings, mut module, types) = byte_collection_call_fixture(push);
+        let entry_index = start_entry_block_index(&module);
+        let block = &mut module.blocks[entry_index];
+        let call = block.statements.pop().expect("fixture call");
+        let HirStatementKind::Call { args, .. } = &call.kind else {
+            panic!("fixture must end with its call");
+        };
+        let operand = module.expressions.values(*args)[slot as usize];
+        let schedule = module.side_table.call_operands_mut();
+        let site = schedule
+            .insert_site(
+                module.start_function.expect("fixture owner"),
+                CallOperandCallee::Callable(CallTarget::External(scheduled_operation)),
+                arity,
+                None,
+            )
+            .unwrap();
+        let key = CallOperandKey {
+            site,
+            abi_slot: slot,
+        };
+        let reserve = HirStatement {
+            id: HirNodeId(8999),
+            kind: HirStatementKind::ReserveCallOperand { key, operand },
+            span: Some(SourceSpan::new(
+                SourceId::from_index(1),
+                LocalSpan::source_start(),
+            )),
+        };
+        schedule
+            .insert_stage(CallOperandStage {
+                key,
+                statement: reserve.id,
+                kind: CallOperandStageKind::Whole,
+                presentation: operand,
+            })
+            .unwrap();
+        schedule
+            .set_dispatch(site, CallOperandDispatch::Statement(call.id))
+            .unwrap();
+        module.side_table.map_statement(reserve.span, &reserve);
+        block.statements.extend([reserve, call]);
+
+        let result =
+            validate_module_for_tests(&module, &strings, &types, &ExternalPackageRegistry::new());
+        if let Some(expected) = expected {
+            let error = result.expect_err(expected);
+            assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
+            assert!(error.message.contains(expected), "{}", error.message);
+        } else {
+            result.expect("only the receiver should reserve an exclusive place");
         }
     }
 }

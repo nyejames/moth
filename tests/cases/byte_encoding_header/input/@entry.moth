@@ -1,0 +1,43 @@
+Header = (kind U8, count U16)
+
+octet {
+    item Byte -> U8
+:
+    return cast item
+}
+
+show_bytes {
+    data [Byte] -> String
+:
+    return [:[data.length()]:[loop data |item|:[octet(item)],]]
+}
+
+header_case {
+    original Header -> String, Error!
+:
+    little ~[Byte] = []
+    big ~[Byte] = []
+    ~little.push_le(original.kind)
+    ~big.push_be(original.kind)
+    ~little.push_le(original.count)
+    ~big.push_be(original.count)
+    before_le = copy little
+    before_be = copy big
+    old_le U16 = little.get_le(1)!
+    old_be U16 = big.get_be(1)!
+
+    replacement U16 = 1024
+    ~little.set_le(1, replacement)!
+    ~big.set_be(1, replacement)!
+
+    supplied [Byte] = [7, 52, 18]
+    read_le U16 = supplied.get_le(1)!
+    read_be U16 = supplied.get_be(1)!
+    return [:le=[show_bytes(before_le)]/[show_bytes(little)] be=[show_bytes(before_be)]/[show_bytes(big)] old=[old_le]/[old_be] header=[original.kind]/[original.count] input=[read_le]/[read_be]]
+}
+
+report = header_case(Header(7, 513)) catch |err| {
+    then [:unexpected=[err.code]]
+}
+$runtime
+[:[report]]

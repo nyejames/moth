@@ -6,7 +6,7 @@ gaps before the package expansion starts.
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Paused for integration | Phase 1 complete | Template correctness, reserved `type`, resource and route qualification and HTML-JS support | Resume at Phase 2 when scheduled |
+| Phase 2 in progress | `.mtf` outer-body Markdown cutover | Combined documentation qualification and remaining template correctness | Complete remaining Phase 2 template and publication controls before package qualification |
 
 This is a compiler and builder prerequisite, not a package implementation
 plan. The [package inventory](packages/html.md) supplies the intended
@@ -17,10 +17,8 @@ The syntax cutover and typed value slots are prerequisites already delivered
 on the current Alpha compiler, not work to repeat. Reuse the existing AST/TIR
 owners, portable template publication and builder output planning. Do not
 introduce HTML-specific slot semantics, another rendering pipeline, a
-package-local escaper or an interim spelling for `type`. Escaping can be
-implemented independently of the later keyword release. Final qualification
-requires the generated-route and reusable-generics capabilities that supply
-the accepted route selectors and release `type`.
+package-local escaper or an interim spelling for `type`. Final qualification
+checks the delivered generated-route selectors and the released `type` name.
 
 HTML-JS is the required runtime target for package activation. HTML-Wasm
 is experimental. Qualify its supported static paths and record its existing
@@ -191,15 +189,8 @@ fixed-capacity or memory research work into this plan:
   pieces in an explicitly grouped String. Render an intentionally supplied
   markup String as escaped text, not as an HTML child. Don't infer trust
   or intent from the contents of a String.
-- [ ] Investigate implicit Markdown in `.mtf` at the authoring site.
-  Plain alternatives, option labels, textarea contents and quoted
-  values must not acquire unwanted HTML paragraphs, entity processing
-  or markup before escaping. Ordinary markup bodies still support Markdown
-  and explicit child formatters retain their local semantics. Test both
-  plain body syntax and explicit whole values. If the current implicit
-  formatting contract cannot express this cleanly, settle a shared
-  language rule first. Don't add hidden package-specific behaviour or
-  silently require `$raw` on every plain-text use as a migration workaround.
+- [x] Qualify the `.mtf` outer-body Markdown compiler cutover and standalone
+  documentation output below. Qualify combined output after integration.
 - [ ] Test the literal table, repeated row/cell wrappers, empty-list and
   empty-string distinctions, first-position routing, ordinary template
   loops inside markup, nested slot loops over distinct slots and repeated
@@ -215,14 +206,47 @@ fixed-capacity or memory research work into this plan:
   package activation. Known experimental backend limitations are recorded
   separately. No silent workarounds, support claims or blanket waiver.
 
+### `.mtf` outer-body Markdown cutover
+
+Only the synthetic outer `content` body is implicitly `$md`. Every authored
+template uses ordinary `.moth` formatting and receiving rules, including
+guards and slot loops, even under an explicit formatter. Explicit `$md`
+formats its own body. Keep `in`, whole values, typed slots and escaping
+unchanged. Don't change renderers, prelude scope or package exports.
+
+1. In AST template construction, keep the synthetic entry's virtual formatter
+   and donor close policy. Delete the nested default, its parser state and
+   its receiver-inference exception.
+2. Review tracked `.mtf` sources and embedded fixtures. Keep top-level prose
+   and listings intact. Use explicit `$md` where existing Markdown output is
+   intended, not on plain text, typed values, CSS or trusted markup merely
+   because they occur in `.mtf`. Carry the rule into the canonical references
+   and future Core HTML/CSS examples.
+3. Compare identical authored fragments in `.moth` and `.mtf` against
+   independent literal HTML expectations. Include unformatted and explicitly
+   formatted bodies, guards, slot loops, typed text and composed escaping.
+   Rerun existing table, formatter and resource/link controls.
+4. Align shared and host highlighting with the same root and local
+   formatter boundaries, retaining the separate editor-only Markdown
+   presentation for structured comments. Compare fresh and incremental
+   captures after removing `$md` from a guard and a slot loop. Restage
+   generated editor assets and run the native, Wasm and supported host
+   gates; record any host gate that the precommit checkout cannot run.
+5. Build the baseline and candidate documentation with their matching
+   compilers and identical project paths/settings. Compare generated HTML
+   byte for byte and review changed routes, link targets, IDs, tables and
+   listings. Name deliberate differences; unexplained differences block
+   acceptance. Keep outputs and commands in `tmp/`. Repeat the output
+   comparison on the eventual combined tree. Run validation only while
+   holding the shared slot.
+
 ## Phase 3 - name, route and backend coverage
 
 - [ ] Verify the delivered lexical inventory permits every HTML and CSS
   facade root, group field, bare attribute key and marker in the accepted
-  inventory. `select` and `checked` are already available. `type` is
-  currently reserved, and its release in the reusable generics work is a
-  hard prerequisite. Check the actual compiler and shared Moth/MON word
-  inventory before closing the gate.
+  inventory, including `select`, `checked` and the released `type` name.
+  Check the actual compiler and shared Moth/MON word inventory before
+  closing the gate.
 - [ ] Verify the generated-route and tracked-resource capabilities.
   Route a typed URL directly into a link, preserve the origin and the
   observing page context and assert that a generated child page is

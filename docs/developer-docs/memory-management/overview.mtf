@@ -72,45 +72,45 @@ The mechanisms are ordered. A later mechanism consumes validated facts from earl
 
 [table:
     [th:
-        [: **Mechanism**]
-        [: **Owns**]
-        [: **Does not own**]
+        [$md: **Mechanism**]
+        [$md: **Owns**]
+        [$md: **Does not own**]
     ]
 
     [td:
-        [: Borrow and last-use analysis]
-        [: access conflicts, alias activity, final potential uses, optional affine transfer]
-        [: lifetime owner assignment, REC selection, physical drops]
+        [$md: Borrow and last-use analysis]
+        [$md: access conflicts, alias activity, final potential uses, optional affine transfer]
+        [$md: lifetime owner assignment, REC selection, physical drops]
     ]
 
     [td:
-        [: Lifetime topology]
-        [: allocation families, retained edges, outlives constraints, escapes, non-lexical intervals, cleanup frontiers, lifecycle roots]
-        [: runtime ownership tags, allocator layout, target lowering]
+        [$md: Lifetime topology]
+        [$md: allocation families, retained edges, outlives constraints, escapes, non-lexical intervals, cleanup frontiers, lifecycle roots]
+        [$md: runtime ownership tags, allocator layout, target lowering]
     ]
 
     [td:
-        [: Affine Ownership ABI]
-        [: the runtime path that may perform individual cleanup]
-        [: lifetime legality, result provenance, alias counting]
+        [$md: Affine Ownership ABI]
+        [$md: the runtime path that may perform individual cleanup]
+        [$md: lifetime legality, result provenance, alias counting]
     ]
 
     [td:
-        [: Declared regions]
-        [: hard source-declared bulk lifetimes, count-free cycles, declared-region exits]
-        [: individual early cleanup, REC, dynamic sharing outside the declared region]
+        [$md: Declared regions]
+        [$md: hard source-declared bulk lifetimes, count-free cycles, declared-region exits]
+        [$md: individual early cleanup, REC, dynamic sharing outside the declared region]
     ]
 
     [td:
-        [: Retained Edge Counting]
-        [: the physical counter for a family selected because unresolved runtime-many persistent retained edges disappear independently; a selected counter carries those persistent-edge obligations plus at most one affine-root obligation]
-        [: ordinary aliases, legality, cycles, source types]
+        [$md: Retained Edge Counting]
+        [$md: the physical counter for a family selected because unresolved runtime-many persistent retained edges disappear independently; a selected counter carries those persistent-edge obligations plus at most one affine-root obligation]
+        [$md: ordinary aliases, legality, cycles, source types]
     ]
 
     [td:
-        [: Physical memory planning]
-        [: stack placement, affine heap cleanup, inferred arenas, declared-region arenas, REC layouts, drop coalescing]
-        [: source validity, borrow rules, lifetime topology]
+        [$md: Physical memory planning]
+        [$md: stack placement, affine heap cleanup, inferred arenas, declared-region arenas, REC layouts, drop coalescing]
+        [$md: source validity, borrow rules, lifetime topology]
     ]
 ]
 
@@ -146,48 +146,48 @@ One future-use substrate feeds several systems. Borrow validation supplies the f
 
 [table:
     [th:
-        [: **Fact**]
-        [: **Consumer**]
+        [$md: **Fact**]
+        [$md: **Consumer**]
     ]
 
     [td:
-        [: a shared or exclusive access may still be used]
-        [: borrow conflict validation]
+        [$md: a shared or exclusive access may still be used]
+        [$md: borrow conflict validation]
     ]
 
     [td:
-        [: no later source use exists on every relevant path]
-        [: optional affine transfer]
+        [$md: no later source use exists on every relevant path]
+        [$md: optional affine transfer]
     ]
 
     [td:
-        [: no capable source alias survives]
-        [: cleanup-frontier proof]
+        [$md: no capable source alias survives]
+        [$md: cleanup-frontier proof]
     ]
 
     [td:
-        [: a final-use persistent store commits]
-        [: affine root to persistent edge reclassification]
+        [$md: a final-use persistent store commits]
+        [$md: affine root to persistent edge reclassification]
     ]
 
     [td:
-        [: a stored value is detached into an owned result]
-        [: persistent edge to affine root reclassification]
+        [$md: a stored value is detached into an owned result]
+        [$md: persistent edge to affine root reclassification]
     ]
 
     [td:
-        [: a final loop iteration is statically known]
-        [: final-iteration responsibility transfer]
+        [$md: a final loop iteration is statically known]
+        [$md: final-iteration responsibility transfer]
     ]
 
     [td:
-        [: no observer or recreating source survives an epoch]
-        [: inferred-region epoch completion]
+        [$md: no observer or recreating source survives an epoch]
+        [$md: inferred-region epoch completion]
     ]
 
     [td:
-        [: edge sets are mutually exclusive across paths or epochs]
-        [: avoid a false cycle coexistence result]
+        [$md: edge sets are mutually exclusive across paths or epochs]
+        [$md: avoid a false cycle coexistence result]
     ]
 ]
 
@@ -275,82 +275,82 @@ Local module compilation produces local lifetime constraints and exported summar
 
 [table:
     [th:
-        [: **Task**]
-        [: **Read first**]
-        [: **Detailed reference**]
+        [$md: **Task**]
+        [$md: **Read first**]
+        [$md: **Detailed reference**]
     ]
 
     [td:
-        [: AST calls, mutability, copies, collections or maps]
-        [: `docs/developer-docs/memory-management/access-and-aliasing/overview.mtf`]
-        [: `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf`]
+        [$md: AST calls, mutability, copies, collections or maps]
+        [$md: `docs/developer-docs/memory-management/access-and-aliasing/overview.mtf`]
+        [$md: `docs/developer-docs/memory-management/access-and-aliasing/access-and-aliasing.mtf`]
     ]
 
     [td:
-        [: HIR, borrow checker, last-use facts, alias diagnostics or captured-value access]
-        [: `docs/developer-docs/memory-management/borrow-validation/overview.mtf`]
-        [: `docs/developer-docs/memory-management/borrow-validation/borrow-validation.mtf`]
+        [$md: HIR, borrow checker, last-use facts, alias diagnostics or captured-value access]
+        [$md: `docs/developer-docs/memory-management/borrow-validation/overview.mtf`]
+        [$md: `docs/developer-docs/memory-management/borrow-validation/borrow-validation.mtf`]
     ]
 
     [td:
-        [: Returns, escaping aliases, regions, non-lexical intervals, builder lifecycle roots, cross-region cycles or external retention]
-        [:
+        [$md: Returns, escaping aliases, regions, non-lexical intervals, builder lifecycle roots, cross-region cycles or external retention]
+        [$md:
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/overview.mtf`
             - `docs/developer-docs/memory-management/borrow-validation/overview.mtf`
         ]
-        [:
+        [$md:
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/lifetime-regions-and-escape-validation.mtf`
             - `docs/developer-docs/memory-management/declared-regions/declared-regions.mtf`
         ]
     ]
 
     [td:
-        [: Collection retention effects, whole-domain kills, `clear`, cleanup frontiers or region epochs]
-        [:
+        [$md: Collection retention effects, whole-domain kills, `clear`, cleanup frontiers or region epochs]
+        [$md:
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/overview.mtf`
             - `docs/developer-docs/memory-management/retained-edge-counting/overview.mtf`
         ]
-        [:
+        [$md:
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/lifetime-regions-and-escape-validation.mtf`
             - `docs/developer-docs/memory-management/retained-edge-counting/retained-edge-counting.mtf`
         ]
     ]
 
     [td:
-        [: REC selection, elision, counters, tagged handles or iterative destruction]
-        [: `docs/developer-docs/memory-management/retained-edge-counting/overview.mtf`]
-        [: `docs/developer-docs/memory-management/retained-edge-counting/retained-edge-counting.mtf`]
+        [$md: REC selection, elision, counters, tagged handles or iterative destruction]
+        [$md: `docs/developer-docs/memory-management/retained-edge-counting/overview.mtf`]
+        [$md: `docs/developer-docs/memory-management/retained-edge-counting/retained-edge-counting.mtf`]
     ]
 
     [td:
-        [: `$region name` / `into name`, body activation, destination scope, hard declared-region exits, nested declared regions]
-        [:
+        [$md: `$region name` / `into name`, body activation, destination scope, hard declared-region exits, nested declared regions]
+        [$md:
             - `docs/developer-docs/memory-management/declared-regions/overview.mtf`
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/overview.mtf`
         ]
-        [: `docs/developer-docs/memory-management/declared-regions/declared-regions.mtf`]
+        [$md: `docs/developer-docs/memory-management/declared-regions/declared-regions.mtf`]
     ]
 
     [td:
-        [: Last use, affine cleanup transfer, control-flow exits or drop placement]
-        [:
+        [$md: Last use, affine cleanup transfer, control-flow exits or drop placement]
+        [$md:
             - `docs/developer-docs/memory-management/ownership-and-drops/overview.mtf`
             - `docs/developer-docs/memory-management/borrow-validation/overview.mtf`
         ]
-        [:
+        [$md:
             - `docs/developer-docs/memory-management/ownership-and-drops/ownership-and-drops.mtf`
             - `docs/developer-docs/memory-management/borrow-validation/borrow-validation.mtf`
         ]
     ]
 
     [td:
-        [: JS, Wasm, runtime handles, ABI, external boundaries, memory lowering or collector-free verification]
-        [:
+        [$md: JS, Wasm, runtime handles, ABI, external boundaries, memory lowering or collector-free verification]
+        [$md:
             - `docs/developer-docs/memory-management/runtime-and-backend-lowering/overview.mtf`
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/overview.mtf`
             - `docs/developer-docs/memory-management/ownership-and-drops/overview.mtf`
         ]
-        [:
+        [$md:
             - `docs/developer-docs/memory-management/runtime-and-backend-lowering/runtime-and-backend-lowering.mtf`
             - `docs/developer-docs/memory-management/retained-edge-counting/retained-edge-counting.mtf`
             - `docs/developer-docs/memory-management/ownership-and-drops/ownership-and-drops.mtf`
@@ -358,9 +358,9 @@ Local module compilation produces local lifetime constraints and exported summar
     ]
 
     [td:
-        [: Trusted scalar binding access, Dec selection or a concrete Wasm projection]
-        [: `docs/compiler-design-overview.md` > `Trusted scalar-parametric bindings`]
-        [:
+        [$md: Trusted scalar binding access, Dec selection or a concrete Wasm projection]
+        [$md: `docs/compiler-design-overview.md` > `Trusted scalar-parametric bindings`]
+        [$md:
             - `docs/developer-docs/memory-management/borrow-validation/borrow-validation.mtf` > `Function and external-call summaries`
             - `docs/developer-docs/memory-management/lifetime-regions-and-escape-validation/lifetime-regions-and-escape-validation.mtf` > `External lifetime boundaries`
             - `docs/developer-docs/memory-management/runtime-and-backend-lowering/runtime-and-backend-lowering.mtf` > `Compiler-owned scalar adapters`
@@ -368,24 +368,24 @@ Local module compilation produces local lifetime constraints and exported summar
     ]
 
     [td:
-        [: Native Rust host imports, selected exports, result frames, staged text, resource tokens or the host manifest]
-        [:
+        [$md: Native Rust host imports, selected exports, result frames, staged text, resource tokens or the host manifest]
+        [$md:
             - `docs/developer-docs/memory-management/native-host-abi/overview.mtf`
             - `docs/developer-docs/memory-management/runtime-and-backend-lowering/overview.mtf`
         ]
-        [:
+        [$md:
             - `docs/developer-docs/memory-management/native-host-abi/native-host-abi.mtf`
             - `docs/developer-docs/project-builders/host-packages.mtf`
         ]
     ]
 
     [td:
-        [: Changing the memory model]
-        [:
+        [$md: Changing the memory model]
+        [$md:
             - `docs/developer-docs/memory-management/overview.mtf`
             - `docs/developer-docs/memory-management/<relevant-leaf>/overview.mtf`
         ]
-        [:
+        [$md:
             - `docs/developer-docs/memory-management/<relevant-leaf>/<relevant-leaf>.mtf`
         ]
     ]

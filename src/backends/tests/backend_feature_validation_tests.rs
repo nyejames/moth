@@ -1,6 +1,6 @@
 //! Backend feature validation tests.
 //!
-//! WHAT: exercises backend-owned unsupported-feature diagnostics over synthetic HIR modules.
+//! WHAT: exercises backend-owned unsupported-feature diagnostics over synthetic and lowered HIR.
 //! WHY: backend rejection policy should stay separate from frontend reachability tests while still
 //! proving that unreachable HIR helper bodies do not block a backend build.
 
@@ -3198,6 +3198,78 @@ fn js_only_scalar_mapping_reports_unsupported_wasm_at_the_selected_call() {
         "MOTH-RULE-0058"
     );
     assert_eq!(diagnostic.primary_span, Some(span));
+}
+
+#[test]
+fn byte_encoding_target_checks_accept_js_and_reject_only_reachable_wasm_calls() {
+    use crate::compiler_frontend::hir::validate_hir_module;
+    use crate::compiler_frontend::tests::hir_fixture_support::lower_hir;
+    use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
+
+    let registry = ExternalPackageRegistry::new();
+    for (body, member) in [
+        ("data ~[Byte] = [0, 0]\n    ~data.push_le(word)", "push_le"),
+        (
+            "data ~[2 Byte] = []\n    ~data.push_be(word) catch {}",
+            "push_be",
+        ),
+        (
+            "data ~[Byte] = [0, 0]\n    ~data.set_le(0, word) catch {}",
+            "set_le",
+        ),
+        (
+            "data [2 Byte] = [0, 0]\n    value U16 = data.get_be(0) catch then word",
+            "get_be",
+        ),
+    ] {
+        let nested_body = body.replace('\n', "\n    ");
+        for (selected, source) in [
+            (
+                true,
+                format!("probe {{word U16:\n    {body}\n}}\nprobe(42)\n"),
+            ),
+            (
+                false,
+                format!(
+                    "probe {{word U16:\n    if false {{\n        {nested_body}\n    }}\n}}\nprobe(42)\n"
+                ),
+            ),
+            (false, format!("probe {{word U16:\n    {body}\n}}\n")),
+        ] {
+            let (ast, mut paths, mut strings) = parse_single_file_ast(&source);
+            let lowered = lower_hir(ast, &mut strings, &mut paths, &registry);
+            validate_hir_module(&lowered, &lowered.type_environment, &registry)
+                .expect("byte calls must form valid semantic HIR independently of target");
+            let reachable = test_reachability(&lowered);
+            for target in [BackendTarget::Js, BackendTarget::Wasm] {
+                let result = validate_hir_external_package_support(
+                    &reachable,
+                    &registry,
+                    &[],
+                    target,
+                    &mut DiagnosticStringBuilder::new(&mut strings),
+                );
+                if target == BackendTarget::Js || !selected {
+                    result.expect("JS supports byte calls and removed calls need no adapter");
+                    continue;
+                }
+                let error = compact_backend_diagnostic(
+                    result.expect_err("Wasm byte execution is not available"),
+                );
+                assert_unsupported_feature_for_target(
+                    &error,
+                    &mut strings,
+                    target,
+                    UnsupportedBackendFeatureReason::ByteEncoding,
+                );
+                let span = error
+                    .primary_span
+                    .and_then(|span| span.local().inline_range())
+                    .expect("the gate must identify the authored byte call");
+                assert_eq!(span.start() as usize, source.find(member).unwrap());
+            }
+        }
+    }
 }
 
 #[test]

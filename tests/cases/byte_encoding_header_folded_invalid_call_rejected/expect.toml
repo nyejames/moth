@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0046"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0046"
+reason = "invalid_builtin_call.byte_write_type_required"
+path = "input/@entry.moth"
+line = 3
+column = 19

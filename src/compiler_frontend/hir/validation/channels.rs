@@ -1,20 +1,20 @@
 //! Native call and Invoke channel validation. Operation policy owns types; edges own delivery.
 
 use super::HirValidator;
-use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::builtins::casts::evidence::lookup_builtin_evidence;
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastPolicyId, BuiltinCastTarget,
 };
 use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
 use crate::compiler_frontend::builtins::member_rules::BuiltinMemberRule;
+use crate::compiler_frontend::builtins::{CollectionBuiltinOp, is_byte_encoding_scalar};
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
 use crate::compiler_frontend::hir::expressions::HirMapOp;
@@ -107,66 +107,15 @@ impl HirValidator<'_> {
         anchor: Option<HirLocation>,
     ) -> Result<Option<TypeId>, InfrastructureFailure> {
         let args = self.value_ids(args)?;
+        if let CallTarget::External(function_id) = target
+            && let Some(op) = CollectionBuiltinOp::from_external_function_id(*function_id)
+        {
+            return self.validate_collection_channels(op, args, results, fallible, anchor);
+        }
         for arg in args {
             self.validate_call_operand(*arg, anchor)?;
         }
         if let CallTarget::External(function_id) = target {
-            if let Some(op) = CollectionBuiltinOp::from_external_function_id(*function_id) {
-                let receiver = args.first().ok_or_else(|| {
-                    self.error_with_hir("Collection builtin call is missing its receiver")
-                })?;
-                let shape = self
-                    .type_environment
-                    .collection_shape(self.expression_row(*receiver)?.ty)
-                    .ok_or_else(|| {
-                        self.error_with_hir(
-                            "Collection builtin receiver must have a collection type",
-                        )
-                    })?;
-                if matches!(op, CollectionBuiltinOp::PushFixed) && shape.fixed_capacity.is_none()
-                    || matches!(op, CollectionBuiltinOp::PushGrowable)
-                        && shape.fixed_capacity.is_some()
-                {
-                    return Err(self.error_with_hir(
-                        "Collection push operation does not match receiver capacity",
-                    ));
-                }
-                if op == CollectionBuiltinOp::AppendProven {
-                    let receiver = self.expression_row(*receiver)?;
-                    let HirExpressionKind::Load(place) = receiver.kind else {
-                        return Err(self.error_with_hir(
-                            "Fixed construction append requires its private accumulator",
-                        ));
-                    };
-                    let Some(HirLocalOriginKind::CompilerFixedConstruction { upper_bound }) =
-                        self.module.side_table.local_origin_kind(place.root)
-                    else {
-                        return Err(self.error_with_hir(
-                            "Fixed construction append is missing its capacity proof",
-                        ));
-                    };
-                    if receiver.value_kind != ValueKind::Place
-                        || !place.projections.is_empty()
-                        || shape
-                            .fixed_capacity
-                            .is_none_or(|capacity| upper_bound > capacity)
-                    {
-                        return Err(self.error_with_hir("Fixed construction append does not match its proven accumulator capacity"));
-                    }
-                }
-                let rule = op.rule(
-                    shape.element_type,
-                    crate::compiler_frontend::datatypes::ids::builtin_type_ids::fixed_scalar(
-                        FixedScalar::I32,
-                    ),
-                );
-                self.validate_builtin_member_slots(rule, &args[1..], results, fallible, anchor)?;
-                return if rule.fallible {
-                    Ok(Some(self.builtin_error_type()?))
-                } else {
-                    Ok(None)
-                };
-            }
             let function = self
                 .external_packages
                 .resolved_function(*function_id, self.type_environment)
@@ -281,6 +230,91 @@ impl HirValidator<'_> {
         Ok(returns.error())
     }
 
+    fn validate_collection_channels(
+        &self,
+        op: CollectionBuiltinOp,
+        operands: &[HirValueId],
+        results: impl ExactSizeIterator<Item = LocalId>,
+        fallible: bool,
+        anchor: Option<HirLocation>,
+    ) -> Result<Option<TypeId>, InfrastructureFailure> {
+        let Some((&receiver, args)) = operands.split_first() else {
+            return Err(self.error_with_hir("Collection builtin call is missing its receiver"));
+        };
+        self.validate_expression(receiver, anchor)?;
+        let receiver = self.expression_row(receiver)?;
+        let shape = self
+            .type_environment
+            .collection_shape(receiver.ty)
+            .ok_or_else(|| {
+                self.error_with_hir("Collection builtin receiver must have a collection type")
+            })?;
+        if !op.accepts_element_type(shape.element_type) {
+            return Err(self.error_with_hir("Byte encoding requires a Byte collection receiver"));
+        }
+        let capacity_matches = match op {
+            CollectionBuiltinOp::PushFixed | CollectionBuiltinOp::BytePushFixed(_) => {
+                shape.fixed_capacity.is_some()
+            }
+            CollectionBuiltinOp::PushGrowable | CollectionBuiltinOp::BytePushGrowable(_) => {
+                shape.fixed_capacity.is_none()
+            }
+            _ => true,
+        };
+        if !capacity_matches {
+            return Err(
+                self.error_with_hir("Collection push operation does not match receiver capacity")
+            );
+        }
+        if op == CollectionBuiltinOp::AppendProven {
+            let HirExpressionKind::Load(place) = receiver.kind else {
+                return Err(self
+                    .error_with_hir("Fixed construction append requires its private accumulator"));
+            };
+            let Some(HirLocalOriginKind::CompilerFixedConstruction { upper_bound }) =
+                self.module.side_table.local_origin_kind(place.root)
+            else {
+                return Err(
+                    self.error_with_hir("Fixed construction append is missing its capacity proof")
+                );
+            };
+            if receiver.value_kind != ValueKind::Place
+                || !place.projections.is_empty()
+                || shape
+                    .fixed_capacity
+                    .is_none_or(|capacity| upper_bound > capacity)
+            {
+                return Err(self.error_with_hir(
+                    "Fixed construction append does not match its proven accumulator capacity",
+                ));
+            }
+        } else if op.requires_mutable_receiver()
+            && !matches!(receiver.kind, HirExpressionKind::Load(place)
+                if receiver.value_kind == ValueKind::Place
+                    && self.module.side_table.local_origin_kind(place.root)
+                        != Some(HirLocalOriginKind::CompilerFreshMutableArg))
+        {
+            return Err(self
+                .error_with_hir("Mutable collection builtin requires an existing receiver place"));
+        }
+
+        // The selected width belongs to the read's success local or the write's value operand,
+        // not the erased external signature or the Byte element type.
+        let value_type = if op.is_byte_encoding() {
+            BuiltinSlotType::ByteEncodingScalar
+        } else {
+            BuiltinSlotType::Exact(shape.element_type)
+        };
+        let index_type = BuiltinSlotType::Exact(builtin_type_ids::fixed_scalar(FixedScalar::I32));
+        let rule = op.rule(value_type, index_type);
+        self.validate_builtin_member_slots(rule, args, results, fallible, anchor)?;
+        if rule.fallible {
+            Ok(Some(self.builtin_error_type()?))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Validate one dedicated terminating call against its resolved target contract.
     ///
     /// WHAT: arguments are validated like ordinary call arguments, and the target must publish an
@@ -330,6 +364,11 @@ impl HirValidator<'_> {
         }
 
         if let CallTarget::External(function_id) = target {
+            if CollectionBuiltinOp::from_external_function_id(*function_id).is_some() {
+                return Err(
+                    self.error_with_hir("NeverCall targets an ordinary external binding contract")
+                );
+            }
             let function = self
                 .external_packages
                 .get_function_by_id(*function_id)
@@ -537,19 +576,17 @@ impl HirValidator<'_> {
             .ok_or_else(|| self.error_with_hir("Map operation receiver must have a map type"))?;
         let op = map_builtin_op(op);
         let rule = op.rule(
-            shape.key_type,
-            shape.value_type,
-            self.type_environment.builtins().bool,
-            crate::compiler_frontend::datatypes::ids::builtin_type_ids::fixed_scalar(
-                FixedScalar::I32,
-            ),
+            BuiltinSlotType::Exact(shape.key_type),
+            BuiltinSlotType::Exact(shape.value_type),
+            BuiltinSlotType::Exact(self.type_environment.builtins().bool),
+            BuiltinSlotType::Exact(builtin_type_ids::fixed_scalar(FixedScalar::I32)),
         );
         self.validate_builtin_member_slots(rule, self.value_ids(args)?, results, fallible, anchor)
     }
 
     fn validate_builtin_member_slots(
         &self,
-        rule: BuiltinMemberRule<TypeId>,
+        rule: BuiltinMemberRule<BuiltinSlotType>,
         args: &[HirValueId],
         mut results: impl ExactSizeIterator<Item = LocalId>,
         fallible: bool,
@@ -569,7 +606,12 @@ impl HirValidator<'_> {
         }
         for (index, arg) in args.iter().enumerate() {
             self.validate_expression(*arg, anchor)?;
-            if rule.arguments.get(index) != Some(self.expression_row(*arg)?.ty) {
+            let actual = self.expression_row(*arg)?.ty;
+            if !rule
+                .arguments
+                .get(index)
+                .is_some_and(|expected| self.builtin_slot_matches(expected, actual))
+            {
                 return Err(self.error_with_hir(
                     "Builtin operation argument type does not match semantic signature",
                 ));
@@ -581,13 +623,23 @@ impl HirValidator<'_> {
                 self.error_with_hir("Builtin operation is missing its result destination")
             })?;
             self.require_local_id(result)?;
-            if self.local_types.get(&result) != Some(&expected) {
+            if !self.builtin_slot_matches(expected, self.local_types[&result]) {
                 return Err(self.error_with_hir(
                     "Builtin operation result type does not match semantic signature",
                 ));
             }
         }
         Ok(())
+    }
+
+    fn builtin_slot_matches(&self, expected: BuiltinSlotType, actual: TypeId) -> bool {
+        match expected {
+            BuiltinSlotType::Exact(expected) => actual == expected,
+            BuiltinSlotType::ByteEncodingScalar => {
+                // Local and expression validation already excludes generic parameters from HIR.
+                is_byte_encoding_scalar(actual, self.type_environment)
+            }
+        }
     }
 
     fn validate_cast_channels(
@@ -712,6 +764,12 @@ impl HirValidator<'_> {
             )?,
         })
     }
+}
+
+#[derive(Clone, Copy)]
+enum BuiltinSlotType {
+    Exact(TypeId),
+    ByteEncodingScalar,
 }
 
 pub(super) fn map_builtin_op(op: HirMapOp) -> MapBuiltinOp {

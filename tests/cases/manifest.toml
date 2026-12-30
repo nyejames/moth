@@ -9875,7 +9875,7 @@ role = "primary"
 [[case]]
 id = "template_imported_style_wrapper_nested_helpers_runtime"
 path = "template_imported_style_wrapper_nested_helpers_runtime"
-tags = ["integration","templates","docs"]
+tags = ["integration", "templates", "docs", "runtime"]
 contract = "language.templates.imported_style_wrapper_nested_helpers"
 role = "primary"
 
@@ -30163,6 +30163,13 @@ contract = "language.templates.value_predicate"
 role = "boundary"
 
 [[case]]
+id = "moth_template_outer_markdown"
+path = "moth_template_outer_markdown"
+tags = ["integration", "moth_template", "templates", "slots", "html"]
+contract = "language.moth_template.outer_markdown"
+role = "primary"
+
+[[case]]
 id = "template_value_predicate_facade"
 path = "template_value_predicate_facade"
 tags = ["integration", "templates", "slots", "imports", "resources"]
@@ -30924,3 +30931,52 @@ path = "private_fields_const_owner"
 tags = ["integration", "private-fields", "custom-types", "constants", "runtime"]
 contract = "language.custom_types.private_fields"
 role = "boundary"
+
+[[case]]
+id = "byte_encoding_scalar_vectors_const"
+path = "byte_encoding_scalar_vectors_const"
+tags = ["integration", "collections", "numeric", "fixed-width", "byte-encoding", "const"]
+contract = "language.collections.byte_encoding_scalar_vectors"
+role = "boundary"
+
+[[case]]
+id = "byte_encoding_scalar_vectors_runtime"
+path = "byte_encoding_scalar_vectors_runtime"
+tags = ["integration", "collections", "numeric", "fixed-width", "byte-encoding", "runtime", "js-backend"]
+contract = "language.collections.byte_encoding_scalar_vectors"
+role = "primary"
+
+[[case]]
+id = "byte_encoding_collection_limits_const"
+path = "byte_encoding_collection_limits_const"
+tags = ["integration", "collections", "numeric", "fixed-width", "byte-encoding", "const"]
+contract = "language.collections.byte_encoding_collection_limits"
+role = "boundary"
+
+[[case]]
+id = "byte_encoding_collection_limits_runtime"
+path = "byte_encoding_collection_limits_runtime"
+tags = ["integration", "collections", "numeric", "fixed-width", "byte-encoding", "runtime", "js-backend"]
+contract = "language.collections.byte_encoding_collection_limits"
+role = "primary"
+
+[[case]]
+id = "byte_encoding_header"
+path = "byte_encoding_header"
+tags = ["integration", "collections", "numeric", "fixed-width", "byte-encoding", "runtime", "js-backend", "html-wasm", "diagnostics"]
+contract = "language.collections.byte_encoding_header"
+role = "primary"
+
+[[case]]
+id = "byte_encoding_header_release"
+path = "byte_encoding_header_release"
+tags = ["integration", "collections", "numeric", "fixed-width", "byte-encoding", "runtime", "js-backend", "html-wasm", "diagnostics", "release"]
+contract = "language.collections.byte_encoding_header"
+role = "boundary"
+
+[[case]]
+id = "byte_encoding_header_folded_invalid_call_rejected"
+path = "byte_encoding_header_folded_invalid_call_rejected"
+tags = ["integration", "collections", "numeric", "fixed-width", "byte-encoding", "diagnostics"]
+contract = "language.collections.byte_encoding_folded_source_validation"
+role = "primary"

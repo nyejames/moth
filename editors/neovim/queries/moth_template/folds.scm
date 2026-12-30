@@ -8,7 +8,7 @@
 ] @fold
  (#lua-match? @_delimiter "."))
 
-; Use the same Markdown body modes as highlighting, even inside guest or raw text.
+; Only an explicit Markdown body folds as Markdown, even inside guest or raw text.
 ((construction
    open: "[" @_delimiter
    head: (construction_head formatter: (formatter_directive "$md"))
@@ -17,11 +17,3 @@
    close: "]" @_delimiter) @fold
  (#lua-match? @_delimiter ".")
  (#moth-body? @_body "explicit"))
-
-((construction
-   open: "[" @_delimiter
-   separator: ":" @_delimiter
-   body: (template_body) @_body
-   close: "]" @_delimiter) @fold
- (#lua-match? @_delimiter ".")
- (#moth-body? @_body "implicit"))

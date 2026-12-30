@@ -226,6 +226,8 @@ pub(super) struct ExecutionState {
     /// Synthetic-interface provenance accumulated from active control-flow selectors
     /// (conditions, scrutinees, guards, and loop bounds) inside the current body or value block.
     pub(super) selection_provenance: SyntheticInterfaceProvenance,
+    /// Dependencies of byte write outcomes that can outlive their value block.
+    pub(super) write_provenance: SyntheticInterfaceProvenance,
 }
 
 pub(super) enum FrameOutcome {

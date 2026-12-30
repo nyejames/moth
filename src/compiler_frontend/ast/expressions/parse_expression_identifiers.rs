@@ -78,6 +78,7 @@ pub(super) fn parse_identifier_or_call(
     // Fast path for reserved receiver keyword `this`.
     if token_stream.current_tag() == TokenTag::THIS {
         return parse_this_reference(
+            generic_call_expected_context,
             token_stream,
             context,
             type_interner,
@@ -235,6 +236,7 @@ pub(super) fn parse_identifier_or_call(
     // ------------------------------------
     if let Some((_const_id, const_def)) = context.lookup_visible_external_constant(identifier) {
         return lower_external_constant_expression(
+            generic_call_expected_context,
             const_def,
             identifier,
             token_stream,
@@ -371,6 +373,7 @@ fn alias_constructor_error(
     reason = "external constant lowering keeps the token stream, scope, builders, value store, catch policy, string table, and path fork as separate parser borrows"
 )]
 pub(super) fn lower_external_constant_expression(
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
     constant_definition: &ExternalConstantDef,
     identifier: StringId,
     token_stream: &mut AstCursor<'_>,
@@ -414,6 +417,7 @@ pub(super) fn lower_external_constant_expression(
         string_table,
         expression,
         allow_boundary_catch,
+        generic_call_expected_context,
         const_expr,
         path_fork,
     )
@@ -479,6 +483,7 @@ pub(super) fn lower_external_function_expression(
                 string_table,
                 expression,
                 allow_boundary_catch,
+                generic_call_expected_context,
                 function_call_expression,
                 path_fork,
             )?;
@@ -592,6 +597,7 @@ pub(super) fn lower_resolved_declaration_expression(
                     string_table,
                     expression,
                     allow_boundary_catch,
+                    generic_call_expected_context,
                     value,
                     path_fork,
                 )?,
@@ -817,6 +823,7 @@ pub(super) fn lower_resolved_declaration_expression(
                 expression,
                 allow_boundary_catch,
                 ExpressionOperandInput {
+                    result_context: generic_call_expected_context,
                     operand: reference_expression,
                     wrapper_span: reference_span,
                     stored_template_use,
@@ -839,6 +846,7 @@ pub(super) fn lower_resolved_declaration_expression(
     reason = "this-reference parsing keeps the token stream, scope, type interner, expression builder, const store, expression output, catch policy, string table, and path fork as separate borrows"
 )]
 fn parse_this_reference(
+    generic_call_expected_context: GenericCallExpectedContext<'_>,
     token_stream: &mut AstCursor,
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
@@ -885,6 +893,7 @@ fn parse_this_reference(
         expression,
         allow_boundary_catch,
         ExpressionOperandInput {
+            result_context: generic_call_expected_context,
             operand: reference_expression,
             wrapper_span: reference_span,
             stored_template_use: StoredTemplateUse::ORDINARY,

@@ -46,10 +46,10 @@ use crate::compiler_frontend::ast::generic_functions::GenericCallExpectedContext
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::set_forward_destinations;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredCallArgument, DeferredCallArgumentShape, DeferredNumericExpression,
-    deferred_numeric_expression,
+    deferred_numeric_expression, require_byte_write_width,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
-    fragment_shape, register_shape_witness, union_shape_classes,
+    fragment_shape, fragment_shape_with_handling, register_shape_witness, union_shape_classes,
 };
 use crate::compiler_frontend::ast::statements::numeric_body_completion::parse_independent_operand;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -418,9 +418,9 @@ fn expected_type_for_parameter_expectation(
                 ExpectedType::Infer
             };
         }
-        ExpectedParameterType::ConstructionShape(_) | ExpectedParameterType::UnknownExternal => {
-            return ExpectedType::Infer;
-        }
+        ExpectedParameterType::ConstructionShape(_)
+        | ExpectedParameterType::ByteScalar(_)
+        | ExpectedParameterType::UnknownExternal => return ExpectedType::Infer,
     };
 
     if (type_environment.is_option(type_id) && argument_is_bare_none(token_stream))
@@ -475,7 +475,9 @@ fn cast_target_context_for_parameter_expectation(
             // Unresolved shapes never supply a cast target; cast targets stay immediate concrete.
             CastTargetContext::None
         }
-        ExpectedParameterType::UnknownExternal => CastTargetContext::None,
+        ExpectedParameterType::ByteScalar(_) | ExpectedParameterType::UnknownExternal => {
+            CastTargetContext::None
+        }
     }
 }
 
@@ -794,8 +796,13 @@ fn parse_call_arguments_inner(
                 ExpectedParameterType::ConstructionShape(shape) => Some(shape),
                 ExpectedParameterType::Known(_)
                 | ExpectedParameterType::GenericParameter(_)
+                | ExpectedParameterType::ByteScalar(_)
                 | ExpectedParameterType::UnknownExternal => None,
             });
+        let byte_write = match parameter_expectation.map(|slot| &slot.expected_type) {
+            Some(ExpectedParameterType::ByteScalar(member)) => Some(*member),
+            _ => None,
+        };
         let constructor_field = matches!(
             argument_syntax,
             CallArgumentSyntax::Constructor { .. } | CallArgumentSyntax::AnonymousCustom
@@ -844,6 +851,7 @@ fn parse_call_arguments_inner(
                 }
                 ExpectedParameterType::ConstructionShape(_)
                 | ExpectedParameterType::GenericParameter(_)
+                | ExpectedParameterType::ByteScalar(_)
                 | ExpectedParameterType::UnknownExternal => false,
             });
         // Every generic-parameter slot retains its pending fragment, so the completed call can link the
@@ -918,9 +926,11 @@ fn parse_call_arguments_inner(
                     ExpectedParameterType::Known(type_id) => Some(type_id),
                     _ => None,
                 });
+            // Preserve raw byte-write arguments until width evidence can be checked.
             if construction_shape.is_some()
                 || retains_known_aggregate
                 || generic_slot
+                || byte_write.is_some()
                 || matches!(syntax_context, CallArgumentSyntaxContext::PendingMember)
             {
                 input = input.with_retained_pending_numeric_fragment();
@@ -1000,6 +1010,7 @@ fn parse_call_arguments_inner(
                         ExpectedParameterType::Known(type_id) => Some(type_id),
                         ExpectedParameterType::ConstructionShape(_)
                         | ExpectedParameterType::GenericParameter(_)
+                        | ExpectedParameterType::ByteScalar(_)
                         | ExpectedParameterType::UnknownExternal => None,
                     });
                 if let Some(receiver_type_id) = known_receiver.filter(|type_id| {
@@ -1074,11 +1085,12 @@ fn parse_call_arguments_inner(
                         (None, None)
                     }
                     None if generic_slot => {
-                        let fragment = fragment_shape(
+                        let fragment = fragment_shape_with_handling(
                             context,
                             type_interner.environment_mut_for_derived_types(),
                             &deferral.items,
                             expression_builder,
+                            true,
                         )?;
                         let class = context.numeric_state_mut().forward_numeric_class(fragment);
                         (class.map(|class| (class, fragment)), Some(fragment))
@@ -1105,21 +1117,33 @@ fn parse_call_arguments_inner(
                         producers: producer_start..state.forward_producer_checkpoint(),
                     }
                 };
+                let expression = deferred_numeric_expression(
+                    deferral.items,
+                    deferral.expected,
+                    deferral.value_mode,
+                    deferral.span,
+                    deferral.suffix,
+                );
+                if let Some(member) = byte_write {
+                    require_byte_write_width(
+                        &expression,
+                        member,
+                        context,
+                        type_interner.environment(),
+                        expression_builder,
+                    )?;
+                }
                 match forward {
                     Some((class, fragment)) => {
                         let mut typed_errors =
-                            fragment_typed_error_summary(expression_builder, &deferral.items)?;
-                        typed_errors.record_suffix(deferral.suffix);
-                        let expression = deferred_numeric_expression(
-                            deferral.items,
-                            deferral.expected,
-                            deferral.value_mode,
-                            deferral.span,
-                            deferral.suffix,
-                        );
-                        let producer = context
-                            .numeric_state_mut()
-                            .register_forward_producer(class, fragment, expression)?;
+                            fragment_typed_error_summary(expression_builder, &expression.items)?;
+                        typed_errors.record_suffix(expression.suffix);
+                        let producer = context.numeric_state_mut().register_forward_producer(
+                            class,
+                            fragment,
+                            expression,
+                            context.numeric_policy.get(),
+                        )?;
                         DeferredCallArgument::Forward {
                             shape: argument_shape(),
                             producer,
@@ -1128,13 +1152,7 @@ fn parse_call_arguments_inner(
                     }
                     None => DeferredCallArgument::Retained {
                         shape: argument_shape(),
-                        expression: deferred_numeric_expression(
-                            deferral.items,
-                            deferral.expected,
-                            deferral.value_mode,
-                            deferral.span,
-                            deferral.suffix,
-                        ),
+                        expression,
                     },
                 }
             }
@@ -1597,10 +1615,13 @@ pub(crate) fn route_pending_member_arguments(
 pub(crate) fn give_pending_member_argument_receiver(
     expression: &mut DeferredNumericExpression,
     expectation: &ParameterExpectation,
-    environment: &TypeEnvironment,
+    context: &ScopeContext,
+    type_interner: &AstTypeInterner<'_>,
+    expression_builder: &AstExpressionBuilder,
     string_table: &StringTable,
     path_fork: &PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
+    let environment = type_interner.environment();
     if let ExpectedParameterType::Known(type_id) = expectation.expected_type {
         expression.expected = expected_type_for_resolved_parameter(type_id, environment);
     }
@@ -1622,6 +1643,9 @@ pub(crate) fn give_pending_member_argument_receiver(
             };
             *destination = cast_destination_for_context(target, *span)?;
         }
+    }
+    if let ExpectedParameterType::ByteScalar(member) = expectation.expected_type {
+        require_byte_write_width(expression, member, context, environment, expression_builder)?;
     }
     Ok(())
 }

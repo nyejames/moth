@@ -20,10 +20,10 @@ Use one shared fixture per behaviour where practical. Each editor checks the sam
 - A Moth code listing containing bracket constructions, plus a listing in another supported language. A listing never becomes live outer interpolation.
 - Every literal supported `$code` language and alias, generic code, plain text, raw/escaped bodies and head comments.
 - Two sibling bodies of the same guest language, with an unclosed child in one. Verify unrelated siblings do not merge or lose highlighting.
-- An implicit .mtf body with nested default Markdown and an explicit formatter override.
+- The `.mtf` root with Markdown, ordinary children (including guards and slot loops) without it, and children with a local `$md`. Markdown never passes from parent to child. Structured comments retain their separate editor-only default.
 - A MON implicit/explicit root, nested records, sequences and maps, Unicode escapes and forbidden source-only expressions.
 - An incomplete statement, missing arm separator, missing bracket and partially typed directive. Use final syntax decisions to select valid recovery witnesses.
-- Edits opening, closing or changing a formatter body, including deletion. Compare incremental and fresh tree/capture results.
+- Edits opening, closing or changing a formatter body. Remove `$md` from a guard and a slot loop without removing the bodies. Compare incremental and fresh trees and captures; only each edited body's Markdown disappears.
 
 ## Integration and release checks
 

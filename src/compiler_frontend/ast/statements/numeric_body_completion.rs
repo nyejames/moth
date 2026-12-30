@@ -57,9 +57,9 @@ use crate::compiler_frontend::ast::generic_functions::{
 };
 use crate::compiler_frontend::ast::numeric_construction::NumericPolicy;
 use crate::compiler_frontend::ast::numeric_construction::{
-    AssignmentContinuation, BindingContinuation, BodyDraft, BodyEntry, CallCompletion,
-    CapturePreflight, CompletedExpression, CompoundAssignmentContinuation, DeferredArmPattern,
-    DeferredAssignmentTarget, DeferredBody, DeferredCall, DeferredCallArgument,
+    AssignmentContinuation, BindingContinuation, BodyDraft, BodyEntry, ByteWidthPreflight,
+    CallCompletion, CapturePreflight, CompletedExpression, CompoundAssignmentContinuation,
+    DeferredArmPattern, DeferredAssignmentTarget, DeferredBody, DeferredCall, DeferredCallArgument,
     DeferredCallHandling, DeferredConstruct, DeferredExpression, DeferredExpressionCompletion,
     DeferredExpressionServices, DeferredExpressionSuffix, DeferredIf, DeferredLoop,
     DeferredLoopHeader, DeferredMatch, DeferredMultiBindTarget, DeferredMultiBindValue,
@@ -70,7 +70,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
     PendingMultiBindProducerKind, ReturnContinuation, StatementExpression, TypedErrorFact,
     accept_forward_binding_result, binding_annotation_type, binding_known_shape,
     directed_annotation_destination, merged_receiver_type, numeric_witness_type,
-    resolve_raw_binding, union_alias_classes,
+    prepare_byte_write_widths, resolve_raw_binding, union_alias_classes,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeId, exact_shape_type, materialise_known_shape, numeric_class_type,
@@ -82,7 +82,7 @@ use crate::compiler_frontend::ast::statements::condition_validation::{
 };
 use crate::compiler_frontend::ast::statements::fallible_handling::HandledFallibleCall;
 use crate::compiler_frontend::ast::statements::loop_headers::{
-    CompletedRangeOperands, range_loop_spec_from_completed_operands,
+    CompletedRangeOperands, range_bound_hints, range_loop_spec_from_completed_operands,
     range_step_literal_destination, validate_collection_step, validate_completed_collection_source,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::{
@@ -224,6 +224,8 @@ pub(crate) struct NumericProgress {
     state: Rc<RefCell<NumericConstructionState>>,
     capture_preflight: std::vec::IntoIter<CapturePreflight>,
     interrupted_capture_preflight: Option<CapturePreflight>,
+    /// Present only when a byte-width prerequisite suspended the pre-default handoff.
+    width_preflight: Option<(ByteWidthPreflight, std::vec::IntoIter<ByteWidthPreflight>)>,
     next_binding: usize,
     bindings: Vec<BindingSlot>,
     resumed: Vec<ContinuationResolution>,
@@ -298,6 +300,7 @@ pub(crate) enum ResolvedLoopHeader {
 
 /// Operands already completed and the exact next range position across a declaration wait.
 pub(crate) struct RangeProgress {
+    width_binding: Option<NumericBindingId>,
     start: Option<OwnedExpr>,
     end: Option<OwnedExpr>,
     remaining_start: Option<StatementExpression>,
@@ -556,6 +559,7 @@ impl NumericProgress {
             state,
             capture_preflight,
             interrupted_capture_preflight: None,
+            width_preflight: None,
             next_binding: 0,
             bindings: (0..binding_count).map(|_| BindingSlot::Pending).collect(),
             range_specs: (0..binding_count).map(|_| None).collect(),
@@ -834,6 +838,14 @@ impl Completion<'_, '_> {
                     .apply_template_literal_constraints(self.type_interner.environment());
             }
             self.prepare_captures()?;
+            let preflight = prepare_byte_write_widths(
+                self.context,
+                self.type_interner.environment(),
+                self.expression_builder,
+            )?;
+            self.settle_byte_widths(preflight.into_iter(), None)?;
+        } else if let Some((step, preflight)) = self.progress.width_preflight.take() {
+            self.settle_byte_widths(preflight, Some(step))?;
         } else if self.progress.next_binding < self.progress.bindings.len() {
             self.resume_numeric_binding()?;
         } else {
@@ -841,6 +853,74 @@ impl Completion<'_, '_> {
         }
         self.resolve_bindings()?;
         self.complete_template_intakes()
+    }
+
+    fn settle_byte_widths(
+        &mut self,
+        mut preflight: std::vec::IntoIter<ByteWidthPreflight>,
+        mut suspended: Option<ByteWidthPreflight>,
+    ) -> Result<(), ExpressionParseError> {
+        loop {
+            let resumed = suspended.take();
+            let Some(step) = resumed.or_else(|| preflight.next()) else {
+                return Ok(());
+            };
+            let result = match step {
+                ByteWidthPreflight::Binding(binding) => {
+                    let result = if resumed.is_some() {
+                        self.resume_numeric_binding()
+                    } else {
+                        self.resolve_binding(binding, true)
+                    };
+                    if result.is_ok() {
+                        self.publish_width(binding, self.resolved_type(binding)?);
+                    }
+                    result
+                }
+                ByteWidthPreflight::Producer(producer) => {
+                    // Width discovery can reach the producer before its authored statement does.
+                    let policy = self
+                        .progress
+                        .state
+                        .borrow()
+                        .forward_producer_policy(producer);
+                    let _policy = self.context.enter_numeric_policy(policy);
+                    // This is a type dependency, not the authored error-handling boundary.
+                    // The consumer validates the completed expression under its own catch.
+                    let previous = self.progress.protected_typed_errors;
+                    self.progress.protected_typed_errors = true;
+                    let result = if resumed.is_some() {
+                        self.resume_producer().map(|_| ())
+                    } else {
+                        self.pull_forward_producer(producer, None)
+                    };
+                    self.progress.protected_typed_errors = previous;
+                    result
+                }
+            };
+            if let Err(error) = result {
+                if matches!(error, ExpressionParseError::DirectiveOperand(_)) {
+                    self.progress.width_preflight = Some((step, preflight));
+                }
+                return Err(error);
+            }
+        }
+    }
+
+    fn publish_width(&mut self, binding: NumericBindingId, type_id: TypeId) {
+        let mut state = self.progress.state.borrow_mut();
+        let row = state.binding(binding);
+        let (class, span) = (row.class, row.binding_span);
+        if state.first_receiver_type(class).is_none() {
+            let order = state.binding_authored_order(binding);
+            state.add_ordered_receiver_witness(
+                class,
+                type_id,
+                span,
+                order,
+                self.type_interner.environment(),
+            );
+        }
     }
 
     fn prepare_captures(&mut self) -> Result<(), ExpressionParseError> {
@@ -1363,6 +1443,14 @@ impl Completion<'_, '_> {
         &mut self,
         binding: NumericBindingId,
     ) -> Result<(), ExpressionParseError> {
+        self.resolve_binding(binding, false)
+    }
+
+    fn resolve_binding(
+        &mut self,
+        binding: NumericBindingId,
+        selecting_width: bool,
+    ) -> Result<(), ExpressionParseError> {
         let pending = self
             .progress
             .bindings
@@ -1481,7 +1569,7 @@ impl Completion<'_, '_> {
                         );
                     let previous = self.progress.protected_typed_errors;
                     self.progress.protected_typed_errors |= deferred_owner;
-                    let spec = self.complete_range_spec(*range);
+                    let spec = self.complete_range_spec(*range, selecting_width.then_some(binding));
                     self.progress.protected_typed_errors = previous;
                     let spec = DirectiveFrame::retain(spec, || {
                         DirectiveFrame::Numeric(Box::new(NumericFrame::RangeBinding(
@@ -3127,7 +3215,7 @@ impl Completion<'_, '_> {
                         )
                     }
                     DeferredRangeHeader::Unbound(spec) => {
-                        let result = self.complete_range_spec(*spec);
+                        let result = self.complete_range_spec(*spec, None);
                         return self.finish_unbound_range_loop(
                             deferred.body,
                             deferred.span,
@@ -3329,14 +3417,16 @@ impl Completion<'_, '_> {
     ///      independent of the counter domain. A float counter still gives an untyped float step
     ///      its exact precision, while an integer counter leaves the step to default to `I32`.
     ///      The shared policy — not this driver — derives the final counter domain, synthesises
-    ///      the omitted-start zero and validates the step. No operand is defaulted early and no
-    ///      witness is registered on the header's behalf.
+    ///      the omitted-start zero and validates the step. A preflighted counter can supply
+    ///      a width to its own generic peers before a linked step would otherwise default.
     fn complete_range_spec(
         &mut self,
         deferred: DeferredRangeSpec,
+        width_binding: Option<NumericBindingId>,
     ) -> Result<RangeLoopSpec, ExpressionParseError> {
         self.drive_range_spec(
             RangeProgress {
+                width_binding,
                 start: None,
                 end: None,
                 remaining_start: deferred.start,
@@ -3396,12 +3486,15 @@ impl Completion<'_, '_> {
                         })
                     } else if let Some(step) = progress.remaining_step.take() {
                         let end = progress.end.ok_or_else(DirectiveFrame::wrong_owner)?;
-                        let destination = range_step_literal_destination(
+                        let (counter, destination) = range_bound_hints(
                             progress.start.as_ref().map(|start| start.id()),
                             end.id(),
                             self.expression_builder,
                             self.type_interner.environment(),
                         )?;
+                        if let (Some(binding), Some(type_id)) = (progress.width_binding, counter) {
+                            self.publish_width(binding, type_id);
+                        }
                         self.complete_range_step(step, destination).map(Some)
                     } else {
                         Ok(None)
@@ -4728,16 +4821,15 @@ impl Completion<'_, '_> {
             DeferredCallArgument::Ready(ready) => {
                 return Ok(ready.map_value(|id| self.expression_builder.own(id)));
             }
-            DeferredCallArgument::Retained { shape, expression } => (
-                shape,
-                false,
-                self.complete_items_with_suffix(
+            DeferredCallArgument::Retained { shape, expression } => {
+                let value = self.complete_items_with_suffix(
                     expression.items,
                     expression.expected,
                     &expression.value_mode,
                     expression.suffix,
-                ),
-            ),
+                );
+                (shape, false, value)
+            }
             DeferredCallArgument::Forward {
                 shape, producer, ..
             } => (shape, true, self.take_forward_producer(producer, None)),

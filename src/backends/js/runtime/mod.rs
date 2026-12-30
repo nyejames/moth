@@ -6,11 +6,12 @@
 //!
 //! The collection group is the compiler-owned JavaScript implementation of `@core/collections`.
 //! [`collection_javascript_helpers`] is consumed by both runtime emission and first-party
-//! dependency validation. The remaining prelude groups — binding, alias, computed-place, clone,
-//! error, map, string, cast and numeric — provide compiler-runtime infrastructure. The emitter
-//! writes choice, assertion and HTML escaping helpers on demand after user functions, alongside
-//! Core package helpers. JavaScript hoists their function declarations. Package-facing JS must
-//! have an inventory source.
+//! dependency validation. Base ordered-collection helpers join the prelude; referenced byte
+//! encoding helpers are emitted on demand after user functions, alongside Core package helpers.
+//! The remaining prelude groups — binding, alias, computed-place, clone, error, map, string, cast
+//! and numeric — provide compiler-runtime infrastructure. The emitter writes choice, assertion
+//! and HTML escaping helpers on demand after user functions. JavaScript hoists their function
+//! declarations. Package-facing JS must have an inventory source.
 //!
 //! The top-level [`JsEmitter::emit_runtime_prelude`] only owns:
 //! - helper emission order

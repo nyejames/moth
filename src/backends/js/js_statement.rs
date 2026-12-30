@@ -789,7 +789,7 @@ impl<'hir> JsEmitter<'hir> {
     ) -> Result<PreparedInvoke, InfrastructureFailure> {
         let value = match operation {
             HirFallibleOperation::Call { target, args } => {
-                self.lower_call_expression(target, *args)?
+                self.lower_call_expression(target, *args, success_results.first().copied())?
             }
             HirFallibleOperation::MapOp { op, receiver, args } => {
                 self.lower_map_operation(*op, *receiver, *args)?

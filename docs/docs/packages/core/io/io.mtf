@@ -20,33 +20,33 @@ Console helpers write string content to the host's output surface. Each helper t
 
 [table:
     [th:
-        [: Helper]
-        [: Output lane]
+        [$md: Helper]
+        [$md: Output lane]
     ]
 
     [td:
-        [: `io.print(text)`]
-        [: text without requesting line termination]
+        [$md: `io.print(text)`]
+        [$md: text without requesting line termination]
     ]
 
     [td:
-        [: `io.line(text)`]
-        [: text as a completed line or output record]
+        [$md: `io.line(text)`]
+        [$md: text as a completed line or output record]
     ]
 
     [td:
-        [: `io.debug(text)`]
-        [: debug-level output]
+        [$md: `io.debug(text)`]
+        [$md: debug-level output]
     ]
 
     [td:
-        [: `io.warn(text)`]
-        [: warning-level output]
+        [$md: `io.warn(text)`]
+        [$md: warning-level output]
     ]
 
     [td:
-        [: `io.error(text)`]
-        [: error-level output]
+        [$md: `io.error(text)`]
+        [$md: error-level output]
     ]
 ]
 
@@ -132,39 +132,39 @@ Keyboard helpers track down, pressed, released and last-transition states.
 
 [table:
     [th:
-        [: Helper]
-        [: Signature]
-        [: Access]
+        [$md: Helper]
+        [$md: Signature]
+        [$md: Access]
     ]
 
     [td:
-        [: `key_down(input, key)`]
-        [: `Input, String -> Bool`]
-        [: shared]
+        [$md: `key_down(input, key)`]
+        [$md: `Input, String -> Bool`]
+        [$md: shared]
     ]
 
     [td:
-        [: `key_pressed(input, key)`]
-        [: `Input, String -> Bool`]
-        [: shared]
+        [$md: `key_pressed(input, key)`]
+        [$md: `Input, String -> Bool`]
+        [$md: shared]
     ]
 
     [td:
-        [: `key_released(input, key)`]
-        [: `Input, String -> Bool`]
-        [: shared]
+        [$md: `key_released(input, key)`]
+        [$md: `Input, String -> Bool`]
+        [$md: shared]
     ]
 
     [td:
-        [: `last_key_pressed(input)`]
-        [: `Input -> String?`]
-        [: shared]
+        [$md: `last_key_pressed(input)`]
+        [$md: `Input -> String?`]
+        [$md: shared]
     ]
 
     [td:
-        [: `last_key_released(input)`]
-        [: `Input -> String?`]
-        [: shared]
+        [$md: `last_key_released(input)`]
+        [$md: `Input -> String?`]
+        [$md: shared]
     ]
 ]
 
@@ -178,51 +178,51 @@ Pointer helpers track button state and position.
 
 [table:
     [th:
-        [: Helper]
-        [: Signature]
-        [: Access]
+        [$md: Helper]
+        [$md: Signature]
+        [$md: Access]
     ]
 
     [td:
-        [: `pointer_down(input, button)`]
-        [: `Input, String -> Bool`]
-        [: shared]
+        [$md: `pointer_down(input, button)`]
+        [$md: `Input, String -> Bool`]
+        [$md: shared]
     ]
 
     [td:
-        [: `pointer_pressed(input, button)`]
-        [: `Input, String -> Bool`]
-        [: shared]
+        [$md: `pointer_pressed(input, button)`]
+        [$md: `Input, String -> Bool`]
+        [$md: shared]
     ]
 
     [td:
-        [: `pointer_released(input, button)`]
-        [: `Input, String -> Bool`]
-        [: shared]
+        [$md: `pointer_released(input, button)`]
+        [$md: `Input, String -> Bool`]
+        [$md: shared]
     ]
 
     [td:
-        [: `pointer_x(input)`]
-        [: `Input -> F64`]
-        [: shared]
+        [$md: `pointer_x(input)`]
+        [$md: `Input -> F64`]
+        [$md: shared]
     ]
 
     [td:
-        [: `pointer_y(input)`]
-        [: `Input -> F64`]
-        [: shared]
+        [$md: `pointer_y(input)`]
+        [$md: `Input -> F64`]
+        [$md: shared]
     ]
 
     [td:
-        [: `last_pointer_pressed(input)`]
-        [: `Input -> String?`]
-        [: shared]
+        [$md: `last_pointer_pressed(input)`]
+        [$md: `Input -> String?`]
+        [$md: shared]
     ]
 
     [td:
-        [: `last_pointer_released(input)`]
-        [: `Input -> String?`]
-        [: shared]
+        [$md: `last_pointer_released(input)`]
+        [$md: `Input -> String?`]
+        [$md: shared]
     ]
 ]
 

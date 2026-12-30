@@ -504,6 +504,20 @@ impl LiveStorage {
             .map(|edge| edge.value)
     }
 
+    /// Read one existing edge value after validating its retained access witness.
+    pub(super) fn validated_element(
+        &self,
+        allocation: AllocationId,
+        index: usize,
+        budget: &mut ExecutionBudget,
+    ) -> Result<Option<LiveValue>, StorageError> {
+        let Some(edge) = self.allocation(allocation).edges.get(index) else {
+            return Ok(None);
+        };
+        self.validate_value(edge.value, budget)?;
+        Ok(Some(edge.value))
+    }
+
     pub(super) fn project(
         &self,
         base: LiveValue,
@@ -941,6 +955,99 @@ impl LiveStorage {
                 collection.structure = structure;
                 collection.structural_write = stamp;
                 collection.edges.push(edge);
+            },
+        )?;
+        Ok(true)
+    }
+
+    /// Replace one contiguous byte segment with scalar leaves in one storage commit.
+    ///
+    /// Every replaced edge gets its own revision and write stamp, while only the owning
+    /// allocation's write advances. No edge allocation or containment change is admitted.
+    /// A read-only stored edge may be replaced because the owning collection slot is writable;
+    /// the old value is not modified, and the new revision/write stamp retires its edge witnesses.
+    pub(super) fn replace_scalar_segment(
+        &mut self,
+        allocation: AllocationId,
+        start: usize,
+        replacements: &[LiveValue],
+        site: AccessSite,
+        budget: &mut ExecutionBudget,
+    ) -> Result<bool, ConstantFoldError> {
+        if replacements.is_empty() || replacements.len() > 8 {
+            return Err(storage_invariant());
+        }
+        let Some(end) = start.checked_add(replacements.len()) else {
+            return Ok(false);
+        };
+        if end > self.allocation(allocation).edges.len() {
+            return Ok(false);
+        }
+        self.check_mutation_slots(0, site, budget)?;
+        let mut revisions = [0u32; 8];
+        for (slot, &replacement) in replacements.iter().enumerate() {
+            if replacement.allocation.is_some() {
+                return Err(storage_invariant());
+            }
+            let edge = &self.allocation(allocation).edges[start + slot];
+            if edge.value.allocation.is_some() {
+                return Err(storage_invariant());
+            }
+            revisions[slot] = next_revision(edge.revision)?;
+        }
+        let retains_origins = replacements
+            .iter()
+            .any(|&value| self.retains_origins(value));
+        self.mutate(allocation, site, 0, budget, |storage, stamp| {
+            let collection = storage.allocation_mut(allocation);
+            collection.may_retain_origins |= retains_origins;
+            for (slot, &value) in replacements.iter().enumerate() {
+                let edge = &mut collection.edges[start + slot];
+                edge.revision = revisions[slot];
+                edge.write = stamp;
+                edge.value = value.into_edge();
+            }
+        })?;
+        Ok(true)
+    }
+
+    /// Append scalar leaves to one allocation with one structural generation advance.
+    ///
+    /// Capacity and every new edge slot are reserved before the single storage commit.
+    pub(super) fn push_scalar_segment(
+        &mut self,
+        allocation: AllocationId,
+        values: &[LiveValue],
+        site: AccessSite,
+        budget: &mut ExecutionBudget,
+    ) -> Result<bool, ConstantFoldError> {
+        if values.is_empty() || values.len() > 8 {
+            return Err(storage_invariant());
+        }
+        let mut retains_origins = false;
+        for &value in values {
+            if value.allocation.is_some() {
+                return Err(storage_invariant());
+            }
+            retains_origins |= self.retains_origins(value);
+        }
+        let added = values.len();
+        self.check_mutation_slots(added, site, budget)?;
+        let structure = next_revision(self.allocation(allocation).structure)?;
+        budget.reserve_arena(&mut self.allocation_mut(allocation).edges, added)?;
+        self.mutate(
+            allocation,
+            site,
+            added as isize,
+            budget,
+            |storage, stamp| {
+                let collection = storage.allocation_mut(allocation);
+                collection.may_retain_origins |= retains_origins;
+                collection.structure = structure;
+                collection.structural_write = stamp;
+                collection
+                    .edges
+                    .extend(values.iter().copied().map(Edge::new));
             },
         )?;
         Ok(true)

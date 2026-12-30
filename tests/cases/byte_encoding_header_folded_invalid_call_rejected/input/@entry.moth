@@ -1,0 +1,4 @@
+data ~[Byte] = []
+if false {
+    ~data.push_le(42)
+}

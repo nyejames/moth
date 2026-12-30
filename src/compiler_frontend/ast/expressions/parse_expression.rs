@@ -1598,22 +1598,26 @@ fn collect_expression_fragment_into(
         ast_log!("Parsing expression: ", #token);
         // Only a leading primary or its terminal method can use the outer receiver. The
         // postfix intake also checks the collected operand's prefix before the boundary check.
-        let generic_call_expected_context =
-            if expression.len() == group_frames.len() || token == TokenTag::DOT {
-                match input.generic_call_receiver {
-                    Some(receiver) => receiver,
-                    None if input.trailing_policy.allow_expected_result_evidence
-                        && !input.scope_context.expected_result_type_ids.is_empty() =>
-                    {
-                        GenericCallExpectedContext::ImmediateResult(
-                            input.scope_context.expected_result_type_ids.as_slice(),
-                        )
-                    }
-                    None => GenericCallExpectedContext::None,
+        let generic_call_expected_context = if expression.len() == group_frames.len()
+                || token == TokenTag::DOT
+                // Closing a leading group dispatches its postfix chain in this same step.
+                || (token == TokenTag::CLOSE_PARENTHESIS
+                    && group_frames.last().is_some_and(|frame| frame.item_start() == group_frames.len()))
+        {
+            match input.generic_call_receiver {
+                Some(receiver) => receiver,
+                None if input.trailing_policy.allow_expected_result_evidence
+                    && !input.scope_context.expected_result_type_ids.is_empty() =>
+                {
+                    GenericCallExpectedContext::ImmediateResult(
+                        input.scope_context.expected_result_type_ids.as_slice(),
+                    )
                 }
-            } else {
-                GenericCallExpectedContext::None
-            };
+                None => GenericCallExpectedContext::None,
+            }
+        } else {
+            GenericCallExpectedContext::None
+        };
         let stored_template_use = match group_frames.last() {
             Some(frame) if expression.len() == frame.item_start() => {
                 frame.parent_stored_template_use.inside_group()

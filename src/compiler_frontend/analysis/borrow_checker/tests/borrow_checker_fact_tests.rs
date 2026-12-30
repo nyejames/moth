@@ -897,6 +897,98 @@ fn collection_lookup_value_keeps_receiver_live_until_its_last_use() {
 }
 
 #[test]
+fn byte_access_decoded_values_survive_entry_edits_but_ordinary_get_borrows() {
+    for edit in [
+        "~data.set_le(0, replacement)!",
+        "~data.push_be(replacement)",
+    ] {
+        let fixture = |read, scalar| {
+            format!(
+                r#"
+read_then_edit {{
+    replacement U16 -> {scalar}, Error!
+:
+    data ~[Byte] = [1, 2]
+    observed {scalar} = data.{read}(0)!
+    {edit}
+    return observed
+}}
+"#
+            )
+        };
+        check_place_access_source(&fixture("get_le", "U16"))
+            .expect("a decoded value does not borrow the receiver");
+        assert_lookup_conflict(&fixture("get", "Byte"), edit);
+    }
+}
+
+#[test]
+fn byte_access_replacement_preserves_an_unrelated_stored_lookup() {
+    let source = r#"
+read_after_edit {
+    replacement U16 -> U8, Error!
+:
+    original ~[Byte] = [7]
+    borrowed = original.get(0)!
+    data ~[Byte] = [0, 0, borrowed]
+    ~data.set_le(0, replacement)!
+    ~original.push(8)
+    observed U8 = data.get_be(2)!
+    return observed
+}
+"#;
+    assert_lookup_conflict(source, "~original.push(8)");
+    let read_first = source.replace(
+        "    ~original.push(8)\n    observed U8 = data.get_be(2)!\n",
+        "    observed U8 = data.get_be(2)!\n    ~original.push(8)\n",
+    );
+    check_place_access_source(&read_first)
+        .expect("the stored byte's last observation precedes the source edit");
+}
+
+#[test]
+fn byte_access_encoding_does_not_retain_the_scalar_lookup() {
+    let source = r#"
+encode_then_edit {
+    -> U16, Error!
+:
+    words ~[U16] = [513]
+    word = words.get(0)!
+    data ~[Byte] = []
+    ~data.push_be(word)
+    ~words.push(1024)
+    return data.get_be(0)!
+}
+"#;
+    check_place_access_source(source).expect("the scalar loan ends after encoding its bytes");
+
+    let storing = source
+        .replace("data ~[Byte]", "data ~[U16]")
+        .replace("data.push_be(word)", "data.push(word)")
+        .replace("data.get_be(0)", "data.get(0)");
+    assert_lookup_conflict(&storing, "~words.push(1024)");
+}
+
+#[test]
+fn byte_access_failed_operand_evaluation_does_not_commit_the_entry_write() {
+    let source = r#"
+write_or_read {
+    data ~[Byte], offset I32, word U16 -> Byte, Error!
+:
+    observed = data.get(0)!
+    ~data.set_le(offset + 1, word) catch {
+        return observed
+    }
+    return 0
+}
+"#;
+    check_place_access_source(source)
+        .expect("the existing lookup is used only when the call did not commit");
+    let after_commit = source.replace("    return 0\n", "    return observed\n");
+    assert_lookup_conflict(&after_commit, "~data.set_le");
+}
+
+#[test]
 fn map_get_and_collection_get_failure_do_not_acquire_lookup_dependencies() {
     for (declaration, get, change) in [
         (

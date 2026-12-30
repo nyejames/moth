@@ -18,36 +18,36 @@ higher level, including subsections.
 
 [table:
     [th:
-        [: **Task**]
-        [: **Read**]
+        [$md: **Task**]
+        [$md: **Read**]
     ]
     [td:
-        [: Choosing, adding, or locating tests]
-        [: `Admission and ownership`, `Unit tests`, `Integration cases` and `Test location and module layout`]
+        [$md: Choosing, adding, or locating tests]
+        [$md: `Admission and ownership`, `Unit tests`, `Integration cases` and `Test location and module layout`]
     ]
     [td:
-        [: New compiler or backend behavior]
-        [: `Rich integration scenarios`, `Successful backend intent`, `Runtime output assertions` and `Backend matrices and artifact assertions`]
+        [$md: New compiler or backend behavior]
+        [$md: `Rich integration scenarios`, `Successful backend intent`, `Runtime output assertions` and `Backend matrices and artifact assertions`]
     ]
     [td:
-        [: Diagnostics or hidden IR facts]
-        [: `Diagnostics assertions` and `HIR and internal-IR assertions`]
+        [$md: Diagnostics or hidden IR facts]
+        [$md: `Diagnostics assertions` and `HIR and internal-IR assertions`]
     ]
     [td:
-        [: Runner inventory, selection or suite policy]
-        [: `Successful backend intent` and `Focused integration selection and inventory`]
+        [$md: Runner inventory, selection or suite policy]
+        [$md: `Successful backend intent` and `Focused integration selection and inventory`]
     ]
     [td:
-        [: Feature, platform or timing behavior]
-        [: `Feature and platform lanes` and `Concurrency and repetition`]
+        [$md: Feature, platform or timing behavior]
+        [$md: `Feature and platform lanes` and `Concurrency and repetition`]
     ]
     [td:
-        [: Source audits, fixtures or performance]
-        [: `Source-text assertions`, `Fixtures and temporary files` and `Benchmarks are not correctness tests`]
+        [$md: Source audits, fixtures or performance]
+        [$md: `Source-text assertions`, `Fixtures and temporary files` and `Benchmarks are not correctness tests`]
     ]
     [td:
-        [: Review or removal of existing tests]
-        [: `Pruning and duplicate coverage` and `Testing checklist`]
+        [$md: Review or removal of existing tests]
+        [$md: `Pruning and duplicate coverage` and `Testing checklist`]
     ]
 ]
 
@@ -74,28 +74,28 @@ Choose the primary owner by the contract being protected:
 
 [table:
     [th:
-        [: **Contract**]
-        [: **Primary owner**]
+        [$md: **Contract**]
+        [$md: **Primary owner**]
     ]
     [td:
-        [: Pure algorithms, parser decisions, diagnostic reasons, impossible states and side-table invariants]
-        [: Focused unit test close to the owning subsystem]
+        [$md: Pure algorithms, parser decisions, diagnostic reasons, impossible states and side-table invariants]
+        [$md: Focused unit test close to the owning subsystem]
     ]
     [td:
-        [: Language semantics, multi-feature behavior and user-visible project results]
-        [: Real Moth scenario in `tests/cases/`]
+        [$md: Language semantics, multi-feature behavior and user-visible project results]
+        [$md: Real Moth scenario in `tests/cases/`]
     ]
     [td:
-        [: Compiler-stage orchestration]
-        [: Minimal pipeline/build test when the boundary itself is not already exercised]
+        [$md: Compiler-stage orchestration]
+        [$md: Minimal pipeline/build test when the boundary itself is not already exercised]
     ]
     [td:
-        [: Backend-specific artifact structure or target validation]
-        [: Narrow artifact assertion or contractual golden]
+        [$md: Backend-specific artifact structure or target validation]
+        [$md: Narrow artifact assertion or contractual golden]
     ]
     [td:
-        [: Cross-backend parity]
-        [: One Moth input with distinct backend assertions]
+        [$md: Cross-backend parity]
+        [$md: One Moth input with distinct backend assertions]
     ]
 ]
 
@@ -662,107 +662,107 @@ command:
 
 [table:
     [th:
-        [: **Lane**]
-        [: **Features**]
-        [: **Only this lane covers**]
+        [$md: **Lane**]
+        [$md: **Features**]
+        [$md: **Only this lane covers**]
     ]
 
     [td:
-        [: `default`]
-        [: none]
-        [: the shipped configuration and every `cfg(not(feature = ...))` branch]
+        [$md: `default`]
+        [$md: none]
+        [$md: the shipped configuration and every `cfg(not(feature = ...))` branch]
     ]
 
     [td:
-        [: `timers`]
-        [: `timers`]
-        [: the timing collector, boundary identities and command/build timing tests]
+        [$md: `timers`]
+        [$md: `timers`]
+        [$md: the timing collector, boundary identities and command/build timing tests]
     ]
 
     [td:
-        [: `detailed-timers`]
-        [: `detailed_timers`]
-        [: AST substage timings and the detailed-only summary shape]
+        [$md: `detailed-timers`]
+        [$md: `detailed_timers`]
+        [$md: AST substage timings and the detailed-only summary shape]
     ]
 
     [td:
-        [: `counters`]
-        [: `benchmark_counters`]
-        [: counter-only builds, where counters record without a timing collector]
+        [$md: `counters`]
+        [$md: `benchmark_counters`]
+        [$md: counter-only builds, where counters record without a timing collector]
     ]
 
     [td:
-        [: `timers-counters`]
-        [: `timers`, `benchmark_counters`, `data_layout_memory_probe`]
-        [: the collector-backed counters and the retained-layout allocator probe]
+        [$md: `timers-counters`]
+        [$md: `timers`, `benchmark_counters`, `data_layout_memory_probe`]
+        [$md: the collector-backed counters and the retained-layout allocator probe]
     ]
 
     [td:
-        [: `dev-output`]
-        [: every `show_*` feature]
-        [: the developer stage-dump branches, which no other lane compiles]
+        [$md: `dev-output`]
+        [$md: every `show_*` feature]
+        [$md: the developer stage-dump branches, which no other lane compiles]
     ]
 
     [td:
-        [: `xtask`]
-        [: none]
-        [: the benchmark, profiling and process-runner tests in the `xtask` package]
+        [$md: `xtask`]
+        [$md: none]
+        [$md: the benchmark, profiling and process-runner tests in the `xtask` package]
     ]
 
     [td:
-        [: `moth-lexical`]
-        [: none]
-        [: standalone shared lexical and numeric-text tests without compiler feature unification]
+        [$md: `moth-lexical`]
+        [$md: none]
+        [$md: standalone shared lexical and numeric-text tests without compiler feature unification]
     ]
 
     [td:
-        [: `moth-mon`]
-        [: none]
-        [: standalone codec unit, public consumer and documentation tests]
+        [$md: `moth-mon`]
+        [$md: none]
+        [$md: standalone codec unit, public consumer and documentation tests]
     ]
 
     [td:
-        [: `moth-host`]
-        [: none]
-        [: standalone descriptor vocabulary unit tests]
+        [$md: `moth-host`]
+        [$md: none]
+        [$md: standalone descriptor vocabulary unit tests]
     ]
 
     [td:
-        [: `moth-builder-fixture`]
-        [: none]
-        [: external-crate acceptance of the public builder SDK]
+        [$md: `moth-builder-fixture`]
+        [$md: none]
+        [$md: external-crate acceptance of the public builder SDK]
     ]
 
     [td:
-        [: `lappet`]
-        [: none]
-        [: dependency-free Lappet build without Wasmtime]
+        [$md: `lappet`]
+        [$md: none]
+        [$md: dependency-free Lappet build without Wasmtime]
     ]
 
     [td:
-        [: `lappet-runtime`]
-        [: `runtime`]
-        [: native Wasm execution mechanics over core Wasm fixtures]
+        [$md: `lappet-runtime`]
+        [$md: `runtime`]
+        [$md: native Wasm execution mechanics over core Wasm fixtures]
     ]
 
     [td:
-        [: `boracle`]
-        [: `boracle`]
-        [: the reference-solver developer gate, owned by `just boracle` and excluded from the
+        [$md: `boracle`]
+        [$md: `boracle`]
+        [$md: the reference-solver developer gate, owned by `just boracle` and excluded from the
         standard matrix]
     ]
     [td:
-        [: `boracle-campaign`]
-        [: `boracle`, `boracle_campaign`]
-        [: the measured generated differential campaign, owned by `just boracle-campaign`: 2048
+        [$md: `boracle-campaign`]
+        [$md: `boracle`, `boracle_campaign`]
+        [$md: the measured generated differential campaign, owned by `just boracle-campaign`: 2048
         deterministic generated shapes per cyclic mode, 4096 problems and 8192 comparisons,
         classified through the same differential comparison the `boracle` lane uses]
     ]
 
     [td:
-        [: `compiler-bug-test`]
-        [: `test_compiler_bug`]
-        [: the structured compiler-bug trigger and CLI exit contract, owned by
+        [$md: `compiler-bug-test`]
+        [$md: `test_compiler_bug`]
+        [$md: the structured compiler-bug trigger and CLI exit contract, owned by
         `just compiler-bug-test` and excluded from the standard matrix]
     ]
 ]
@@ -803,33 +803,33 @@ Platform-gated tests are owned by the platform that has the API:
 
 [table:
     [th:
-        [: **Gate**]
-        [: **Runs on**]
-        [: **Owns**]
+        [$md: **Gate**]
+        [$md: **Runs on**]
+        [$md: **Owns**]
     ]
 
     [td:
-        [: `cfg(unix)`]
-        [: Linux and macOS]
-        [: symlink identity and retargeting, non-regular nodes, unreadable paths and non-UTF-8 names]
+        [$md: `cfg(unix)`]
+        [$md: Linux and macOS]
+        [$md: symlink identity and retargeting, non-regular nodes, unreadable paths and non-UTF-8 names]
     ]
 
     [td:
-        [: `cfg(windows)`]
-        [: Windows]
-        [: extended-length path prefixes, Windows canonicalisation and hard-link inspection]
+        [$md: `cfg(windows)`]
+        [$md: Windows]
+        [$md: extended-length path prefixes, Windows canonicalisation and hard-link inspection]
     ]
 
     [td:
-        [: `cfg(any(unix, windows))`]
-        [: all three]
-        [: the portable policy shared by both families, asserted on each]
+        [$md: `cfg(any(unix, windows))`]
+        [$md: all three]
+        [$md: the portable policy shared by both families, asserted on each]
     ]
 
     [td:
-        [: `cfg(target_os = "linux")`]
-        [: Linux]
-        [: non-UTF-8 filesystem identity, which macOS rejects at the filesystem boundary]
+        [$md: `cfg(target_os = "linux")`]
+        [$md: Linux]
+        [$md: non-UTF-8 filesystem identity, which macOS rejects at the filesystem boundary]
     ]
 ]
 

@@ -118,12 +118,6 @@ pub(crate) struct HeadFrame {
     state: TemplateHeadState,
 }
 
-/// Result of parsing a template head.
-pub(crate) struct ParsedTemplateHead {
-    pub(crate) body_mode: TemplateBodyParseMode,
-    pub(crate) has_explicit_template_directive: bool,
-}
-
 pub(crate) struct TemplateHeadParseRequest<'a, 'types> {
     pub(crate) context: &'a ScopeContext,
     pub(crate) type_interner: &'a mut AstTypeInterner<'types>,
@@ -172,7 +166,6 @@ struct TemplateHeadState {
     first_present: [Option<FirstPresentHeadItem>; TemplateHeadTag::SLOT_COUNT],
     first_blocking: [Option<FirstBlockingHeadItem>; TemplateHeadTag::SLOT_COUNT],
     seen_item_count: u32,
-    has_explicit_template_directive: bool,
     balanced_body: bool,
     has_unproven_receiver: bool,
     has_spread: bool,
@@ -187,7 +180,6 @@ impl Default for TemplateHeadState {
             first_present: [None; TemplateHeadTag::SLOT_COUNT],
             first_blocking: [None; TemplateHeadTag::SLOT_COUNT],
             seen_item_count: 0,
-            has_explicit_template_directive: false,
             balanced_body: false,
             has_unproven_receiver: false,
             has_spread: false,
@@ -364,7 +356,7 @@ fn close_bodyless_template_head(
     position: TemplatePosition,
     applies_wrapper: bool,
     whole_insert: bool,
-) -> TemplateHeadResult<ParsedTemplateHead> {
+) -> TemplateHeadResult<TemplateBodyParseMode> {
     use InvalidTemplateDirectiveReason as Reason;
 
     if position.is_entry() {
@@ -423,10 +415,7 @@ fn close_bodyless_template_head(
         }
     }
 
-    Ok(parsed_template_head(
-        TemplateBodyParseMode::Normal,
-        head_state,
-    ))
+    Ok(TemplateBodyParseMode::Normal)
 }
 
 /// Use the whitespace owner's boundary rules so authored whitespace that would render
@@ -550,16 +539,6 @@ fn validate_empty_template_body(
         }
     };
     Err(templates::invalid_template_structure(reason, Some(colon)).into())
-}
-
-fn parsed_template_head(
-    body_mode: TemplateBodyParseMode,
-    head_state: &TemplateHeadState,
-) -> ParsedTemplateHead {
-    ParsedTemplateHead {
-        body_mode,
-        has_explicit_template_directive: head_state.has_explicit_template_directive,
-    }
 }
 
 /// Retained source evidence for one immutable head value.
@@ -1203,7 +1182,7 @@ fn is_head_expression_start(token: TokenTag, admits_expression_prefixes: bool) -
 pub fn parse_template_head(
     token_stream: &mut AstCursor<'_>,
     request: TemplateHeadParseRequest<'_, '_>,
-) -> TemplateHeadResult<ParsedTemplateHead> {
+) -> TemplateHeadResult<TemplateBodyParseMode> {
     use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
     let mut frame = if let Some(saved) = request.context.directive_frame() {
         let DirectiveFrame::Head(frame) = saved else {
@@ -1229,7 +1208,7 @@ fn parse_head_items(
     token_stream: &mut AstCursor<'_>,
     request: TemplateHeadParseRequest<'_, '_>,
     frame: &mut HeadFrame,
-) -> TemplateHeadResult<ParsedTemplateHead> {
+) -> TemplateHeadResult<TemplateBodyParseMode> {
     let TemplateHeadParseRequest {
         context,
         type_interner,
@@ -1361,10 +1340,7 @@ fn parse_head_items(
                 string_table,
                 position,
             )?;
-            return Ok(parsed_template_head(
-                TemplateBodyParseMode::Normal,
-                head_state,
-            ));
+            return Ok(TemplateBodyParseMode::Normal);
         }
 
         if separator_state == TemplateHeadSeparatorState::ExpectItem
@@ -1589,7 +1565,6 @@ fn parse_head_items(
                     // keeping both endpoints when layout between them is too long to inline.
                     let guard_span = SourceSpanCover::between(if_span, token_stream.current_span());
                     let guard_name = string_table.intern(PRESENCE_GUARD_SPELLING);
-                    head_state.has_explicit_template_directive = true;
                     let compatibility = TemplateHeadCompatibility::presence_guard();
                     enforce_head_compatibility(
                         head_state,
@@ -1627,7 +1602,7 @@ fn parse_head_items(
                                 path_fork,
                                 construction_context,
                             )?;
-                            return Ok(parsed_template_head(body_mode, head_state));
+                            return Ok(body_mode);
                         }
                     };
                     build_state.kind = TemplateType::Supplied(key);
@@ -1670,7 +1645,7 @@ fn parse_head_items(
                         string_table,
                         path_fork,
                     )?;
-                    return Ok(parsed_template_head(body_mode, head_state));
+                    return Ok(body_mode);
                 }
             }
 
@@ -1709,7 +1684,7 @@ fn parse_head_items(
                     string_table,
                     path_fork,
                 )?;
-                return Ok(parsed_template_head(body_mode, head_state));
+                return Ok(body_mode);
             }
 
             TokenTag::VARIADIC => {
@@ -2312,7 +2287,6 @@ fn parse_head_items(
             TokenTag::FROM => {
                 let directive_span = token_stream.current_span();
                 let slot_name = string_table.intern("from");
-                head_state.has_explicit_template_directive = true;
                 if construction_context.is_ordered()
                     && !construction_context.is_slot_insert_head
                     && !matches!(position, TemplatePosition::BodyChild { .. })
@@ -2366,7 +2340,6 @@ fn parse_head_items(
             TokenTag::IN => {
                 let directive_span = token_stream.current_span();
                 let in_name = string_table.intern("in");
-                head_state.has_explicit_template_directive = true;
                 let compatibility = TemplateHeadCompatibility::insert_directive();
                 enforce_head_compatibility(
                     head_state,
@@ -2431,7 +2404,6 @@ fn parse_head_items(
                 // Every template-head directive shares the `$name` token shape and dispatches
                 // through its registry spec.
                 let directive_span = token_stream.current_span();
-                head_state.has_explicit_template_directive = true;
                 let directive_name = string_table.resolve(directive).to_owned();
                 let Some(spec) = context.style_directives.find(&directive_name) else {
                     return Err(with_current_token_span(

@@ -168,40 +168,40 @@ event's incoming-value meaning:
 
 [table:
     [th:
-        [: **Destination**]
-        [: **Incoming value**]
-        [: **Result**]
+        [$md: **Destination**]
+        [$md: **Incoming value**]
+        [$md: **Result**]
     ]
 
     [td:
-        [: `Define`, with any prior state]
-        [: direct alias: `Alias`, `AliasFromPlace`, `ExclusiveAlias` or
+        [$md: `Define`, with any prior state]
+        [$md: direct alias: `Alias`, `AliasFromPlace`, `ExclusiveAlias` or
         `ExclusiveAliasFromPlace`]
-        [: retire the old binding relationship and install an `Alias` with the event's access]
+        [$md: retire the old binding relationship and install an `Alias` with the event's access]
     ]
 
     [td:
-        [: `Define`, with any prior state]
-        [: produced value: `Fresh`, `Copy`, `Aggregate`, `Projection`, `Rebind` or call result]
-        [: retire the old binding relationship and install the event-defined `Slot`]
+        [$md: `Define`, with any prior state]
+        [$md: produced value: `Fresh`, `Copy`, `Aggregate`, `Projection`, `Rebind` or call result]
+        [$md: retire the old binding relationship and install the event-defined `Slot`]
     ]
 
     [td:
-        [: `Update` to a `Slot`]
-        [: direct alias]
-        [: replace the represented value, retire overlapping holders and install an `Alias`]
+        [$md: `Update` to a `Slot`]
+        [$md: direct alias]
+        [$md: replace the represented value, retire overlapping holders and install an `Alias`]
     ]
 
     [td:
-        [: `Update` to a `Slot`]
-        [: produced value]
-        [: replace the represented generation, retire overlapping holders and remain `Slot`]
+        [$md: `Update` to a `Slot`]
+        [$md: produced value]
+        [$md: replace the represented generation, retire overlapping holders and remain `Slot`]
     ]
 
     [td:
-        [: `Update` to an `Alias`, shared or exclusive]
-        [: any incoming value]
-        [: write through to the referent, preserve the `Alias`, create no replacement
+        [$md: `Update` to an `Alias`, shared or exclusive]
+        [$md: any incoming value]
+        [$md: write through to the referent, preserve the `Alias`, create no replacement
         generation and retire no destination holder]
     ]
 ]
@@ -260,38 +260,38 @@ capability appears under both roles:
 
 [table:
     [th:
-        [: **Role**]
-        [: **Events**]
+        [$md: **Role**]
+        [$md: **Events**]
     ]
 
     [td:
-        [: state mutation]
-        [: `Fresh`, `Alias`, `AliasFromPlace`, `ExclusiveAlias`, `ExclusiveAliasFromPlace`, `Copy`, `Projection`, `Rebind`, `Aggregate`, `ScopeExit`, `CallEffect`, definition `Access` holder retirement and jump-argument destination installation]
+        [$md: state mutation]
+        [$md: `Fresh`, `Alias`, `AliasFromPlace`, `ExclusiveAlias`, `ExclusiveAliasFromPlace`, `Copy`, `Projection`, `Rebind`, `Aggregate`, `ScopeExit`, `CallEffect`, definition `Access` holder retirement and jump-argument destination installation]
     ]
 
     [td:
-        [: observation]
-        [: a shared `Access`, meaning a `Read` or `LoanObservation` use]
+        [$md: observation]
+        [$md: a shared `Access`, meaning a `Read` or `LoanObservation` use]
     ]
 
     [td:
-        [: capability issue]
-        [: `Alias`, `AliasFromPlace`, `ExclusiveAlias`, `ExclusiveAliasFromPlace`, `Projection`, place-sourced `Rebind`, `Aggregate`, `CallArgument`, `CallEffect`, `LoanIssue`]
+        [$md: capability issue]
+        [$md: `Alias`, `AliasFromPlace`, `ExclusiveAlias`, `ExclusiveAliasFromPlace`, `Projection`, place-sourced `Rebind`, `Aggregate`, `CallArgument`, `CallEffect`, `LoanIssue`]
     ]
 
     [td:
-        [: capability use]
-        [: `Access`, `CallArgument`, `CallEffect`]
+        [$md: capability use]
+        [$md: `Access`, `CallArgument`, `CallEffect`]
     ]
 
     [td:
-        [: capability kill]
-        [: `LoanKill`, `ScopeExit`]
+        [$md: capability kill]
+        [$md: `LoanKill`, `ScopeExit`]
     ]
 
     [td:
-        [: control-flow choice]
-        [: `Terminator`]
+        [$md: control-flow choice]
+        [$md: `Terminator`]
     ]
 ]
 
@@ -299,20 +299,20 @@ Per-event runtime meaning, complete for all 16 `EventKind` variants:
 
 [table:
     [th:
-        [: **Event**]
-        [: **Runtime meaning**]
+        [$md: **Event**]
+        [$md: **Runtime meaning**]
     ]
 
     [td:
-        [: `Fresh { destination, origin }`]
-        [: the event defines a fresh generation. `destination` follows the transition table and
+        [$md: `Fresh { destination, origin }`]
+        [$md: the event defines a fresh generation. `destination` follows the transition table and
         normally becomes `Slot { current: fresh }`. A mutable parameter entry uses the explicit
         external `Alias` representation described above.]
     ]
 
     [td:
-        [: `Alias { source, destination, origins }`]
-        [: a direct alias declaration. `destination` follows the transition table, using
+        [$md: `Alias { source, destination, origins }`]
+        [$md: a direct alias declaration. `destination` follows the transition table, using
         `resolve(source)` and the event's `Shared` access. It issues a shared capability held by
         `destination` when the operation installs an alias. The static `origins` set is ignored.
         Alias state retains the resolved target's residual path, including when a definition
@@ -321,32 +321,32 @@ Per-event runtime meaning, complete for all 16 `EventKind` variants:
     ]
 
     [td:
-        [: `AliasFromPlace { source, destination }`]
-        [: identical to `Alias` without a static origin set. Its destination role follows the
+        [$md: `AliasFromPlace { source, destination }`]
+        [$md: identical to `Alias` without a static origin set. Its destination role follows the
         transition table.]
     ]
 
     [td:
-        [: `ExclusiveAlias { source, destination, origins }`]
-        [: a direct alias declaration using `Exclusive` access. Its destination role follows the
+        [$md: `ExclusiveAlias { source, destination, origins }`]
+        [$md: a direct alias declaration using `Exclusive` access. Its destination role follows the
         transition table. The static `origins` set is ignored.]
     ]
 
     [td:
-        [: `ExclusiveAliasFromPlace { source, destination }`]
-        [: identical to `ExclusiveAlias` without a static origin set. Its destination role follows
+        [$md: `ExclusiveAliasFromPlace { source, destination }`]
+        [$md: identical to `ExclusiveAlias` without a static origin set. Its destination role follows
         the transition table.]
     ]
 
     [td:
-        [: `Copy { source, destination, origin }`]
-        [: copy graph reconstruction, see the Copy section. `destination` follows the transition
+        [$md: `Copy { source, destination, origin }`]
+        [$md: copy graph reconstruction, see the Copy section. `destination` follows the transition
         table with the copied root as the event-defined slot generation.]
     ]
 
     [td:
-        [: `Projection { source, destination, origin }`]
-        [: `destination` follows the transition table as a value-producing event, so an
+        [$md: `Projection { source, destination, origin }`]
+        [$md: `destination` follows the transition table as a value-producing event, so an
         `Unavailable` destination installs a `Slot` and an established slot is replaced. It issues a
         shared capability held by `destination`. The projection element comes from the `origin` row.
         A descent that leaves a residual undecidable path returns typed `UndecidableOverlap` before
@@ -354,8 +354,8 @@ Per-event runtime meaning, complete for all 16 `EventKind` variants:
     ]
 
     [td:
-        [: `Rebind { destination, value }`]
-        [: `RebindValue::Fresh` follows the transition table with a fresh slot generation. On a
+        [$md: `Rebind { destination, value }`]
+        [$md: `RebindValue::Fresh` follows the transition table with a fresh slot generation. On a
         `Define` destination or a non-alias update, `RebindValue::AliasFromPlace(place)` is
         value-producing too, taking the slot generation of `resolve(place)` and returning typed
         `UndecidableOverlap` when that resolution keeps a residual undecidable path. On an
@@ -367,45 +367,45 @@ Per-event runtime meaning, complete for all 16 `EventKind` variants:
     ]
 
     [td:
-        [: `Aggregate { destination, origin, fields }`]
-        [: see the Aggregates section]
+        [$md: `Aggregate { destination, origin, fields }`]
+        [$md: see the Aggregates section]
     ]
 
     [td:
-        [: `ScopeExit { bindings }`]
-        [: see the scope exit section]
+        [$md: `ScopeExit { bindings }`]
+        [$md: see the scope exit section]
     ]
 
     [td:
-        [: `CallArgument { call, index, argument }`]
-        [: a call argument access and capability, see the Calls section]
+        [$md: `CallArgument { call, index, argument }`]
+        [$md: a call argument access and capability, see the Calls section]
     ]
 
     [td:
-        [: `Terminator { kind }`]
-        [: control-flow choice. A `Jump` also owns its atomic argument transfer]
+        [$md: `Terminator { kind }`]
+        [$md: control-flow choice. A `Jump` also owns its atomic argument transfer]
     ]
 
     [td:
-        [: `CallEffect(effect)`]
-        [: completes the call's argument capabilities, then binds the ordered results. The
+        [$md: `CallEffect(effect)`]
+        [$md: completes the call's argument capabilities, then binds the ordered results. The
         completion advances every still-open argument interval to this event and records each
         closing `call_effect_index`, even when `effect.results` is empty. See the Calls section]
     ]
 
     [td:
-        [: `Access { use_id }`]
-        [: the legality check, see the evaluation-order section. A defining write also retires the capabilities held by places that structurally overlap its own, including covered projections, unless that write is a write-through or the confirming definition for a pending call result. The confirmation is the defining write that still finds the exact generation the `CallEffect` installed, and any intervening event that retires or replaces the result place is rejected as malformed, so no later access can claim this exemption. A confirming definition retires nothing, because it replaces no generation and its call has just issued the result's provenance capabilities, which would otherwise end at the very event that confirms them. That retirement is the one state change an access performs on places. An access also performs exercise and confirmation bookkeeping outside place state: exercising a capability advances its `last_exercised` index, and a confirming definition removes the pending-result entry it consumed. Both take part in the cycle-detection snapshot.]
+        [$md: `Access { use_id }`]
+        [$md: the legality check, see the evaluation-order section. A defining write also retires the capabilities held by places that structurally overlap its own, including covered projections, unless that write is a write-through or the confirming definition for a pending call result. The confirmation is the defining write that still finds the exact generation the `CallEffect` installed, and any intervening event that retires or replaces the result place is rejected as malformed, so no later access can claim this exemption. A confirming definition retires nothing, because it replaces no generation and its call has just issued the result's provenance capabilities, which would otherwise end at the very event that confirms them. That retirement is the one state change an access performs on places. An access also performs exercise and confirmation bookkeeping outside place state: exercising a capability advances its `last_exercised` index, and a confirming definition removes the pending-result entry it consumed. Both take part in the cycle-detection snapshot.]
     ]
 
     [td:
-        [: `LoanIssue { loan }`]
-        [: issues a capability from the problem's `Loan` row: `loan.kind` as the kind, target `resolve(loan.place)` and holders `loan.holders`. `loan.uses` and `loan.kills` are never used to decide the interval.]
+        [$md: `LoanIssue { loan }`]
+        [$md: issues a capability from the problem's `Loan` row: `loan.kind` as the kind, target `resolve(loan.place)` and holders `loan.holders`. `loan.uses` and `loan.kills` are never used to decide the interval.]
     ]
 
     [td:
-        [: `LoanKill { loan, reason }`]
-        [: ends that loan's live capability interval at this event. A loan with no live capability on the executed path is malformed and returns `InfrastructureFailure`. An attempt to end a capability more than once also returns `InfrastructureFailure`.]
+        [$md: `LoanKill { loan, reason }`]
+        [$md: ends that loan's live capability interval at this event. A loan with no live capability on the executed path is malformed and returns `InfrastructureFailure`. An attempt to end a capability more than once also returns `InfrastructureFailure`.]
     ]
 ]
 
@@ -413,55 +413,55 @@ Terminator events carry these control-flow kinds:
 
 [table:
     [th:
-        [: **Terminator**]
-        [: **Runtime meaning**]
+        [$md: **Terminator**]
+        [$md: **Runtime meaning**]
     ]
 
     [td:
-        [: `Jump { target, arguments }`]
-        [: capture every incoming source before defining the explicit destinations as value-backed
+        [$md: `Jump { target, arguments }`]
+        [$md: capture every incoming source before defining the explicit destinations as value-backed
         bindings, then take the single successor. Paired source-read and destination-write
         accesses remain normalized evidence]
     ]
 
     [td:
-        [: `Branch { targets }`]
-        [: one execution per target, ascending `BlockId` order]
+        [$md: `Branch { targets }`]
+        [$md: one execution per target, ascending `BlockId` order]
     ]
 
     [td:
-        [: `Return`]
-        [: the execution ends normally]
+        [$md: `Return`]
+        [$md: the execution ends normally]
     ]
 
     [td:
-        [: `ReturnError`]
-        [: the execution ends normally]
+        [$md: `ReturnError`]
+        [$md: the execution ends normally]
     ]
 
     [td:
-        [: `Break { target }`]
-        [: one successor, exactly like `Jump`]
+        [$md: `Break { target }`]
+        [$md: one successor, exactly like `Jump`]
     ]
 
     [td:
-        [: `Continue { target }`]
-        [: one successor, exactly like `Jump`]
+        [$md: `Continue { target }`]
+        [$md: one successor, exactly like `Jump`]
     ]
 
     [td:
-        [: `RuntimeFailure`]
-        [: the execution ends as an explicit failure exit]
+        [$md: `RuntimeFailure`]
+        [$md: the execution ends as an explicit failure exit]
     ]
 
     [td:
-        [: `AssertFailure`]
-        [: the execution ends as an explicit failure exit]
+        [$md: `AssertFailure`]
+        [$md: the execution ends as an explicit failure exit]
     ]
 
     [td:
-        [: `NeverCall`]
-        [: the call's argument and effect events precede it; the execution ends as a terminal
+        [$md: `NeverCall`]
+        [$md: the call's argument and effect events precede it; the execution ends as a terminal
         exit with no successor]
     ]
 ]
@@ -681,34 +681,34 @@ Two rules keep the exercise records of sibling arguments and repeated invocation
 
 [table:
     [th:
-        [: **Provenance**]
-        [: **Runtime meaning**]
+        [$md: **Provenance**]
+        [$md: **Runtime meaning**]
     ]
 
     [td:
-        [: `Fresh`]
-        [: the result follows the transition table with an event-defined generation shared by
+        [$md: `Fresh`]
+        [$md: the result follows the transition table with an event-defined generation shared by
         result slots with the same normalised origin. An `Unavailable` result installs a `Slot`
         holding that generation, and the trailing confirming definition preserves it.
         A write-through destination retains its existing target]
     ]
 
     [td:
-        [: `AliasParams(indexes)`]
-        [: the result follows the same generation-sharing and destination rules as `Fresh`.
+        [$md: `AliasParams(indexes)`]
+        [$md: the result follows the same generation-sharing and destination rules as `Fresh`.
         Before any destination transition, the oracle captures the source argument targets,
         then issues one shared provenance capability per index against those captured targets.
         Every index count works. Validation rejects an empty list as malformed input]
     ]
 
     [td:
-        [: `Alias(origins)`]
-        [: unsupported: a static origin set with no source place cannot be resolved to a concrete node]
+        [$md: `Alias(origins)`]
+        [$md: unsupported: a static origin set with no source place cannot be resolved to a concrete node]
     ]
 
     [td:
-        [: `Unknown(reason)`]
-        [: unsupported: the result may alias anything, carrying the `CallResultUnknownReason` through]
+        [$md: `Unknown(reason)`]
+        [$md: unsupported: the result may alias anything, carrying the `CallResultUnknownReason` through]
     ]
 ]
 
@@ -829,48 +829,48 @@ The comparison class and its severity come from `OracleComparisonClass` and
 
 [table:
     [th:
-        [: **Class**]
-        [: **Meaning**]
-        [: **Severity**]
+        [$md: **Class**]
+        [$md: **Meaning**]
+        [$md: **Severity**]
     ]
 
     [td:
-        [: `Agreement`]
-        [: the static acceptance matches the bounded result, either acceptance with
+        [$md: `Agreement`]
+        [$md: the static acceptance matches the bounded result, either acceptance with
         `CompleteSafe` or rejection with `RuntimeConflict`]
-        [: `OracleComparisonSeverity::Informational`]
+        [$md: `OracleComparisonSeverity::Informational`]
     ]
 
     [td:
-        [: `StaticAcceptedRuntimeConflict`]
-        [: the static selection accepts while the bounded oracle reports `RuntimeConflict`]
-        [: `OracleComparisonSeverity::SoundnessFailure`]
+        [$md: `StaticAcceptedRuntimeConflict`]
+        [$md: the static selection accepts while the bounded oracle reports `RuntimeConflict`]
+        [$md: `OracleComparisonSeverity::SoundnessFailure`]
     ]
 
     [td:
-        [: `StaticRejectedBoundedSafe`]
-        [: the static selection rejects while the bounded oracle reports `CompleteSafe`]
-        [: `OracleComparisonSeverity::PrecisionCandidate`]
+        [$md: `StaticRejectedBoundedSafe`]
+        [$md: the static selection rejects while the bounded oracle reports `CompleteSafe`]
+        [$md: `OracleComparisonSeverity::PrecisionCandidate`]
     ]
 
     [td:
-        [: `OracleInconclusive`]
-        [: the bounded oracle reports `Inconclusive`, regardless of the static verdict]
-        [: `OracleComparisonSeverity::Informational`]
+        [$md: `OracleInconclusive`]
+        [$md: the bounded oracle reports `Inconclusive`, regardless of the static verdict]
+        [$md: `OracleComparisonSeverity::Informational`]
     ]
 
     [td:
-        [: `MalformedProblem`]
-        [: `BorrowProblem::new` rejects the normalized parts before an oracle outcome or static
+        [$md: `MalformedProblem`]
+        [$md: `BorrowProblem::new` rejects the normalized parts before an oracle outcome or static
         report exists]
-        [: `OracleComparisonSeverity::MalformedInput`]
+        [$md: `OracleComparisonSeverity::MalformedInput`]
     ]
 
     [td:
-        [: `ExperimentOnlyAcceptedDifference`]
-        [: an experiment accepts while the reference rejects and the bounded oracle reports
+        [$md: `ExperimentOnlyAcceptedDifference`]
+        [$md: an experiment accepts while the reference rejects and the bounded oracle reports
         `CompleteSafe`]
-        [: `OracleComparisonSeverity::Informational`]
+        [$md: `OracleComparisonSeverity::Informational`]
     ]
 ]
 

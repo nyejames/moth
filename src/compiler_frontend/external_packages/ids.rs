@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::compiler_frontend::builtins::ByteOrder;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::semantic_identity::{
@@ -70,6 +71,10 @@ pub enum ExternalFunctionId {
     CollectionAppendProven,
     CollectionRemove,
     CollectionLength,
+    CollectionByteGet(ByteOrder),
+    CollectionByteSet(ByteOrder),
+    CollectionBytePushGrowable(ByteOrder),
+    CollectionBytePushFixed(ByteOrder),
     /// Registry-local ID for dynamically registered declarations and private scalar tuples.
     Synthetic(u32),
     /// One concrete member of a registered unary numeric family. Keep exact scales
@@ -136,6 +141,18 @@ impl ExternalFunctionId {
             Self::CollectionAppendProven => COLLECTION_APPEND_PROVEN_HOST_NAME,
             Self::CollectionRemove => COLLECTION_REMOVE_HOST_NAME,
             Self::CollectionLength => COLLECTION_LENGTH_HOST_NAME,
+            Self::CollectionByteGet(ByteOrder::Little) => "__moth_collection_get_le",
+            Self::CollectionByteGet(ByteOrder::Big) => "__moth_collection_get_be",
+            Self::CollectionByteSet(ByteOrder::Little) => "__moth_collection_set_le",
+            Self::CollectionByteSet(ByteOrder::Big) => "__moth_collection_set_be",
+            Self::CollectionBytePushGrowable(ByteOrder::Little) => {
+                "__moth_collection_push_growable_le"
+            }
+            Self::CollectionBytePushGrowable(ByteOrder::Big) => {
+                "__moth_collection_push_growable_be"
+            }
+            Self::CollectionBytePushFixed(ByteOrder::Little) => "__moth_collection_push_fixed_le",
+            Self::CollectionBytePushFixed(ByteOrder::Big) => "__moth_collection_push_fixed_be",
             Self::Synthetic(_) | Self::UnmappedScalar(_) | Self::NumericInstance(_) => {
                 "<synthetic>"
             }

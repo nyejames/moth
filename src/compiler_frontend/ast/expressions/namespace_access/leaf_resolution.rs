@@ -182,6 +182,7 @@ fn resolve_source_value_member(
             expression,
             *allow_boundary_catch,
             ExpressionOperandInput {
+                result_context: generic_call_expected_context,
                 operand: reference_expression,
                 wrapper_span: member_span,
                 stored_template_use: *stored_template_use,
@@ -257,6 +258,7 @@ fn resolve_external_value_member(
             };
 
             lower_external_constant_expression(
+                generic_call_expected_context,
                 definition,
                 member_name,
                 token_stream,

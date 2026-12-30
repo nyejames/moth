@@ -6,9 +6,12 @@
 //! WHY: backends should fail early with a structured user-facing diagnostic rather than
 //! panicking or emitting a vague lowering error deep in backend code.
 
-use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
+use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
+use crate::compiler_frontend::compiler_messages::{
+    DiagnosticDraft, UnsupportedBackendFeatureReason,
+};
 use crate::compiler_frontend::external_packages::{ExternalFunctionId, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::reachability::{HirReachability, ReachableExternalCall};
 use crate::compiler_frontend::module_compilation::ModuleExternalImport;
@@ -29,7 +32,7 @@ impl BackendTarget {
     }
 }
 
-/// Validates that every selected external function call has lowering metadata for `target`.
+/// Validate selected external calls against the chosen backend.
 ///
 /// WHAT: consumes backend-neutral HIR reachability, then checks each reachable external call
 /// against backend-specific lowering support.
@@ -45,6 +48,21 @@ pub(crate) fn validate_hir_external_package_support(
     string_table: &mut DiagnosticStringBuilder,
 ) -> Result<(), DiagnosticDraft> {
     for call in &reachability.reachable_external_calls {
+        // Byte operations are not ordinary collection operations even on the same layout.
+        // Their own adapter must be available on the selected target.
+        if CollectionBuiltinOp::from_external_function_id(call.function_id)
+            .is_some_and(CollectionBuiltinOp::is_byte_encoding)
+        {
+            if !has_backend_lowering(registry, call.function_id, &target) {
+                return Err(types_borrows_targets::unsupported_backend_feature(
+                    string_table.intern(target.as_str()),
+                    UnsupportedBackendFeatureReason::ByteEncoding,
+                    call.span,
+                ));
+            }
+            continue;
+        }
+
         // Compiler-generated collection calls are checked against Wasm's receiver layouts.
         if target == BackendTarget::Wasm
             && (call.generated_collection_call

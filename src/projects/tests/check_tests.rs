@@ -109,6 +109,31 @@ sixth {  -> I32:
 ";
 
 #[test]
+fn byte_encoding_html_check_accepts_reachable_linked_calls_without_selecting_wasm() {
+    let (_temp, root) = write_page_project(
+        "byte_encoding",
+        "@codec encode\ndata ~[Byte] = []\nword U16 = 1\nencode(~data, word)\n",
+    );
+    fs::create_dir(root.join("codec")).expect("codec module directory");
+    fs::write(
+        root.join("codec/@mod.moth"),
+        "T = INTEGER\n$export\nencode {bytes ~[Byte], value T:\n    ~bytes.push_le(value)\n}\n",
+    )
+    .expect("codec module source");
+
+    let outcome = execute_check(
+        root.to_str().unwrap(),
+        &BuildConfigInputSet::new(),
+        &test_project_builder(),
+    );
+    assert!(
+        !has_errors(&outcome.messages),
+        "HTML check should not enforce Wasm-only exclusions: {:?}",
+        outcome.messages
+    );
+}
+
+#[test]
 fn check_compiles_single_file_without_writing_artifacts() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();

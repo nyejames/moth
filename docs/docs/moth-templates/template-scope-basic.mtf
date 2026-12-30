@@ -31,15 +31,18 @@ A value written in `@mod.moth`, `@package.moth` or `@entry.moth` is not visible 
 
 That prelude comes from the official Core `@core/html` and `@core/css` packages. It is available under every builder, not only HTML projects.
 
-### A nested override
+### Markdown inside a child
+
+Write Markdown directly in the file's outer body. Inside brackets, use
+the same templates as in `.moth`. Give a nested body its own `$md`
+when it should render Markdown.
 
 [codeblock, $code "text":
     [$raw: <div>Raw HTML here</div>]
 ]
 
-Ordinary nested bodies, `if from` guards and slot loops default to Markdown.
-Here `$raw` keeps the text as written. Named inserts don't get Markdown
-unless you request it with `in name, $md`.
+Use `$raw` when you need to keep whitespace as written, not to turn off
+implicit Markdown in a child.
 
 ### Compile-time only
 

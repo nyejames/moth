@@ -72,39 +72,39 @@ and message.
 
 [table:
     [th:
-        [: Code]
-        [: Cause]
-        [: Meaning]
+        [$md: Code]
+        [$md: Cause]
+        [$md: Meaning]
     ]
     [td:
-        [: 300]
-        [: DivideByZero]
-        [: Division or remainder with a zero divisor.]
+        [$md: 300]
+        [$md: DivideByZero]
+        [$md: Division or remainder with a zero divisor.]
     ]
     [td:
-        [: 301]
-        [: IntOverflow]
-        [: Integer arithmetic or negation outside the result domain.]
+        [$md: 301]
+        [$md: IntOverflow]
+        [$md: Integer arithmetic or negation outside the result domain.]
     ]
     [td:
-        [: 302]
-        [: InvalidExponent]
-        [: Exponentiation with an unsupported exponent value.]
+        [$md: 302]
+        [$md: InvalidExponent]
+        [$md: Exponentiation with an unsupported exponent value.]
     ]
     [td:
-        [: 303]
-        [: FloatNonFinite]
-        [: Binary floating-point arithmetic with a non-finite result.]
+        [$md: 303]
+        [$md: FloatNonFinite]
+        [$md: Binary floating-point arithmetic with a non-finite result.]
     ]
     [td:
-        [: 306]
-        [: InvalidLoopStep]
-        [: A dynamic range or collection loop step is zero.]
+        [$md: 306]
+        [$md: InvalidLoopStep]
+        [$md: A dynamic range or collection loop step is zero.]
     ]
     [td:
-        [: 307]
-        [: RangeStepNoProgress]
-        [: Range where a floating-point candidate stops advancing after rounding.]
+        [$md: 307]
+        [$md: RangeStepNoProgress]
+        [$md: Range where a floating-point candidate stops advancing after rounding.]
     ]
 ]
 
@@ -119,6 +119,26 @@ emptiness, so an empty or wrong-direction loop still reports it.
 
 The error code identifies a runtime failure. It is independent of compiler diagnostic IDs and carries no mandatory stack trace.
 
+### Explicit collection errors
+
+Collection operations use typed `Error!`, so these codes are separate from
+the implicit-failure catalogue. Fixed-width byte encoding follows the same
+contract. Open @../collections/#collection-operations (Collection operations)
+and select Advanced for the byte encoding contract.
+
+- `101` (`CollectionIndexOutOfBounds`): A collection index is negative or
+  doesn't name a stored item. A byte read or replacement starts at a negative
+  offset or its byte range isn't wholly within the current length.
+- `102` (`CollectionFixedCapacityExceeded`): A fixed collection has no free
+  slot. A fixed byte append can't fit the entire scalar.
+- `103` (`ByteDecodeNonFinite`): The bytes of an in-range float read encode
+  NaN or either infinity. This is neither an external float-boundary error
+  nor an arithmetic failure, and `$fast_math` doesn't change it.
+
+A range failure takes precedence over decoding. A write that returns an error
+commits no bytes. Growable byte append has no `Error!` slot and traps on
+length or allocation exhaustion, just like ordinary growable `push`.
+
 ### Termination outside assert
 
 The following cases remain outside the recoverable failure system. An
@@ -127,34 +147,34 @@ memory, stack space or execution time.
 
 [table:
     [th:
-        [: Where it can happen]
-        [: What can stop execution]
-        [: Why it is not an ordinary failure]
+        [$md: Where it can happen]
+        [$md: What can stop execution]
+        [$md: Why it is not an ordinary failure]
     ]
     [td:
-        [: Growable collection push, map growth, runtime strings and templates, independent copies or allocating Dec operations]
-        [: Allocation exhaustion or refusal by the runtime allocator]
-        [: Recovery is not a language guarantee. Propagation, cleanup and reporting may themselves need resources. Growable push keeps its no-error-channel contract and traps on allocation exhaustion.]
+        [$md: Growable collection push, map growth, runtime strings and templates, independent copies or allocating Dec operations]
+        [$md: Allocation exhaustion or refusal by the runtime allocator]
+        [$md: Recovery is not a language guarantee. Propagation, cleanup and reporting may themselves need resources. Growable push keeps its no-error-channel contract and traps on allocation exhaustion.]
     ]
     [td:
-        [: Backing-store growth and runtime storage bookkeeping]
-        [: An allocation-size, address-space, representable-capacity or runtime limit is exceeded]
-        [: These are physical storage limits, not permission to wrap an address or corrupt memory. They remain fatal unless the particular API explicitly defines a recoverable limit error.]
+        [$md: Backing-store growth and runtime storage bookkeeping]
+        [$md: An allocation-size, address-space, representable-capacity or runtime limit is exceeded]
+        [$md: These are physical storage limits, not permission to wrap an address or corrupt memory. They remain fatal unless the particular API explicitly defines a recoverable limit error.]
     ]
     [td:
-        [: Recursion, deep call chains and calls into host code]
-        [: Stack or host call-depth exhaustion]
-        [: The host may stop execution before enough stack remains for normal Moth error propagation or cleanup. There is no recoverable stack-budget effect.]
+        [$md: Recursion, deep call chains and calls into host code]
+        [$md: Stack or host call-depth exhaustion]
+        [$md: The host may stop execution before enough stack remains for normal Moth error propagation or cleanup. There is no recoverable stack-budget effect.]
     ]
     [td:
-        [: Foreign bindings, generated code or runtime internals]
-        [: An unexpected host exception, invalid generated memory access or broken runtime invariant]
-        [: A fault is not a declared API outcome. The host or tooling may report it, but Moth does not turn arbitrary faults into Error values or promise safe continuation.]
+        [$md: Foreign bindings, generated code or runtime internals]
+        [$md: An unexpected host exception, invalid generated memory access or broken runtime invariant]
+        [$md: A fault is not a declared API outcome. The host or tooling may report it, but Moth does not turn arbitrary faults into Error values or promise safe continuation.]
     ]
     [td:
-        [: The process, browser tab or embedding host]
-        [: External termination, an execution limit or a host failure]
-        [: The program cannot require an environment that has stopped executing it to run a handler. Even a final diagnostic is not guaranteed.]
+        [$md: The process, browser tab or embedding host]
+        [$md: External termination, an execution limit or a host failure]
+        [$md: The program cannot require an environment that has stopped executing it to run a handler. Even a final diagnostic is not guaranteed.]
     ]
 ]
 

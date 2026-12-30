@@ -12,6 +12,8 @@ pub enum BuiltinErrorCode {
     CollectionExpectedOrderedCollection = 100,
     CollectionIndexOutOfBounds = 101,
     CollectionFixedCapacityExceeded = 102,
+    /// A byte read decoded `NaN` or an infinity at the selected binary-float precision.
+    ByteDecodeNonFinite = 103,
     MapExpectedOrderedMap = 110,
     MapKeyNotFound = 111,
     IntParseInvalidFormat = 200,
@@ -120,6 +122,9 @@ impl BuiltinErrorCode {
             BuiltinErrorCode::CollectionIndexOutOfBounds => "Collection index out of bounds",
             BuiltinErrorCode::CollectionFixedCapacityExceeded => {
                 "Fixed collection capacity exceeded"
+            }
+            BuiltinErrorCode::ByteDecodeNonFinite => {
+                "Byte decoding produced a non-finite floating-point value"
             }
             BuiltinErrorCode::MapExpectedOrderedMap => "Map operation expects an ordered map",
             BuiltinErrorCode::MapKeyNotFound => "Map key not found",

@@ -25,73 +25,73 @@ This is a navigation map, not a status declaration.
 
 [table:
     [th:
-        [: **Term**]
-        [: **Definition**]
+        [$md: **Term**]
+        [$md: **Definition**]
     ]
 
     [td:
-        [: Value]
-        [: A Moth language value. Not necessarily heap allocated.]
+        [$md: Value]
+        [$md: A Moth language value. Not necessarily heap allocated.]
     ]
 
     [td:
-        [: Place]
-        [: Existing storage that can be read or mutated.]
+        [$md: Place]
+        [$md: Existing storage that can be read or mutated.]
     ]
 
     [td:
-        [: Shared access / shared alias]
-        [: Read-only source-semantic access to existing storage.]
+        [$md: Shared access / shared alias]
+        [$md: Read-only source-semantic access to existing storage.]
     ]
 
     [td:
-        [: Mutable alias / exclusive alias]
-        [: Write-through mutation-capable access to existing storage.]
+        [$md: Mutable alias / exclusive alias]
+        [$md: Write-through mutation-capable access to existing storage.]
     ]
 
     [td:
-        [: Retained reference]
-        [: A stored reference that survives the immediate operation.]
+        [$md: Retained reference]
+        [$md: A stored reference that survives the immediate operation.]
     ]
 
     [td:
-        [: Independent copy]
-        [: A new value graph created by explicit `copy` with no mutable sharing of the source graph.]
+        [$md: Independent copy]
+        [$md: A new value graph created by explicit `copy` with no mutable sharing of the source graph.]
     ]
 
     [td:
-        [: Allocation family]
-        [: The semantic allocation root that must be kept alive as one unit, plus every projection that remains rooted in it. Cleanup targets the family root, never an interior projection.]
+        [$md: Allocation family]
+        [$md: The semantic allocation root that must be kept alive as one unit, plus every projection that remains rooted in it. Cleanup targets the family root, never an interior projection.]
     ]
 
     [td:
-        [: Alias binding]
-        [: A binding that observes existing storage rather than creating an independent copy.]
+        [$md: Alias binding]
+        [$md: A binding that observes existing storage rather than creating an independent copy.]
     ]
 
     [td:
-        [: Exclusive access]
-        [: Mutation-capable access to one existing place.]
+        [$md: Exclusive access]
+        [$md: Mutation-capable access to one existing place.]
     ]
 
     [td:
-        [: Move / inferred transfer]
-        [: Compiler-inferred optional transfer of affine cleanup responsibility at a proven final-use point.]
+        [$md: Move / inferred transfer]
+        [$md: Compiler-inferred optional transfer of affine cleanup responsibility at a proven final-use point.]
     ]
 
     [td:
-        [: Result provenance]
-        [: The static fact describing where a result's storage came from: a fresh root, an alias or projection of a parameter, a detached stored value, an alias of another result, or an independent graph.]
+        [$md: Result provenance]
+        [$md: The static fact describing where a result's storage came from: a fresh root, an alias or projection of a parameter, a detached stored value, an alias of another result, or an independent graph.]
     ]
 
     [td:
-        [: Cleanup responsibility]
-        [: The runtime fact describing which path may perform individual cleanup. It is affine: it may move or be discharged, but it never duplicates.]
+        [$md: Cleanup responsibility]
+        [$md: The runtime fact describing which path may perform individual cleanup. It is affine: it may move or be discharged, but it never duplicates.]
     ]
 
     [td:
-        [: Fresh value]
-        [: A newly produced literal, template, constructor result or computed aggregate.]
+        [$md: Fresh value]
+        [$md: A newly produced literal, template, constructor result or computed aggregate.]
     ]
 ]
 

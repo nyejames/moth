@@ -494,6 +494,66 @@ pub(crate) fn invalid_builtin_call_message(
                 "{type_name} is a type, not a conversion function. Use `cast` at an explicit typed receiving boundary."
             )
         }
+
+        InvalidBuiltinCallReason::ByteReadTypeRequired => {
+            let method = builtin_name
+                .map(|name| string_table.resolve(name))
+                .unwrap_or("get_le");
+            format!(
+                "{builtin_text} needs an expected result type at the call site. \
+                 For example, write `x U16 = data.{method}(0)!`."
+            )
+        }
+        InvalidBuiltinCallReason::ByteWriteTypeRequired => {
+            const FIXED_APPEND_NOTE: &str =
+                " On fixed collections, handle the append with `!` or `catch`.";
+            let (example, note) = match builtin_name.map(|name| string_table.resolve(name)) {
+                Some("set_le") => (
+                    "~data.set_le(offset, n)!",
+                    " Keep your offset and `!` or `catch`.",
+                ),
+                Some("set_be") => (
+                    "~data.set_be(offset, n)!",
+                    " Keep your offset and `!` or `catch`.",
+                ),
+                Some("push_be") => ("~data.push_be(n)", FIXED_APPEND_NOTE),
+                _ => ("~data.push_le(n)", FIXED_APPEND_NOTE),
+            };
+            format!(
+                "{builtin_text} needs the value's exact type before numeric defaulting. \
+                 Give the original value an explicit type (for example, `n U16 = 42` or \
+                 `n F32 = 1.25`), then write `{example}`.{note}"
+            )
+        }
+        InvalidBuiltinCallReason::InvalidByteScalar => {
+            format!(
+                "The scalar used by {builtin_text} must be a fixed-width integer or a binary float \
+                 (`F16`, `F32` or `F64`). For a generic parameter, use `INTEGER`, `FLOAT` or a \
+                 narrower eligible limit. Use ordinary `get`, `set` or `push` for raw `Byte` values."
+            )
+        }
+        InvalidBuiltinCallReason::ByteReceiverRequired => {
+            format!(
+                "{builtin_text} requires a `[Byte]` or `[N Byte]` receiver. \
+                 `Byte` and `U8` are distinct element types."
+            )
+        }
+        InvalidBuiltinCallReason::ByteReadNotWritable => {
+            let setter = match builtin_name.map(|name| string_table.resolve(name)) {
+                Some("get_le") => "set_le",
+                Some("get_be") => "set_be",
+                _ => {
+                    return "Cannot assign through a byte read. Call `set_le` or `set_be` with \
+                            the same byte order and explicit `~` access."
+                        .to_string();
+                }
+            };
+            format!(
+                "Cannot assign through {builtin_text}. Give the replacement value an exact type \
+                 and use `~data.{setter}(offset, value)!` in a compatible `Error!` function \
+                 or handle the call with `catch`."
+            )
+        }
     }
 }
 

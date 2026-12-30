@@ -62,20 +62,20 @@ Constructor parentheses depend on all fields of the selected value:
 
 [table:
     [th:
-        [: **Selected fields**]
-        [: **Construction**]
+        [$md: **Selected fields**]
+        [$md: **Construction**]
     ]
     [td:
-        [: No common fields and no payload fields]
-        [: `Type::Variant`]
+        [$md: No common fields and no payload fields]
+        [$md: `Type::Variant`]
     ]
     [td:
-        [: At least one common or payload field]
-        [: `Type::Variant(...)`]
+        [$md: At least one common or payload field]
+        [$md: `Type::Variant(...)`]
     ]
     [td:
-        [: One or more fields, all defaulted]
-        [: `Type::Variant()` may omit every argument]
+        [$md: One or more fields, all defaulted]
+        [$md: `Type::Variant()` may omit every argument]
     ]
 ]
 

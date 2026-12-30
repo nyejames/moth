@@ -1,4 +1,6 @@
-Fixed and growable collections share six operations. Capacity affects only the error contract of `push`.
+Fixed and growable collections share six element operations. Capacity
+determines whether element `push` is fallible. Byte collections also support
+the fixed-width operations below.
 
 ### `get`
 
@@ -142,3 +144,125 @@ retained edges) and @../memory/#declared-regions (Declared regions).
   until that shared access reaches its last use.
 
 Error propagation and recovery are specified by @../errors (Errors, options and assertions).
+
+### Fixed-width byte encoding @#fixed-width-byte-encoding
+
+Only growable `["[Byte]"]` and fixed `["[N Byte]"]` collections supply these
+builtin methods. Transparent aliases preserve eligibility. `["[U8]"]` is a
+different collection type and doesn't supply them.
+
+Choose little-endian (`_le`) to put the least significant byte first or
+big-endian (`_be`) to put it last. An offset is a zero-based `I32` count of
+bytes from the start of the collection. Arguments are positional. In the
+table, `T` stands for the exact scalar type at that call.
+
+[table:
+    [th:
+        [$md: Methods]
+        [$md: Receiver access]
+        [$md: Arguments]
+        [$md: Success]
+        [$md: Failure]
+    ]
+    [td:
+        [$md: `get_le`, `get_be`]
+        [$md: Shared]
+        [$md: `offset I32`]
+        [$md: Independent `T` value]
+        [$md: `Error!` for range or non-finite data]
+    ]
+    [td:
+        [$md: `set_le`, `set_be`]
+        [$md: Exclusive]
+        [$md: `offset I32, value T`]
+        [$md: Replace existing bytes without resizing]
+        [$md: `Error!` for range]
+    ]
+    [td:
+        [$md: `push_le`, `push_be`]
+        [$md: Exclusive, growable]
+        [$md: `value T`]
+        [$md: Append at the current length]
+        [$md: No error slot]
+    ]
+    [td:
+        [$md: `push_le`, `push_be`]
+        [$md: Exclusive, fixed]
+        [$md: `value T`]
+        [$md: Append at the current length]
+        [$md: `Error!` for insufficient capacity]
+    ]
+]
+
+Use `~` on every write. Set and push return no success value. Fallible calls
+require postfix `!` or `catch`. As with ordinary growable `push`, a standalone
+growable byte push takes neither.
+
+#### Scalar types and inference
+
+Use `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, `U64`, `F16`, `F32` or
+`F64`, including transparent aliases. One-byte integer operations accept
+either order. `Byte`, `Dec`, `Bool`, `Char`, records and options don't
+qualify. Use ordinary `get`, `set` and `push` for a raw `Byte`.
+
+A read needs an immediate expected success type, such as a typed binding,
+return slot, concrete parameter or field. In a generic call, another
+argument can fix the parameter type in either argument order. That type
+reaches the read through postfix `!` or `catch`. `count = data.get_le(1)!` is rejected
+without independent type evidence. Use `count U16 = data.get_le(1)!`
+instead. A later use, byte contents, available length, offset or value range
+cannot supply the missing type.
+
+A write encodes the argument's exact type, without numeric coercion.
+An unresolved numeric origin needs independent type evidence before
+defaulting. Select Advanced in @../numbers/#numeric-literals (Numeric literals)
+for the write-width rule and in @../generics/#generic-inference (Generic
+inference) for the limits that permit these operations in a generic body.
+
+#### Representation and failure
+
+The scalar's width determines how many bytes the call reads or writes.
+Unsigned integers use unsigned binary, signed integers use two's complement
+and binary floats use IEEE-754 binary16, binary32 or binary64 at the selected
+width. Encoding and decoding preserve signed zero and subnormals. No
+alignment, padding, native byte order or intermediate numeric conversion
+applies. `$fast_math` doesn't change these rules or their checks.
+
+1. Evaluate the receiver and arguments once in source order under
+   @../functions/#calls-and-access (ordinary call access rules).
+2. A read or replacement fails if the offset is negative or exceeds the
+   current length minus the scalar width in bytes. Compare the offset with
+   that boundary before computing offset plus width. A fixed append fails if
+   the whole scalar doesn't fit. Spare fixed capacity contains no readable
+   or replaceable bytes. Growable append checks the entire increase against
+   the length limit before writing. Length exhaustion and allocation failure
+   trap as in ordinary growable `push`. Physical address checks are separate
+   from `I32` source counts, and access doesn't promise a stable address.
+3. After the range check, a float read rejects encoded NaN or either
+   infinity. This is a typed collection error, not implicit arithmetic
+   failure. See @../errors/#runtime-failures-and-termination (Runtime failures
+   and termination) for the error codes.
+4. A successful write commits all of the scalar's bytes and doesn't retain
+   its argument. A failed operation leaves length and contents unchanged.
+   Earlier calls and argument effects stand, so a series of field writes
+   has no automatic rollback.
+
+A read returns an independent value, not a borrow or a writable place.
+This header puts a two-byte count immediately after a one-byte kind:
+
+[codeblock, $code "moth":
+    data ~[Byte] = []
+    kind U8 = 7
+    count U16 = 513
+
+    ~data.push(cast kind)
+    ~data.push_le(count)
+    decoded U16 = data.get_le(1)!
+
+    replacement U16 = 1024
+    ~data.set_le(1, replacement)!
+]
+
+The initial bytes are `["[7, 1, 2]"]`. Replacement changes them to
+`["[7, 0, 4]"]` without changing `decoded` or `count`. Using `_be` throughout
+gives `["[7, 2, 1]"]` and then `["[7, 4, 0]"]`.

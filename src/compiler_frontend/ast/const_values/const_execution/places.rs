@@ -13,7 +13,7 @@ use super::storage::{LivePlace, LiveValue, Permission};
 use super::{
     ResolvedPlaceProjection,
     budget::charge_new_value_text,
-    values::{constant_index, fixed_scalar_is_negative, unsupported_error},
+    values::{attach_live_provenance, constant_index, fixed_scalar_is_negative, unsupported_error},
 };
 use crate::compiler_frontend::ast::const_eval::{
     ConstStringRequirement, ConstantFoldError, concrete_payload_text, unavailable_text_diagnostic,
@@ -29,23 +29,36 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
-use crate::compiler_frontend::builtins::CollectionBuiltinOp;
-use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
+use crate::compiler_frontend::builtins::{
+    ByteOrder, CollectionBuiltinOp, byte_encoding_width, error_codes::BuiltinErrorCode,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     ReadOnlyAccess, read_only_mutable_access,
 };
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticPlace};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+use moth_lexical::numeric::byte_encoding::{decode_be, decode_le, encode_be, encode_le};
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use std::rc::Rc;
 
 fn collection_mutation_arity() -> ConstantFoldError {
     InfrastructureFailure::internal(
         CompilerStage::ConstantEvaluation,
         "typed collection mutation lost its argument slots",
+    )
+    .into()
+}
+
+fn byte_encoding_invariant() -> ConstantFoldError {
+    InfrastructureFailure::internal(
+        CompilerStage::ConstantEvaluation,
+        "byte-encoding collection operation lost its validated scalar or element",
     )
     .into()
 }
@@ -207,6 +220,32 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<(), ConstantFoldError> {
         self.execute_builtin_handler(error_code, None, self.budget.span, bindings)
+    }
+
+    /// Run the active handler after recording why the failure path was selected.
+    fn execute_collection_handler_with_provenance(
+        &mut self,
+        error_code: BuiltinErrorCode,
+        bindings: &mut FrameBindings,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<(), ConstantFoldError> {
+        if self.state.active_handler.body.is_none() {
+            return Ok(());
+        }
+        self.state.selection_provenance.merge(provenance);
+        self.execute_builtin_handler(error_code, None, self.budget.span, bindings)?;
+        let outcome = self.state.outcome.take();
+        match outcome {
+            Some(FrameOutcome::Recovered(mut slots)) if !slots.is_empty() => {
+                let selection = std::mem::take(&mut self.state.selection_provenance);
+                let result = self.attach_selection_provenance(&mut slots, &selection);
+                self.state.selection_provenance = selection;
+                result?;
+                self.state.outcome = Some(FrameOutcome::Recovered(slots));
+            }
+            other => self.state.outcome = other,
+        }
+        Ok(())
     }
 
     /// Run the active handler for a discovered builtin failure. The receiving site owns delivery.
@@ -575,6 +614,128 @@ impl ConstInterpreter<'_> {
         Ok(removed)
     }
 
+    fn value_provenance(&self, value: LiveValue) -> SyntheticInterfaceProvenance {
+        let mut provenance = SyntheticInterfaceProvenance::empty();
+        let mut shape = self.state.storage.current_shape(value);
+        loop {
+            if let Some(metadata) = self.constants.metadata(shape) {
+                provenance.merge(&metadata.synthetic_interface_provenance);
+            }
+            match self.constants.payload(shape) {
+                Some(ConstValuePayload::Coerced(inner)) => shape = *inner,
+                _ => break,
+            }
+        }
+        provenance
+    }
+
+    fn attach_provenance(
+        &mut self,
+        shape: ConstValueId,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<ConstValueId, ConstantFoldError> {
+        if provenance.is_empty() {
+            return Ok(shape);
+        }
+        attach_live_provenance(
+            self.constants,
+            self.string_table,
+            self.budget,
+            shape,
+            provenance,
+        )
+    }
+
+    fn byte_operand_type(
+        &self,
+        type_id: TypeId,
+    ) -> Result<(FixedScalar, usize), ConstantFoldError> {
+        let scalar = self
+            .types
+            .fixed_scalar(type_id)
+            .ok_or_else(byte_encoding_invariant)?;
+        let width = byte_encoding_width(scalar).ok_or_else(byte_encoding_invariant)?;
+        Ok((scalar, width as usize))
+    }
+
+    fn live_fixed_scalar(&self, value: LiveValue) -> Result<FixedScalarValue, ConstantFoldError> {
+        let mut shape = self.state.storage.current_shape(value);
+        loop {
+            match self.constants.payload(shape) {
+                Some(ConstValuePayload::FixedScalar(scalar)) => return Ok(*scalar),
+                Some(ConstValuePayload::Coerced(inner)) => shape = *inner,
+                _ => return Err(byte_encoding_invariant()),
+            }
+        }
+    }
+
+    fn live_byte_octet(&self, value: LiveValue) -> Result<u8, ConstantFoldError> {
+        let scalar = self.live_fixed_scalar(value)?;
+        if scalar.scalar() != FixedScalar::Byte {
+            return Err(byte_encoding_invariant());
+        }
+        let raw = scalar.as_u64().ok_or_else(byte_encoding_invariant)?;
+        u8::try_from(raw).map_err(|_| byte_encoding_invariant())
+    }
+
+    fn encode_byte_operand(
+        &self,
+        value: LiveValue,
+        expected_scalar: FixedScalar,
+        width: usize,
+        order: ByteOrder,
+    ) -> Result<[u8; 8], ConstantFoldError> {
+        let actual = self.live_fixed_scalar(value)?;
+        if actual.scalar() != expected_scalar {
+            return Err(byte_encoding_invariant());
+        }
+        let (bytes, encoded_width) = match order {
+            ByteOrder::Little => encode_le(actual),
+            ByteOrder::Big => encode_be(actual),
+        };
+        if encoded_width != width {
+            return Err(byte_encoding_invariant());
+        }
+        Ok(bytes)
+    }
+
+    fn insert_byte_edge_values(
+        &mut self,
+        bytes: &[u8; 8],
+        width: usize,
+        span: Option<SourceSpan>,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<[LiveValue; 8], ConstantFoldError> {
+        if width == 0 || width > 8 {
+            return Err(byte_encoding_invariant());
+        }
+        let count = self.constants.value_count();
+        for _ in 0..width {
+            self.budget.step()?;
+        }
+        let byte_type = builtin_type_ids::fixed_scalar(FixedScalar::Byte);
+        let mut shapes = [None; 8];
+        for (slot, &byte) in bytes.iter().enumerate().take(width) {
+            let scalar = FixedScalarValue::unsigned(FixedScalar::Byte, u64::from(byte))
+                .ok_or_else(byte_encoding_invariant)?;
+            let shape = self.constants.insert_resolved(
+                byte_type,
+                ConstValuePayload::FixedScalar(scalar),
+                span,
+            )?;
+            shapes[slot] = Some(self.attach_provenance(shape, provenance)?);
+        }
+        charge_new_value_text(self.constants, self.string_table, count, self.budget)?;
+        let fallback = shapes[0].ok_or_else(byte_encoding_invariant)?;
+        let mut values = [LiveValue::leaf(fallback, Permission::Writable); 8];
+        for (slot, shape) in shapes.iter().copied().enumerate() {
+            if let Some(shape) = shape {
+                values[slot] = LiveValue::leaf(shape, Permission::Writable);
+            }
+        }
+        Ok(values)
+    }
+
     pub(super) fn evaluate_collection_read(
         &mut self,
         expression: ExprId,
@@ -598,6 +759,11 @@ impl ConstInterpreter<'_> {
         };
         if operation == CollectionBuiltinOp::Remove {
             return self.evaluate_collection_remove(receiver, arguments, span, bindings);
+        }
+        if let CollectionBuiltinOp::ByteGet(order) = operation {
+            return self.evaluate_byte_collection_read(
+                expression, receiver, arguments, order, span, bindings,
+            );
         }
         if !matches!(
             operation,
@@ -660,6 +826,110 @@ impl ConstInterpreter<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    fn evaluate_byte_collection_read(
+        &mut self,
+        expression: ExprId,
+        receiver: ExprId,
+        index: Option<ExprId>,
+        order: ByteOrder,
+        span: Option<SourceSpan>,
+        bindings: &mut FrameBindings,
+    ) -> Result<Option<LiveValue>, ConstantFoldError> {
+        let (result_type, node_dependencies) = {
+            let view = self.builder.view(expression)?;
+            let result_type = match view.success() {
+                SuccessShape::One(type_id) => type_id,
+                _ => return Err(byte_encoding_invariant()),
+            };
+            let node_dependencies = view
+                .occurrence_facts()
+                .map(|facts| facts.provenance.clone())
+                .unwrap_or_default();
+            (result_type, node_dependencies)
+        };
+        let (scalar, width) = self.byte_operand_type(result_type)?;
+        let Some(index_expression) = index else {
+            return Err(byte_encoding_invariant());
+        };
+        let Some(collection) = self.evaluate_expression(receiver, bindings)? else {
+            return Ok(None);
+        };
+        self.validate_live_value(collection, span)?;
+        let collection = self.acquire_shared_value(collection, span)?;
+        let mut dependencies = node_dependencies;
+        dependencies.merge(&self.value_provenance(collection));
+        let Some(index_value) = self.evaluate_expression(index_expression, bindings)? else {
+            return Ok(None);
+        };
+        self.validate_live_value(collection, span)?;
+        dependencies.merge(&self.value_provenance(index_value));
+        let index = constant_index(self.constants, index_value.shape);
+        let Some(allocation) = collection.allocation else {
+            self.budget.span = span;
+            self.execute_collection_handler_with_provenance(
+                BuiltinErrorCode::CollectionIndexOutOfBounds,
+                bindings,
+                &dependencies,
+            )?;
+            return Ok(None);
+        };
+        let length = self.state.storage.children(allocation).len();
+        if byte_range_is_out_of_bounds(index, length, width) {
+            self.budget.span = span;
+            self.execute_collection_handler_with_provenance(
+                BuiltinErrorCode::CollectionIndexOutOfBounds,
+                bindings,
+                &dependencies,
+            )?;
+            return Ok(None);
+        }
+        let start = index.ok_or_else(byte_encoding_invariant)?;
+        for _ in 0..width {
+            self.budget.step()?;
+        }
+        let mut bytes = [0u8; 8];
+        let mut result_provenance = dependencies;
+        for (slot, byte) in bytes[..width].iter_mut().enumerate() {
+            let element =
+                self.state
+                    .storage
+                    .validated_element(allocation, start + slot, self.budget);
+            let element = match element {
+                Ok(value) => value,
+                Err(error) => return Err(self.storage_error(error, span)),
+            };
+            let Some(element) = element else {
+                return Err(byte_encoding_invariant());
+            };
+            result_provenance.merge(&self.value_provenance(element));
+            *byte = self.live_byte_octet(element)?;
+        }
+        let decoded = match order {
+            ByteOrder::Little => decode_le(scalar, &bytes[..width]),
+            ByteOrder::Big => decode_be(scalar, &bytes[..width]),
+        };
+        let Some(decoded) = decoded else {
+            self.budget.span = span;
+            self.execute_collection_handler_with_provenance(
+                BuiltinErrorCode::ByteDecodeNonFinite,
+                bindings,
+                &result_provenance,
+            )?;
+            return Ok(None);
+        };
+        if self.state.active_handler.body.is_some() {
+            // The non-failing path also depends on which values kept the catch from running.
+            self.state.selection_provenance.merge(&result_provenance);
+        }
+        let shape = self.constants.insert_resolved(
+            result_type,
+            ConstValuePayload::FixedScalar(decoded),
+            span,
+        )?;
+        let shape = self.attach_provenance(shape, &result_provenance)?;
+        Ok(Some(LiveValue::leaf(shape, Permission::Writable)))
     }
 
     fn mutable_collection_receiver(
@@ -766,7 +1036,7 @@ impl ConstInterpreter<'_> {
         bindings: &mut FrameBindings,
     ) -> Result<bool, ConstantFoldError> {
         let expression = unwrap_fallible_expression(expression, self.builder)?;
-        let (operation, receiver, arguments, span) = {
+        let (operation, receiver, operands, span) = {
             let view = self.builder.view(expression)?;
             let ExpressionOperationView::CollectionBuiltin {
                 receiver,
@@ -777,22 +1047,23 @@ impl ConstInterpreter<'_> {
                 return Ok(false);
             };
             let arity = match facts.operation {
-                CollectionBuiltinOp::Set => 2,
+                CollectionBuiltinOp::Set | CollectionBuiltinOp::ByteSet(_) => 2,
                 CollectionBuiltinOp::PushGrowable
                 | CollectionBuiltinOp::PushFixed
+                | CollectionBuiltinOp::BytePushGrowable(_)
+                | CollectionBuiltinOp::BytePushFixed(_)
                 | CollectionBuiltinOp::Remove => 1,
                 _ => return Ok(false),
             };
             if arguments.len() != arity {
                 return Err(collection_mutation_arity());
             }
-            let mut iter = arguments.iter().map(|argument| argument.value().id());
-            (
-                facts.operation,
-                receiver.id(),
-                [iter.next(), iter.next()],
-                view.span(),
-            )
+            let mut operands = [None, None];
+            for (slot, argument) in arguments.iter().enumerate() {
+                let value = argument.value();
+                operands[slot] = Some((value.id(), value.value_type_id()?));
+            }
+            (facts.operation, receiver.id(), operands, view.span())
         };
         let Some(collection) = self.mutable_collection_receiver(receiver, bindings)? else {
             return Ok(false);
@@ -805,17 +1076,25 @@ impl ConstInterpreter<'_> {
             ));
         };
         let mut values = [None, None];
-        for (slot, argument) in values.iter_mut().zip(arguments.into_iter().flatten()) {
+        for (slot, operand) in operands.into_iter().enumerate() {
+            let Some((argument, scalar_type)) = operand else {
+                continue;
+            };
             let Some(value) = self.evaluate_expression(argument, bindings)? else {
                 return Ok(true);
             };
-            *slot = Some(value);
+            values[slot] = Some((value, scalar_type));
         }
         self.budget.span = span;
         self.validate_live_value(collection, span)?;
-        for value in values.into_iter().flatten() {
+        for (value, _) in values.into_iter().flatten() {
             self.validate_live_value(value, span)?;
         }
+        if operation.is_byte_encoding() {
+            self.try_byte_collection_mutation(operation, collection, values, expression, bindings)?;
+            return Ok(true);
+        }
+        let values = values.map(|slot| slot.map(|(value, _)| value));
         if self.is_live_text(collection) {
             self.try_edit_text(collection, operation, values, span, bindings)?;
             return Ok(true);
@@ -930,6 +1209,156 @@ impl ConstInterpreter<'_> {
         Ok(true)
     }
 
+    fn try_byte_collection_mutation(
+        &mut self,
+        operation: CollectionBuiltinOp,
+        collection: LiveValue,
+        values: [Option<(LiveValue, TypeId)>; 2],
+        expression: ExprId,
+        bindings: &mut FrameBindings,
+    ) -> Result<(), ConstantFoldError> {
+        let allocation = collection.allocation.ok_or_else(byte_encoding_invariant)?;
+        let view = self.builder.view(expression)?;
+        let span = view.span();
+        let mut receiver_provenance = view
+            .occurrence_facts()
+            .map(|facts| facts.provenance.clone())
+            .unwrap_or_default();
+        let value_slot = operation
+            .byte_value_slot()
+            .ok_or_else(byte_encoding_invariant)?;
+        let (value, scalar_type) = values[value_slot].ok_or_else(byte_encoding_invariant)?;
+        let (scalar, width) = self.byte_operand_type(scalar_type)?;
+        let order = match operation {
+            CollectionBuiltinOp::ByteSet(order)
+            | CollectionBuiltinOp::BytePushGrowable(order)
+            | CollectionBuiltinOp::BytePushFixed(order) => order,
+            _ => return Err(byte_encoding_invariant()),
+        };
+        receiver_provenance.merge(&self.value_provenance(collection));
+        let value_provenance = self.value_provenance(value);
+        // A returned buffer can outlive the value block that selected the
+        // write. Its contents depend on that selection even on caught failure.
+        self.state
+            .write_provenance
+            .merge(&self.state.selection_provenance);
+        self.state.write_provenance.merge(&receiver_provenance);
+        self.state.write_provenance.merge(&value_provenance);
+        let count = self.state.storage.children(allocation).len();
+        let (start, bytes, is_set, row_provenance) =
+            if matches!(operation, CollectionBuiltinOp::ByteSet(_)) {
+                let (offset_value, _) = values[0].ok_or_else(byte_encoding_invariant)?;
+                let offset_provenance = self.value_provenance(offset_value);
+                self.state.write_provenance.merge(&offset_provenance);
+                let offset = constant_index(self.constants, offset_value.shape);
+                if byte_range_is_out_of_bounds(offset, count, width) {
+                    let mut dependencies = receiver_provenance;
+                    dependencies.merge(&value_provenance);
+                    dependencies.merge(&offset_provenance);
+                    self.handle_collection_bounds_error_with_provenance(
+                        span,
+                        bindings,
+                        &dependencies,
+                    )?;
+                    return Ok(());
+                }
+                let start = offset.ok_or_else(byte_encoding_invariant)?;
+                let bytes = self.encode_byte_operand(value, scalar, width, order)?;
+                let mut provenance = value_provenance;
+                provenance.merge(&offset_provenance);
+                (start, bytes, true, provenance)
+            } else {
+                if matches!(operation, CollectionBuiltinOp::BytePushFixed(_)) {
+                    let Some(metadata) = self.constants.metadata(collection.shape) else {
+                        return Err(unsupported_error(
+                            labels::FIXED_COLLECTION_PUSH,
+                            span,
+                            self.string_table,
+                        ));
+                    };
+                    let Some(capacity) = self.types.collection_fixed_capacity(metadata.type_id)
+                    else {
+                        return Err(unsupported_error(
+                            labels::FIXED_COLLECTION_PUSH,
+                            span,
+                            self.string_table,
+                        ));
+                    };
+                    if count.checked_add(width).is_none_or(|end| end > capacity) {
+                        if self.state.active_handler.body.is_none() {
+                            return Err(unsupported_error(
+                                labels::FIXED_COLLECTION_PUSH,
+                                span,
+                                self.string_table,
+                            ));
+                        }
+                        let mut dependencies = receiver_provenance;
+                        dependencies.merge(&value_provenance);
+                        self.execute_collection_handler_with_provenance(
+                            BuiltinErrorCode::CollectionFixedCapacityExceeded,
+                            bindings,
+                            &dependencies,
+                        )?;
+                        return Ok(());
+                    }
+                }
+                let max_length = i32::MAX as usize;
+                if count > max_length || width > max_length - count {
+                    return Err(unsupported_error(
+                        labels::COLLECTION_MUTATION,
+                        span,
+                        self.string_table,
+                    ));
+                }
+                let bytes = self.encode_byte_operand(value, scalar, width, order)?;
+                (0, bytes, false, value_provenance)
+            };
+        let byte_values = self.insert_byte_edge_values(&bytes, width, span, &row_provenance)?;
+        let site = self.access_site(span);
+        let committed = if is_set {
+            if width == 1 {
+                let Some(place) = self.state.storage.project(collection, start)? else {
+                    return Err(unsupported_error(
+                        labels::COLLECTION_MUTATION,
+                        span,
+                        self.string_table,
+                    ));
+                };
+                self.replace_live_place(place, byte_values[0], span)?
+            } else {
+                self.state.storage.replace_scalar_segment(
+                    allocation,
+                    start,
+                    &byte_values[..width],
+                    site,
+                    self.budget,
+                )?
+            }
+        } else if width == 1 {
+            self.state
+                .storage
+                .push(allocation, byte_values[0], site, self.budget)?
+        } else {
+            self.state.storage.push_scalar_segment(
+                allocation,
+                &byte_values[..width],
+                site,
+                self.budget,
+            )?
+        };
+        if !committed {
+            return Err(unsupported_error(
+                labels::COLLECTION_MUTATION,
+                span,
+                self.string_table,
+            ));
+        }
+        if self.state.active_handler.body.is_some() {
+            self.state.selection_provenance.merge(&receiver_provenance);
+        }
+        Ok(())
+    }
+
     fn handle_collection_bounds_error(
         &mut self,
         span: Option<SourceSpan>,
@@ -943,6 +1372,26 @@ impl ConstInterpreter<'_> {
             ));
         }
         self.execute_collection_handler(BuiltinErrorCode::CollectionIndexOutOfBounds, bindings)
+    }
+
+    fn handle_collection_bounds_error_with_provenance(
+        &mut self,
+        span: Option<SourceSpan>,
+        bindings: &mut FrameBindings,
+        provenance: &SyntheticInterfaceProvenance,
+    ) -> Result<(), ConstantFoldError> {
+        if self.state.active_handler.body.is_none() {
+            return Err(unsupported_error(
+                labels::COLLECTION_BOUNDS_ERROR,
+                span,
+                self.string_table,
+            ));
+        }
+        self.execute_collection_handler_with_provenance(
+            BuiltinErrorCode::CollectionIndexOutOfBounds,
+            bindings,
+            provenance,
+        )
     }
 
     /// Resolves one place's field/index projections to index constants before value-graph updates.
@@ -1000,3 +1449,15 @@ fn collection_index_is_out_of_bounds(
         None => fixed_scalar_is_negative(constants, index_value),
     }
 }
+
+/// True when a byte operation's offset cannot contain its whole encoded scalar.
+fn byte_range_is_out_of_bounds(index: Option<usize>, length: usize, width: usize) -> bool {
+    match index {
+        Some(offset) => length < width || offset > length - width,
+        None => true,
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/byte_encoding.rs"]
+mod byte_encoding_tests;

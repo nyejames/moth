@@ -573,7 +573,7 @@ Local edges cover alias targets, reusable generic uses and their local trait lim
 
 #### Source-kind adapters
 
-An `.mtf` source contributes one private synthetic `content #String` declaration. Its initialiser is a structurally built `$md` template over the original body tokens. Nested templates inherit Markdown formatting unless an explicit directive overrides it.
+An `.mtf` source contributes one private synthetic `content #String` declaration. Only its synthetic outer body is implicitly `$md`. AST builds it over the original body tokens. Every authored child uses ordinary template parsing, receiving and formatting rules. A parent's formatter does not become the child's formatter.
 
 Qualified occurrences inside `.mtf` template heads are dependencies of that generated `content` declaration. A selected same-module constant must order before `content`, and a selected cross-module or package provider must be a Stage 0 graph dependency in canonical discovery. A check-only unit records that provider dependency as a job-local binding instead, and nested content reached from a file value takes the same authored walk at every level. Every `@intro.mtf::Content` selection resolves to the same synthetic declaration identity. Both cycle directions are diagnosed by the existing owners. Stage 0 catches cross-module and provider cycles, and Stage 3 catches cycles inside one module. No template-only ordering pass, constant registry or second fold exists.
 

@@ -31,40 +31,40 @@ membership. Transparent aliases keep their underlying type's membership.
 
 [table:
     [th:
-        [: Limit]
-        [: Members]
+        [$md: Limit]
+        [$md: Members]
     ]
     [td:
-        [: `NUMERIC`]
-        [: All members of `INTEGER`, `FLOAT` and `DEC`]
+        [$md: `NUMERIC`]
+        [$md: All members of `INTEGER`, `FLOAT` and `DEC`]
     ]
     [td:
-        [: `INTEGER`]
-        [: `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` and `U64`]
+        [$md: `INTEGER`]
+        [$md: `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` and `U64`]
     ]
     [td:
-        [: `SIGNED_INTEGER`]
-        [: `I8`, `I16`, `I32` and `I64`]
+        [$md: `SIGNED_INTEGER`]
+        [$md: `I8`, `I16`, `I32` and `I64`]
     ]
     [td:
-        [: `FLOAT`]
-        [: `F16`, `F32` and `F64`]
+        [$md: `FLOAT`]
+        [$md: `F16`, `F32` and `F64`]
     ]
     [td:
-        [: `DEC`]
-        [: `Dec0` through `Dec256`, with `Dec` identical to `Dec0`]
+        [$md: `DEC`]
+        [$md: `Dec0` through `Dec256`, with `Dec` identical to `Dec0`]
     ]
     [td:
-        [: `INT_16_PLUS`]
-        [: `I16`, `I32`, `I64`, `U16`, `U32` and `U64`]
+        [$md: `INT_16_PLUS`]
+        [$md: `I16`, `I32`, `I64`, `U16`, `U32` and `U64`]
     ]
     [td:
-        [: `INT_32_PLUS`]
-        [: `I32`, `I64`, `U32` and `U64`]
+        [$md: `INT_32_PLUS`]
+        [$md: `I32`, `I64`, `U32` and `U64`]
     ]
     [td:
-        [: `FLOAT_32_PLUS`]
-        [: `F32` and `F64`]
+        [$md: `FLOAT_32_PLUS`]
+        [$md: `F32` and `F64`]
     ]
 ]
 

@@ -23,28 +23,28 @@ system, architecture, backend or target.
 
 [table:
     [th:
-        [: Declaration]
-        [: Missing external input]
+        [$md: Declaration]
+        [$md: Missing external input]
     ]
 
     [td:
-        [: Non-optional type, no initializer]
-        [: Required-input diagnostic]
+        [$md: Non-optional type, no initializer]
+        [$md: Required-input diagnostic]
     ]
 
     [td:
-        [: Non-optional type with initializer]
-        [: Use the validated fallback]
+        [$md: Non-optional type with initializer]
+        [$md: Use the validated fallback]
     ]
 
     [td:
-        [: Optional type with no initializer or `= none`]
-        [: Resolve to absence]
+        [$md: Optional type with no initializer or `= none`]
+        [$md: Resolve to absence]
     ]
 
     [td:
-        [: Optional type with a present initializer]
-        [: Use that present fallback]
+        [$md: Optional type with a present initializer]
+        [$md: Use that present fallback]
     ]
 ]
 

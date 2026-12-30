@@ -75,52 +75,52 @@ the same layout or ownership model.
 
 [table:
     [th:
-        [: Rust shape]
-        [: Moth meaning]
+        [$md: Rust shape]
+        [$md: Moth meaning]
     ]
     [td:
-        [: `bool` and `char`]
-        [: `Bool` and `Char`]
+        [$md: `bool` and `char`]
+        [$md: `Bool` and `Char`]
     ]
     [td:
-        [: `i8`, `i16`, `i32`, `i64`]
-        [: The matching fixed-width signed type]
+        [$md: `i8`, `i16`, `i32`, `i64`]
+        [$md: The matching fixed-width signed type]
     ]
     [td:
-        [: `u8`, `u16`, `u32`, `u64`]
-        [: The matching fixed-width unsigned type]
+        [$md: `u8`, `u16`, `u32`, `u64`]
+        [$md: The matching fixed-width unsigned type]
     ]
     [td:
-        [: `f32` and `f64`]
-        [: `F32` and `F64`, with Moth's finite-value checks]
+        [$md: `f32` and `f64`]
+        [$md: `F32` and `F64`, with Moth's finite-value checks]
     ]
     [td:
-        [: `moth::host::Byte`]
-        [: Nominal `Byte`, distinct from `U8`]
+        [$md: `moth::host::Byte`]
+        [$md: Nominal `Byte`, distinct from `U8`]
     ]
     [td:
-        [: `&str` parameter]
-        [: Shared `String` input with call-scoped Rust access]
+        [$md: `&str` parameter]
+        [$md: Shared `String` input with call-scoped Rust access]
     ]
     [td:
-        [: `String` result]
-        [: An independent Moth `String` result]
+        [$md: `String` result]
+        [$md: An independent Moth `String` result]
     ]
     [td:
-        [: `Option<T>` for an eligible value type]
-        [: One optional Moth value]
+        [$md: `Option<T>` for an eligible value type]
+        [$md: One optional Moth value]
     ]
     [td:
-        [: `()` as the return type]
-        [: Zero success result slots]
+        [$md: `()` as the return type]
+        [$md: Zero success result slots]
     ]
     [td:
-        [: `Result<T, moth::host::Error>` as the outer return type]
-        [: The success shape plus the built-in Moth error channel]
+        [$md: `Result<T, moth::host::Error>` as the outer return type]
+        [$md: The success shape plus the built-in Moth error channel]
     ]
     [td:
-        [: `&T` or `&mut T` for an explicitly registered host resource]
-        [: Shared or exclusive access to that opaque resource]
+        [$md: `&T` or `&mut T` for an explicitly registered host resource]
+        [$md: Shared or exclusive access to that opaque resource]
     ]
 ]
 

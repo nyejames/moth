@@ -261,6 +261,15 @@ pub(super) fn validate_const_body_expressions(
                 span: view.span(),
             }));
         }
+        if kind == ConstBodyKind::Initializer
+            && let ExpressionOperationView::CollectionBuiltin { facts, .. } = view.operation()
+            && facts.operation.is_byte_encoding()
+        {
+            return Err(ConstBodyPreparationError::Unsupported(ConstBodyRejection {
+                operation: facts.operation.source_name(),
+                span: view.span(),
+            }));
+        }
         if let Some(call) = view.operation().source_const_call() {
             // The provider closure keeps distinct callable identities. The temporary
             // scheduler edges also include each actually omitted parameter.

@@ -6,6 +6,7 @@
 //! type lookup and arbitrary-precision decimal values stay above this module.
 
 pub mod binary16;
+pub mod byte_encoding;
 pub mod decimal;
 pub mod fixed_scalar;
 pub mod format;

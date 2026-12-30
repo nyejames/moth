@@ -23,9 +23,7 @@ use super::builtin_call_args::{
     builtin_success_type_ids, concrete_shape_type, intern_concrete_shape,
     materialise_builtin_shape, resolve_builtin_member_arguments,
 };
-use super::collection_builtin::{
-    CollectionBuiltinReceiver, collection_builtin_op_source_name, resolve_collection_builtin_member,
-};
+use super::collection_builtin::{CollectionBuiltinReceiver, resolve_collection_builtin_member};
 use super::field_member::{
     ResolvedFieldMember, consume_field_member, parse_member_name_typed,
     resolve_field_member_for_known_receiver,
@@ -100,8 +98,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticD
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidAssignmentTargetReason, InvalidBuiltinCallReason, InvalidFieldAccessReason,
-    InvalidReceiverCallReason, ValueReceiverContext,
+    InvalidBuiltinCallReason, InvalidFieldAccessReason, InvalidReceiverCallReason,
+    ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -153,14 +151,43 @@ pub(crate) struct RetainedBuiltinStep {
     /// Parse-time slot expectations, including the requirement's names for a bound call.
     /// Completion materialises any open shapes without changing the slot mapping.
     pub(crate) argument_expectations: Vec<ParameterExpectation>,
-    /// The success slot as a construction shape; `None` when the operation yields no value.
-    /// Its canonical success type materialises at body-root completion.
+    /// Absent for a void operation or a byte read still waiting on an enclosing call.
     pub(crate) success_shape: Option<KnownShapeId>,
     /// The declared error an authored `!` unwraps; `None` for an infallible operation.
     pub(crate) error_return_type_id: Option<TypeId>,
     /// The authored handling consumed at the operand position (`!` only; a `catch` stays with the
     /// enclosing fragment owner).
     pub(crate) authored_handling: DeferredCallHandling,
+}
+
+impl RetainedBuiltinStep {
+    pub(crate) fn waiting_byte_read(&self) -> bool {
+        self.success_shape.is_none()
+            && matches!(
+                self.kind,
+                RetainedBuiltinKind::Collection(CollectionBuiltinOp::ByteGet(_))
+            )
+    }
+
+    pub(crate) fn supply_read_type(
+        &mut self,
+        scalar: TypeId,
+        context: &ScopeContext,
+        types: &AstTypeInterner<'_>,
+    ) -> Result<(), ExpressionParseError> {
+        self.success_shape = Some(super::collection_builtin::byte_read_shape(
+            scalar,
+            self.member_name,
+            self.member_span,
+            context,
+            types,
+        )?);
+        Ok(())
+    }
+
+    pub(crate) fn missing_read_type(&self) -> ExpressionParseError {
+        super::collection_builtin::missing_byte_read_type(self.member_name, self.member_span)
+    }
 }
 
 /// The compiler-owned builtin family one retained step resumes through.
@@ -185,7 +212,7 @@ impl RetainedBuiltinKind {
     ///      name table is required.
     pub(crate) fn source_name(self) -> &'static str {
         match self {
-            RetainedBuiltinKind::Collection(op) => collection_builtin_op_source_name(op),
+            RetainedBuiltinKind::Collection(op) => op.source_name(),
             RetainedBuiltinKind::Map(op) => op.source_name(),
         }
     }
@@ -324,6 +351,7 @@ pub(crate) struct PendingCaptureMember {
     ticket: Option<GenericRequestTicket>,
     prepared: Option<RetainedPostfixStep>,
     success_type: Option<TypeId>,
+    expected_success: Option<TypeId>,
 }
 
 impl PendingCaptureMember {
@@ -439,7 +467,7 @@ pub(crate) fn prepare_capture_member(
         return Ok(());
     }
 
-    let builtin = if let Some(collection) = resolve_collection_builtin_member(
+    let builtin = if let Some(mut collection) = resolve_collection_builtin_member(
         CollectionBuiltinReceiver::Concrete(receiver_type),
         name,
         span,
@@ -447,6 +475,13 @@ pub(crate) fn prepare_capture_member(
         type_interner,
         string_table,
     )? {
+        collection.resolve_read_result(
+            member.expected_success.map(super::PostfixResult::Known),
+            name,
+            span,
+            context,
+            type_interner,
+        )?;
         let rule = collection.rule;
         Some((
             RetainedBuiltinKind::Collection(collection.op),
@@ -633,7 +668,9 @@ fn prepare_capture_arguments(
         give_pending_member_argument_receiver(
             expression,
             expectation,
-            type_interner.environment(),
+            context,
+            type_interner,
+            expression_builder,
             string_table,
             path_fork,
         )?;
@@ -1129,9 +1166,16 @@ fn retained_continuation_result(
         DeferredExpressionSuffix::OptionalPropagate { .. } => {
             let inner = match completed {
                 RetainedOperandResult::Type(type_id) => type_id,
-                // Only a concrete result has an option projection; a construction-only shape with no
-                // concrete type fixes no option result here.
-                RetainedOperandResult::Shape(shape) => concrete_shape_type(scope_context, shape)?,
+                // Propagation removes the envelope, not the payload's pending numeric origin.
+                RetainedOperandResult::Shape(shape) => {
+                    match scope_context.numeric_state().shape(shape) {
+                        KnownShape::Optional { inner } => {
+                            return Some(RetainedOperandResult::Shape(inner));
+                        }
+                        KnownShape::Concrete { type_id, .. } => type_id,
+                        _ => return None,
+                    }
+                }
             };
             environment
                 .option_inner_type(inner)
@@ -1886,7 +1930,12 @@ fn retain_builtin_step_propagation(
         return Ok(false);
     }
 
-    let success_types = builtin_success_type_ids(scope_context, step.success_shape);
+    let waiting_read = step.waiting_byte_read();
+    let success_types = if waiting_read {
+        None
+    } else {
+        builtin_success_type_ids(scope_context, step.success_shape)
+    };
     let handling = parse_retained_operation_propagation(
         token_stream,
         scope_context,
@@ -1897,7 +1946,7 @@ fn retain_builtin_step_propagation(
         path_fork,
         allow_boundary_catch,
         RetainedPropagationFacts {
-            value_required: step.success_shape.is_some(),
+            value_required: waiting_read || step.success_shape.is_some(),
             success_contract: success_types.as_deref().map_or(
                 FallibleSuccessContract::Unresolved,
                 FallibleSuccessContract::Known,
@@ -2773,6 +2822,9 @@ fn complete_builtin_progress<'env, S: DeferredExpressionCompletion<'env> + ?Size
         progress.completed_arguments.push(argument);
     }
 
+    if progress.step.waiting_byte_read() {
+        return Err(progress.step.missing_read_type());
+    }
     if !progress.success_settled
         && let Some(shape) = progress.step.success_shape
     {
@@ -2977,6 +3029,11 @@ fn parse_retained_postfix_steps(
     path_fork: &mut PathInternerFork,
     progress: &mut RetainedPostfixProgress,
 ) -> Result<(), ExpressionParseError> {
+    let result_slot = result_receiver
+        .and_then(|receiver| {
+            super::PostfixResultReceiver::new(receiver.expected_context, receiver.enclosing_groups)
+        })
+        .or(chain_access.result_receiver);
     while token_stream.position() < token_stream.length()
         && token_stream.current_tag() == TokenTag::DOT
     {
@@ -3048,6 +3105,12 @@ fn parse_retained_postfix_steps(
                 ticket,
                 prepared: None,
                 success_type: None,
+                expected_success: match result_slot
+                    .and_then(|receiver| receiver.at_boundary(token_stream))
+                {
+                    Some(super::PostfixResult::Known(id)) => Some(id),
+                    _ => None,
+                },
             }));
             state.defer_capture_preflight(CapturePreflight::Member(member.clone()));
             progress.capture_receiver = Some(member.clone());
@@ -3334,7 +3397,7 @@ fn parse_retained_postfix_steps(
         // the completed chain's builtin dispatch does; its arguments parse through the shared
         // argument owner with the operation's own expectations, so a pending numeric argument is
         // retained instead of ending the fragment.
-        if let Some(member) = resolve_collection_builtin_member(
+        if let Some(mut member) = resolve_collection_builtin_member(
             current_type_id.map_or(
                 CollectionBuiltinReceiver::Shape(resolved_shape),
                 CollectionBuiltinReceiver::Concrete,
@@ -3385,8 +3448,12 @@ fn parse_retained_postfix_steps(
                 path_fork,
             )?;
 
-            if matches!(member.op, CollectionBuiltinOp::Get)
-                && token_stream.current_tag().is_assignment_operator()
+            if token_stream.current_tag().is_assignment_operator()
+                && let Some(error) = member.read_assignment_error(
+                    member_name,
+                    member_span,
+                    token_stream.current_span(),
+                )
             {
                 // Ordinary argument validation (arity, access, type) runs before the static target
                 // rejection, so a bad argument reports ahead of the target. The validated result is
@@ -3394,7 +3461,7 @@ fn parse_retained_postfix_steps(
                 if let ParsedCallArguments::Ready(parsed) = arguments {
                     resolve_builtin_member_arguments(
                         BuiltinCallSite {
-                            member_name: collection_builtin_op_source_name(member.op),
+                            member_name: member.op.source_name(),
                             member_span,
                         },
                         parsed,
@@ -3407,16 +3474,18 @@ fn parse_retained_postfix_steps(
                         path_fork,
                     )?;
                 }
-                return Err(names_declarations::invalid_assignment_target(
-                    InvalidAssignmentTargetReason::CollectionGetTargetNotWritable,
-                    None,
-                    None,
-                    None,
-                    Some(token_stream.current_span()),
-                )
-                .into());
+                return Err(error.into());
             }
 
+            if matches!(member.op, CollectionBuiltinOp::ByteGet(_)) {
+                member.resolve_read_result(
+                    result_slot.and_then(|receiver| receiver.at_boundary(token_stream)),
+                    member_name,
+                    member_span,
+                    scope_context,
+                    type_interner,
+                )?;
+            }
             // A fallible builtin keeps its success slot as the receiver of a further member step.
             // Completion recovers the carrier before that step reads it, so the step is never
             // resolved against a carrier type and the authored member is still reported at its own

@@ -2545,8 +2545,10 @@ fn compile_owned_service_fixture(
     )
     .expect("the directory fixture config should be written");
     for (path, contents) in external_sources {
-        fs::write(source_root.join(path), contents)
-            .expect("the external service fixture should be written");
+        let path = source_root.join(path);
+        fs::create_dir_all(path.parent().expect("the fixture has a source root"))
+            .expect("the fixture's module directory should exist");
+        fs::write(path, contents).expect("the external service fixture should be written");
     }
     let entry = if single_file {
         source_path.clone()
@@ -5671,6 +5673,9 @@ $runtime
         })
     }));
 }
+
+#[path = "byte_encoding_tests.rs"]
+mod byte_encoding_tests;
 
 #[path = "constraint_summary_tests.rs"]
 mod constraint_summary_tests;

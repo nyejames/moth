@@ -26,80 +26,80 @@ A setting is not itself an input declaration. Use an earlier `$config` input to 
 
 [table:
     [th:
-        [: Setting]
-        [: Type]
-        [: Default]
-        [: Configurable value permitted]
+        [$md: Setting]
+        [$md: Type]
+        [$md: Default]
+        [$md: Configurable value permitted]
     ]
 
     [td:
-        [: `project_name`]
-        [: `String`]
-        [: The selected directory name]
-        [: No]
+        [$md: `project_name`]
+        [$md: `String`]
+        [$md: The selected directory name]
+        [$md: No]
     ]
 
     [td:
-        [: `version`]
-        [: `String?`]
-        [: `none`]
-        [: Yes]
+        [$md: `version`]
+        [$md: `String?`]
+        [$md: `none`]
+        [$md: Yes]
     ]
 
     [td:
-        [: `package_libraries`]
-        [: `["[String]"]`]
-        [: One library, `packages/`]
-        [: No]
+        [$md: `package_libraries`]
+        [$md: `["[String]"]`]
+        [$md: One library, `packages/`]
+        [$md: No]
     ]
 
     [td:
-        [: `author`]
-        [: `String?`]
-        [: `none`]
-        [: Yes]
+        [$md: `author`]
+        [$md: `String?`]
+        [$md: `none`]
+        [$md: Yes]
     ]
 
     [td:
-        [: `license`]
-        [: `String?`]
-        [: `none`]
-        [: Yes]
+        [$md: `license`]
+        [$md: `String?`]
+        [$md: `none`]
+        [$md: Yes]
     ]
 
     [td:
-        [: `template_const_loop_iteration_limit`]
-        [: `I32`]
-        [: The compiler default]
-        [: No]
+        [$md: `template_const_loop_iteration_limit`]
+        [$md: `I32`]
+        [$md: The compiler default]
+        [$md: No]
     ]
 
     [td:
-        [: `const_work_limit`]
-        [: `I32`]
-        [: `1000000`]
-        [: No]
+        [$md: `const_work_limit`]
+        [$md: `I32`]
+        [$md: `1000000`]
+        [$md: No]
     ]
 
     [td:
-        [: `const_memory_limit_mb`]
-        [: `I32`]
-        [: `16`]
-        [: No]
+        [$md: `const_memory_limit_mb`]
+        [$md: `I32`]
+        [$md: `16`]
+        [$md: No]
     ]
 
     [td:
-        [: `max_errors_per_module`]
-        [: `I32?`]
-        [: `5`]
-        [: No]
+        [$md: `max_errors_per_module`]
+        [$md: `I32?`]
+        [$md: `5`]
+        [$md: No]
     ]
 
     [td:
-        [: `max_errors_per_project`]
-        [: `I32?`]
-        [: `30`]
-        [: No]
+        [$md: `max_errors_per_project`]
+        [$md: `I32?`]
+        [$md: `30`]
+        [$md: No]
     ]
 ]
 
@@ -158,93 +158,93 @@ The command selects the builder before it reads `@config.moth`. No setting can s
 
 [table:
     [th:
-        [: Setting]
-        [: Type]
-        [: Default]
+        [$md: Setting]
+        [$md: Type]
+        [$md: Default]
     ]
 
     [td:
-        [: `dev_output`]
-        [: `String`]
-        [: `"_dev"`]
+        [$md: `dev_output`]
+        [$md: `String`]
+        [$md: `"_dev"`]
     ]
 
     [td:
-        [: `release_output`]
-        [: `String`]
-        [: `"_release"`]
+        [$md: `release_output`]
+        [$md: `String`]
+        [$md: `"_release"`]
     ]
 
     [td:
-        [: `origin`]
-        [: `String`]
-        [: `"/"`]
+        [$md: `origin`]
+        [$md: `String`]
+        [$md: `"/"`]
     ]
 
     [td:
-        [: `page_url_style`]
-        [: `String`]
-        [: `"trailing_slash"`]
+        [$md: `page_url_style`]
+        [$md: `String`]
+        [$md: `"trailing_slash"`]
     ]
 
     [td:
-        [: `redirect_index_html`]
-        [: `Bool`]
-        [: `true`]
+        [$md: `redirect_index_html`]
+        [$md: `Bool`]
+        [$md: `true`]
     ]
 
     [td:
-        [: `html_lang`]
-        [: `String`]
-        [: `"en"`]
+        [$md: `html_lang`]
+        [$md: `String`]
+        [$md: `"en"`]
     ]
 
     [td:
-        [: `html_title_prefix`]
-        [: `String`]
-        [: `""`]
+        [$md: `html_title_prefix`]
+        [$md: `String`]
+        [$md: `""`]
     ]
 
     [td:
-        [: `html_title_postfix`]
-        [: `String`]
-        [: `""`]
+        [$md: `html_title_postfix`]
+        [$md: `String`]
+        [$md: `""`]
     ]
 
     [td:
-        [: `html_favicon`]
-        [: `String?`]
-        [: `none`]
+        [$md: `html_favicon`]
+        [$md: `String?`]
+        [$md: `none`]
     ]
 
     [td:
-        [: `html_inject_charset`]
-        [: `Bool`]
-        [: `true`]
+        [$md: `html_inject_charset`]
+        [$md: `Bool`]
+        [$md: `true`]
     ]
 
     [td:
-        [: `html_inject_viewport`]
-        [: `Bool`]
-        [: `true`]
+        [$md: `html_inject_viewport`]
+        [$md: `Bool`]
+        [$md: `true`]
     ]
 
     [td:
-        [: `html_inject_color_scheme`]
-        [: `Bool`]
-        [: `true`]
+        [$md: `html_inject_color_scheme`]
+        [$md: `Bool`]
+        [$md: `true`]
     ]
 
     [td:
-        [: `html_inject_core_css`]
-        [: `Bool`]
-        [: `true`]
+        [$md: `html_inject_core_css`]
+        [$md: `Bool`]
+        [$md: `true`]
     ]
 
     [td:
-        [: `html_body_style`]
-        [: `String`]
-        [: `""`]
+        [$md: `html_body_style`]
+        [$md: `String`]
+        [$md: `""`]
     ]
 ]
 

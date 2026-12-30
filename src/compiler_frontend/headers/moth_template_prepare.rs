@@ -35,8 +35,8 @@ const MOTH_TEMPLATE_MARKDOWN_DIRECTIVE: &str = "md";
 /// Build the header-stage output for one `.mtf` source file.
 ///
 /// The canonical source owner must be paired with its preparing path table. Preparation retains
-/// only a checked body range and compact directive payload; the AST fold boundary supplies the
-/// structural `MothContentTemplateEntry` directly.
+/// only a checked body range and compact directive payload. AST construction supplies the
+/// synthetic outer template's formatting and closes the body at donor exhaustion.
 ///
 /// WHAT: returns the ordinary per-file preparation failure lane, not a bare infrastructure result.
 /// WHY: template-head qualified references validate their authored path and alias shape exactly

@@ -70,6 +70,12 @@ unit_code! {
         ExpressionPositionNotAllowed = 12,
 
         ScalarTypeCalledAsFunction = 15,
+
+        ByteReadTypeRequired = 16,
+        ByteWriteTypeRequired = 17,
+        InvalidByteScalar = 18,
+        ByteReceiverRequired = 19,
+        ByteReadNotWritable = 20,
     }
 }
 

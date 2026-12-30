@@ -29,118 +29,118 @@ See @../declared-regions (Declared regions) for the source rules governing expli
 
 [table:
     [th:
-        [: **Term**]
-        [: **Definition**]
+        [$md: **Term**]
+        [$md: **Definition**]
     ]
 
     [td:
-        [: Allocation]
-        [: One runtime storage unit created for a value graph node.]
+        [$md: Allocation]
+        [$md: One runtime storage unit created for a value graph node.]
     ]
 
     [td:
-        [: Allocation family]
-        [: The containing allocation plus projections that remain rooted in it.]
+        [$md: Allocation family]
+        [$md: The containing allocation plus projections that remain rooted in it.]
     ]
 
     [td:
-        [: Lifetime owner]
-        [: The one semantic region responsible for an allocation's lifetime.]
+        [$md: Lifetime owner]
+        [$md: The one semantic region responsible for an allocation's lifetime.]
     ]
 
     [td:
-        [: Lifetime region]
-        [: A semantic lifetime-owner domain with an outlives relation to other regions.]
+        [$md: Lifetime region]
+        [$md: A semantic lifetime-owner domain with an outlives relation to other regions.]
     ]
 
     [td:
-        [: Lexical scope]
-        [: Name visibility and control-flow exit structure. It does not define allocation lifetime.]
+        [$md: Lexical scope]
+        [$md: Name visibility and control-flow exit structure. It does not define allocation lifetime.]
     ]
 
     [td:
-        [: Inferred region]
-        [: A compiler-generated non-lexical lifetime region. It may end before the lexical scope that introduced its allocation.]
+        [$md: Inferred region]
+        [$md: A compiler-generated non-lexical lifetime region. It may end before the lexical scope that introduced its allocation.]
     ]
 
     [td:
-        [: Retained-edge liveness]
-        [: Whether any retained edge into an allocation family or region can still be observed on the current path, tracked separately from the binding lifetime of the aggregate that holds it.]
+        [$md: Retained-edge liveness]
+        [$md: Whether any retained edge into an allocation family or region can still be observed on the current path, tracked separately from the binding lifetime of the aggregate that holds it.]
     ]
 
     [td:
-        [: **Semantic commit point**]
-        [: The program point at which a retention-sensitive mutation's retained-edge effects take effect atomically on the successful path.]
+        [$md: **Semantic commit point**]
+        [$md: The program point at which a retention-sensitive mutation's retained-edge effects take effect atomically on the successful path.]
     ]
 
     [td:
-        [: **Committed retained-edge state**]
-        [: The set of direct retained edges that hold in one reachable committed program state.]
+        [$md: **Committed retained-edge state**]
+        [$md: The set of direct retained edges that hold in one reachable committed program state.]
     ]
 
     [td:
-        [: **May-coexist edge relation**]
-        [: Two direct retained edges may coexist when analysis cannot prove they never hold together in one reachable committed state.]
+        [$md: **May-coexist edge relation**]
+        [$md: Two direct retained edges may coexist when analysis cannot prove they never hold together in one reachable committed state.]
     ]
 
     [td:
-        [: Final cleanup frontier]
-        [: A CFG point after which every relevant retained edge into an allocation family or inferred region is proven gone.]
+        [$md: Final cleanup frontier]
+        [$md: A CFG point after which every relevant retained edge into an allocation family or inferred region is proven gone.]
     ]
 
     [td:
-        [: Region epoch]
-        [: One compiler-generated population-and-teardown cycle of a region whose retaining aggregate outlives it.]
+        [$md: Region epoch]
+        [$md: One compiler-generated population-and-teardown cycle of a region whose retaining aggregate outlives it.]
     ]
 
     [td:
-        [: Retained reference]
-        [: A stored reference that survives the immediate operation.]
+        [$md: Retained reference]
+        [$md: A stored reference that survives the immediate operation.]
     ]
 
     [td:
-        [: Retained edge]
-        [: A directed storage relationship from a retaining object to a referenced allocation.]
+        [$md: Retained edge]
+        [$md: A directed storage relationship from a retaining object to a referenced allocation.]
     ]
 
     [td:
-        [: Outlives relation]
-        [: `R_value >= R_container` means the referenced region lives at least as long as the retaining region.]
+        [$md: Outlives relation]
+        [$md: `R_value >= R_container` means the referenced region lives at least as long as the retaining region.]
     ]
 
     [td:
-        [: Declared region]
-        [: A hard lifetime introduced by `$region name` for each directly owned body of an eligible runtime statement. It cannot be silently widened, membership is explicit through `into name` and its owned allocations remain until declared-region exit.]
+        [$md: Declared region]
+        [$md: A hard lifetime introduced by `$region name` for each directly owned body of an eligible runtime statement. It cannot be silently widened, membership is explicit through `into name` and its owned allocations remain until declared-region exit.]
     ]
 
     [td:
-        [: Builder lifecycle root]
-        [: A page, mount, request, frame or other lifetime owner supplied by builder architecture.]
+        [$md: Builder lifecycle root]
+        [$md: A page, mount, request, frame or other lifetime owner supplied by builder architecture.]
     ]
 
     [td:
-        [: Physical representation]
-        [: Stack, inline, affine heap, inferred arena, declared-region arena, REC-counted or garbage-collected storage, chosen after topology is validated.]
+        [$md: Physical representation]
+        [$md: Stack, inline, affine heap, inferred arena, declared-region arena, REC-counted or garbage-collected storage, chosen after topology is validated.]
     ]
 
     [td:
-        [: Physical arena]
-        [: One possible backend representation of one or more lifetime regions. It is not source semantics and is not synonymous with a semantic region.]
+        [$md: Physical arena]
+        [$md: One possible backend representation of one or more lifetime regions. It is not source semantics and is not synonymous with a semantic region.]
     ]
 
     [td:
-        [: Fresh result root]
-        [: Newly allocated result root that may retain legal references to older allocations.]
+        [$md: Fresh result root]
+        [$md: Newly allocated result root that may retain legal references to older allocations.]
     ]
 
     [td:
-        [: Alias result]
-        [: Result root that is an existing argument, projection, external allocation, or another result.]
+        [$md: Alias result]
+        [$md: Result root that is an existing argument, projection, external allocation, or another result.]
     ]
 
     [td:
-        [: Independent result graph]
-        [: New graph with no mutable sharing or retained Moth reference to pre-existing storage.]
+        [$md: Independent result graph]
+        [$md: New graph with no mutable sharing or retained Moth reference to pre-existing storage.]
     ]
 ]
 

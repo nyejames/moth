@@ -50,7 +50,8 @@ local function body_allowed(body, mode)
       end
     end
   end
-  return mode == 'implicit' or owner:parent():type() == 'documentation_comment'
+  -- Only a documentation template's own body defaults to Markdown; descendants do not inherit it.
+  return owner:parent():type() == 'documentation_comment'
 end
 
 local function expression_close(node)

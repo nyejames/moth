@@ -27,44 +27,44 @@ In the walkthrough, `@entry.moth` owns dormant root work and a page fragment. `g
 
 [@diagrams diagram:
     [in label: Compiling is not activating]
-    [in caption: Every module goes through the full frontend. Only the entry decides which dormant root work ever wakes up.]
+    [in caption: Every module goes through the full frontend. Only the entry decides which dormant root work ever wakes up.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../module-artefacts-and-reuse/]
             [in eyebrow: Compiled]
             [in title: Every module in the graph]
             Parsed, type-checked, lowered and borrow-validated. Dormant top-level work included.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: All still asleep]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: All still asleep][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ./]
                     `@entry.moth` and its owned sources
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../project-graphs-and-modules/]
                     Support facades and package facades
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Selected]
             [in title: One entry picks a root]
             Entry assembly activates that root's implicit entry, exactly once.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../target-planning-and-validation/]
             [in eyebrow: Reachable]
             [in title: The function union]

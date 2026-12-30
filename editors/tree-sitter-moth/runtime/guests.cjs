@@ -65,7 +65,7 @@ function expressionClose(construction, open) {
     return outerClose;
 }
 
-function bodyLanguage(body, implicitMarkdown) {
+function bodyLanguage(body) {
     const construction = body.parent;
     if (construction?.type !== "construction" || !construction.childForFieldName("body")?.equals(body)) return;
     const open = construction.childForFieldName("open");
@@ -90,9 +90,11 @@ function bodyLanguage(body, implicitMarkdown) {
             default: return;
         }
     }
-    // A presence guard changes composition, not formatting. An insert does not inherit the default.
-    if (head?.namedChildren.some(child => child.type.endsWith("_directive") || child.type === "slot_insert")) return;
-    if (implicitMarkdown || construction.parent?.type === "documentation_comment") return "moth-markdown";
+    // Presentation default for the documentation template only, not its descendants.
+    if (construction.parent?.type === "documentation_comment" &&
+        !head?.namedChildren.some(child => child.type.endsWith("_directive") || child.type === "slot_insert")) {
+        return "moth-markdown";
+    }
 }
 
 // Project only the original delimiters: [] for a dynamic expression anchor,
@@ -122,19 +124,12 @@ function appendReverseMarkdown(child, type, included, content) {
 }
 
 function* guestUnits(root) {
-    let implicitMarkdown = root.type === "template_file";
-    if (root.isError) {
-        const { language } = root.tree;
-        const name = language?.name;
-        // ABI 14 has no language name. Consult the loaded grammar's symbols.
-        implicitMarkdown = name ? name === "moth_template" : language?.types.includes("template_file");
-    }
     const pending = [root];
     while (pending.length) {
         const node = pending.pop();
         const type = node.type;
         if (type === "listing_body") {
-            const language = bodyLanguage(node, implicitMarkdown);
+            const language = bodyLanguage(node);
             if (language && node.startIndex < node.endIndex) {
                 const ranges = [rangeOf(node)];
                 yield { body: node, language, includedRanges: ranges, contentRanges: ranges };
@@ -143,7 +138,7 @@ function* guestUnits(root) {
         }
 
         const language = type === "template_file" ? "moth-markdown"
-            : type === "template_body" ? bodyLanguage(node, implicitMarkdown) : undefined;
+            : type === "template_body" ? bodyLanguage(node) : undefined;
         const content = language ? [] : null;
         const markdown = language === "moth-markdown";
         const included = markdown ? [] : content;

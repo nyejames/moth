@@ -154,6 +154,7 @@ impl ConstInterpreter<'_> {
         let saved_handler_bodies = self.state.handler_bodies.take();
         let saved_body = std::mem::replace(&mut self.state.current_body, body);
         let saved_selection = std::mem::take(&mut self.state.selection_provenance);
+        let saved_writes = std::mem::take(&mut self.state.write_provenance);
         // The budget span names the source that spends the allowance. A callee leaves its last
         // instruction there, and its first frame charges before reading its own instruction span,
         // so enter the callee's source now and restore the caller's span on unwind. Otherwise a
@@ -176,8 +177,10 @@ impl ConstInterpreter<'_> {
         );
         self.state.handler_bodies = saved_handler_bodies;
         self.state.current_body = saved_body;
-        let body_selection =
+        let mut body_selection =
             std::mem::replace(&mut self.state.selection_provenance, saved_selection);
+        let writes = std::mem::replace(&mut self.state.write_provenance, saved_writes);
+        body_selection.merge(&writes);
         self.finish_body(
             result,
             first_imported_value,

@@ -55,7 +55,7 @@ Slot reads, `if from` guards, `in` inserts and slot loops (`[loop from rows [Str
 
 In `[in title, value]` the `construction_head` holds the argument in its `value` field beside the `slot_insert`. A head has that field only for one whole argument without a body. In `[in title, value:...]` the same item stays an ordinary head item. The parser can't put the argument inside `slot_insert` because the colon that rules it out comes later.
 
-MTF defaults unformatted bodies to Moth Markdown, including an `if from` guard or slot loop body without its own formatter. An `in` insert body gets no implicit Markdown. Explicit formatters override that default. A `documentation_comment` is the `--` marker and an ordinary `construction`, whose unformatted body gets the same editor-only Markdown default.
+Only `template_file`, the outer `.mtf` body, defaults to Moth Markdown. Authored bodies, including `if from` guards, `in` inserts and slot loops, follow the same guest selection as `.moth`; `$md` applies to its own body only. A `documentation_comment` is the `--` marker and an ordinary `construction`, whose unformatted body gets a separate editor-only Markdown default.
 
 `--[` at the start of a source or block line opens documentation. After code on the same line, including an opener or an arm colon, it is a `comment`. In a template head or bracketed type the scanner ends a `comment` before the closing bracket. Two external tokens that the scanner never emits, `_head_end` and `_opener_line`, mark those positions.
 

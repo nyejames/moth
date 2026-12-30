@@ -1,4 +1,4 @@
-[td, center:
-    [:Before **bold** after]
-    [:Next]
+[td, center, $md:
+    [$md:Before **bold** after]
+    [$md:Next]
 ]

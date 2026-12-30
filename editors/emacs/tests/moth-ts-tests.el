@@ -210,7 +210,115 @@
       (should (treesit-query-capture first '((opaque_child) @child)))
       (should (memq sibling (moth-test--parsers 'moth-guest-moth-markdown)))
       (should (equal (moth-test--texts sibling) '("**Sibling**")))
-      (should-not (treesit-query-capture first '((code_span) @code))))))
+      (should-not (treesit-query-capture first '((code_span) @code)))
+      ;; The nested unformatted child is plain, not inherited Markdown.
+      (should (= 3 (length (moth-test--parsers 'moth-guest-moth-markdown))))
+      (should-not (moth-test--body 'moth-guest-moth-markdown "child"))
+      (should (eq (treesit-language-at (moth-test--point "child")) 'moth-ts-mtf)))))
+
+(ert-deftest moth-ts-mtf-only-outer-body-gets-markdown ()
+  (with-temp-buffer
+    (insert "**Top**\n"
+            "[if from summary:**Guarded** [:**Guard child**]]\n"
+            "[loop from [String] |item|:**Loop item**]\n"
+            "[p:[in title:**Inserted**]]\n"
+            "[$md, if from summary:**Local guard** [:**Local child**]]\n"
+            "[$html:<span>**Html body** [:**Html child**]</span>]\n")
+    (moth-template-ts-mode)
+    (font-lock-ensure)
+    (should (moth-test--body 'moth-guest-moth-markdown "**Top**\n"))
+    (should (moth-test--face-p (moth-test--point "Top") 'bold))
+    (dolist (plain '("Guarded" "Guard child" "Loop item" "Inserted"
+                     "Local child" "Html child"))
+      (let ((position (moth-test--point plain)))
+        (should (eq (treesit-language-at position) 'moth-ts-mtf))
+        (should-not (moth-test--face-p position 'bold))))
+    (let ((local-guard (moth-test--body 'moth-guest-moth-markdown "**Local guard** ")))
+      (should local-guard)
+      (should (equal (moth-test--texts local-guard) '("**Local guard** " "[")))
+      (should (moth-test--face-p (moth-test--point "Local guard") 'bold)))
+    (should (= 2 (length (moth-test--parsers 'moth-guest-moth-markdown))))
+    (should (eq (treesit-language-at (moth-test--point "Html body")) 'moth-guest-html))
+    (should-not (moth-test--body 'moth-guest-moth-markdown "**Guarded** "))
+    (should-not (moth-test--body 'moth-guest-moth-markdown "**Loop item**"))
+    (should-not (moth-test--body 'moth-guest-moth-markdown "**Inserted**"))
+    (should-not (moth-test--body 'moth-guest-moth-markdown "**Html body** "))))
+
+(ert-deftest moth-ts-documentation-comment-markdown-default-and-restrictions ()
+  (with-temp-buffer
+    (insert "--[title:**Titled** [:**Child**]]\nfirst = 1\n"
+            "--[$md:**Explicit** [:**Local child**]]\nsecond = 2\n"
+            "--[$raw:**Raw**]\nthird = 3\n"
+            "--[$html:<b>Html</b>]\nfourth = 4\n"
+            "--[in title:**Insert**]\nfifth = 5\n")
+    (moth-ts-mode)
+    (font-lock-ensure)
+    (let ((titled (moth-test--body 'moth-guest-moth-markdown "**Titled** ")))
+      (should titled)
+      (should (equal (moth-test--texts titled) '("**Titled** " "[")))
+      (should (moth-test--face-p (moth-test--point "Titled") 'bold))
+      (should (eq (treesit-language-at (moth-test--point "Child")) 'moth-ts-moth))
+      (should-not (moth-test--face-p (moth-test--point "Child") 'bold)))
+    (let ((explicit (moth-test--body 'moth-guest-moth-markdown "**Explicit** ")))
+      (should explicit)
+      (should (equal (moth-test--texts explicit) '("**Explicit** " "[")))
+      (should (moth-test--face-p (moth-test--point "Explicit") 'bold))
+      (should (eq (treesit-language-at (moth-test--point "Local child")) 'moth-ts-moth))
+      (should-not (moth-test--face-p (moth-test--point "Local child") 'bold)))
+    (should (= 2 (length (moth-test--parsers 'moth-guest-moth-markdown))))
+    (should-not (moth-test--body 'moth-guest-moth-markdown "**Raw**"))
+    (should (eq (treesit-language-at (moth-test--point "Raw**")) 'moth-ts-moth))
+    (should-not (moth-test--face-p (moth-test--point "Raw**") 'bold))
+    (should (moth-test--body 'moth-guest-html "<b>Html</b>"))
+    (should (eq (treesit-language-at (moth-test--point "Html</b>")) 'moth-guest-html))
+    (should-not (moth-test--body 'moth-guest-moth-markdown "**Insert**"))
+    (should (eq (treesit-language-at (moth-test--point "Insert")) 'moth-ts-moth))
+    (should-not (moth-test--face-p (moth-test--point "Insert") 'bold))))
+
+(ert-deftest moth-ts-mtf-local-markdown-removal-updates-guests-and-faces ()
+  (with-temp-buffer
+    (insert "[$md, if from summary:**Guarded** [:**Child**]]\n")
+    (moth-template-ts-mode)
+    (font-lock-ensure)
+    (should (moth-test--body 'moth-guest-moth-markdown "**Guarded** "))
+    (should (= 2 (length (moth-test--parsers 'moth-guest-moth-markdown))))
+    (should (moth-test--face-p (moth-test--point "Guarded") 'bold))
+    (should (eq (treesit-language-at (moth-test--point "Guarded"))
+                'moth-guest-moth-markdown))
+    ;; Removing the explicit formatter leaves an ordinary authored guard.
+    (goto-char (moth-test--point "$md, "))
+    (delete-region (point) (+ (point) (length "$md, ")))
+    (font-lock-ensure)
+    (should-not (moth-test--body 'moth-guest-moth-markdown "**Guarded** "))
+    (should (= 1 (length (moth-test--parsers 'moth-guest-moth-markdown))))
+    (should (eq (treesit-language-at (moth-test--point "Guarded")) 'moth-ts-mtf))
+    (should-not (moth-test--face-p (moth-test--point "Guarded") 'bold))
+    (should (eq (treesit-language-at (moth-test--point "Child")) 'moth-ts-mtf))
+    (should-not (moth-test--face-p (moth-test--point "Child") 'bold))
+    ;; Restoring the formatter recreates only its own body guest.
+    (goto-char (1+ (moth-test--point "[")))
+    (insert "$md, ")
+    (font-lock-ensure)
+    (should (moth-test--body 'moth-guest-moth-markdown "**Guarded** "))
+    (should (= 2 (length (moth-test--parsers 'moth-guest-moth-markdown))))
+    (should (moth-test--face-p (moth-test--point "Guarded") 'bold))
+    (should (eq (treesit-language-at (moth-test--point "Child")) 'moth-ts-mtf))))
+
+(ert-deftest moth-ts-moth-markdown-fixture-keeps-html-and-raw-descendants-plain ()
+  (with-temp-buffer
+    (moth-test--open "moth-markdown.mtf")
+    (should (= 1 (length (moth-test--parsers 'moth-guest-moth-markdown))))
+    (let ((html-child (moth-test--point "HTML child"))
+          (raw-child (moth-test--point "Raw child")))
+      (dolist (position (list html-child raw-child))
+        (should (eq (treesit-language-at position) 'moth-ts-mtf)))
+      (should-not (moth-test--face-p html-child 'bold))
+      (should-not (moth-test--face-p raw-child 'italic)))
+    (should (eq (treesit-language-at (moth-test--point "HTML override"))
+                'moth-guest-html))
+    (should (eq (treesit-language-at (moth-test--point "Raw override"))
+                'moth-ts-mtf))
+    (should (moth-test--face-p (moth-test--point "bold") 'bold))))
 
 ;;; Shared formatter policy
 ;;
@@ -219,7 +327,7 @@
 
 (defconst moth-test--policy-languages
   '((moth-guest-html . "html") (moth-guest-css . "css")
-    (moth-guest-moth-markdown . "moth-markdown")))
+    (moth-guest-moth-markdown . "moth-markdown") (moth-guest-moth . "moth")))
 
 (defconst moth-test--policy-cases
   (json-parse-string
@@ -338,7 +446,11 @@
       (goto-char (moth-test--point "lead"))
       (font-lock-ensure (line-beginning-position) (line-end-position))
       (should-not (moth-test--face-p (point) 'bold))
-      (should (memq guest (moth-test--parsers 'moth-guest-moth-markdown))))))
+      (should (memq guest (moth-test--parsers 'moth-guest-moth-markdown)))
+      ;; The edited expression anchor is now a plain child, not implicit Markdown.
+      (should (= 2 (length (moth-test--parsers 'moth-guest-moth-markdown))))
+      (should-not (moth-test--body 'moth-guest-moth-markdown "title"))
+      (should (eq (treesit-language-at (moth-test--point "title")) 'moth-ts-mtf)))))
 
 (ert-deftest moth-ts-source-imenu-indentation-and-raw-comments ()
   (with-temp-buffer

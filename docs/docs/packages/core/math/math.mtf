@@ -25,45 +25,45 @@ alias. See @../../#package-origins-and-backing (Package origins and backing).
 
 [table:
     [th:
-        [: Constant]
-        [: Type]
-        [: Value]
+        [$md: Constant]
+        [$md: Type]
+        [$md: Value]
     ]
 
     [td:
-        [: `pi`]
-        [: `F64`]
-        [: pi]
+        [$md: `pi`]
+        [$md: `F64`]
+        [$md: pi]
     ]
 
     [td:
-        [: `tau`]
-        [: `F64`]
-        [: 2 * pi]
+        [$md: `tau`]
+        [$md: `F64`]
+        [$md: 2 * pi]
     ]
 
     [td:
-        [: `e`]
-        [: `F64`]
-        [: Euler's number]
+        [$md: `e`]
+        [$md: `F64`]
+        [$md: Euler's number]
     ]
 
     [td:
-        [: `sqrt_2`]
-        [: `F64`]
-        [: square root of 2]
+        [$md: `sqrt_2`]
+        [$md: `F64`]
+        [$md: square root of 2]
     ]
 
     [td:
-        [: `ln_2`]
-        [: `F64`]
-        [: natural log of 2]
+        [$md: `ln_2`]
+        [$md: `F64`]
+        [$md: natural log of 2]
     ]
 
     [td:
-        [: `ln_10`]
-        [: `F64`]
-        [: natural log of 10]
+        [$md: `ln_10`]
+        [$md: `F64`]
+        [$md: natural log of 10]
     ]
 ]
 
@@ -85,201 +85,201 @@ and return `F64` as before.
 
 [table:
     [th:
-        [: Function]
-        [: Parameters]
-        [: Returns]
+        [$md: Function]
+        [$md: Parameters]
+        [$md: Returns]
     ]
 
     [td:
-        [: `sin(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `sin(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `cos(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `cos(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `tan(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `tan(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `atan2(y, x)`]
-        [: `F64, F64`]
-        [: `F64`]
+        [$md: `atan2(y, x)`]
+        [$md: `F64, F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `log(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `log(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `log2(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `log2(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `log10(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `log10(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `exp(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `exp(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `pow(base, exponent)`]
-        [: `F64, F64`]
-        [: `F64`]
+        [$md: `pow(base, exponent)`]
+        [$md: `F64, F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `sqrt(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `sqrt(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `abs(value)`]
-        [: `T`]
-        [: `T, Error!`]
+        [$md: `abs(value)`]
+        [$md: `T`]
+        [$md: `T, Error!`]
     ]
 
     [td:
-        [: `floor(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `floor(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `ceil(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `ceil(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `round(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `round(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `trunc(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `trunc(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `min(left, right)`]
-        [: `T, T`]
-        [: `T`]
+        [$md: `min(left, right)`]
+        [$md: `T, T`]
+        [$md: `T`]
     ]
 
     [td:
-        [: `max(left, right)`]
-        [: `T, T`]
-        [: `T`]
+        [$md: `max(left, right)`]
+        [$md: `T, T`]
+        [$md: `T`]
     ]
 
     [td:
-        [: `clamp(value, lower, upper)`]
-        [: `T, T, T`]
-        [: `T`]
+        [$md: `clamp(value, lower, upper)`]
+        [$md: `T, T, T`]
+        [$md: `T`]
     ]
 
     [td:
-        [: `asin(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `asin(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `acos(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `acos(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `atan(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `atan(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `cbrt(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `cbrt(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `hypot(x, y)`]
-        [: `F64, F64`]
-        [: `F64`]
+        [$md: `hypot(x, y)`]
+        [$md: `F64, F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `fast_hypot(x, y)`]
-        [: `F64, F64`]
-        [: `F64`]
+        [$md: `fast_hypot(x, y)`]
+        [$md: `F64, F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `expm1(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `expm1(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `log1p(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `log1p(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `sinh(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `sinh(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `cosh(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `cosh(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `tanh(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `tanh(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `asinh(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `asinh(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `acosh(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `acosh(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 
     [td:
-        [: `atanh(x)`]
-        [: `F64`]
-        [: `F64`]
+        [$md: `atanh(x)`]
+        [$md: `F64`]
+        [$md: `F64`]
     ]
 ]
 
@@ -415,33 +415,33 @@ both functions in the program that needs them.
 
 [table:
     [th:
-        [: Operation and type]
-        [: HTML-JS]
-        [: Direct HTML-Wasm]
+        [$md: Operation and type]
+        [$md: HTML-JS]
+        [$md: Direct HTML-Wasm]
     ]
 
     [td:
-        [: `min`, `max`, `clamp` on `I32`, `U32`, `I64`, `U64`, `F32` or `F64`]
-        [: Wasm helper asset]
-        [: Rejected]
+        [$md: `min`, `max`, `clamp` on `I32`, `U32`, `I64`, `U64`, `F32` or `F64`]
+        [$md: Wasm helper asset]
+        [$md: Rejected]
     ]
 
     [td:
-        [: `min`, `max`, `clamp` on `I8`, `I16`, `U8`, `U16`, `F16` or `Dec0` through `Dec256`]
-        [: JavaScript]
-        [: Rejected]
+        [$md: `min`, `max`, `clamp` on `I8`, `I16`, `U8`, `U16`, `F16` or `Dec0` through `Dec256`]
+        [$md: JavaScript]
+        [$md: Rejected]
     ]
 
     [td:
-        [: `abs` on any `NUMERIC` type]
-        [: JavaScript with `Error!`]
-        [: Rejected]
+        [$md: `abs` on any `NUMERIC` type]
+        [$md: JavaScript with `Error!`]
+        [$md: Rejected]
     ]
 
     [td:
-        [: Other 28 functions on `F64`]
-        [: JavaScript]
-        [: Rejected]
+        [$md: Other 28 functions on `F64`]
+        [$md: JavaScript]
+        [$md: Rejected]
     ]
 ]
 

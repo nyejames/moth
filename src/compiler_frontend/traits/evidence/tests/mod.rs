@@ -1,7 +1,7 @@
 //! Tests for selection and conversion conflicts on applied receivers and symbolic implication.
 
 use super::environment::SelectedMember;
-use super::requirement_matching::{MemberSelection, implies, select_members};
+use super::requirement_matching::{MemberSelection, builtin_member, implies, select_members};
 use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
 use crate::compiler_frontend::ast::statements::functions::{
     CallbackContract, FunctionParameter, FunctionSignature,
@@ -12,7 +12,10 @@ use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
 };
 use crate::compiler_frontend::builtins::casts::traits::CoreCastTrait;
-use crate::compiler_frontend::compiler_messages::DiagnosticBag;
+use crate::compiler_frontend::builtins::{ByteOrder, CollectionBuiltinOp};
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalBuiltinType, CanonicalTypeIdentity,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::{
     ConversionConflictCode, ConversionConflictView,
 };
@@ -22,10 +25,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::test_support::comp
 use crate::compiler_frontend::compiler_messages::render::{
     DiagnosticRenderContext, compact_label_message_text,
 };
+use crate::compiler_frontend::compiler_messages::{DiagnosticBag, InvalidTraitConformanceReason};
 use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
-use crate::compiler_frontend::datatypes::ids::{FunctionTypeKey, NominalTypeId, TypeId};
+use crate::compiler_frontend::datatypes::ids::{
+    FunctionTypeKey, NominalTypeId, TypeId, builtin_type_ids,
+};
 use crate::compiler_frontend::datatypes::{
     CallableEvaluation, FunctionReturnContract, ReceiverKey,
 };
@@ -42,6 +48,7 @@ use crate::compiler_frontend::traits::definitions::{
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
 use crate::compiler_frontend::value_mode::ValueMode;
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use std::sync::Arc;
 
 fn parameter(id: PathId, type_id: TypeId) -> FunctionParameter {
@@ -91,6 +98,140 @@ fn method_requirement(definition: &mut ResolvedTraitDefinition) -> &mut TraitMet
         panic!("fixture begins with a method requirement");
     };
     method
+}
+
+#[test]
+fn byte_encoding_builtin_evidence_matches_exact_slots_and_receiver_shapes() {
+    let mut types = TypeEnvironment::new();
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let error_path = paths
+        .try_intern_portable_path("Error", &mut strings)
+        .unwrap();
+    let trait_path = paths
+        .try_intern_portable_path("HEADER_IO", &mut strings)
+        .unwrap();
+    let argument_path = paths
+        .try_intern_portable_path("argument", &mut strings)
+        .unwrap();
+
+    let (_, error) = types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: error_path,
+        generic_parameters: None,
+        fields: Box::new([]),
+        variants: Box::new([]),
+    });
+    types
+        .register_canonical_identity(
+            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
+            error,
+        )
+        .unwrap();
+
+    let byte = builtin_type_ids::fixed_scalar(FixedScalar::Byte);
+    let unsigned_octet = builtin_type_ids::fixed_scalar(FixedScalar::U8);
+    let count = builtin_type_ids::fixed_scalar(FixedScalar::U16);
+    let index = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    let growable = types.intern_collection(byte, None);
+    let fixed = types.intern_collection(byte, Some(4));
+    let octets_as_integers = types.intern_collection(unsigned_octet, None);
+    let this_type = types.register_synthetic_generic_parameter(strings.intern("This"));
+    let trait_name = strings.intern("HEADER_IO");
+    let get_name = strings.intern("get_be");
+    let push_name = strings.intern("push_le");
+
+    let mut reader = limit(
+        0,
+        trait_name,
+        trait_path,
+        this_type,
+        get_name,
+        FunctionSignature {
+            parameters: vec![parameter(argument_path, index)],
+            return_contract: FunctionReturnContract::from_slots([count], Some(error)),
+        },
+    );
+    let match_builtin = |receiver, definition: &ResolvedTraitDefinition| {
+        builtin_member(receiver, &definition.requirements[0], &types, &strings)
+    };
+    for receiver in [growable, fixed] {
+        assert_eq!(
+            match_builtin(receiver, &reader),
+            Some(Ok(SelectedMember::Collection(
+                CollectionBuiltinOp::ByteGet(ByteOrder::Big,)
+            ))),
+        );
+    }
+    assert_eq!(match_builtin(octets_as_integers, &reader), None);
+
+    // An eligible scalar in the offset slot does not change the fixed I32 requirement.
+    method_requirement(&mut reader).parameters[0].type_id = count;
+    assert_eq!(
+        match_builtin(growable, &reader),
+        Some(Err(InvalidTraitConformanceReason::ParameterTypeMismatch {
+            requirement_name: get_name,
+            parameter_index: 1,
+            expected_type: count,
+            found_type: index,
+        })),
+    );
+    let method = method_requirement(&mut reader);
+    method.parameters[0].type_id = index;
+    method.return_contract = FunctionReturnContract::from_slots([count, error], None);
+    assert_eq!(
+        match_builtin(growable, &reader),
+        Some(Err(InvalidTraitConformanceReason::ReturnChannelMismatch {
+            requirement_name: get_name,
+            return_index: 2,
+        })),
+    );
+    method_requirement(&mut reader).return_contract =
+        FunctionReturnContract::from_slots([byte], Some(error));
+    assert_eq!(match_builtin(growable, &reader), None);
+
+    let mut writer = limit(
+        1,
+        trait_name,
+        trait_path,
+        this_type,
+        push_name,
+        FunctionSignature {
+            parameters: vec![parameter(argument_path, count)],
+            return_contract: FunctionReturnContract::from_slots([], None),
+        },
+    );
+    assert_eq!(
+        match_builtin(growable, &writer),
+        Some(Err(
+            InvalidTraitConformanceReason::ReceiverMutabilityMismatch {
+                requirement_name: push_name,
+            }
+        )),
+    );
+    method_requirement(&mut writer).receiver = TraitReceiverRequirement::Mutable { this_type };
+    assert_eq!(
+        match_builtin(growable, &writer),
+        Some(Ok(SelectedMember::Collection(
+            CollectionBuiltinOp::BytePushGrowable(ByteOrder::Little),
+        ))),
+    );
+    assert_eq!(
+        match_builtin(fixed, &writer),
+        Some(Err(InvalidTraitConformanceReason::ReturnCountMismatch {
+            requirement_name: push_name,
+            expected: 0,
+            found: 1,
+        })),
+    );
+    method_requirement(&mut writer).return_contract =
+        FunctionReturnContract::from_slots([], Some(error));
+    assert_eq!(
+        match_builtin(fixed, &writer),
+        Some(Ok(SelectedMember::Collection(
+            CollectionBuiltinOp::BytePushFixed(ByteOrder::Little),
+        ))),
+    );
 }
 
 #[test]

@@ -41,73 +41,73 @@ Neither analysis depends on a collector. A GC backend must receive the same vali
 
 [@diagrams diagram:
     [in label: Legality is proven before representation is chosen]
-    [in caption: The first two steps decide whether the program is allowed at all. Only the last two decide how it gets stored. Swapping that order is the mistake this whole design exists to prevent.]
+    [in caption: The first two steps decide whether the program is allowed at all. Only the last two decide how it gets stored. Swapping that order is the mistake this whole design exists to prevent.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../borrow-validation-and-drops/]
             [in eyebrow: Shared, target-independent]
             [in title: Proof of legality]
             Access rules, last use, lifetime topology, intervals, frontiers and epochs. True regardless of where the code runs.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Last shared artefact]
-                [@diagrams lane:
-                [@diagrams detail:
+                [in label: Last shared artefact][
+                @diagrams lane:
+                [@diagrams detail, $md:
                     [in href: ./]
                     Backend-neutral memory requirements, carrying no chosen strategy
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../target-planning-and-validation/]
             [in eyebrow: Build-owned]
             [in title: Target partition and validation]
             Establishes which candidate physical variants exist. Sits between the two halves.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Per variant, compiler-owned]
             [in title: Choice of representation]
             Now the planner knows the target, profile and backend capabilities, so it can pick a strategy.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Strategies available]
-                [@diagrams fanout:
-                [@diagrams detail:
+                [in label: Strategies available][
+                @diagrams fanout:
+                [@diagrams detail, $md:
                     [in href: ./]
                     Stack or inline placement
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Affine cleanup
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     Inferred or declared regions
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ./]
                     REC or a collector
                 ]
                 ]
             ]
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../backend-lowering/]
             [in eyebrow: Encoded]
             [in title: ValidatedMemoryPlan]
@@ -163,48 +163,48 @@ One set of last-use and retained-edge facts feeds several decisions while each s
 
 [table:
     [th:
-        [: Fact]
-        [: Consumer]
+        [$md: Fact]
+        [$md: Consumer]
     ]
 
     [td:
-        [: a shared or exclusive access may still be used]
-        [: borrow conflict validation]
+        [$md: a shared or exclusive access may still be used]
+        [$md: borrow conflict validation]
     ]
 
     [td:
-        [: no later source use exists on every relevant path]
-        [: optional affine transfer]
+        [$md: no later source use exists on every relevant path]
+        [$md: optional affine transfer]
     ]
 
     [td:
-        [: no capable source alias survives]
-        [: cleanup-frontier proof]
+        [$md: no capable source alias survives]
+        [$md: cleanup-frontier proof]
     ]
 
     [td:
-        [: a final-use persistent store commits]
-        [: affine root to persistent edge reclassification]
+        [$md: a final-use persistent store commits]
+        [$md: affine root to persistent edge reclassification]
     ]
 
     [td:
-        [: a stored value is detached into an owned result]
-        [: persistent edge to affine root reclassification]
+        [$md: a stored value is detached into an owned result]
+        [$md: persistent edge to affine root reclassification]
     ]
 
     [td:
-        [: a final loop iteration is statically known]
-        [: final-iteration responsibility transfer]
+        [$md: a final loop iteration is statically known]
+        [$md: final-iteration responsibility transfer]
     ]
 
     [td:
-        [: no observer or recreating source survives an epoch]
-        [: inferred-region epoch completion]
+        [$md: no observer or recreating source survives an epoch]
+        [$md: inferred-region epoch completion]
     ]
 
     [td:
-        [: edge sets are mutually exclusive across paths or epochs]
-        [: avoid a false cycle coexistence result]
+        [$md: edge sets are mutually exclusive across paths or epochs]
+        [$md: avoid a false cycle coexistence result]
     ]
 ]
 
@@ -233,37 +233,37 @@ Backends realise the validated memory plan through different physical mechanisms
 
 [@diagrams diagram:
     [in label: The planner works down a ladder before it reaches REC]
-    [in caption: Each step down the ladder costs more than the one above it, so the planner takes the first rung that answers precisely enough. A counter is the last option.]
+    [in caption: Each step down the ladder costs more than the one above it, so the planner takes the first rung that answers precisely enough. A counter is the last option.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Cheapest]
             [in title: Static cleanup]
             The final use is statically known, so cleanup is a fixed point in the code with no bookkeeping at all.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Bulk]
             [in title: Regions]
             An inferred or declared region reclaims a whole domain at once. One decision covers many values.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Refinement]
             [in title: Frontiers, splitting and bounded retention]
             Cleanup frontiers, field splitting and cheap bounded retention narrow the problem before anything counts.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ./]
             [in eyebrow: Last resort]
             [in title: Retained Edge Counting]

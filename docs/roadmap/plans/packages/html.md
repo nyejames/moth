@@ -99,6 +99,13 @@ Do not escape ordinary child markup or raw `attributes`. HTML encoding does
 not validate URL schemes, sanitise CSS or make arbitrary markup trusted.
 Keep structural resource and route references intact until placement.
 
+Use the same authored template syntax in `.moth` and `.mtf`. A plain
+alternative, label, textarea or quoted value needs neither `$raw` nor
+`$md`. A whole `String` remains a value, even if it contains markup.
+Only the synthetic outer `.mtf` body is implicitly Markdown. When a
+markup slot should contain Markdown, supply an explicit `$md` child.
+Neither the enclosing `$html` nor the `.mtf` extension formats the child.
+
 ### Element-specific slots
 
 In the table, text attributes are `String?` unless marked required or given
@@ -158,9 +165,9 @@ default. Use a supplied empty value to emit `value=""`. An omitted progress
 value represents indeterminate progress. Keep intrinsic canvas dimensions
 separate from CSS width and height.
 
-Do not add temporary names for `type`. Its availability, including bare
-slot keys, is a prerequisite, not a package-local parser change. The current
-lexical inventory already permits `select` and `checked`.
+Use `type` directly, including as a bare slot key. Qualify it together with
+`select` and `checked` against the shared lexical inventory. Do not add
+package-local parser changes.
 
 ### Boolean inserts
 
@@ -247,8 +254,8 @@ img #String = [$html:
 ]
 ```
 
-The example depends on complete escaping. Do not use it as a safe
-implementation with the current partial formatter.
+The example uses complete escaping at the receiving element, not at the
+call site. The alternative is plain text in either source format.
 
 ```moth
 [img, @assets/landscape.webp, w_full:
@@ -498,6 +505,14 @@ Use literal elements for captions, row or column spans, scoped row
 headers and heterogeneous cells. Do not add index comparisons, computed
 conditions or per-item subloops to slot loops for this package.
 
+In `.mtf`, mark Markdown cells individually to keep the intended grouping.
+The first cell below supplies plain text. The second supplies a rendered
+paragraph. Neither choice changes the number of cells.
+
+```moth
+[cells:[:Plain][$md:**Published** at @/docs (Documentation).]]
+```
+
 ## Inline CSS
 
 Keep the everyday layout utilities flat and group related alternatives
@@ -602,7 +617,7 @@ toolbar #= [in style:
 ### Combined layout
 
 ```moth
-@core/html section, article, div, h2, h3, p, img, a
+@core/html section, article, div, h2, h3, img, a
 @core/css grid, flex, flex_col, flex_1, w_full,
     aspect, object_fit, font, style_text
 
@@ -625,9 +640,7 @@ article_card #= [in style:
         ]
 
         [article, article_card:
-            [img, @assets/compiler.webp, w_full, aspect.video, object_fit.cover:
-                The Moth compiler
-            ]
+            [img, @assets/compiler.webp, w_full, aspect.video, object_fit.cover:The Moth compiler]
 
             [div, flex, flex_col, flex_1:
                 [in style, $css "inline":
@@ -636,7 +649,7 @@ article_card #= [in style:
                 ]
 
                 [h3:Building a compiler]
-                [p:From source code to executable programs.]
+                [$md:From **source code** to executable programs.]
                 [a, "/articles/compiler", font.bold:Read article]
             ]
         ]

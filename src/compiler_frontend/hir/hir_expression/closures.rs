@@ -530,6 +530,8 @@ impl HirBuilder<'_> {
         {
             kept.extend(match op {
                 CollectionBuiltinOp::Length => &[],
+                // Decoding produces a fresh scalar and encoding stores bytes, not the input.
+                op if op.is_byte_encoding() => &[],
                 op if op.only_replaces_entries() => &args[1..],
                 _ => args,
             });

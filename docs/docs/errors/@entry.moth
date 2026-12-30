@@ -110,9 +110,11 @@ listed = sync_navigation(sidebar_id)!
         [in title:Runtime failures and termination]
         [in advanced:[runtime_failures_and_termination]]
 
-        Checked operations and typed errors support recovery. Resource exhaustion
-        and host termination remain outside that contract. Choose Advanced for
-        the failure catalogue and the Wasm/JavaScript comparison.
+        Checked operations and typed errors support recovery. Byte collection
+        failures use typed errors rather than implicit arithmetic failure.
+        Resource exhaustion and host termination remain outside that contract.
+        Choose Advanced for the failure catalogue and the Wasm/JavaScript
+        comparison.
     ]
 ]
 

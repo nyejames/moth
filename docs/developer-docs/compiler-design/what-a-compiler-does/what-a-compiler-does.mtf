@@ -27,29 +27,29 @@ Think of a seed and a plant. The seed holds a plan. The same plan can grow under
 
 [@diagrams diagram:
     [in label: One source meaning grown into several target forms]
-    [in caption: The plan is authored once. Each target grows it into a different adult form without changing what the program means.]
+    [in caption: The plan is authored once. Each target grows it into a different adult form without changing what the program means.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../ast-semantics-and-types/]
             [in eyebrow: Source meaning]
             [in title: The plan]
             `greet` takes a visitor name and returns a greeting. One set of rules, checked once.
-        ]
+        ][$html:<br>]
 
         [in details:
             [@diagrams branch:
-                [in label: Grown forms]
-                [@diagrams fanout:
-                [@diagrams detail:
+                [in label: Grown forms][
+                @diagrams fanout:
+                [@diagrams detail, $md:
                     [in href: ../backend-lowering/]
                     JavaScript for browser work
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../backend-lowering/]
                     WebAssembly for neutral compute
-                ]
-                [@diagrams detail:
+                ][
+                @diagrams detail, $md:
                     [in href: ../html-assembly-and-output/]
                     HTML the browser displays
                 ]
@@ -89,37 +89,37 @@ Moth's compiler library holds frontend and analysis stages. The project tool and
 
 [@diagrams diagram:
     [in label: Which part of Moth owns which job]
-    [in caption: Four owners, four questions. The build system asks which files matter, the frontend asks what they mean, analysis asks whether that meaning is safe and the backend asks how to say it in a target language.]
+    [in caption: Four owners, four questions. The build system asks which files matter, the frontend asks what they mean, analysis asks whether that meaning is safe and the backend asks how to say it in a target language.][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../starting-a-build/]
             [in eyebrow: Build system]
             [in title: Which files, in which order?]
             Chooses the command, bootstraps project config through the compiler service and builds the source graph.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../ast-semantics-and-types/]
             [in eyebrow: Frontend]
             [in title: What does this source mean?]
             Tokenises, binds names, checks types and records source meaning.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../borrow-validation-and-drops/]
             [in eyebrow: Analysis]
             [in title: Is that meaning legal?]
             Proves access safety, lifetimes, reachability and target capability.
         ]
-    ]
+    ][
 
-    [@diagrams stage:
-        [@diagrams node:
+    @diagrams stage:
+        [@diagrams node, $md:
             [in href: ../backend-lowering/]
             [in eyebrow: Backend]
             [in title: How do we say it in the target?]
@@ -138,38 +138,38 @@ Because each consumer wants a different kind of clarity. You do not jump from se
 
 [table:
     [th:
-        [: Representation]
-        [: Ambiguity it removes]
+        [$md: Representation]
+        [$md: Ambiguity it removes]
     ]
 
     [td:
-        [: Raw text]
-        [: none yet: characters only]
+        [$md: Raw text]
+        [$md: none yet: characters only]
     ]
 
     [td:
-        [: Tokens]
-        [: word and punctuation boundaries]
+        [$md: Tokens]
+        [$md: word and punctuation boundaries]
     ]
 
     [td:
-        [: Prepared shells]
-        [: top-level shape before bodies]
+        [$md: Prepared shells]
+        [$md: top-level shape before bodies]
     ]
 
     [td:
-        [: Typed AST]
-        [: names, types and source meaning]
+        [$md: Typed AST]
+        [$md: names, types and source meaning]
     ]
 
     [td:
-        [: HIR]
-        [: evaluation order and control flow]
+        [$md: HIR]
+        [$md: evaluation order and control flow]
     ]
 
     [td:
-        [: Target code]
-        [: host instructions and calling conventions]
+        [$md: Target code]
+        [$md: host instructions and calling conventions]
     ]
 ]
 

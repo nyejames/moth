@@ -201,6 +201,7 @@ pub(super) fn parse_mutable_receiver_expression(
         string_table,
         expression,
         allow_boundary_catch,
+        result_receiver.expected_context,
         receiver_expression,
         path_fork,
     )

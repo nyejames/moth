@@ -1630,6 +1630,17 @@ pub(crate) fn range_step_literal_destination(
     expression_builder: &AstExpressionBuilder,
     type_environment: &TypeEnvironment,
 ) -> LoopHeaderResult<ExpectedType> {
+    Ok(range_bound_hints(start, end, expression_builder, type_environment)?.1)
+}
+
+/// A counter can already supply an exact type to a linked generic slot before
+/// the step is completed. Only float counters also receive the step literal.
+pub(crate) fn range_bound_hints(
+    start: Option<ExprId>,
+    end: ExprId,
+    expression_builder: &AstExpressionBuilder,
+    type_environment: &TypeEnvironment,
+) -> LoopHeaderResult<(Option<TypeId>, ExpectedType)> {
     let end_domain = range_bound_domain(expression_builder.view(end)?, type_environment);
     let start_domain = match start {
         Some(start) => range_bound_domain(expression_builder.view(start)?, type_environment),
@@ -1639,16 +1650,15 @@ pub(crate) fn range_step_literal_destination(
         .zip(end_domain)
         .and_then(|(start, end)| range_iteration_domain(start, end))
     else {
-        return Ok(ExpectedType::Infer);
+        return Ok((None, ExpectedType::Infer));
     };
-
-    if domain.is_binary_float() {
-        Ok(ExpectedType::NumericLiteral(
-            domain.type_id(type_environment),
-        ))
+    let counter = domain.type_id(type_environment);
+    let step = if domain.is_binary_float() {
+        ExpectedType::NumericLiteral(counter)
     } else {
-        Ok(ExpectedType::Infer)
-    }
+        ExpectedType::Infer
+    };
+    Ok((Some(counter), step))
 }
 
 /// One completed range bound's contribution to the counter domain.

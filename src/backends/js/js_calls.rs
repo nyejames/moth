@@ -6,6 +6,7 @@
 
 use crate::backends::js::value_use::JsValueUse;
 use crate::backends::js::{JsEmitter, NEVER_RETURNED_MESSAGE};
+use crate::compiler_frontend::builtins::{CollectionBuiltinOp, byte_encoding_width};
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, compiler_errors::InfrastructureFailure,
 };
@@ -14,7 +15,9 @@ use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalFunctionId, ExternalJsLowering,
 };
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
+use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use crate::compiler_frontend::hir::statements::HirLocalDestination;
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 /// Result of lowering a call target for the JS backend.
 ///
@@ -132,7 +135,7 @@ impl<'hir> JsEmitter<'hir> {
         args: HirValueRange,
         results: &[HirLocalDestination],
     ) -> Result<(), InfrastructureFailure> {
-        let mut call = self.lower_call_expression(target, args)?;
+        let mut call = self.lower_call_expression(target, args, None)?;
         if matches!(target, CallTarget::Callback(_)) && !results.is_empty() {
             // Only a callback that can't fail is called without a failure edge. It still returns
             // the carrier that its function type promises.
@@ -163,9 +166,22 @@ impl<'hir> JsEmitter<'hir> {
         &mut self,
         target: &CallTarget,
         args: HirValueRange,
+        success_destination: Option<LocalId>,
     ) -> Result<String, InfrastructureFailure> {
         let hir = self.hir;
         let args = hir.expressions.values(args);
+        // Byte-encoding helpers receive the scalar and width selected by validated HIR. A
+        // write's scalar comes from its exact value operand type; a read's scalar comes from its
+        // success destination type. The resolved ExternalFunctionId already carries byte order.
+        let byte_encoding = match target {
+            CallTarget::External(id) => CollectionBuiltinOp::from_external_function_id(*id)
+                .filter(|operation| operation.is_byte_encoding())
+                .map(|operation| {
+                    self.byte_encoding_scalar_for_call(operation, args, success_destination)
+                })
+                .transpose()?,
+            _ => None,
+        };
         let text_call = match (target, args.first()) {
             (CallTarget::External(id), Some(receiver))
                 if hir.expressions.expression(*receiver).ty == builtin_type_ids::STRING =>
@@ -194,7 +210,7 @@ impl<'hir> JsEmitter<'hir> {
             Some((name, _)) => LoweredCallTarget::FunctionName(name.to_owned()),
             None => self.lower_call_target(target)?,
         };
-        let args = args
+        let mut args = args
             .iter()
             .enumerate()
             .map(|(index, arg)| {
@@ -228,6 +244,10 @@ impl<'hir> JsEmitter<'hir> {
                 self.lower_expression_for_use(*arg, use_context)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if let Some((scalar, width)) = byte_encoding {
+            args.push(format!("\"{}\"", scalar.name()));
+            args.push(width.to_string());
+        }
 
         let call = match &lowered_target {
             LoweredCallTarget::FunctionName(name) => {
@@ -248,6 +268,60 @@ impl<'hir> JsEmitter<'hir> {
         };
 
         Ok(call)
+    }
+
+    /// Return the exact byte-encoding scalar and byte width selected by validated HIR for one
+    /// call.
+    ///
+    /// WHAT: reads a write's scalar from its value operand type and a read's scalar from its
+    ///       success destination type.
+    /// WHY: the erased collection ABI carries no scalar or width; a backend must not infer a
+    ///      width from the runtime value, bytes or offsets. The resolved external ID already
+    ///      fixes byte order, and HIR validation admitted only eligible fixed scalars.
+    fn byte_encoding_scalar_for_call(
+        &self,
+        operation: CollectionBuiltinOp,
+        arguments: &[HirValueId],
+        success_destination: Option<LocalId>,
+    ) -> Result<(FixedScalar, u32), InfrastructureFailure> {
+        let type_id = match operation.byte_value_slot() {
+            Some(slot) => {
+                let argument = arguments.get(slot + 1).ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::BackendLowering,
+                        format!(
+                            "JavaScript backend: byte encoding call {} is missing its value argument",
+                            operation.source_name()
+                        ),
+                    )
+                })?;
+                self.hir.expressions.expression(*argument).ty
+            }
+            None => {
+                let result = success_destination.ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::BackendLowering,
+                        format!(
+                            "JavaScript backend: byte decoding call {} is missing its success destination",
+                            operation.source_name()
+                        ),
+                    )
+                })?;
+                self.local_type(result)?
+            }
+        };
+        self.type_environment
+            .fixed_scalar(type_id)
+            .and_then(|scalar| byte_encoding_width(scalar).map(|width| (scalar, width)))
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::BackendLowering,
+                    format!(
+                        "JavaScript backend: byte encoding call {} has ineligible scalar type {type_id:?}",
+                        operation.source_name()
+                    ),
+                )
+            })
     }
 
     /// Emit a `HirTerminator::NeverCall` as one ordinary call followed by the defensive stop.

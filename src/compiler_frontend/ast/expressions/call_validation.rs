@@ -21,6 +21,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
+use crate::compiler_frontend::builtins::is_byte_encoding_scalar;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
@@ -29,7 +30,7 @@ use crate::compiler_frontend::ast::statements::functions::{CallbackContract, Fun
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidCallShapeReason, TypeMismatchContext, ValueReceiverContext,
+    InvalidBuiltinCallReason, InvalidCallShapeReason, TypeMismatchContext, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -267,6 +268,8 @@ pub(crate) enum ExpectedParameterType {
     /// Generic template parameter consumed by both numeric retention and call inference.
     /// Completed compatibility checks use the instantiated parameter's concrete type.
     GenericParameter(TypeId),
+    /// A byte write checks the argument's independently selected type without supplying one.
+    ByteScalar(StringId),
     UnknownExternal,
 }
 
@@ -287,8 +290,6 @@ pub(crate) enum ParameterDefault {
 #[derive(Debug, Clone)]
 pub(crate) struct ParameterExpectation {
     pub name: Option<StringId>,
-    /// Canonical type for the parameter, or `UnknownExternal` when the external
-    /// package does not expose a resolved frontend type.
     pub expected_type: ExpectedParameterType,
     pub access_mode: ExpectedAccessMode,
     pub default_value: Option<ParameterDefault>,
@@ -770,6 +771,19 @@ fn resolve_call_arguments_with_type_policy(
                     "Generic parameter expectation reached completed call validation.",
                 )
                 .into());
+            }
+            ExpectedParameterType::ByteScalar(member) => {
+                if !is_byte_encoding_scalar(actual_type_id, type_environment) {
+                    return Err(calls_data::invalid_builtin_call(
+                        InvalidBuiltinCallReason::InvalidByteScalar,
+                        Some(member),
+                        normalized_argument.span,
+                    )
+                    .into());
+                }
+                // Byte writes preserve the selected scalar type and never coerce the argument.
+                ordered.push(normalized_argument);
+                continue;
             }
             ExpectedParameterType::UnknownExternal => {
                 // Unknown external types skip compatibility checking.

@@ -120,12 +120,7 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
         ]) {
             await t.test(`${context}, ${JSON.stringify(ending)} line endings`, () => {
                 createCase(source, parsers[rootLanguage], queries[rootLanguage], assets, (markup, host, root) => {
-                    const expected = rootLanguage === "mtf" ? {
-                        ...rootMarkup,
-                        "markup.strong": [...rootMarkup["markup.strong"], "**HTML child**"],
-                        "markup.italic": [...rootMarkup["markup.italic"], "*Raw child*"],
-                    } : rootMarkup;
-                    assert.deepEqual(styledBytes(source, markup), spans(source, expected));
+                    assert.deepEqual(styledBytes(source, markup), spans(source, rootMarkup));
                     const calls = host.filter(({ name }) => name === "function.call").map(({ name, node }) => ({ name, range: node }));
                     assert.deepEqual(styledBytes(source, calls), spans(source, { "function.call": ["show", "choose", "fetch"] }));
                     const raw = root.descendantsOfType("template_text");
@@ -173,10 +168,13 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
         });
     });
 
-    await t.test("presence guards inherit the MTF default but keep a local formatter override", () => {
-        const source = "[if from title: *Inherited*]\n[$raw, if from title: *Suppressed*]";
+    await t.test("guards and slot loops in an MTF use only their own formatter", () => {
+        const source = "**Outer**\n[if from title:*Plain guard*]\n[$md, if from title:*Styled guard*]\n" +
+            "[loop from [String] |item|:*Plain loop*]\n[$md, loop from [String] |item|:*Styled loop*]";
         createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
-            assert.deepEqual(styledBytes(source, markup), spans(source, { "markup.italic": ["*Inherited*"] }));
+            assert.deepEqual(styledBytes(source, markup), spans(source, {
+                "markup.strong": ["**Outer**"], "markup.italic": ["*Styled guard*", "*Styled loop*"],
+            }));
         });
     });
 
@@ -195,7 +193,7 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
     });
 
     await t.test("an unclosed head comment cannot hide completed sibling Markdown bodies during recovery", () => {
-        const source = "[:[$md:*safe*][:**also safe**][-- keep [x]";
+        const source = "[:[$md:*safe*][$md:**also safe**][-- keep [x]";
         createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, {
                 "markup.italic": ["*safe*"], "markup.strong": ["**also safe**"],

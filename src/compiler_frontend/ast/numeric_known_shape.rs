@@ -1862,6 +1862,18 @@ pub(crate) fn fragment_shape(
     items: &[ExpressionRpnItem],
     expression_builder: &AstExpressionBuilder,
 ) -> ConstructionResult<KnownShapeId> {
+    fragment_shape_with_handling(scope_context, environment, items, expression_builder, false)
+}
+
+/// Generic argument linking needs the success slot even when an enclosing catch
+/// owns recovery. This projection does not discharge the argument's error.
+pub(crate) fn fragment_shape_with_handling(
+    scope_context: &ScopeContext,
+    environment: &mut TypeEnvironment,
+    items: &[ExpressionRpnItem],
+    expression_builder: &AstExpressionBuilder,
+    include_unhandled_success: bool,
+) -> ConstructionResult<KnownShapeId> {
     if let Some(shape) = retained_known_shape(items) {
         return Ok(shape);
     }
@@ -1896,7 +1908,7 @@ pub(crate) fn fragment_shape(
             item,
             scope_context,
             environment,
-            false,
+            include_unhandled_success,
             expression_builder,
         )?,
         None => None,

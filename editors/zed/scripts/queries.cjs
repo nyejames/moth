@@ -77,9 +77,7 @@ function templateInjections(nodes, registry, language) {
     const headTypes = nodes.find(node => node.type === "construction_head").children.types.map(({ type }) => type);
     const headItems = types => alternatives(types.filter(type => type !== "grouped_expression"), [grouped("(_)"), "(comment)"]);
     const formats = headItems(headTypes);
-    // A presence guard changes composition, not formatting. An insert does not inherit the default.
     const defaultTypes = headTypes.filter(type => !type.endsWith("_directive") && type !== "slot_insert");
-    const implicitHead = `(construction_head !formatter . ${headItems(defaultTypes)}+ .)`;
     // Slot forms and control headers never mark dynamic expressions.
     const expressions = defaultTypes.filter(type => !type.startsWith("slot_") &&
         !["construction", "grouped_expression", "if_header", "loop_header"].includes(type));
@@ -117,14 +115,15 @@ function templateInjections(nodes, registry, language) {
         queries.push(injection(listing, id, [separator, `(#any-of? @_language ${strings})`]));
     }
 
-    const defaultBodies = [construction(null, body(markdown)), construction(`head: ${implicitHead}`, body(markdown))];
     if (language === "mtf") {
+        // Only the outer .mtf template_file defaults to Moth Markdown.
         queries.push(injection(`(template_file ${markdown}) @injection.host`, "moth-markdown", markerPredicates));
-    }
-    for (const pattern of defaultBodies) {
-        // Source templates have no default format, except as documentation.
-        const host = language === "mtf" ? pattern : `(documentation_comment ${pattern})`;
-        queries.push(injection(host, "moth-markdown", [separator, ...markerPredicates]));
+    } else {
+        // Only the documentation template itself gets the presentation default.
+        const docHead = `head: (construction_head !formatter . ${headItems(defaultTypes)}+ .)`;
+        for (const pattern of [construction(null, body(markdown)), construction(docHead, body(markdown))]) {
+            queries.push(injection(`(documentation_comment ${pattern})`, "moth-markdown", [separator, ...markerPredicates]));
+        }
     }
     return `${queries.join("\n\n")}\n`;
 }

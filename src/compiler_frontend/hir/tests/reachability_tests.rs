@@ -2109,6 +2109,10 @@ fn external_id_sort_key(id: &ExternalFunctionId) -> String {
         ExternalFunctionId::CollectionAppendProven => "builtin:collection_append_proven".to_owned(),
         ExternalFunctionId::CollectionRemove => "builtin:collection_remove".to_owned(),
         ExternalFunctionId::CollectionLength => "builtin:collection_length".to_owned(),
+        ExternalFunctionId::CollectionByteGet(_)
+        | ExternalFunctionId::CollectionByteSet(_)
+        | ExternalFunctionId::CollectionBytePushGrowable(_)
+        | ExternalFunctionId::CollectionBytePushFixed(_) => format!("builtin:{}", id.name()),
         ExternalFunctionId::Synthetic(id) => format!("synthetic:{id}"),
         ExternalFunctionId::UnmappedScalar(id) => format!("unmapped:{id:?}"),
         ExternalFunctionId::NumericInstance(id) => format!("numeric:{id:?}"),

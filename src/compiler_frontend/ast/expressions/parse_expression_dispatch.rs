@@ -200,7 +200,8 @@ fn frame_is_empty(expression: &[ExpressionRpnItem], group_frames: &[GroupFrame])
     frame_items(expression, group_frames).is_empty()
 }
 
-pub(super) struct ExpressionOperandInput {
+pub(super) struct ExpressionOperandInput<'a> {
+    pub(super) result_context: GenericCallExpectedContext<'a>,
     pub(super) operand: OwnedExpr,
     pub(super) wrapper_span: Option<SourceSpan>,
     pub(super) stored_template_use: StoredTemplateUse,
@@ -530,6 +531,7 @@ pub(super) fn push_expression_operand(
     string_table: &mut StringTable,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
+    result_context: GenericCallExpectedContext<'_>,
     operand: OwnedExpr,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
@@ -544,6 +546,7 @@ pub(super) fn push_expression_operand(
         expression,
         allow_boundary_catch,
         ExpressionOperandInput {
+            result_context,
             operand,
             wrapper_span,
             stored_template_use: StoredTemplateUse::ORDINARY,
@@ -570,7 +573,7 @@ pub(super) fn push_expression_operand_with_span(
     string_table: &mut StringTable,
     expression: &mut Vec<ExpressionRpnItem>,
     allow_boundary_catch: bool,
-    operand_input: ExpressionOperandInput,
+    operand_input: ExpressionOperandInput<'_>,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), ExpressionParseError> {
     expression_builder.view_owned(operand_input.operand)?;
@@ -581,7 +584,8 @@ pub(super) fn push_expression_operand_with_span(
             token_stream,
             operand_input.operand,
             operand_input.wrapper_span,
-            PostfixChainAccess::shared(),
+            PostfixChainAccess::shared()
+                .with_result(operand_input.result_context, expression.len()),
             allow_boundary_catch,
             operand_input.stored_template_use,
             context,
@@ -1122,6 +1126,7 @@ fn dispatch_non_group_expression_token(
                     state.allow_boundary_catch,
                     ExpressionOperandInput {
                         stored_template_use: state.stored_template_use,
+                        result_context: state.generic_call_expected_context,
                         operand: link,
                         wrapper_span: path_span,
                     },
@@ -1153,6 +1158,7 @@ fn dispatch_non_group_expression_token(
                 state.allow_boundary_catch,
                 ExpressionOperandInput {
                     stored_template_use: state.stored_template_use,
+                    result_context: state.generic_call_expected_context,
                     operand,
                     wrapper_span: path_span,
                 },
@@ -1268,6 +1274,7 @@ fn dispatch_non_group_expression_token(
                                 operand: value,
                                 wrapper_span: opening,
                                 stored_template_use: state.stored_template_use,
+                                result_context: state.generic_call_expected_context,
                             },
                             path_fork,
                         )?;
@@ -1476,6 +1483,7 @@ fn dispatch_non_group_expression_token(
                     operand: template_expression,
                     wrapper_span: opening,
                     stored_template_use: state.stored_template_use,
+                    result_context: state.generic_call_expected_context,
                 },
                 path_fork,
             )?;
@@ -2037,6 +2045,7 @@ fn dispatch_received_constructor(
                 operand,
                 wrapper_span,
                 stored_template_use: state.stored_template_use,
+                result_context: state.generic_call_expected_context,
             },
             paths,
         )?,
@@ -2105,6 +2114,7 @@ fn dispatch_parenthesized_record(
         state.allow_boundary_catch,
         ExpressionOperandInput {
             stored_template_use: state.stored_template_use,
+            result_context: state.generic_call_expected_context,
             operand: record,
             wrapper_span: group_span,
         },
@@ -2168,6 +2178,7 @@ pub(super) fn close_innermost_group(
             parent_allow_boundary_catch,
             ExpressionOperandInput {
                 stored_template_use: frame.parent_stored_template_use,
+                result_context: state.generic_call_expected_context,
                 operand: value,
                 wrapper_span: Some(frame.opening_span),
             },
@@ -2247,6 +2258,7 @@ pub(super) fn close_innermost_group(
         parent_allow_boundary_catch,
         ExpressionOperandInput {
             stored_template_use: frame.parent_stored_template_use,
+            result_context: state.generic_call_expected_context,
             operand: value,
             wrapper_span: Some(frame.opening_span),
         },

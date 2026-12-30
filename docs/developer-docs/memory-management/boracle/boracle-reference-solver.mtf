@@ -49,51 +49,51 @@ const execution keeps its independent bounded interpreter access contract.
 
 [table:
     [th:
-        [: **Area**]
-        [: **Boracle owns**]
-        [: **Boracle does not own**]
+        [$md: **Area**]
+        [$md: **Boracle owns**]
+        [$md: **Boracle does not own**]
     ]
 
     [td:
-        [: Normalized input]
-        [: explicit points, CFG edges, places, origins, access events, copies, calls and source mappings]
-        [: source parsing, type checking, HIR repair or backend planning]
+        [$md: Normalized input]
+        [$md: explicit points, CFG edges, places, origins, access events, copies, calls and source mappings]
+        [$md: source parsing, type checking, HIR repair or backend planning]
     ]
 
     [td:
-        [: Borrow legality]
-        [: shared and exclusive loan liveness, place overlap and conflict decisions]
-        [: lifetime-region ownership or retained-edge legality]
+        [$md: Borrow legality]
+        [$md: shared and exclusive loan liveness, place overlap and conflict decisions]
+        [$md: lifetime-region ownership or retained-edge legality]
     ]
 
     [td:
-        [: Provenance]
-        [: fresh origins, aliases, projections, copies, rebindings and joined possible origins]
-        [: physical allocation identity or layout]
+        [$md: Provenance]
+        [$md: fresh origins, aliases, projections, copies, rebindings and joined possible origins]
+        [$md: physical allocation identity or layout]
     ]
 
     [td:
-        [: Last use]
-        [: future-use classification, all-path final-use proof and structured witnesses]
-        [: runtime drop emission or mandatory source moves]
+        [$md: Last use]
+        [$md: future-use classification, all-path final-use proof and structured witnesses]
+        [$md: runtime drop emission or mandatory source moves]
     ]
 
     [td:
-        [: Experiments]
-        [: named stronger proof rules and explicit result deltas]
-        [: silently changing reference semantics]
+        [$md: Experiments]
+        [$md: named stronger proof rules and explicit result deltas]
+        [$md: silently changing reference semantics]
     ]
 
     [td:
-        [: Explanations]
-        [: structured derivations, issue points, keeping-alive uses and CFG witness paths]
-        [: a second user-facing diagnostic taxonomy or renderer]
+        [$md: Explanations]
+        [$md: structured derivations, issue points, keeping-alive uses and CFG witness paths]
+        [$md: a second user-facing diagnostic taxonomy or renderer]
     ]
 
     [td:
-        [: Validation]
-        [: the deterministic `just boracle` developer gate]
-        [: standard `just validate`, standard feature-matrix or CI ownership]
+        [$md: Validation]
+        [$md: the deterministic `just boracle` developer gate]
+        [$md: standard `just validate`, standard feature-matrix or CI ownership]
     ]
 ]
 
@@ -308,38 +308,38 @@ origin overlap separately.
 
 [table:
     [th:
-        [: **Pair**]
-        [: **Structural place overlap rule**]
+        [$md: **Pair**]
+        [$md: **Structural place overlap rule**]
     ]
 
     [td:
-        [: same local]
-        [: overlap]
+        [$md: same local]
+        [$md: overlap]
     ]
 
     [td:
-        [: one place is a projection of the other]
-        [: overlap]
+        [$md: one place is a projection of the other]
+        [$md: overlap]
     ]
 
     [td:
-        [: different fixed Custom Type fields]
-        [: disjoint when field semantics and operation shape prove independent access]
+        [$md: different fixed Custom Type fields]
+        [$md: disjoint when field semantics and operation shape prove independent access]
     ]
 
     [td:
-        [: dynamic indexes under one collection]
-        [: overlap conservatively]
+        [$md: dynamic indexes under one collection]
+        [$md: overlap conservatively]
     ]
 
     [td:
-        [: map entry and map mutation]
-        [: overlap at the map receiver base]
+        [$md: map entry and map mutation]
+        [$md: overlap at the map receiver base]
     ]
 
     [td:
-        [: growable collection element and structural mutation]
-        [: overlap at the collection receiver base]
+        [$md: growable collection element and structural mutation]
+        [$md: overlap at the collection receiver base]
     ]
 ]
 
@@ -466,33 +466,33 @@ The relation kinds preserve why two origins can or cannot observe one source-sem
 
 [table:
     [th:
-        [: **Relation kind**]
-        [: **Meaning**]
+        [$md: **Relation kind**]
+        [$md: **Meaning**]
     ]
 
     [td:
-        [: `Projection`]
-        [: directional source -> derived provenance; the row records the projection path]
+        [$md: `Projection`]
+        [$md: directional source -> derived provenance; the row records the projection path]
     ]
 
     [td:
-        [: `AggregateChild`]
-        [: directional parent -> child containment; sibling children stay disjoint]
+        [$md: `AggregateChild`]
+        [$md: directional parent -> child containment; sibling children stay disjoint]
     ]
 
     [td:
-        [: `CopyCorrespondence`]
-        [: source/result correspondence with positive disjointness; the query reports `ExplicitCopy`]
+        [$md: `CopyCorrespondence`]
+        [$md: source/result correspondence with positive disjointness; the query reports `ExplicitCopy`]
     ]
 
     [td:
-        [: `MayAlias`]
-        [: possible overlap retained because precision was lost]
+        [$md: `MayAlias`]
+        [$md: possible overlap retained because precision was lost]
     ]
 
     [td:
-        [: `ProvenDisjoint`]
-        [: positive disjointness evidence with an explicit reason]
+        [$md: `ProvenDisjoint`]
+        [$md: positive disjointness evidence with an explicit reason]
     ]
 ]
 
@@ -622,21 +622,21 @@ A loan represents a source-semantic capability to observe or mutate overlapping 
 
 [table:
     [th:
-        [: **Loan kind**]
-        [: **Meaning**]
-        [: **Conflicts with**]
+        [$md: **Loan kind**]
+        [$md: **Meaning**]
+        [$md: **Conflicts with**]
     ]
 
     [td:
-        [: Shared]
-        [: read-only observation]
-        [: live overlapping exclusive loan or exclusive access]
+        [$md: Shared]
+        [$md: read-only observation]
+        [$md: live overlapping exclusive loan or exclusive access]
     ]
 
     [td:
-        [: Exclusive]
-        [: mutation-capable access]
-        [: every other live overlapping shared or exclusive loan]
+        [$md: Exclusive]
+        [$md: mutation-capable access]
+        [$md: every other live overlapping shared or exclusive loan]
     ]
 ]
 
@@ -737,23 +737,23 @@ For an origin or loan at point P, the reference result starts with:
 
 [table:
     [th:
-        [: **Result**]
-        [: **Meaning**]
+        [$md: **Result**]
+        [$md: **Meaning**]
     ]
 
     [td:
-        [: `NoFutureUse`]
-        [: no relevant reachable path uses it again]
+        [$md: `NoFutureUse`]
+        [$md: no relevant reachable path uses it again]
     ]
 
     [td:
-        [: `MayBeUsed`]
-        [: at least one path uses it and at least one relevant path does not, or precision is intentionally conservative]
+        [$md: `MayBeUsed`]
+        [$md: at least one path uses it and at least one relevant path does not, or precision is intentionally conservative]
     ]
 
     [td:
-        [: `MustBeUsed`]
-        [: every relevant reachable continuation requires another use]
+        [$md: `MustBeUsed`]
+        [$md: every relevant reachable continuation requires another use]
     ]
 ]
 
@@ -1284,81 +1284,81 @@ instance of the class still fails loudly through the campaign.
 
 [table:
     [th:
-        [: **Question**]
-        [: **Why it matters**]
-        [: **Initial Boracle treatment**]
+        [$md: **Question**]
+        [$md: **Why it matters**]
+        [$md: **Initial Boracle treatment**]
     ]
 
     [td:
-        [: Can `copy` be represented as source read plus independent result?]
-        [: prevents source roots leaking into copied results]
-        [: required reference rule]
+        [$md: Can `copy` be represented as source read plus independent result?]
+        [$md: prevents source roots leaking into copied results]
+        [$md: required reference rule]
     ]
 
     [td:
-        [: Can old aliases survive a fresh rebind without conflicting with the new value?]
-        [: separates binding identity from value identity]
-        [: required reference rule]
+        [$md: Can old aliases survive a fresh rebind without conflicting with the new value?]
+        [$md: separates binding identity from value identity]
+        [$md: required reference rule]
     ]
 
     [td:
-        [: What origin abstraction is needed for repeated loop definitions?]
-        [: definition-site origins may merge generations too aggressively]
-        [: explicit investigation]
+        [$md: What origin abstraction is needed for repeated loop definitions?]
+        [$md: definition-site origins may merge generations too aggressively]
+        [$md: explicit investigation]
     ]
 
     [td:
-        [: Can an unused exclusive alias die immediately?]
-        [: reduces unnecessary mutable-alias friction]
-        [: named experiment]
+        [$md: Can an unused exclusive alias die immediately?]
+        [$md: reduces unnecessary mutable-alias friction]
+        [$md: named experiment]
     ]
 
     [td:
-        [: Can path-separated shared and exclusive access coexist?]
-        [: avoids flow-insensitive false conflicts]
-        [: required reference rule]
+        [$md: Can path-separated shared and exclusive access coexist?]
+        [$md: avoids flow-insensitive false conflicts]
+        [$md: required reference rule]
     ]
 
     [td:
-        [: Which projections are safely disjoint?]
-        [: improves field-level access without changing allocation lifetime]
-        [: precise fields, conservative dynamic indexes]
+        [$md: Which projections are safely disjoint?]
+        [$md: improves field-level access without changing allocation lifetime]
+        [$md: precise fields, conservative dynamic indexes]
     ]
 
     [td:
-        [: How should same-statement argument overlap work?]
-        [: evaluation order and result aliasing can change legality]
-        [: required reference rule]
+        [$md: How should same-statement argument overlap work?]
+        [$md: evaluation order and result aliasing can change legality]
+        [$md: required reference rule]
     ]
 
     [td:
-        [: How should multi-return provenance be expressed?]
-        [: one union can create false alias relationships]
-        [: research fact, no immediate public migration]
+        [$md: How should multi-return provenance be expressed?]
+        [$md: one union can create false alias relationships]
+        [$md: research fact, no immediate public migration]
     ]
 
     [td:
-        [: Can recursive summaries reach a precise fixed point?]
-        [: permanent unknown summaries reduce caller precision]
-        [: SCC experiment]
+        [$md: Can recursive summaries reach a precise fixed point?]
+        [$md: permanent unknown summaries reduce caller precision]
+        [$md: SCC experiment]
     ]
 
     [td:
-        [: When can a loop expose a final-iteration fact?]
-        [: may unlock transfer without changing evaluation order]
-        [: investigation]
+        [$md: When can a loop expose a final-iteration fact?]
+        [$md: may unlock transfer without changing evaluation order]
+        [$md: investigation]
     ]
 
     [td:
-        [: What witness data produces useful diagnostics cheaply?]
-        [: production checking should stay fast on success]
-        [: required structured evidence]
+        [$md: What witness data produces useful diagnostics cheaply?]
+        [$md: production checking should stay fast on success]
+        [$md: required structured evidence]
     ]
 
     [td:
-        [: Which solves can production skip?]
-        [: Moth's restricted language should produce common fast paths]
-        [: record opportunities, do not optimise Boracle]
+        [$md: Which solves can production skip?]
+        [$md: Moth's restricted language should produce common fast paths]
+        [$md: record opportunities, do not optimise Boracle]
     ]
 ]
 

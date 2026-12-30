@@ -39,11 +39,11 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 use crate::compiler_frontend::ast::templates::{
     OwnedRuntimeTemplateBody, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
-use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastPolicyId,
 };
 use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
+use crate::compiler_frontend::builtins::{ByteOrder, CollectionBuiltinOp};
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::{
@@ -64,13 +64,17 @@ use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirMapOp, HirVariantCarrier, OPTION_SOME_VARIANT_INDEX,
     ValueKind,
 };
+use crate::compiler_frontend::hir::functions::HirFunction;
 use crate::compiler_frontend::hir::hir_builder::{
     HirBuilder, expressions_to_owned_render_node, register_local, runtime_template_expression,
     setup_builder,
 };
-use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::hir_side_table::{
+    CallOperandDispatch, CallOperandEdge, CallOperandStageKind, CallOperandSuccessor,
+    HirLocalOriginKind,
+};
 use crate::compiler_frontend::hir::ids::{
-    ChoiceId, FieldId, FunctionId, HirValueId, LocalId, RegionId, StructId,
+    BlockId, ChoiceId, FieldId, FunctionId, HirValueId, LocalId, RegionId, StructId,
 };
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::numeric::NumericFailureMode;
@@ -4469,6 +4473,347 @@ fn lowers_collection_builtin_host_calls_from_explicit_ast_nodes() {
                     .all(|result| matches!(result, HirLocalDestination::Define(_)))
             );
             assert!(args.len() > 0, "receiver must be the first argument");
+        }
+    }
+}
+
+fn byte_fixture_function<'a>(fixture: &'a PreparedHirFixture, name: &str) -> &'a HirFunction {
+    fixture
+        .hir
+        .functions
+        .iter()
+        .find(|function| {
+            fixture
+                .hir
+                .side_table
+                .function_name_path(function.id)
+                .and_then(|path| fixture.paths.component(path))
+                .is_some_and(|name_id| fixture.strings.resolve(name_id) == name)
+        })
+        .unwrap_or_else(|| panic!("expected fixture function {name}"))
+}
+
+#[track_caller]
+fn assert_byte_local_load(module: &HirModule, value: HirValueId, local: LocalId) -> &HirExpression {
+    let expression = module.expressions.expression(value);
+    assert!(matches!(expression.kind, HirExpressionKind::Load(place)
+        if place.root == local && place.projections.is_empty()));
+    expression
+}
+
+struct PropagatedByteCall<'a> {
+    args: &'a [HirValueId],
+    success: &'a HirBlock,
+    results: &'a [LocalId],
+    failure: BlockId,
+}
+
+#[track_caller]
+fn assert_propagated_byte_call<'a>(
+    module: &'a HirModule,
+    function: &HirFunction,
+    block: &'a HirBlock,
+    expected: CallTarget,
+) -> PropagatedByteCall<'a> {
+    let HirTerminator::Invoke {
+        operation: HirFallibleOperation::Call { target, args },
+        success,
+        success_results,
+        failure,
+        error_result,
+        ..
+    } = &block.terminator
+    else {
+        panic!("expected a fallible call to {expected:?}");
+    };
+    assert_eq!(*target, expected);
+    let HirTerminator::ReturnError(error) = module.block(*failure).unwrap().terminator else {
+        panic!("a failed {expected:?} must propagate instead of continuing");
+    };
+    let error = assert_byte_local_load(module, error, *error_result);
+    assert_eq!(
+        Some(error.ty),
+        function.return_contract.ordinary().unwrap().error()
+    );
+    PropagatedByteCall {
+        args: module.expressions.values(*args),
+        success: module.block(*success).unwrap(),
+        results: success_results,
+        failure: *failure,
+    }
+}
+
+#[track_caller]
+fn byte_receiver_stage<'a>(
+    module: &HirModule,
+    argument_block: &'a HirBlock,
+    argument: &PropagatedByteCall<'_>,
+    receiver: HirValueId,
+    kind: CallOperandStageKind,
+) -> &'a HirStatement {
+    let schedule = module.side_table.call_operands();
+    let site_id = schedule
+        .at_dispatch(CallOperandDispatch::Terminator(argument.success.id))
+        .expect("the receiver must stay reserved until dispatch");
+    let stage = schedule
+        .site(site_id)
+        .unwrap()
+        .stages()
+        .find(|stage| stage.key.abi_slot == 0)
+        .expect("the receiver is the first call operand");
+    assert_eq!(stage.presentation, receiver);
+    assert_eq!(stage.kind, kind);
+    assert!(
+        !schedule
+            .successor_exits(argument_block.id, 0)
+            .contains(&site_id)
+    );
+    assert!(
+        schedule
+            .successor_exits(argument_block.id, 1)
+            .contains(&site_id)
+            || schedule
+                .exits(CallOperandEdge {
+                    source: argument.failure,
+                    successor: CallOperandSuccessor::Terminal,
+                })
+                .contains(&site_id),
+        "a failed argument must abandon the outer call's receiver reservation"
+    );
+    argument_block
+        .statements
+        .iter()
+        .find(|statement| statement.id == stage.statement)
+        .expect("the receiver must be staged before the argument invokes")
+}
+
+#[test]
+fn byte_encoding_append_and_read_preserve_dispatch_and_channels() {
+    let fixture = PreparedHirFixture::new(
+        r#"
+checked_offset {
+    index I32 -> I32, Error!
+:
+    if index < 0 {
+        return! Error("Negative offset")
+    }
+    return index
+}
+
+encode_and_read {
+    data ~[Byte], spare ~[4 Byte], word U16, index I32 -> F16, Error!
+:
+    ~data.push_be(word)
+    ~spare.push_be(word)!
+    return data.get_le(checked_offset(index)!)!
+}
+"#,
+    );
+    let module = &fixture.hir;
+    let function = byte_fixture_function(&fixture, "encode_and_read");
+    let [growable, fixed, word, _] = function.params[..] else {
+        panic!("expected the authored parameters");
+    };
+    let entry = module.block(function.entry).unwrap();
+
+    let (target, args, results) = entry
+        .statements
+        .iter()
+        .find_map(|statement| match &statement.kind {
+            HirStatementKind::Call {
+                target,
+                args,
+                results,
+            } => Some((target, *args, results)),
+            _ => None,
+        })
+        .expect("growable append must be an infallible call");
+    assert_eq!(
+        *target,
+        CallTarget::External(ExternalFunctionId::CollectionBytePushGrowable(
+            ByteOrder::Big
+        ))
+    );
+    assert!(results.is_empty());
+    let &[receiver, value] = module.expressions.values(args) else {
+        panic!("growable append takes only its receiver and scalar");
+    };
+    assert_byte_local_load(module, receiver, growable);
+    let word_type = builtin_type_ids::fixed_scalar(FixedScalar::U16);
+    assert_eq!(assert_byte_local_load(module, value, word).ty, word_type);
+
+    let append = assert_propagated_byte_call(
+        module,
+        function,
+        entry,
+        CallTarget::External(ExternalFunctionId::CollectionBytePushFixed(ByteOrder::Big)),
+    );
+    assert!(append.results.is_empty());
+    let &[receiver, value] = append.args else {
+        panic!("fixed append takes only its receiver and scalar");
+    };
+    assert_byte_local_load(module, receiver, fixed);
+    assert_eq!(assert_byte_local_load(module, value, word).ty, word_type);
+
+    let offset = assert_propagated_byte_call(
+        module,
+        function,
+        append.success,
+        CallTarget::Local(byte_fixture_function(&fixture, "checked_offset").id),
+    );
+    let &[index] = offset.results else {
+        panic!("expected one evaluated offset");
+    };
+    let read = assert_propagated_byte_call(
+        module,
+        function,
+        offset.success,
+        CallTarget::External(ExternalFunctionId::CollectionByteGet(ByteOrder::Little)),
+    );
+    let &[receiver, index_arg] = read.args else {
+        panic!("byte read takes only its receiver and offset");
+    };
+    assert_eq!(
+        assert_byte_local_load(module, index_arg, index).ty,
+        builtin_type_ids::fixed_scalar(FixedScalar::I32)
+    );
+    let pin = byte_receiver_stage(
+        module,
+        append.success,
+        &offset,
+        receiver,
+        CallOperandStageKind::SharedPin,
+    );
+    let HirStatementKind::Write {
+        target: HirWriteTarget::DefineLocal(pinned),
+        value,
+    } = pin.kind
+    else {
+        panic!("a shared receiver must pin the already selected place");
+    };
+    assert_byte_local_load(module, value, growable);
+    assert_eq!(
+        assert_byte_local_load(module, receiver, pinned).value_kind,
+        ValueKind::RValue
+    );
+
+    let &[decoded] = read.results else {
+        panic!("byte read yields exactly one scalar");
+    };
+    let HirTerminator::Return(values) = read.success.terminator else {
+        panic!("the successful decode should be returned without external float validation");
+    };
+    let &[decoded_value] = module.expressions.values(values) else {
+        panic!("expected a single returned scalar");
+    };
+    let decoded = assert_byte_local_load(module, decoded_value, decoded);
+    assert_eq!(decoded.ty, builtin_type_ids::fixed_scalar(FixedScalar::F16));
+    assert_eq!(decoded.value_kind, ValueKind::RValue);
+}
+
+#[test]
+fn byte_encoding_set_abandons_whole_and_projected_receivers_on_argument_failure() {
+    for (parameter, receiver_source, stage_kind) in [
+        ("data ~[Byte]", "data", CallOperandStageKind::Whole),
+        (
+            "data ~Packet",
+            "data.payload",
+            CallOperandStageKind::ProjectedPin,
+        ),
+    ] {
+        let fixture = PreparedHirFixture::new(&format!(
+            r#"
+Packet = (payload [Byte])
+
+checked_word {{
+    word U32, allowed Bool -> U32, Error!
+:
+    if allowed {{
+        return word
+    }}
+    return! Error("Replacement not allowed")
+}}
+
+replace_word {{
+    {parameter}, word U32, allowed Bool -> Error!
+:
+    ~{receiver_source}.set_be(1, checked_word(word, allowed)!)!
+}}
+"#
+        ));
+        let module = &fixture.hir;
+        let function = byte_fixture_function(&fixture, "replace_word");
+        let root = function.params[0];
+        let entry = module.block(function.entry).unwrap();
+        let argument = assert_propagated_byte_call(
+            module,
+            function,
+            entry,
+            CallTarget::Local(byte_fixture_function(&fixture, "checked_word").id),
+        );
+        let &[word] = argument.results else {
+            panic!("expected one evaluated replacement");
+        };
+        let write = assert_propagated_byte_call(
+            module,
+            function,
+            argument.success,
+            CallTarget::External(ExternalFunctionId::CollectionByteSet(ByteOrder::Big)),
+        );
+        let &[receiver, index, value] = write.args else {
+            panic!("set takes its receiver, offset and replacement scalar");
+        };
+        let offset = module.expressions.expression(index);
+        assert!(
+            matches!(offset.kind, HirExpressionKind::FixedScalar(value) if value == i32_value(1))
+        );
+        assert_eq!(
+            assert_byte_local_load(module, value, word).ty,
+            builtin_type_ids::fixed_scalar(FixedScalar::U32)
+        );
+        assert!(write.results.is_empty());
+        assert!(matches!(write.success.terminator,
+            HirTerminator::Return(values) if module.expressions.values(values).is_empty()));
+
+        let stage = byte_receiver_stage(module, entry, &argument, receiver, stage_kind);
+        match stage.kind {
+            HirStatementKind::ReserveCallOperand { operand, .. }
+                if stage_kind == CallOperandStageKind::Whole =>
+            {
+                assert_eq!(operand, receiver);
+                assert_eq!(
+                    assert_byte_local_load(module, operand, root).value_kind,
+                    ValueKind::Place
+                );
+            }
+            HirStatementKind::Write {
+                target: HirWriteTarget::DefineLocal(pinned),
+                value,
+            } if stage_kind == CallOperandStageKind::ProjectedPin => {
+                let source = module.expressions.expression(value);
+                let HirExpressionKind::Load(place) = source.kind else {
+                    panic!("an exclusive projection pin must acquire a place, not a copy");
+                };
+                assert_eq!(source.value_kind, ValueKind::Place);
+                assert_eq!(place.root, root);
+                let [HirProjection::Field(field)] =
+                    module.expressions.projections(place.projections)
+                else {
+                    panic!("the receiver must pin the payload field");
+                };
+                let path = module.side_table.field_name_path(*field).unwrap();
+                assert_eq!(
+                    fixture
+                        .strings
+                        .resolve(fixture.paths.component(path).unwrap()),
+                    "payload"
+                );
+                assert_eq!(
+                    assert_byte_local_load(module, receiver, pinned).value_kind,
+                    ValueKind::Place
+                );
+            }
+            _ => panic!("unexpected receiver stage for {receiver_source}"),
         }
     }
 }

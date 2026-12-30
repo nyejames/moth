@@ -1,6 +1,8 @@
 Write Markdown directly in a `.mtf` file. When you select `::Content`,
-Moth evaluates the whole file as the body of a compile-time `$md`
-template. The result is a `String` containing HTML.
+Moth evaluates the file as the body of a synthetic compile-time `$md`
+template. The result is a `String` containing HTML. Only that outer body
+gets Markdown automatically. Use `$md` on a nested body to format its text
+as Markdown.
 
 [codeblock, $code "moth":
     intro #= @docs/intro.mtf::Content

@@ -378,16 +378,72 @@ test("retired template directives are unknown in heads", async () => {
     }
 });
 
-test("implicit MTF Markdown differs from literal Markdown listings", async () => {
+test("MTF root Markdown leaves authored templates plain unless $md is local", async () => {
     const markdown = await tokenize("source.mtf", fixture("moth-markdown.mtf"));
     assertToken(markdown[0], 0, "#", "punctuation.definition.heading.markdown", "meta.embedded.block.markdown.moth");
     assertToken(markdown[0], 8, "Café42", "entity.other.attribute-name.id.moth");
     assertToken(markdown[6], 0, "####### Seven is plain text", "meta.paragraph.markdown");
     assertToken(markdown[54], 13, "**HTML override** ", "text.html.basic");
-    assertToken(markdown[55], 5, "HTML child", "markup.bold.markdown");
+    assertToken(markdown[55], 2, " **HTML child** ", "string.unquoted.template.body.moth",
+        "meta.embedded.block.raw.moth");
+    assert.ok(!markdown[55].some(token => token.scopes.includes("markup.bold.markdown")));
+    assertToken(markdown[55], 19, "html_child_value", "variable.other.moth", "meta.embedded.inline.moth");
     assertToken(markdown[57], 6, "**Raw override** ", "string.unquoted.template.body.moth");
-    assertToken(markdown[58], 4, "Raw child", "markup.italic.markdown");
+    assertToken(markdown[58], 2, " *Raw child* ", "string.unquoted.template.body.moth",
+        "meta.embedded.block.raw.moth");
+    assert.ok(!markdown[58].some(token => token.scopes.includes("markup.italic.markdown")));
+    assertToken(markdown[58], 16, "raw_child_value", "variable.other.moth", "meta.embedded.inline.moth");
     assert.ok(!markdown[32].some(token => token.scopes.includes("comment.line.double-dash.moth")));
+
+    const plain = [
+        ["[: **Plain child**]", " **Plain child**"],
+        ["[if from ready: **Plain guard**]", " **Plain guard**"],
+        ["[loop from [String] |item|: **Plain loop**]", " **Plain loop**"],
+        ["[in title: **Plain insert**]", " **Plain insert**"],
+    ];
+    const marked = [
+        ["[$md:**Bold child**]", "Bold child"],
+        ["[$md, if from ready:**Bold guard**]", "Bold guard"],
+        ["[$md, loop from [String] |item|:**Bold loop**]", "Bold loop"],
+        ["[in title, $md:**Bold insert**]", "Bold insert"],
+    ];
+    for (const scope of ["source.moth", "source.mtf"]) {
+        const tokens = await tokenize(scope, [...plain, ...marked].map(([source]) => source));
+        for (const [index, [source, body]] of plain.entries()) {
+            const line = tokens[index];
+            assertToken(line, source.indexOf(":") + 1, body, "string.unquoted.template.body.moth",
+                "meta.embedded.block.raw.moth");
+            assert.ok(!line.some(token => token.scopes.includes("markup.bold.markdown")), `${scope}: ${source}`);
+        }
+        for (const [index, [source, body]] of marked.entries()) {
+            const line = tokens[plain.length + index];
+            assertToken(line, source.indexOf(":") + 3, body, "markup.bold.markdown",
+                "meta.embedded.block.markdown.moth");
+        }
+    }
+
+    const parent = "[$md:**Bold parent** [:**Plain nested**]]";
+    const [nested] = await tokenize("source.mtf", [parent]);
+    assertToken(nested, parent.indexOf("Bold parent"), "Bold parent", "markup.bold.markdown",
+        "meta.embedded.block.markdown.moth");
+    assertToken(nested, parent.indexOf("**Plain nested**"), "**Plain nested**", "string.unquoted.template.body.moth",
+        "meta.embedded.block.raw.moth");
+
+    const after = "[: **plain**] **Outer bold**";
+    const [cleared] = await tokenize("source.mtf", [after]);
+    assertToken(cleared, after.indexOf(" **plain**"), " **plain**", "string.unquoted.template.body.moth",
+        "meta.embedded.block.raw.moth");
+    const outer = assertToken(cleared, after.indexOf("Outer bold"), "Outer bold", "markup.bold.markdown",
+        "meta.embedded.block.markdown.moth");
+    assert.ok(!outer.scopes.includes("meta.template.moth"), "child formatting ends at its close");
+
+    const multiline = ["[: **plain", "**still plain**] **Outer bold**"];
+    const [open, closed] = await tokenize("source.mtf", multiline);
+    assertToken(open, 2, " **plain", "string.unquoted.template.body.moth", "meta.embedded.block.raw.moth");
+    assertToken(closed, 0, "**still plain**", "string.unquoted.template.body.moth",
+        "meta.embedded.block.raw.moth");
+    assertToken(closed, multiline[1].indexOf("Outer bold"), "Outer bold", "markup.bold.markdown",
+        "meta.embedded.block.markdown.moth");
 });
 
 test("literal listings load guest grammars and balance separately from interpolation", async () => {
