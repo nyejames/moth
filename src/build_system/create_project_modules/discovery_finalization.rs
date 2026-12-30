@@ -235,6 +235,7 @@ pub(super) fn finalize_reachable_files(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
     provider_sources: &mut ProviderOwnedSourceStaging,
+    resolutions: &mut ExternalImportResolutionTable,
     failure: Option<TraversalFailure>,
     resolved_file_references: &mut [SingleFileResolvedReference],
     source_package_dependencies: &mut [ResolvedSourcePackageDependency],
@@ -300,6 +301,14 @@ pub(super) fn finalize_reachable_files(
         rebind_resolved_file_reference_diagnostics(resolved_file_references, &source_ids)
     {
         return Err(discovery_finalization_error(error, source_files));
+    }
+
+    for span in resolutions.project_asset_spans_mut() {
+        if let Err(error) =
+            super::discovery_identity_rebind::rebind_discovery_source_span(span, &source_ids)
+        {
+            return Err(discovery_finalization_error(error, source_files));
+        }
     }
 
     for dependency in source_package_dependencies {

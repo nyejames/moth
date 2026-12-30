@@ -1,0 +1,7 @@
+@vendor/weighted.wat weighted_score as score
+
+weighted_again {
+    left I32, right I32 -> I32
+:
+    return score(left, right)
+}

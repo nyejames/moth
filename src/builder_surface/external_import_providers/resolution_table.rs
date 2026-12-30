@@ -54,6 +54,18 @@ impl ExternalImportResolutionTable {
         self.resolved_by_package_id.insert(package_id, result);
     }
 
+    /// A synthetic project's import spans were minted before its final source order.
+    /// Registered packages have independent source domains and must not be renumbered.
+    pub(crate) fn project_asset_spans_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut crate::compiler_frontend::source::SourceSpan> {
+        self.resolved_by_package_id
+            .values_mut()
+            .filter_map(|resolved| resolved.runtime_asset.as_mut())
+            .filter(|asset| asset.source_domain.is_none())
+            .filter_map(|asset| asset.source_span.as_mut())
+    }
+
     /// Borrow canonical runtime metadata for a package reached through executable demand.
     pub(crate) fn get_by_package_id(
         &self,

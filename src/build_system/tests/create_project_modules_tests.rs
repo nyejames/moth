@@ -1770,6 +1770,8 @@ fn fixture_js_runtime_asset(canonical_source_path: PathBuf) -> RuntimeAssetIdent
         package_set_membership:
             crate::builder_surface::package_metadata::PackageSetMembership::Ordinary,
         asset_kind: "js".to_owned(),
+        wasm: None,
+        source_domain: None,
         source_span: None,
     }
 }

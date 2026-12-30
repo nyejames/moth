@@ -169,6 +169,8 @@ test("mixed source gives declarations, parameters and methods distinct authored 
         ["function.method", "display", "display {\r\n"],
         ["function.method.call", "display", "display(fallback"],
         ["constant.builtin", "none", "return none"],
+        ["type.definition", "Number", "Number ="],
+        ["constant.builtin", "NUMERIC", "Number = NUMERIC"],
         ["type.definition", "ContentCard", "ContentCard as"],
         ["keyword.type", "as", "as Card"],
         ["keyword.type", "of", "of String"],

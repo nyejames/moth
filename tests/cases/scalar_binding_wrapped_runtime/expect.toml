@@ -9,5 +9,5 @@ rendered_output_exact = "selected=42 relayed=42 half=21 error=unavailable/73/-1 
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain_exactly_once = ["function __moth_scalar_second(", "function __moth_scalar_checked_value("]
+must_contain_exactly_once = ["function __moth_scalar_second(", "function __moth_scalar_checked_value(", "function __moth_scalar_ok("]
 must_not_contain = ["__moth_scalar_try_value"]

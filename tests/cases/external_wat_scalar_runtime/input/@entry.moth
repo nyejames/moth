@@ -1,0 +1,43 @@
+@vendor/scalars.wat min_i32, min_u32, min_i64, min_u64,
+    negate_f32, negate_f64, f32_bits, f64_bits
+@vendor/reserve.wat reserve_score
+
+-- Source validation still sees this dependency; emission must not load either
+-- the reserve module or its helper for a proven safe operation.
+seed ~I32 = 0
+~seed = 1
+proven = seed + 2 catch {
+    then reserve_score(0)
+}
+
+signed_word = min_i32(2_147_483_647, -2_147_483_648)
+unsigned_word = min_u32(4_294_967_295, 2_147_483_648)
+word_maximum = min_u32(4_294_967_295, 4_294_967_295)
+word_crosses_sign = min_u32(4_294_967_295, 1)
+signed_wide = min_i64(9_223_372_036_854_775_807, -9_223_372_036_854_775_807)
+signed_minimum = min_i64(signed_wide, -9_223_372_036_854_775_808)
+unsigned_wide = min_u64(18_446_744_073_709_551_615, 18_446_744_073_709_551_614)
+wide_maximum = min_u64(18_446_744_073_709_551_615, 18_446_744_073_709_551_615)
+wide_crosses_sign = min_u64(unsigned_wide, 1)
+left_word = min_i32(signed_word, 1)
+left_unsigned = min_u32(unsigned_word, word_maximum)
+left_wide = min_i64(signed_minimum, signed_wide)
+left_upper_half = min_u64(unsigned_wide, wide_maximum)
+
+single = negate_f32(-1.5)
+double = negate_f64(-2.25)
+-- Comparing zero as a Moth value cannot distinguish its sign. Send the returned
+-- float back through Wasm and examine its carrier's exact bits instead.
+single_subnormal = f32_bits(negate_f32(-1e-45))
+double_subnormal = f64_bits(negate_f64(-5e-324))
+single_negative_zero = f32_bits(negate_f32(0.0))
+double_negative_zero = f64_bits(negate_f64(0.0))
+single_positive_zero = f32_bits(negate_f32(-0.0))
+double_positive_zero = f64_bits(negate_f64(-0.0))
+
+$runtime
+[:word=[signed_word]/[unsigned_word]/[word_maximum]/[word_crosses_sign] wide=[signed_wide]/[signed_minimum]/[unsigned_wide]/[wide_maximum]/[wide_crosses_sign]]
+$runtime
+[:left=[left_word]/[left_unsigned]/[left_wide]/[left_upper_half] proven=[proven]]
+$runtime
+[:float=[single]/[double] subnormal=[single_subnormal]/[double_subnormal] zero=[single_negative_zero]/[double_negative_zero]/[single_positive_zero]/[double_positive_zero]]

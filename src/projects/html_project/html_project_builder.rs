@@ -63,13 +63,13 @@ use std::sync::Arc;
 
 fn capture_module_diagnostic(
     mut diagnostic: DiagnosticDraft,
-    generated_source_owner: Option<&FrozenIdentityHandle>,
+    source_owner: Option<FrozenIdentityHandle>,
     type_environment: &TypeEnvironment,
     path_table: &Arc<PathTable>,
     root_string_table: &StringTable,
 ) -> PreparedFailure {
-    if let Some(donor) = generated_source_owner {
-        diagnostic.attach_frozen_identity_handle_if_missing(donor.clone());
+    if let Some(source_owner) = source_owner {
+        diagnostic.attach_frozen_identity_handle_if_missing(source_owner);
     }
     capture_html_diagnostic(
         diagnostic,
@@ -157,17 +157,7 @@ impl BackendBuilder for HtmlProjectBuilder {
             wasm_enabled,
             &mut backend_context.diagnostic_strings(),
         )?;
-        // Build the owned runtime plan before consuming the entry views. It owns its asset and
-        // specifier facts, so the loop can move each entry instead of cloning the view.
-        let runtime_emission_plan = HtmlExternalRuntimeEmissionPlan::from_import_sets(
-            entries.iter().map(|entry| entry.external_imports),
-        );
-        claim_runtime_outputs(
-            &runtime_emission_plan,
-            &mut output_plan,
-            &mut backend_context.diagnostic_strings(),
-        )?;
-
+        let mut runtime_emission_plan = HtmlExternalRuntimeEmissionPlan::default();
         let mut output_files = Vec::new();
         // Each glue path maps to its first owning entry and its index in `output_files`.
         let mut glue_outputs: HashMap<PathBuf, (&Path, usize)> = HashMap::new();
@@ -196,6 +186,7 @@ impl BackendBuilder for HtmlProjectBuilder {
                     wasm_enabled,
                 },
                 backend_context,
+                &mut runtime_emission_plan,
             )?;
             for output_file in compiled_outputs {
                 // Lowering decides glue names from glue source. Every other output was claimed by
@@ -247,10 +238,33 @@ impl BackendBuilder for HtmlProjectBuilder {
             )?);
         }
 
+        // Preflight the exact post-lowering demands before registering or reading any bytes.
+        claim_runtime_outputs(
+            &runtime_emission_plan,
+            &mut output_plan,
+            &mut backend_context.diagnostic_strings(),
+        )?;
         // Provider JS assets become deferred resource outputs, so their canonical byte sources
         // attach to the shared registry.
         register_js_runtime_asset_sources(&runtime_emission_plan, &mut resource_inputs)?;
         output_files.extend(emit_build_runtime_modules(&runtime_emission_plan)?);
+        for (asset, site) in runtime_emission_plan.wasm_assets() {
+            output_plan.claim_output(
+                &asset.output_path,
+                OutputProducer::Companion("WebAssembly"),
+                site.and_then(|site| {
+                    ResourceDiagnosticSite::from_span(
+                        site.source_span,
+                        site.source_domain.as_deref(),
+                    )
+                }),
+                &mut backend_context.diagnostic_strings(),
+            )?;
+            output_files.push(OutputFile::new(
+                asset.output_path.clone(),
+                FileKind::Wasm(asset.bytes.clone()),
+            ));
+        }
         let deferred_resources = attach_planned_resource_sources(output_plan, &resource_inputs)?;
 
         Ok(Project {
@@ -336,6 +350,11 @@ impl BackendBuilder for HtmlProjectBuilder {
         builder_surface
             .external_import_providers
             .register(std::sync::Arc::new(JsExternalImportProvider::new()));
+        builder_surface
+            .external_import_providers
+            .register(std::sync::Arc::new(
+                super::external_wat::WatExternalImportProvider,
+            ));
 
         if self.include_test_packages {
             builder_surface.binding_packages = builder_surface
@@ -389,6 +408,7 @@ impl HtmlProjectBuilder {
         &self,
         context: HtmlModuleCompileContext<'_>,
         backend_context: &mut BackendBuildContext,
+        runtime_plan: &mut HtmlExternalRuntimeEmissionPlan,
     ) -> Result<Vec<OutputFile>, PreparedFailure> {
         let HtmlModuleCompileContext {
             entry:
@@ -429,6 +449,7 @@ impl HtmlProjectBuilder {
             validate_hir_external_package_support(
                 reachability,
                 module.link_facts.external_package_registry.as_ref(),
+                external_imports,
                 backend_target,
                 &mut diagnostic_strings,
             )
@@ -471,13 +492,14 @@ impl HtmlProjectBuilder {
                 validate_hir_external_package_support(
                     linked.reachability,
                     linked.module.link_facts.external_package_registry.as_ref(),
+                    external_imports,
                     backend_target,
                     &mut diagnostic_strings,
                 )
                 .map_err(|diagnostic| {
                     capture_module_diagnostic(
                         diagnostic,
-                        linked.generated_source_owner,
+                        linked.diagnostic_source_owner(),
                         &linked.module.executable.type_environment,
                         &linked.module.executable.path_table,
                         diagnostic_strings.strings(),
@@ -499,7 +521,7 @@ impl HtmlProjectBuilder {
                 .map_err(|diagnostic| {
                     capture_module_diagnostic(
                         diagnostic,
-                        linked.generated_source_owner,
+                        linked.diagnostic_source_owner(),
                         &linked.module.executable.type_environment,
                         &linked.module.executable.path_table,
                         diagnostic_strings.strings(),
@@ -564,6 +586,7 @@ impl HtmlProjectBuilder {
                     route,
                 },
                 backend_context.strings(),
+                runtime_plan,
             )?;
             Ok(compiled_js)
         }
@@ -590,7 +613,7 @@ fn claim_runtime_outputs(
     for asset in runtime_emission_plan.js_assets().values() {
         output_plan.plan_provider_runtime_asset(
             asset.origin.clone(),
-            asset.source_span.map(ResourceDiagnosticSite::project),
+            ResourceDiagnosticSite::from_span(asset.source_span, asset.source_domain.as_deref()),
             strings,
         )?;
     }

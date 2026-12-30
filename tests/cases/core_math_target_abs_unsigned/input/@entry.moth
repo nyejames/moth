@@ -1,0 +1,7 @@
+@core/math abs
+
+sample U32 = 4_294_967_295
+magnitude U32 = abs(sample) catch then 99
+
+$runtime
+[:unsigned=[magnitude]]

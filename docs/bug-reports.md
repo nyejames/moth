@@ -6,6 +6,12 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Optional JS proofs can leave transitive provider calls in emitted private functions
+
+Confirmed on `ed4df2387` and the file-backed binding branch. Put a private wrapper around an imported JS call that uses `@moth/runtime`, and call that wrapper only in a catch handler for a provably safe `I32` addition. The JS emitter omits the handler but still emits the wrapper, so its provider and runtime remain required. This is separate from handlers removed during frontend failure-summary convergence.
+
+Compare `functions_to_emit` and `collect_reachable_blocks` in `src/backends/js/emitter.rs`. Check local and linked functions before changing optional post-proof selection. Keep source checks and target validation independent of that optimisation.
+
 ### An equal poll may replay a wildcard change consumed at the successful rebuild cap
 
 - Static trace at `58e0f806d`, not reproduced. If a wildcard member changes after the fifth successful worker reads the directory and a poll reports it before adoption, `run_builds_until_stable` consumes that revision. `WatchSession::finish_build` still queues the earlier listing. The next equal `WatchTrigger::dispatch_poll` can report the same difference again without a new edit.
@@ -24,7 +30,7 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ### Downstream plans still describe delivered reusable generic prerequisites as pending
 
-Confirmed status mismatch. When revisiting the queued plans, reconcile [HTML vocabulary](./roadmap/plans/html-template-prerequisites.md) (`type` is available), [file-backed bindings](./roadmap/plans/file-backed-js-wat-and-core-math-plan.md) (trusted scalar evidence and instances are available) and the [package programme](./roadmap/plans/packages/first-party-package-programme.md) (explicit limits and contextual calls are available) with the progress matrix. This does not establish provider, package or public Math readiness.
+Confirmed status mismatch. When revisiting [HTML vocabulary](./roadmap/plans/html-template-prerequisites.md), reconcile its `type` prerequisite with the progress matrix. This does not establish package readiness.
 
 ### A non-regular root config may block before discovery
 

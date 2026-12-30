@@ -17,8 +17,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
     NumericFamilyView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
-    self, ExternalJsBindingShape, INVALID_EXTERNAL_MODULE, InvalidExternalModuleCode,
-    InvalidExternalModuleView, MISSING_IMPORT_TARGET, MISSING_PACKAGE_SYMBOL, UNUSED_IMPORT,
+    self, ExternalJsBindingShape, INVALID_EXTERNAL_MODULE, INVALID_WAT_MODULE,
+    InvalidExternalModuleCode, InvalidExternalModuleView, InvalidWatModuleCode,
+    InvalidWatModuleView, MISSING_IMPORT_TARGET, MISSING_PACKAGE_SYMBOL, UNUSED_IMPORT,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
     self, InvalidDeclarationView, UNKNOWN_NAMESPACE_MEMBER, UNKNOWN_TYPE_NAME, UnknownValueNameView,
@@ -335,6 +336,7 @@ fn family_layouts_declare_their_word_counts() {
     assert_eq!(TYPE_MISMATCH.word_count(), 3);
     assert_eq!(TYPE_MISMATCH.pending_mask(), 0b11);
     assert_eq!(INVALID_MULTI_BIND.word_count(), 4);
+    assert_eq!(INVALID_WAT_MODULE.word_count(), 3);
     assert_eq!(USE_OF_UNINITIALIZED_LOCAL.word_count(), 1);
     assert_eq!(INVALID_CONST_ACCESS.word_count(), 1);
     assert_eq!(COMPILER_CAPACITY_EXCEEDED.word_count(), 1);
@@ -601,6 +603,41 @@ fn invalid_external_module_reason_codec_and_key_are_stable() {
         .expect("external-module reason facts remain typed");
     assert_eq!(facts.reason_code, path_code);
     assert_eq!(facts.binding, None);
+}
+
+#[test]
+fn wat_module_reason_survives_compaction_independently_of_detail() {
+    let detail = StringId::from_index(7);
+    let cases = [
+        (
+            InvalidWatModuleCode::InvalidAssembly,
+            "invalid_wat_module.invalid_assembly",
+        ),
+        (
+            InvalidWatModuleCode::BinaryValidation,
+            "invalid_wat_module.binary_validation",
+        ),
+        (
+            InvalidWatModuleCode::MissingScalarAdapter,
+            "invalid_wat_module.missing_scalar_adapter",
+        ),
+        (
+            InvalidWatModuleCode::UnsupportedProfile,
+            "invalid_wat_module.unsupported_profile",
+        ),
+    ];
+    for (reason, key) in cases {
+        let draft = imports::invalid_wat_module(PathId::ROOT, reason, detail, None);
+        let compact = compact_bag_for_test(DiagnosticBag::from(draft), None);
+        let view = compact.first().expect("WAT module rejection compacts");
+        assert_eq!(view.descriptor().code, "MOTH-IMPORT-0031");
+        assert_eq!(view.reason_key(), Some(key));
+        let facts = view
+            .family_view::<InvalidWatModuleView>()
+            .expect("WAT module rejection keeps typed facts");
+        assert_eq!(facts.reason, reason);
+        assert_eq!(facts.detail, detail);
+    }
 }
 
 #[test]

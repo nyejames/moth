@@ -8,6 +8,9 @@ use super::{
     ExternalJsLowering, ExternalNumericContract, ExternalReturnAlias, ExternalReturnSlot,
     ExternalSignatureType, ExternalSuspension, TrustedExternalNumericContract,
 };
+use crate::builder_surface::core_packages::scalar_files::{
+    FILES, NumericKernel, ScalarJsFile, ScalarWatAdapter,
+};
 use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -24,6 +27,19 @@ pub(crate) struct ScalarBindingContract {
     parameters: Box<[(ExternalSignatureType, ExternalAccessKind)]>,
     success: Box<[ExternalReturnSlot]>,
     error: Option<ExternalSignatureType>,
+}
+
+/// Sparse tuple mappings and whole-family implementations use the same admission
+/// transaction. A family has one signature and a closed, total adapter selector.
+pub(crate) enum ScalarMappings {
+    Exact(Vec<ScalarBindingMapping>),
+    Numeric(NumericKernel),
+}
+
+impl From<Vec<ScalarBindingMapping>> for ScalarMappings {
+    fn from(rows: Vec<ScalarBindingMapping>) -> Self {
+        Self::Exact(rows)
+    }
 }
 
 /// One exact tuple, with independent availability for each target.
@@ -44,7 +60,13 @@ pub(crate) enum ScalarBindingTarget {
 /// when matching compiled work across registries; neither half uses local IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ScalarPhysicalIdentity {
-    Js(ScalarJsImplementation),
+    Js(ScalarJsImplementation, &'static ScalarJsFile),
+    JsWithAsset(
+        ScalarJsImplementation,
+        &'static ScalarJsFile,
+        ScalarWatAdapter,
+        &'static str,
+    ),
     Wasm(ScalarWasmProjection),
 }
 
@@ -55,8 +77,8 @@ pub(crate) struct ScalarJsImplementation {
 }
 
 impl ScalarJsImplementation {
-    fn lowering(self) -> ExternalJsLowering {
-        ExternalJsLowering::RuntimeFunction(self.adapter.runtime_helper().to_owned())
+    pub(super) fn lowering(self) -> ExternalJsLowering {
+        ExternalJsLowering::RuntimeFunction(self.adapter.file().export.to_owned())
     }
 }
 
@@ -65,30 +87,54 @@ pub(crate) enum ScalarJsAdapter {
     Second,
     TryValue,
     CheckedValue,
+    Min,
+    Max,
+    Clamp,
+    Abs,
+    AbsI8,
+    AbsI16,
+    AbsI32,
+    AbsI64,
 }
 
 impl ScalarJsAdapter {
-    pub(crate) const fn runtime_helper(self) -> &'static str {
-        match self {
-            Self::Second => "__moth_scalar_second",
-            Self::TryValue => "__moth_scalar_try_value",
-            Self::CheckedValue => "__moth_scalar_checked_value",
+    pub(super) fn references_private_helper(lowering: &ExternalJsLowering) -> bool {
+        let reserved = |name: &str| {
+            name.starts_with("__moth_")
+                && (ScalarWatAdapter::owns_runtime_helper(name)
+                    || FILES.iter().any(|file| file.export == name))
+        };
+        match lowering {
+            ExternalJsLowering::RuntimeFunction(name) => reserved(name),
+            // Inline templates are trusted builder code, not an execution sandbox. Keep
+            // private names out of their vocabulary, including escaped identifiers.
+            ExternalJsLowering::InlineExpression(template) => {
+                template.contains("\\u")
+                    || (template.contains("__moth_")
+                        && template
+                            .split(|ch| !super::definitions::is_js_name_character(ch))
+                            .any(reserved))
+            }
+            ExternalJsLowering::ExternalModuleExport { .. } => false,
         }
     }
 
-    pub(super) fn owns_runtime_helper(name: &str) -> bool {
-        [Self::Second, Self::TryValue, Self::CheckedValue]
-            .iter()
-            .any(|adapter| adapter.runtime_helper() == name)
-    }
-
     fn supports(self, function: &ExternalFunctionDef) -> bool {
+        if self.file().arity != function.parameters.len() {
+            return false;
+        }
         match self {
-            Self::Second => {
-                function.parameters.len() == 2
-                    && !function.is_fallible()
-                    && projects_argument(function, 1)
-            }
+            // Family implementations are admitted against the symbolic contract, not
+            // as freely interchangeable adapters for an arbitrary concrete row.
+            Self::Min
+            | Self::Max
+            | Self::Clamp
+            | Self::Abs
+            | Self::AbsI8
+            | Self::AbsI16
+            | Self::AbsI32
+            | Self::AbsI64 => false,
+            Self::Second => !function.is_fallible() && projects_argument(function, 1),
             Self::TryValue => supports_fallible_projection(function, FixedScalar::I32),
             Self::CheckedValue => {
                 supports_fallible_projection(function, FixedScalar::I64)
@@ -171,6 +217,39 @@ impl ScalarBindingContract {
             success: success.clone().into_boxed_slice(),
             error: error.clone(),
         })
+    }
+
+    pub(super) fn validate_numeric_kernel(
+        &self,
+        function: &ExternalFunctionDef,
+        kernel: NumericKernel,
+    ) -> Result<(), &'static str> {
+        let arity = kernel.parameter_count();
+        let parameter = ExternalSignatureType::NumericParameter(0);
+        let fallible = kernel == NumericKernel::Abs;
+        if self.limits.as_ref() != [NumericFamily::Numeric]
+            || kernel.js(None).file().arity != arity
+            || FixedScalar::ALL
+                .into_iter()
+                .any(|scalar| kernel.js(Some(scalar)).file().arity != arity)
+            || self.parameters.len() != arity
+            || !self.parameters.iter().all(|(ty, _)| ty == &parameter)
+            || self.error.is_some() != fallible
+            || !matches!(&*self.success, [result] if result.value_type == parameter
+                && matches!(&result.alias, ExternalReturnAlias::AliasArgs(indices) if indices.iter().copied().eq(0..arity)))
+            || function.suspension != ExternalSuspension::Never
+            || function.numeric_contract
+                != ExternalNumericContract::Trusted(TrustedExternalNumericContract {
+                    uses_fast_semantics: false,
+                    may_trap: false,
+                    may_fail: fallible,
+                })
+        {
+            return Err(
+                "has a signature, result provenance or effect contract incompatible with its numeric adapter",
+            );
+        }
+        Ok(())
     }
 
     /// Produce a fully concrete semantic signature even when no adapter is available.

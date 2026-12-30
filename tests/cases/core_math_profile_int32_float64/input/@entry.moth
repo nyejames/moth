@@ -1,5 +1,5 @@
 @core/math as math
 
 pi #= math.pi
-absolute_pi = math.abs(math.pi)
+absolute_pi = math.abs(math.pi) catch then -1.0
 io.line([: core_math_profile_int32_float64 pi=[pi] abs=[absolute_pi]])

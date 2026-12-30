@@ -1,0 +1,15 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """\
+Dec0 min=true max=true clamp=true abs=true
+Dec2 min=true max=true clamp=true abs=true
+Dec256 min=true max=true clamp=true abs=true"""
+artifacts_must_not_exist = [
+    "_moth/wasm-helpers/math/dec.wasm",
+    "_moth/wasm-helpers/math/dec0.wasm",
+    "_moth/wasm-helpers/math/dec2.wasm",
+    "_moth/wasm-helpers/math/dec256.wasm",
+]

@@ -23,15 +23,15 @@ with_error_slot {
 }
 
 normal = fast_hypot(sample("left", 3.0), sample("right", 4.0))
-near_five = abs(normal - 5.0) < 0.000001
+near_five = abs(normal - 5.0) < 0.000001 catch then false
 underflows = without_error_slot(1e-200, 1e-200) is 0.0
 regular_nonzero = hypot(1e-200, 1e-200) > 0.0
 large = math.fast_hypot(9e153, 9e153)
 regular_large = hypot(9e153, 9e153)
-large_close = abs(large / regular_large - 1.0) < 0.000001
+large_close = abs(large / regular_large - 1.0) < 0.000001 catch then false
 signed_zeros = facade_hypot(-0.0, 0.0) is 0.0
 error_slot_value = with_error_slot(8.0, 15.0) catch then -1.0
-error_slot_ok = abs(error_slot_value - 17.0) < 0.000001
+error_slot_ok = abs(error_slot_value - 17.0) < 0.000001 catch then false
 
 $runtime
 [:near_five=[near_five] underflows=[underflows] regular_nonzero=[regular_nonzero] large_close=[large_close] signed_zeros=[signed_zeros] error_slot_ok=[error_slot_ok]]

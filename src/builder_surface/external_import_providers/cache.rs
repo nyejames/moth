@@ -1,7 +1,7 @@
 //! Build-owned cache for external import provider results.
 //!
-//! Reuses provider work within one build when the physical file, logical source identity
-//! and provider kind are the same.
+//! Reuses prepared provider work within one build when the physical file, logical source
+//! identity, provider kind and any package binding scope agree.
 
 use super::provider::{ExternalImportProviderKind, ResolvedExternalImport};
 use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
@@ -14,6 +14,8 @@ pub struct ExternalImportCacheKey {
     pub canonical_source_path: PathBuf,
     pub(crate) logical_source_path: PortableResourcePath,
     pub provider_kind: ExternalImportProviderKind,
+    pub(crate) binding_scope:
+        Option<crate::compiler_frontend::semantic_identity::StablePackageIdentity>,
 }
 
 /// Build-owned cache for external import resolution.
@@ -46,8 +48,12 @@ impl ExternalImportProviderCache {
         self.entries.get_mut(key)
     }
 
-    /// Inserts a resolved import into the cache.
-    pub fn insert(&mut self, key: ExternalImportCacheKey, value: ResolvedExternalImport) {
+    /// Cache preparation facts, not the authored site of the consumer that first requested them.
+    pub fn insert(&mut self, key: ExternalImportCacheKey, mut value: ResolvedExternalImport) {
+        if let Some(asset) = &mut value.runtime_asset {
+            asset.source_span = None;
+            asset.source_domain = None;
+        }
         self.entries.insert(key, value);
     }
 

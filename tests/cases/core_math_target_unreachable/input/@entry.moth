@@ -1,0 +1,29 @@
+@core/math as math
+
+dormant_decimal {
+    value Dec2 -> Dec2
+:
+    return math.min(value, 4.25)
+}
+
+Width = FLOAT
+
+select_narrow {
+    value Width -> Width
+:
+    return math.max(value, 1)
+}
+
+active ~I32 = 17
+if false {
+    decimal Dec2 = dormant_decimal(9.50)
+    half F16 = select_narrow(2.25)
+    unsigned U32 = math.abs(4_294_967_295) catch then 0
+    unloaded I32 = math.clamp(123, 1, 5)
+    if decimal is 4.25 and half is 2.25 and unsigned is 4_294_967_295 {
+        ~active = unloaded
+    }
+}
+
+$runtime
+[:active=[active]]

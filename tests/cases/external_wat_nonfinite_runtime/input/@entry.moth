@@ -1,0 +1,20 @@
+@division.wat ratio
+@queue_output.js queue_late_output
+
+receive {
+    -> F64, Error!
+:
+    return ratio(1.0, 0.0)
+}
+
+finite = ratio(3.0, 2.0)
+io.line([:ratio=[finite]])
+handled = receive() catch |problem| {
+    io.line([:guard=[problem.code]])
+    then 0.0
+}
+io.line([:handled=[handled]])
+
+queue_late_output()
+invalid = ratio(1.0, 0.0)
+io.line([:unexpected=[invalid]])

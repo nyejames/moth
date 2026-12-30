@@ -1,0 +1,12 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "peer=3 receiver=220 decimal=9007199254740993.24 negative=100 capped=0 recovered=77"
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm-helpers/math/i32.wasm"
+kind = "wasm"
+validate_wasm = true
+must_export = ["min", "max", "clamp"]

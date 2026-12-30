@@ -1,71 +1,56 @@
-//! JavaScript adapters for the registered scalar bindings and their page-wide helper demand.
+//! Demand-driven linking of prepared scalar implementations into the shared page scope.
 
-use std::sync::LazyLock;
-
-use super::CoreJsHelper;
+use crate::backends::js::runtime::{error_constructor_source, error_result_source};
 use crate::backends::js::{
     JsEmitter, builtin_error_code_js_field_name, builtin_error_message_js_field_name,
 };
-use crate::compiler_frontend::external_packages::{
-    ExternalFunctionId, ExternalPackageRegistry, ScalarJsAdapter,
-};
+use crate::builder_surface::core_packages::scalar_files::{FILES, ScalarJsFile, overflow_file};
+use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
+use crate::compiler_frontend::external_packages::{ExternalFunctionId, ExternalPackageRegistry};
+use crate::first_party_js::scalars::prepared_sources;
+use std::borrow::Cow;
+use std::sync::LazyLock;
 
-const ADAPTERS: [ScalarJsAdapter; 3] = [
-    ScalarJsAdapter::Second,
-    ScalarJsAdapter::TryValue,
-    ScalarJsAdapter::CheckedValue,
-];
-
-fn helper_source(adapter: ScalarJsAdapter, release_build: bool) -> &'static str {
-    match adapter {
-        ScalarJsAdapter::Second => {
-            "function __moth_scalar_second(first, second) { return second; }"
-        }
-        ScalarJsAdapter::TryValue => {
-            r#"function __moth_scalar_try_value(ok, code, value) { return { tag: "ok", value }; }"#
-        }
-        ScalarJsAdapter::CheckedValue => checked_value_source(release_build),
-    }
+fn sources(release: bool) -> &'static [Cow<'static, str>] {
+    static DEVELOPMENT: LazyLock<Vec<Cow<'static, str>>> = LazyLock::new(|| link_helpers(false));
+    static RELEASE: LazyLock<Vec<Cow<'static, str>>> = LazyLock::new(|| link_helpers(true));
+    if release { &RELEASE } else { &DEVELOPMENT }
 }
 
-fn checked_value_source(release_build: bool) -> &'static str {
-    static DEVELOPMENT: LazyLock<String> = LazyLock::new(|| build_checked_value_source(false));
-    static RELEASE: LazyLock<String> = LazyLock::new(|| build_checked_value_source(true));
-    if release_build {
-        RELEASE.as_str()
-    } else {
-        DEVELOPMENT.as_str()
-    }
+fn link_helpers(release: bool) -> Vec<Cow<'static, str>> {
+    prepared_sources()
+        .iter()
+        .zip(FILES)
+        .map(|(&source, &file)| {
+            if std::ptr::eq(file, overflow_file()) {
+                Cow::Owned(source.replace(
+                    "__MOTH_INT_OVERFLOW__",
+                    &error_result_source(BuiltinErrorCode::IntOverflow),
+                ))
+            } else if source.contains("__MOTH_MESSAGE_FIELD__") {
+                Cow::Owned(
+                    source
+                        .replace(
+                            "__MOTH_MESSAGE_FIELD__",
+                            &builtin_error_message_js_field_name(release),
+                        )
+                        .replace(
+                            "__MOTH_CODE_FIELD__",
+                            &builtin_error_code_js_field_name(release),
+                        ),
+                )
+            } else {
+                Cow::Borrowed(source)
+            }
+        })
+        .collect()
 }
 
-fn build_checked_value_source(release_build: bool) -> String {
-    let message_field = builtin_error_message_js_field_name(release_build);
-    let code_field = builtin_error_code_js_field_name(release_build);
-    // The shared helper is outside the individual modules' runtime scopes. It constructs the
-    // same builtin Error representation directly, reinterpreting the I32 input bits as U32.
-    format!(
-        r#"function __moth_scalar_checked_value(ok, code, value) {{
-    if (ok) {{ return {{ tag: "ok", value }}; }}
-    return {{ tag: "err", value: {{ {message_field}: "unavailable", {code_field}: code >>> 0 }} }};
-}}"#
-    )
-}
-
-pub(super) fn scalar_javascript_helpers() -> impl Iterator<Item = CoreJsHelper> {
-    // Profile variants only differ in their builtin Error field identifiers.
-    ADAPTERS.into_iter().map(|adapter| CoreJsHelper {
-        name: adapter.runtime_helper(),
-        source: helper_source(adapter, false),
-    })
-}
-
-/// Deduplicates emitted scalar adapter demands without keeping registry-local IDs.
+/// One bit per file, independent of issuing registry, alias or concrete tuple.
 #[derive(Default)]
-pub(crate) struct ScalarHelperDemands(u8);
+pub(crate) struct ScalarHelperDemands(u64);
 
 impl ScalarHelperDemands {
-    /// Records a scalar reference from its issuing registry. Only non-scalar references
-    /// may proceed to the HTML builder's external glue inventory.
     pub(crate) fn record_reference(
         &mut self,
         registry: &ExternalPackageRegistry,
@@ -74,30 +59,44 @@ impl ScalarHelperDemands {
         let Some(adapter) = registry.scalar_js_adapter(id) else {
             return false;
         };
-        self.0 |= Self::bit(adapter);
+        self.require(adapter.file());
         true
     }
 
-    /// Emits the required adapters once in the scope shared by all linked JS modules.
+    fn require(&mut self, file: &ScalarJsFile) {
+        const { assert!(FILES.len() <= u64::BITS as usize) };
+        let index = FILES
+            .iter()
+            .position(|candidate| std::ptr::eq(*candidate, file))
+            .expect("validated scalar implementations belong to the closed manifest");
+        let bit = 1 << index;
+        if self.0 & bit == 0 {
+            self.0 |= bit;
+            for dependency in file.imports {
+                self.require(dependency);
+            }
+        }
+    }
+
+    /// Isolated modules also use the shared Error constructors when they demand no scalar file.
     pub(crate) fn emit_shared(&self, output: &mut String, release_build: bool) {
-        for adapter in self.adapters() {
-            output.push_str(helper_source(adapter, release_build));
+        output.push_str(error_constructor_source(release_build));
+        for source in self.sources(release_build) {
+            output.push_str(source);
             output.push('\n');
         }
     }
 
-    fn adapters(&self) -> impl Iterator<Item = ScalarJsAdapter> + '_ {
-        ADAPTERS
-            .into_iter()
-            .filter(|&adapter| self.0 & Self::bit(adapter) != 0)
-    }
-
-    fn bit(adapter: ScalarJsAdapter) -> u8 {
-        match adapter {
-            ScalarJsAdapter::Second => 1 << 0,
-            ScalarJsAdapter::TryValue => 1 << 1,
-            ScalarJsAdapter::CheckedValue => 1 << 2,
-        }
+    fn sources(&self, release_build: bool) -> impl Iterator<Item = &'static str> {
+        let mut bits = self.0;
+        std::iter::from_fn(move || {
+            if bits == 0 {
+                return None;
+            }
+            let index = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            Some(sources(release_build)[index].as_ref())
+        })
     }
 }
 
@@ -109,10 +108,15 @@ impl JsEmitter<'_> {
         let registry = self.config.external_package_registry.as_ref();
         let mut demands = ScalarHelperDemands::default();
         for &id in &self.referenced_external_functions {
+            if self.config.external_module_export_glue_enabled
+                && registry.scalar_wat_adapter(id).is_some()
+            {
+                continue;
+            }
             demands.record_reference(registry, id);
         }
-        for adapter in demands.adapters() {
-            self.emit_javascript_source(helper_source(adapter, !self.config.pretty));
+        for source in demands.sources(!self.config.pretty) {
+            self.emit_javascript_source(source);
         }
     }
 }

@@ -105,12 +105,15 @@ struct PendingProvider {
     pending_bindings: Vec<(Option<PathId>, DiagnosticDraft)>,
 }
 
-enum DependencyScope<'a> {
+enum DependencyScope<'a, 'resources> {
     Directory(DirectoryDependencyResolution<'a>),
-    Synthetic(&'a mut SyntheticBoundaries, &'a mut Vec<PendingProvider>),
+    Synthetic(
+        &'a mut SingleFileReferenceResolver<'resources>,
+        &'a mut Vec<PendingProvider>,
+    ),
 }
 
-struct ProviderCapableDependencyInput<'a> {
+struct ProviderCapableDependencyInput<'a, 'resources> {
     dependency_path: PathId,
     dependency_span: Option<SourceSpan>,
     clause_kind: DependencyClauseKind,
@@ -119,7 +122,7 @@ struct ProviderCapableDependencyInput<'a> {
     canonical_file: &'a Path,
     project_path_resolver: &'a ProjectPathResolver,
     path_fork: &'a mut PathInternerFork,
-    scope: DependencyScope<'a>,
+    scope: DependencyScope<'a, 'resources>,
     string_table: &'a mut StringTable,
 }
 
@@ -309,6 +312,7 @@ fn traverse_reachable_source_files(
         string_table,
         path_fork,
         provider_sources,
+        imports.external_imports.resolution_table,
         failure,
         &mut resolved_file_references,
         &mut source_package_dependencies,
@@ -422,7 +426,7 @@ fn walk_reachable_sources(
             let mut resolved_by_path = FxHashMap::default();
             let mut context = ReachableDependencyContext {
                 imports,
-                boundaries: &mut file_reference_resolver.boundaries,
+                file_reference_resolver,
                 provider_sources,
                 namespace_set,
                 canonical_file: &canonical_file,
@@ -607,8 +611,8 @@ enum SyntheticDependencyResolution {
 }
 
 /// Borrowed services shared by every authored dependency of one reachable source.
-struct ReachableDependencyContext<'a, 'state, 'external> {
-    boundaries: &'a mut SyntheticBoundaries,
+struct ReachableDependencyContext<'a, 'state, 'external, 'resources> {
+    file_reference_resolver: &'a mut SingleFileReferenceResolver<'resources>,
     imports: &'a mut SyntheticImports<'state, 'external>,
     provider_sources: &'a mut ProviderOwnedSourceStaging,
     namespace_set: &'a ModuleNamespaceSet,
@@ -629,7 +633,7 @@ struct ReachableDependencyContext<'a, 'state, 'external> {
     reason = "synthetic dependency resolution keeps the shared walk services, the authored provider path and kind, and the mutable tables/accumulators separate"
 )]
 fn process_reachable_authored_dependency(
-    context: &mut ReachableDependencyContext<'_, '_, '_>,
+    context: &mut ReachableDependencyContext<'_, '_, '_, '_>,
     provider: &RetainedDependencyPath,
     clause_kind: DependencyClauseKind,
     string_table: &mut StringTable,
@@ -653,7 +657,7 @@ fn process_reachable_authored_dependency(
                     project_path_resolver: context.project_path_resolver,
                     path_fork,
                     scope: DependencyScope::Synthetic(
-                        context.boundaries,
+                        context.file_reference_resolver,
                         &mut context.imports.providers,
                     ),
                     string_table,
@@ -693,7 +697,7 @@ fn process_reachable_authored_dependency(
                     DependencyPolicyAction::QueueLocal => {
                         let resolved = match resolve_via_filesystem(
                             provider,
-                            context.boundaries,
+                            &mut context.file_reference_resolver.boundaries,
                             context.canonical_file,
                             path_fork,
                             context.project_path_resolver,
@@ -967,7 +971,7 @@ fn resolve_module_root_bare_dependency(
         .map_err(SourceDiscoveryError::from)
 }
 fn handle_provider_capable_dependency(
-    input: ProviderCapableDependencyInput<'_>,
+    input: ProviderCapableDependencyInput<'_, '_>,
     provider_sources: &mut dyn ProviderSourceRegistrar,
     external_imports: &mut ExternalImportDiscoveryState<'_>,
 ) -> Result<DependencyPolicyAction, SourceDiscoveryError> {
@@ -1088,9 +1092,12 @@ fn handle_provider_capable_dependency(
                         dependency_span,
                         string_table,
                     )?,
-                DependencyScope::Synthetic(boundaries, providers) => {
-                    let target =
-                        resolve_provider_target_via_filesystem(&request, boundaries, string_table)?;
+                DependencyScope::Synthetic(file_reference_resolver, providers) => {
+                    let target = resolve_provider_target_via_filesystem(
+                        &request,
+                        file_reference_resolver,
+                        string_table,
+                    )?;
                     providers.push(PendingProvider {
                         consumer: canonical_file.to_owned(),
                         target,

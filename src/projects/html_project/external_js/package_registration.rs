@@ -15,8 +15,9 @@ use crate::compiler_frontend::external_packages::{
     ExternalReturnSlot, ExternalSignatureType, ExternalSuspension, ExternalTypeSpec,
     external_never, external_returns,
 };
+use crate::projects::html_project::annotation_signature::{ParsedReturnClause, ParsedSignature};
 use crate::projects::html_project::external_js::parser::parsed_js_module::{
-    ParsedJsFunction, ParsedJsModule, ParsedReturnClause, ParsedSignature,
+    ParsedJsFunction, ParsedJsModule,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use std::collections::HashMap;

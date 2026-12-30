@@ -37,7 +37,8 @@ pub use ids::*;
 pub use registry::*;
 pub(crate) use scalar_bindings::{
     SCALAR_ADAPTER_VERSION, ScalarBindingContract, ScalarBindingMapping, ScalarBindingTarget,
-    ScalarJsAdapter, ScalarJsImplementation, ScalarPhysicalIdentity, ScalarWasmProjection,
+    ScalarJsAdapter, ScalarJsImplementation, ScalarMappings, ScalarPhysicalIdentity,
+    ScalarWasmProjection,
 };
 pub use symbol_path::*;
 

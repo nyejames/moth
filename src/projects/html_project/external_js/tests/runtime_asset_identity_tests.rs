@@ -55,6 +55,7 @@ fn resolve_widget_via_provider(
             .expect("fixture logical JS path should be portable");
     let request = ExternalImportRequest {
         import_path: format!("@{}", logical_source_path.as_str()),
+        binding_scope: None,
         logical_source_path,
         canonical_source_path,
         source_span: None,

@@ -16,53 +16,25 @@ an explicit dependency clause.
 ### Current-state capsule
 
 ```text
-STATUS: the accepted scalar expansion is delivered. The main roadmap controls when package work resumes.
-CURRENT_SLICE: `fast_hypot` delivered as the only justified fast counterpart
-BLOCKERS: Math folding needs an accepted compile-time F64 precision and numeric-failure contract
-NEXT_ACTION: preserve the constants and finite guards through the four-function generic cutover, then verify remaining Wasm coverage
+STATUS: the scalar expansion and four file-backed generic functions are delivered. The main roadmap controls resumption.
+CURRENT_SLICE: `min`, `max`, `clamp` and `abs` use trusted `NUMERIC` bindings
+BLOCKERS: direct Wasm needs validated adapters. Math function folding needs an accepted compile-time precision and failure contract
+NEXT_ACTION: preserve the delivered contracts and select any further operation or precision from real package use
 ```
 
-Math was activated ahead of `@core/random`, `@core/time` and the queued `@core/text` v1 slice because
-its existing surface needs no new compiler capability: every function is already registered, lowers
-through the existing inline JS path and uses the shared finite-result boundary. The umbrella
-tracker records that reason.
+Math was activated ahead of `@core/random`, `@core/time` and the queued `@core/text`
+v1 slice because the original scalar expansion needed no new compiler capability.
 
 ## Current surface
 
-Thirty-two functions and six constants are registered, all on the existing external ABI. The
-canonical reference owns the signature table and the numerical contract; the
-implementation-relevant facts are:
-
-- `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `log`, `log2`, `log10`, `log1p`, `exp`, `expm1`,
-  `sqrt`, `cbrt`, `abs`, `floor`, `ceil`, `round`, `trunc`, `sinh`, `cosh`, `tanh`, `asinh`,
-  `acosh`, `atanh` are unary; `atan2(y, x)`, `pow(base, exponent)`, `hypot(x, y)`, `fast_hypot(x, y)`, `min(a, b)`,
-  `max(a, b)` are binary; `clamp(x, min, max)` is ternary.
-- Every parameter and result has exact Moth `F64` and ABI `F64`, positional-only arguments, shared access and a fresh result. No function declares an error channel.
-- The current compiler registers `PI`, `TAU`, `E`, `SQRT_2`, `LN_2` and `LN_10` as compile-time `F64` constants that fold into
-  expressions and produce no runtime lookup.
-- Each regular function lowers to one `ExternalJsLowering::InlineExpression` over the host `Math`
-  object; `clamp` lowers to `Math.min(Math.max(x, min), max)`. `fast_hypot` lowers to the
-  demand-only helper in `src/backends/js/package_bindings/core/math.rs`, which binds each argument
-  once.
-- No function has a Wasm lowering, so HTML-Wasm rejects any reachable Math call before lowering.
-
-### Accepted source-name cutover
-
-The final naming contract exposes `pi`, `tau`, `e`, `sqrt_2`, `ln_2` and
-`ln_10`. All ordinary Moth value constants use `snake_case`. The coordinated
-source cutover changes registrations, imports, aliases and executable cases
-together, without compatibility aliases. Preserve each exact F64 value and
-host implementation identity. The uppercase source names in the current
-inventory and recorded evidence below describe the pre-cutover compiler.
-They do not override the [canonical Math contract](../../../docs/packages/core/math/math.mtf).
+The [Math reference](../../../docs/packages/core/math/math.mtf) owns the signatures
+and numerical contract. Of the thirty-two functions, `min`, `max`, `clamp` and
+`abs` share one exact `NUMERIC` type per call and only `abs` declares `Error!`.
+The remaining twenty-eight functions keep their F64 contracts. All calls use
+positional arguments and shared inputs. The six lowercase constants still fold as
+F64 without a runtime lookup or uppercase aliases.
 
 ### Numeric checkpoint handoff
-
-The delivered exact numeric migration gives every current Math constant, parameter
-and result F64. It preserves the homogeneous registration loop, foreign F64 ABI,
-six constants, thirty-one functions, inline expressions, access modes, arities
-and declared error contracts. Earlier Float/profile evidence in the delivered
-phase records below remains historical, not the current signature.
 
 Preserve radians, domain restrictions, exact identities, approximation bounds,
 clamp composition, the package's positive-infinity `round` tie rule, signed-zero
@@ -76,22 +48,27 @@ validation, valid returned Error identity, code 304 and documented builtin
 Error! recovery versus fatal-guard delivery. Authored safety catch does not
 manufacture recoverable failure or catch a fatal guard.
 
-The file-backed provider work owns generic `min`, `max`, `clamp` and `abs`
-over `NUMERIC`, following scalar-parametric registration. All four preserve
-one exact input type. Only `abs` declares `Error!`, including for unsigned,
-float and Dec instances. Cover signed minimum overflow and migrate every
-caller. Keep all other functions and constants on their F64 contracts.
-Per-width overloads and general Math constant evaluation remain deferred. A cast wrapper around F64 adds no native lower-precision Math
-support. Wasm scalar arithmetic alone does not implement these helpers.
+Keep `abs`'s declared slot even for instances whose magnitude always fits.
+Signed minimum overflow is a recoverable numeric `Error`, not a trap or
+a finite-result integrity guard. Preserve authored propagation and recovery
+in source wrappers. Don't split the four operations into per-width overloads.
 
 ## Implementation notes
 
 ### Registration shape
 
-`src/builder_surface/core_packages/math.rs` owns one package-local table plus a registration loop.
-Each row states its lowering and trusted numeric contract. Every row still shares the F64 signature.
-Extend the spec only when signatures actually diverge - an error channel, a non-F64 parameter or
-const-eval metadata - and keep it package-local, not a cross-Core registration framework.
+`src/builder_surface/core_packages/math.rs` owns the public declarations and
+trusted contracts. The unchanged F64 functions use compact inline lowerings
+or the demand-only `fast_hypot` helper. The four generic operations use
+private JavaScript and WAT sources under `src/builder_surface/core_packages/scalar/math/`.
+Source typing fixes the exact instance. The registered mapping selects its
+physical adapter for the target, not the host annotation. The shipped sources
+are embedded in the compiler, not resolved as project dependencies.
+
+Use the registered result-provenance facts when a Dec result keeps an
+operand's backing after the original argument binding ends. That contract
+doesn't alias the argument's writable cell or give ordinary host code
+retention rights.
 
 ### Finite-result boundary
 
@@ -102,15 +79,21 @@ or throws the same message directly. The latter covers entry, no-slot and custom
 and trusted fast callees even in a declared `Error!` caller. Both check the raw Number type
 before rounding and finiteness after rounding.
 
-Keep the shared finite guard. The later `abs` error slot belongs to signed
-minimum overflow. Do not add a recoverable error slot to model a finite guard.
+Keep the shared finite guard distinct from the declared overflow channel of
+`abs`. Don't add an `Error!` slot to the other Math functions to model a guard.
 
 ### Target support
 
-`src/backends/external_package_validation.rs` rejects the first reachable external call without a
-lowering for the selected target, with `MOTH-RULE-0058`. Math relies on that path; an unreachable
-Math call in a Wasm build stays legal. Keep scalar WAT assets distinct from general Wasm lowering.
-Test the actual execution route for each supported instance.
+HTML-JS calls real Wasm selection exports for `I32`, `U32`, `I64`, `U64`,
+`F32` and `F64` through builder-owned assets. JavaScript supplies the other
+selection instances and every `abs` instance, and supports standalone JS
+without the WAT asset route. See the canonical Math reference for the target
+matrix.
+
+Direct HTML-Wasm still rejects reachable Math calls without an adapter
+(`MOTH-RULE-0058`). Unreachable calls don't impose that target requirement.
+A native scalar carrier doesn't supply the missing Dec representation or
+recoverable `Error!` ABI. Test the route actually selected.
 
 ### Constant evaluation boundary
 
@@ -255,13 +238,15 @@ examples and the nearest-`Float` constant rule.
 
 ### How coverage now rests on the contract
 
+The [file-backed binding ledger](../../evidence/file-backed-js-wat-and-core-math.md) separates executed JS and hosted Wasm cases from direct-target rejections. It also records the cost of the `abs` migration and hosted selection together.
+
 Two properties are worth remembering when the contract next changes. The radian bounds in
 `core_math_basic_functions` and `core_math_transcendental_functions` are satisfiable only under
 radians, so a non-radian decision would invalidate them rather than merely loosen them. And exact
 values survive in three groups, only the first of which the reference promises:
 
 - the six constants and the five named identities, which the precision statement promises exactly,
-  including the folded `PI / 2.0` artifact decimal asserted by
+  including the folded `pi / 2.0` artifact decimal asserted by
   `core_math_external_constants_const_context`, `core_math_direct_selection_dependency` and
   `namespace_binding_external_package_success`;
 - the sign, selection and rounding functions - `abs`, `min`, `max`, `clamp`, `floor`, `ceil`,
@@ -285,15 +270,19 @@ Every other approximating sample is a bounded comparison.
 - No case exercises `pow`'s restricted domains. The contract states them, and the non-finite lane
   they fail through is owned generically by `core_math_float_boundary_validation`.
 
-### Other extensions
+### Open extensions
 
-- A Wasm lowering set, owned by the mixed-backend work and requiring an accepted numerical contract rather than a JS transliteration.
-- Compile-time folding once the Core const-eval prerequisite and a precision contract exist.
-- Preserve delivered exact F64 constants, rounding and shared finite-boundary coverage through the four-function generic cutover. Additional generic functions require a separate design.
-- `ExternalConstantDef::data_type` is registered but never read by production code, so a constant's
-  declared ABI type is unenforced: mutating `PI`'s type survives the whole suite. Either the field
-  gains a consumer in the constant path or it should go; the owner is the external-package registry,
-  not this package.
+- Select additional generic Core algorithms from real package use, without assuming
+  every existing Math function benefits from parameterisation.
+- Consider F16, F32 or Dec variants of the remaining Math functions only after
+  deciding their accuracy, rounding and failure contracts. Casting into or out
+  of F64 doesn't deliver a native lower- or higher-precision implementation.
+- Decimal constants and approximate decimal algorithms need their own precision
+  contracts and implementations, not an F64 round trip.
+- Direct Wasm mappings belong to mixed-backend work. Preserve the distinction
+  between an accepted numerical contract and a mechanical translation of host JS.
+- Compile-time evaluation needs an accepted precision and failure contract as
+  described above.
 
 ## Longer-term candidates
 
@@ -304,11 +293,11 @@ Every other approximating sample is a bounded comparison.
 
 ## Previous blockers and rejected approaches
 
-- Reject adding `Error!` to Math signatures: the shared exact external binary-float boundary already owns numeric
-  failure, and a fallible signature would change the accepted contract.
+- Don't add `Error!` to unchanged F64 signatures solely to model the shared
+  binary-float integrity boundary. `abs` has a separate declared overflow contract.
 - Reject a Math-specific finite-result guard duplicating `__moth_float_validate`.
-- Reject a Math runtime helper module, registration macro DSL or unary/binary dispatch hierarchy for
-  trivial inline scalar calls.
+- Don't add helpers, registration DSLs or dispatch hierarchies for trivial
+  inline scalar calls. The file-backed generic kernels have a separate purpose.
 - Reject golden or exact-decimal assertions for unspecified semantics, which would silently promote
   host behaviour to contract.
 - Reject variadic external signatures to mirror host variadic functions.
@@ -319,7 +308,11 @@ Primary owners:
 
 | Contract | Owner |
 |---|---|
-| Runtime behaviour of the 18 originally registered functions, plus the `round` tie rule, the reversed-bound `clamp` result and the four `atan2` quadrants | `tests/cases/core_math_basic_functions` |
+| Original operation contracts, the `round` tie rule and `atan2` quadrants | `tests/cases/core_math_basic_functions` |
+| Exact generic instances, decimal retention and reversed `clamp` bounds | `tests/cases/core_math_generic_{integers,floats,decimals}_runtime` |
+| Signed minimum overflow and required `abs` handling | `tests/cases/core_math_abs_signed_overflow` and `tests/cases/core_math_abs_*_unhandled` |
+| Source-package wrappers and distinct exact types | `tests/cases/core_math_wrapper_packages` and `tests/cases/core_math_conflict_*` |
+| Actual WAT selection exports and pre-lowering capability refusals | HTML runtime-glue Wasm tests and `tests/cases/core_math_target_*` |
 | Runtime behaviour of the 13 functions added by the expansion, including the overflow-avoiding `hypot` sample | `tests/cases/core_math_transcendental_functions` |
 | Values of the six constants | `tests/cases/core_math_constants`, which compares each symbol with its exact nearest `F64` and reports one labelled boolean per constant, so a swapped registration fails |
 | Inline lowering shape | `tests/cases/core_inline_expression_lowering`, plus the `sqrt` and `exp` forms in `tests/cases/core_math_float_boundary_validation` |
@@ -334,13 +327,11 @@ deterministic pass or fail; exact rendered output is reserved for the three grou
 Every function needs at least one sample that no plausible mis-registration survives, which means a
 fixed point such as `asinh(0)` or `cosh(0)` is never the only sample for its function.
 
-When migrating these owners, preserve every existing mathematical assertion
-and classify old Float32-specific cases before retiring them. Math's final
-constants/results use F64. Preserve exact versus approximate assertions and
-shared finite-boundary recovery with U32 error codes without changing declared
-Math error slots. General exact float boundary coverage belongs to shared
-numeric tests, not fabricated Math overloads. Current evidence below predates
-the exact migration.
+Preserve exact versus approximate assertions, the F64 constant identities
+and the shared finite boundary with U32 error codes. Generic results retain
+their selected type. General exact-float boundary coverage belongs to shared
+numeric tests, not additional Math overloads. The evidence below predates
+the exact numeric and generic cutovers.
 
 Historical slice validation record (not current-state evidence): the expansion could not close the
 mandatory `just validate` gate at that checkpoint. After that branch merged the published

@@ -112,8 +112,8 @@ This programme owns:
 - `@builder/web/graphics` WebGL2 package design, binding prerequisites and implementation
 - `@core/html` building blocks and `@core/css` inline styles for templates
 - one newly accepted Core package, `@core/json`, after its own design checkpoint
-- JavaScript runtime implementations plus compiler-owned Rust semantic functions for Core constant
-  evaluation where the delivered evaluator contract permits them
+- JavaScript runtime implementations and reuse of validated scalar WAT adapters where available,
+  plus compiler-owned Rust semantic functions where the Core evaluator contract permits them
 - living package implementation plans created when each package becomes active
 - package and project-builder progress tracking
 - integration-first regression coverage for package behaviour
@@ -191,11 +191,12 @@ surface rather than mechanically clone every JavaScript method.
 
 ### Numeric checkpoint coordination
 
-Ordinary default-language APIs now use I32 counts/indices, U32 unsigned
-contracts and F64 binary-float contracts. Core Math starts with F64-only signatures. Preserve
-foreign signatures that already declare exact widths. A foreign ABI carrier
-does not redefine the Moth semantic type. The accepted annotated JavaScript
-subset is I32/I64/U32/U64/F32/F64, not all eleven language numeric types.
+Ordinary default-language APIs use I32 counts/indices, U32 unsigned
+contracts and F64 binary-float contracts. Preserve foreign signatures
+that already declare exact widths. An ABI carrier does not redefine the
+Moth type. Ordinary JavaScript annotations accept I32/I64/U32/U64/F32/F64
+as numeric slots. The wider trusted Core Math surface does not expand that
+foreign profile.
 
 Package constants, Core folding and runtime conversion consume exact numeric
 identities with no semantic profile selection. Reuse shared direct rounding,
@@ -212,9 +213,8 @@ Argument-nested calls do not inflate that count. Fatal integrity guards
 remain fatal unless their documented builtin Error! boundary provides a route.
 
 Byte remains distinct without arithmetic and Dec retains exact scale
-semantics. Wasm scalar support does not imply a Dec runtime, collection
-runtime or lowering for every Core host function. Numeric migration adds
-no Wasm capabilities.
+semantics. Neither scalar Wasm support nor an HTML-JS-hosted WAT asset
+implies a Wasm Dec runtime, collection runtime or direct Core lowering.
 
 Error.code already uses U32. Preserve code values, messages and the shared
 constructor/helper representation, including codes above I32::MAX. Explicit
@@ -223,22 +223,22 @@ identifiers and the MON Rust error-code enum remain unchanged.
 
 A parallel package slice touching these shared owners coordinates its boundary
 and adopts the completed migration. It does not create a temporary cast adapter,
-private numeric evaluator or signed-error compatibility lane. Byte operations
-beyond the accepted primitive are not designed here. A Core package for bitwise
-or byte operations remains undecided rather than an implied programme commitment.
+private numeric evaluator or signed-error compatibility lane. The language owns
+fixed-width byte methods. The main roadmap separately sequences the
+`@core/bytes` source utilities without resuming other package work.
+Bitwise operations remain undecided.
 
 Structural traits let packages request common fields and public methods on
 independently defined types. Never register a conformance, infer a builtin
 effect from a method name or publish a negative relationship. Use `length()`
 for collections and maps after the structural migration.
 
-Later generics and type-parametric Core binding work gives each reusable parameter one explicit
-limit at every visibility. Use `Item = {}` when the contract needs no operations, a closed numeric
-family for numeric capabilities or a visible trait for its requirements. That work also forwards
-an already concrete expected type into a nested generic call. Use the canonical operator table,
-including fixed-integer `/ -> F64`, binary-float `//` rejection, unsigned/Byte negation rejection
-and Dec scale, integer-mixing and `I32` exponent exceptions. Keep body-inferred
-capabilities, operator overloading and conditional error signatures outside that work.
+Source generics give each parameter one explicit limit. Use `Item = {}`
+when the contract needs no operations, a closed numeric family for arithmetic
+or a visible trait for its requirements. Package code can use source generics
+or consume a trusted scalar-parametric Core binding. Neither route grants
+body-inferred limits, operator overloading or conditional error signatures.
+Use the canonical generics and operator references for exact rules.
 
 ### Final shape or defer
 
@@ -261,8 +261,10 @@ function project.
 
 ### Implementation form
 
-Portable Core packages keep semantic registration in the existing Core package owners. Their
-JavaScript implementations stay in the JavaScript package-binding or runtime path.
+Portable Core packages keep semantic registration in the existing Core package owners.
+Private, shipped JavaScript or WAT files can implement a validated registration
+mapping, as Core Math does. File backing doesn't change package origin, public
+identity or the trust of an ordinary foreign annotation.
 
 The compiler-owned Core constant evaluator can use small Rust semantic
 implementations owned by deterministic Core packages. Those Rust functions and runtime
@@ -273,9 +275,9 @@ of creating package-local callback registries.
 Web Builder packages may use self-contained annotated JavaScript assets when they model real host
 bindings, as `@builder/web/canvas` does.
 
-Do not move Core APIs into annotated JavaScript merely because JavaScript is currently their only
-implementation. Do not introduce a common abstraction over both forms until real repeated code
-proves that it reduces complexity.
+Keep Core's public contracts in trusted registration rather than deriving them
+from host annotations. Leave compact inline lowerings in place when moving them
+to files gives no benefit.
 
 ### Completion target
 
@@ -510,9 +512,10 @@ materially safer to implement. Record the reason in the tracker rather than sile
 | Order | Work item | Living plan | Current state | High-level v1 target |
 |---|---|---|---|---|
 | 0 | Package foundations | this plan | Implementation merged. The main roadmap owns resumption and each slice retains its capability gates | Remove speculative package kinds, enforce terminology and add the first-party dependency guard |
+| Serial | `@core/bytes` | [core-bytes.md](./core-bytes.md) | Queued directly after fixed-width byte methods under the main roadmap, independent of the programme pause | Read a byte range with a cursor, append independent bytes, align offsets and pad with zeroes in ordinary Moth |
 | 1 | `@core/text` | [core-text.md](./core-text.md) | v1 designed and queued with native result slots and core constant evaluation available; pre-checkpoint hardening of the five shipped functions delivered | Add scalar-aware inspection and slicing, exact location/counting, Unicode-whitespace trimming and literal replacement without temporary ABI-shaped APIs |
 | 2 | `@core/random` | `core-random.md` | TODO: create when activated | Complete common scalar random generation and specify portable observable rules while allowing unpromised generator identity to differ by backend |
-| 3 | `@core/math` | [core-math.md](./core-math.md) | Activated ahead of order 2 because its existing surface needs no new compiler capability; current-surface coverage, registration cleanup and the accepted scalar expansion with its published numerical contract are delivered; F64-only exact migration pending | Preserve all six constants, thirty-one helpers, their mathematical contracts and shared finite-result boundaries |
+| 3 | `@core/math` | [core-math.md](./core-math.md) | Activated ahead of order 2 because its existing surface needed no new compiler capability. The scalar expansion and four file-backed `NUMERIC` operations are delivered | Preserve the six constants, remaining F64 functions and shared finite-result boundary. Select further generic operations from real package use |
 | 4 | `@core/time` | [core-time.md](./core-time.md) | v1 delivered: the semantic contract is published, the four defects it exposed are corrected and the accepted Duration and Timestamp arithmetic is registered and covered | Complete the common Duration, TimeMark and Timestamp slice, then stop before an unreviewed civil-time or time-zone design |
 | 5 | `@builder/web/canvas` | [canvas README](../../../../packages/builder/web/canvas/README.md) | README seeded from accepted direction and the deferred notes formerly in `canvas.js`; expansion not started | Expand drawing, state, path, transform, text, image and pixel workflows deeply enough to support substantial visual stress-test programs |
 | 5a | `@core/html` and `@core/css` | [html.md](./html.md) | Accepted design, blocked and paused | Compose HTML elements and inline styles through ordinary MothSource templates. Complete the roadmap's HTML template prerequisite gate before activation. Runtime canvas wrappers stay in `@builder/web/canvas` |
@@ -553,11 +556,12 @@ API needs its own accepted signature and range contract.
 
 #### `@core/math`
 
-Start with an inventory because the package is already broad. Add common omissions, not specialised
-numeric subfields. Preserve the F64 baseline until the file-backed provider work delivers
-`min`, `max`, `clamp` and uniformly fallible `abs` over `NUMERIC`. Reuse the
-preceding scalar binding contract. Do not add per-width overloads. Package-specific `round` and approximation rules
-remain in the Math reference rather than inheriting cast or Dec rounding.
+`min`, `max`, `clamp` and `abs` now use one trusted `NUMERIC` parameter
+per call and private file-backed implementations. `abs` still needs explicit
+error handling at every call. The other functions and six constants keep
+their F64 contracts. Use the Math reference for rounding and approximation,
+the progress matrix for target support and the living companion for open
+precision and package opportunities. Don't add per-width overloads.
 
 #### `@core/time`
 
@@ -634,7 +638,7 @@ commitments.
 Likely Core candidates:
 
 - structured data formats beyond the accepted JSON work
-- portable text and binary encoding after its own API design. Delivered Byte is a primitive prerequisite, not an accepted encoding/bitwise package surface
+- portable text encodings and structured binary formats beyond the fixed-width methods and Core byte utilities
 - URL and URI parsing and construction
 - richer text pattern search, with regular expressions considered only after semantics are chosen
 - networking and HTTP after async, task and host-capability design
@@ -835,7 +839,9 @@ depends on was published in the canonical reference before any of it was impleme
 assertion rests on a published sentence. The three assertions that still fixed an approximating
 result to an exact decimal - `cbrt(27)`, `hypot(3, 4)` and the aliased `exp(1.0)` - became bounded
 comparisons after an external pause review, so no exception survives.
-A Wasm lowering set and const-eval folding remain open, each needing its own accepted decision.
+This expansion predates the delivered parametric bindings. Direct Wasm
+lowering and Math function folding remain open. The HTML-JS-hosted scalar
+WAT kernels are a separate execution route.
 
 Mandatory closeout: full phase gate plus finite-result, domain edge and integration coverage.
 
@@ -913,7 +919,7 @@ Stop the current package phase and request review when:
 - the public API would be shaped by a temporary JavaScript or ABI limitation
 - implementation needs a third-party dependency
 - a Core contract would expose backend-specific behaviour that was not deliberately accepted
-- work requires generic binding-backed functions or an independent shared numeric/ABI redesign
+- work needs a binding shape beyond the delivered scalar contract or an independent shared numeric/ABI redesign
 - work crosses into unstable diagnostic payload or source-layout representation
 - a compatibility wrapper would preserve a shared type already replaced upstream
 - source clauses begin acquiring packages

@@ -1,0 +1,15 @@
+@vendor/weighted.wat as scoring
+@alternate weighted_again
+
+argument {
+    label String, value I32 -> I32
+:
+    io.line(label)
+    return value
+}
+
+first = scoring.weighted_score(argument("first-left", 7), argument("first-right", -4))
+second = weighted_again(argument("second-left", -2), argument("second-right", 5))
+
+$runtime
+[:scores=[first]/[second]]

@@ -7,6 +7,7 @@
 
 use super::export_scanner::ExportScanner;
 use super::parsed_js_module::{JsDiagnosticKind, JsSourceSpan, ParsedRuntimeImport};
+use crate::compiler_frontend::external_packages::is_plain_js_identifier;
 
 enum ImportClause {
     Missing,
@@ -169,7 +170,7 @@ impl<'a> ExportScanner<'a> {
                     // Runtime named imports only accept ASCII identifier names. Unicode
                     // letters are valid JS identifiers, but they are not a supported
                     // `import { name }` clause for registered modules.
-                    if !is_plain_named_import_identifier(&name) {
+                    if !is_plain_js_identifier(&name) {
                         is_plain_named_list = false;
                     }
                     names.push(name);
@@ -313,18 +314,4 @@ impl<'a> ExportScanner<'a> {
         );
         self.skip_to_statement_end_for_module_loading();
     }
-}
-
-fn is_plain_named_import_identifier(name: &str) -> bool {
-    let mut characters = name.chars();
-    let Some(first) = characters.next() else {
-        return false;
-    };
-
-    if !first.is_ascii_alphabetic() && first != '_' && first != '$' {
-        return false;
-    }
-
-    characters
-        .all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '$')
 }

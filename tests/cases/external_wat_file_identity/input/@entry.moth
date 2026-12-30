@@ -1,0 +1,7 @@
+@score.wat score as first
+@html-wat/project/score.wat score as second
+@html-wat/project/bonus.wat score as third
+@bonus.wat score as fourth
+
+$runtime
+[:scores=[first()]/[second()]/[third()]/[fourth()]]

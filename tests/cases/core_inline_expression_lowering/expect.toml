@@ -3,6 +3,7 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
+rendered_output_contains_exactly_once = ["core inline clamp=5"]
 
 [[backends.html.artifact_assertions]]
 path = "index.html"
@@ -11,7 +12,6 @@ must_contain = [
     "Math.sin(",
     "Math.cos(",
     "Math.pow(2, 3)",
-    "Math.min(Math.max(5, 0), 10)",
     "(1.5 * 1000.0)",
     "1000.0",
 ]
@@ -24,3 +24,9 @@ must_not_contain = [
     "function __moth_time_duration_from_seconds(",
     "function __moth_time_timestamp_from_unix_milliseconds(",
 ]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm-helpers/math/f64.wasm"
+kind = "wasm"
+validate_wasm = true
+must_export = ["clamp"]

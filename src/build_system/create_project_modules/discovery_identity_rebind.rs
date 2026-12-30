@@ -100,7 +100,7 @@ pub(super) fn final_source_id(
         })
 }
 
-fn rebind_discovery_source_span(
+pub(super) fn rebind_discovery_source_span(
     span: &mut SourceSpan,
     source_ids: &SourceIdentityMap,
 ) -> Result<(), InfrastructureFailure> {

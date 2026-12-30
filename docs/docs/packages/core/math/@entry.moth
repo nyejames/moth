@@ -20,11 +20,12 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Core math
 
-    `@core/math` provides finite `F64` constants and functions for
-    trigonometry, powers and rounding. The generic selection and magnitude
-    examples illustrate the package design. Check
+    `@core/math` provides same-type numeric selection and magnitude, plus
+    `F64` constants and functions for trigonometry, powers and rounding. Use
+    `min`, `max` and `clamp` to select values, or `abs` to find a magnitude
+    and handle or propagate its error. See
     @../../../progress/packages-and-builders/ (Packages and Builders Progress)
-    for the signatures and targets you can run.
+    for current target support.
 ]
 
 [section:

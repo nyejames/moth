@@ -50,6 +50,8 @@ pub(crate) fn js_runtime_asset_identity(
         canonical_source_path,
         package_set_membership,
         asset_kind: String::from("js"),
+        wasm: None,
+        source_domain: None,
         source_span,
     })
 }

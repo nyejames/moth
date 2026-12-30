@@ -2111,6 +2111,7 @@ fn external_id_sort_key(id: &ExternalFunctionId) -> String {
         ExternalFunctionId::CollectionLength => "builtin:collection_length".to_owned(),
         ExternalFunctionId::Synthetic(id) => format!("synthetic:{id}"),
         ExternalFunctionId::UnmappedScalar(id) => format!("unmapped:{id:?}"),
+        ExternalFunctionId::NumericInstance(id) => format!("numeric:{id:?}"),
     }
 }
 

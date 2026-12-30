@@ -91,6 +91,93 @@ fn register_second(
 }
 
 #[test]
+fn core_math_numeric_instances_preserve_scale_aliases_and_declared_failure() {
+    let mut registry = ExternalPackageRegistry::new();
+    crate::builder_surface::core_packages::register_core_math_package(&mut registry);
+    let package = registry.get_package("@core/math").unwrap();
+    assert_eq!(package.function_ids.len(), 32);
+    assert_eq!(package.constant_ids.len(), 6);
+    for (name, arity, fallible) in [
+        ("min", 2, false),
+        ("max", 2, false),
+        ("clamp", 3, false),
+        ("abs", 1, true),
+    ] {
+        let (declaration, function) = registry
+            .resolve_package_function("@core/math", name)
+            .unwrap();
+        assert_eq!(
+            registry.scalar_limits(declaration),
+            Some(&[NumericFamily::Numeric][..])
+        );
+        assert_eq!(function.parameters.len(), arity);
+        assert_eq!(
+            function.numeric_contract,
+            trusted_numeric_contract(false, false, fallible)
+        );
+        assert_eq!(function.suspension, ExternalSuspension::Never);
+        let mut identities = std::collections::HashSet::new();
+        for scalar in FixedScalar::ALL
+            .into_iter()
+            .filter(|s| *s != FixedScalar::Byte)
+            .map(NumericScalar::Fixed)
+            .chain([0, 2, 256].map(|scale| NumericScalar::Number(NumberScale::new(scale).unwrap())))
+        {
+            let id = registry.scalar_instance_id(declaration, &[scalar]).unwrap();
+            assert!(identities.insert(id));
+            let concrete = registry.get_function_by_id(id).unwrap();
+            assert!(
+                concrete
+                    .parameters
+                    .iter()
+                    .all(|p| p.access_kind == ExternalAccessKind::Shared
+                        && p.language_type == signature(scalar))
+            );
+            let returns = concrete.return_contract.ordinary().unwrap();
+            assert_eq!(
+                returns.error,
+                fallible
+                    .then_some(ExternalSignatureType::BuiltinError)
+                    .as_ref()
+            );
+            assert_eq!(
+                returns.success,
+                &[ExternalReturnSlot::alias_args(
+                    signature(scalar),
+                    (0..arity).collect()
+                )]
+            );
+            assert_eq!(
+                registry
+                    .canonical_scalar_instance_identity(id)
+                    .unwrap()
+                    .arguments
+                    .as_ref(),
+                &[scalar]
+            );
+            assert!(registry.scalar_js_adapter(id).is_some());
+            assert!(registry.wasm_scalar_projection(id).is_none());
+            let clone = registry.clone();
+            assert_eq!(clone.scalar_instance_id(declaration, &[scalar]), Some(id));
+            assert!(std::ptr::eq(
+                clone.get_function_by_id(id).unwrap(),
+                concrete
+            ));
+        }
+        assert!(
+            registry
+                .scalar_instance_id(declaration, &[NumericScalar::Fixed(FixedScalar::Byte)])
+                .is_none()
+        );
+        assert!(
+            registry
+                .scalar_instance_id(declaration, &[I32, I64])
+                .is_none()
+        );
+    }
+}
+
+#[test]
 fn test_packages_expose_one_linked_declaration_and_private_exact_scalar_instances() {
     let ordinary = ExternalPackageRegistry::new();
     let registry = ordinary.clone().with_test_packages_for_integration();
@@ -449,7 +536,32 @@ fn ordinary_registration_cannot_copy_privileged_types_or_runtime_adapter_names()
     );
     decimal.lowerings = ExternalFunctionLowerings::default();
     let helper = descriptor(all.scalar_instance_id(declaration_id, &[I32]).unwrap());
-    for function in [descriptor(declaration_id), nested, error, decimal, helper] {
+    use crate::builder_surface::core_packages::scalar_files::{NumericKernel, ScalarWatAdapter};
+    let mut wrong_carrier = helper.clone();
+    let unsigned = ScalarWatAdapter::new(NumericKernel::Max, FixedScalar::U32).unwrap();
+    wrong_carrier.lowerings.js = Some(ExternalJsLowering::RuntimeFunction(unsigned.wrapper_name()));
+    let disguised = [
+        ExternalJsLowering::RuntimeFunction(" __moth_math_abs_i32".to_owned()),
+        ExternalJsLowering::RuntimeFunction("(__moth_scalar_second)".to_owned()),
+        ExternalJsLowering::InlineExpression("__moth_math_min(#0, #1)".to_owned()),
+        ExternalJsLowering::InlineExpression(r"__moth_math_m\u0069n(#0, #1)".to_owned()),
+    ]
+    .map(|lowering| {
+        let mut copy = helper.clone();
+        copy.lowerings.js = Some(lowering);
+        copy
+    });
+    for function in [
+        descriptor(declaration_id),
+        nested,
+        error,
+        decimal,
+        helper,
+        wrong_carrier,
+    ]
+    .into_iter()
+    .chain(disguised)
+    {
         let result = registry.register_function_in_package(
             package,
             ExternalFunctionId::Synthetic(77),
@@ -616,6 +728,78 @@ fn wasm_only_tuple_does_not_supply_a_js_adapter_or_expand_independent_limits() {
     assert!(registry.scalar_instance_id(id, &[F64, I32]).is_none());
     assert!(registry.scalar_instance_id(id, &[I32, I64]).is_none());
     assert!(registry.scalar_instance_id(id, &[I64, F64]).is_none());
+}
+
+#[test]
+fn numeric_kernel_rebases_across_different_registry_orders() {
+    let mut donor = ExternalPackageRegistry::new();
+    let mut recipient = ExternalPackageRegistry::new().with_test_packages_for_integration();
+    for registry in [&mut donor, &mut recipient] {
+        crate::builder_surface::core_packages::register_core_math_package(registry);
+    }
+    let source = declaration(&donor, "@core/math", "min");
+    let symbol = donor
+        .canonical_symbol_identity(ExternalSymbolId::Function(source))
+        .unwrap();
+    let Some(ExternalSymbolId::Function(target)) = recipient.resolve_canonical_symbol(&symbol)
+    else {
+        panic!("missing equivalent kernel declaration")
+    };
+    for scalar in [U64, NumericScalar::Number(NumberScale::new(256).unwrap())] {
+        let left = donor.scalar_instance_id(source, &[scalar]).unwrap();
+        let right = recipient.scalar_instance_id(target, &[scalar]).unwrap();
+        assert_ne!(left, right);
+        assert_eq!(
+            donor
+                .scalar_physical_identity(left, ScalarBindingTarget::Js)
+                .unwrap(),
+            recipient
+                .scalar_physical_identity(right, ScalarBindingTarget::Js)
+                .unwrap()
+        );
+        let concrete = recipient.get_function_by_id(right).unwrap();
+        assert_eq!(
+            concrete.return_contract.ordinary().unwrap().success[0].value_type,
+            signature(scalar)
+        );
+    }
+}
+
+#[test]
+fn numeric_kernel_admission_rejects_missing_provenance_and_error_channels() {
+    use super::super::ScalarMappings;
+    use crate::builder_surface::core_packages::scalar_files::NumericKernel;
+
+    let mut registry = ExternalPackageRegistry::new();
+    let package = registry
+        .register_package(CORE, PackageOrigin::Core)
+        .unwrap();
+    for kernel in [NumericKernel::Min, NumericKernel::Abs] {
+        let mut function = second_definition();
+        if kernel == NumericKernel::Abs {
+            function.parameters.pop();
+            function.return_contract = external_returns(
+                vec![ExternalReturnSlot::alias_args(
+                    ExternalSignatureType::NumericParameter(0),
+                    vec![0],
+                )],
+                None,
+            );
+        }
+        let result = registry.register_official_scalar_function(
+            TEST_BINDING,
+            package,
+            None,
+            function,
+            vec![NumericFamily::Numeric],
+            ScalarMappings::Numeric(kernel),
+        );
+        assert!(matches!(
+            result,
+            Err(ExternalRegistrationError::InvalidDefinition(_))
+        ));
+        assert!(registry.resolve_package_function(CORE, "second").is_none());
+    }
 }
 
 #[test]

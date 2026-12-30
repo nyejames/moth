@@ -865,6 +865,108 @@ impl BackendBuilder for RegisteredJsPackageBuilder {
 }
 
 #[test]
+fn wat_provider_output_conflict_keeps_import_sites_in_their_source_domains() {
+    use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
+
+    struct WithLibrary(PathBuf);
+    impl BackendBuilder for WithLibrary {
+        type Error = std::convert::Infallible;
+
+        fn frontend_surface(&self) -> BuilderSurface {
+            let mut surface = HtmlProjectBuilder::new().frontend_surface();
+            surface
+                .source_packages
+                .register_filesystem_root(
+                    "builder/test/library",
+                    self.0.clone(),
+                    PackageOrigin::Builder,
+                )
+                .unwrap();
+            surface
+        }
+
+        fn validate_project_config(
+            &self,
+            config: &Config,
+            strings: &mut DiagnosticStringBuilder<'_>,
+        ) -> Result<(), ProjectConfigError> {
+            HtmlProjectBuilder::new().validate_project_config(config, strings)
+        }
+
+        fn build_backend(
+            &self,
+            compilation: ProjectCompilation,
+            config: &Config,
+            profile: BuildProfile,
+            flags: &[Flag],
+            context: &mut BackendBuildContext<'_>,
+        ) -> Result<Project, BackendInvocationFailure<Self::Error>> {
+            HtmlProjectBuilder::new().build_backend(compilation, config, profile, flags, context)
+        }
+    }
+
+    // These are different files, even on case-insensitive hosts. Publishing them under
+    // the same site would conflate them, so the diagnostic must identify both clauses.
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().canonicalize().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let package = library.path().canonicalize().unwrap();
+    let source =
+        "(module\n;; @moth.sig score {-> I32}\n(func (export \"run\") (result i32) i32.const 42))";
+    fs::write(
+        project.join("@config.moth"),
+        "[in project_name:collision]\n",
+    )
+    .unwrap();
+    fs::write(
+        project.join("@entry.moth"),
+        "@local.wat score\n@builder/test/library bonus\n$runtime\n[:[score()] [bonus()]]\n",
+    )
+    .unwrap();
+    fs::write(project.join("local.wat"), source).unwrap();
+    fs::write(
+        package.join("@package.moth"),
+        "$export\n@Local.wat score as bonus\n",
+    )
+    .unwrap();
+    fs::write(package.join("Local.wat"), source).unwrap();
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let result = build_project(
+        &WithLibrary(package.clone()),
+        project.to_str().unwrap(),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {});
+    let reports = diagnosed_reports(&result);
+    let (report, diagnostic) = reports.iter().next().unwrap();
+    let context = DiagnosticRenderContext::for_report(report);
+    let mut locations = std::iter::once(diagnostic.primary_site())
+        .chain(diagnostic.durable_labels().map(|label| label.site))
+        .map(|site| {
+            let position = context
+                .site_position(site)
+                .expect("retained import position");
+            (
+                position.host_path.unwrap().to_owned(),
+                position.line.to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    locations.sort();
+    let mut expected = [
+        (project.join("@entry.moth"), "@local.wat score".to_owned()),
+        (
+            package.join("@package.moth"),
+            "@Local.wat score as bonus".to_owned(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(locations, expected);
+}
+
+#[test]
 fn exact_package_install_cannot_overlap_a_registered_sdk_source_tree() {
     use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
     use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;

@@ -72,6 +72,9 @@ pub enum ExternalFunctionId {
     CollectionLength,
     /// Registry-local ID for dynamically registered declarations and private scalar tuples.
     Synthetic(u32),
+    /// One concrete member of a registered unary numeric family. Keep exact scales
+    /// in the key without reserving hundreds of synthetic IDs per declaration.
+    NumericInstance(NumericInstanceId),
     /// Exact module-local semantic instance with no registered physical implementation.
     UnmappedScalar(UnmappedScalarId),
 }
@@ -82,10 +85,23 @@ pub struct UnmappedScalarId {
     pub(super) index: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NumericInstanceId {
+    pub(super) declaration: u32,
+    pub(super) scalar: NumericScalar,
+}
+
+impl NumericInstanceId {
+    pub(crate) fn scalar(self) -> NumericScalar {
+        self.scalar
+    }
+}
+
 impl ExternalFunctionId {
     pub(crate) fn registry_id(self) -> Self {
         match self {
             Self::UnmappedScalar(id) => Self::Synthetic(id.declaration),
+            Self::NumericInstance(id) => Self::Synthetic(id.declaration),
             id => id,
         }
     }
@@ -120,7 +136,9 @@ impl ExternalFunctionId {
             Self::CollectionAppendProven => COLLECTION_APPEND_PROVEN_HOST_NAME,
             Self::CollectionRemove => COLLECTION_REMOVE_HOST_NAME,
             Self::CollectionLength => COLLECTION_LENGTH_HOST_NAME,
-            Self::Synthetic(_) | Self::UnmappedScalar(_) => "<synthetic>",
+            Self::Synthetic(_) | Self::UnmappedScalar(_) | Self::NumericInstance(_) => {
+                "<synthetic>"
+            }
         }
     }
 }

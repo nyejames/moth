@@ -39,6 +39,8 @@ fn runtime_asset() -> RuntimeAssetIdentity {
         canonical_source_path: PathBuf::from("/fixture/runtime.js"),
         package_set_membership: PackageSetMembership::Ordinary,
         asset_kind: "js".to_owned(),
+        wasm: None,
+        source_domain: None,
         source_span: Some(authored_span(10)),
     }
 }

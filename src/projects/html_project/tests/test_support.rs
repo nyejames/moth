@@ -297,5 +297,7 @@ pub(crate) fn non_js_runtime_asset_import(
         package_set_membership: PackageSetMembership::Ordinary,
         source_span: None,
         asset_kind: asset_kind.to_owned(),
+        wasm: None,
+        source_domain: None,
     }
 }

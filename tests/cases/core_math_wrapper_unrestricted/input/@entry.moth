@@ -1,0 +1,9 @@
+@core/math clamp
+
+Item = {}
+
+unreachable_limit {
+    value Item, lower Item, upper Item -> Item
+:
+    return clamp(value, lower, upper)
+}

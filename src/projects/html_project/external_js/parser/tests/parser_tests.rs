@@ -1,10 +1,14 @@
 use crate::compiler_frontend::compiler_messages::{
     ExternalJsAnnotationDirective, ExternalJsDeclarationKind, NamingConvention, ReservedNameOwner,
 };
+use crate::projects::html_project::annotation_signature::{
+    AnnotationNameError, ParsedReturnClause, ParsedReturnType, ParsedSignature,
+    SignatureDiagnostic, SignatureDiagnosticKind, SignatureParseInput, parse_signature,
+    split_signature_payload,
+};
 use crate::projects::html_project::external_js::parser::{
     parse_js_module, parsed_js_module::JsDiagnosticKind, parsed_js_module::JsSourceSpan,
-    parsed_js_module::ParsedReturnClause, parsed_js_module::ParsedReturnType,
-    parsed_js_module::ParsedSignature, scan_exports,
+    scan_exports,
 };
 use crate::projects::html_project::external_js::runtime_module_registry::{
     RUNTIME_ERROR_CODE_EXPORTS, RuntimeModuleRegistry,
@@ -178,6 +182,113 @@ fn annotation_parameter_names_use_moth_policy_and_exact_spans() {
         parsed.free_functions[0].signature.parameters[1].name,
         "名称"
     );
+}
+
+#[test]
+fn js_comment_and_raw_payload_keep_the_same_signature_facts() {
+    let payload = "   titre {名称 ~[Char], count U32, -> [Char], Error!,}";
+    let source = format!(
+        "const decoy = 'it\\'s /** @moth.sig wrong {{}} */';\r\n\
+         /* @moth.sig ignored {{}} */\r\n\
+         /** résumé\r\n\u{2003}* \u{2002}@moth.sig{payload}  \r\n */\r\n\
+         export const _hostIdentity = (text, count) => {{ return text; }};"
+    );
+    let directive_text = format!("@moth.sig{payload}");
+    let directive_start = source.find(directive_text.as_str()).unwrap();
+    let payload_start = directive_start + "@moth.sig".len();
+    let signature_payload = split_signature_payload(payload, payload_start).unwrap();
+    assert_eq!(signature_payload.name, "titre");
+    assert_eq!(
+        signature_payload.name_start,
+        directive_start + directive_text.find("titre").unwrap(),
+    );
+    assert_eq!(
+        signature_payload.head_start,
+        directive_start + directive_text.find('{').unwrap(),
+    );
+
+    let direct = parse_signature(SignatureParseInput {
+        text: signature_payload.head,
+        head_start: signature_payload.head_start,
+        directive_start,
+    });
+    assert!(direct.diagnostics.is_empty(), "{:?}", direct.diagnostics);
+    let direct_signature = direct.signature.unwrap();
+    assert_eq!(direct_signature.parameters[0].name, "名称");
+    assert!(direct_signature.parameters[0].is_mutable);
+    assert_eq!(direct_signature.parameters[0].type_name, "String");
+    assert_eq!(direct_signature.parameters[1].type_name, "U32");
+    let (returns, has_error_return) = ordinary_returns(&direct_signature);
+    assert_eq!(returns[0].type_name, "String");
+    assert!(has_error_return);
+
+    let parsed = parse(&source);
+    assert_no_diagnostics(&parsed);
+    assert_free_functions(&parsed, &["titre"]);
+    let function = &parsed.free_functions[0];
+    assert_eq!(function.js_name, "_hostIdentity");
+    assert_eq!(function.signature, direct_signature);
+    assert_eq!(
+        function.annotation_span,
+        JsSourceSpan::range(directive_start, directive_start + directive_text.len()),
+    );
+}
+
+#[test]
+fn js_wraps_typed_signature_issues_without_changing_their_byte_ranges() {
+    let payload = " identité {名称 I32, _valéur I32 -> [Char]?}";
+    let source = format!(
+        "/** π\r\n  * \u{2003}@moth.sig{payload}\r\n */\r\n\
+         export function _hostIdentity(first, second) {{ return first; }}"
+    );
+    let directive_start = source.find("@moth.sig").unwrap();
+    let payload_start = directive_start + "@moth.sig".len();
+    let signature_payload = split_signature_payload(payload, payload_start).unwrap();
+    let direct = parse_signature(SignatureParseInput {
+        text: signature_payload.head,
+        head_start: signature_payload.head_start,
+        directive_start,
+    });
+    let name_start = source.find("_valéur").unwrap();
+    let expected = NamingConvention::LeadingUnderscoreReservedForFields;
+    assert_eq!(
+        direct.diagnostics,
+        [
+            SignatureDiagnostic {
+                kind: SignatureDiagnosticKind::Name(AnnotationNameError::Naming {
+                    name: "_valéur".to_owned(),
+                    expected,
+                }),
+                range: name_start..name_start + "_valéur".len(),
+            },
+            SignatureDiagnostic {
+                kind: SignatureDiagnosticKind::OptionalType,
+                range: directive_start..directive_start,
+            },
+        ],
+    );
+
+    let parsed = parse(&source);
+    assert_diagnostic_kinds(
+        &parsed,
+        &[
+            JsDiagnosticKind::InvalidMothName {
+                name: "_valéur".to_owned(),
+                expected,
+            },
+            JsDiagnosticKind::UnsupportedTypeSyntax,
+        ],
+    );
+    assert_eq!(
+        parsed.diagnostics[1].message,
+        "Option types are not supported in Moth JS module signatures yet.",
+    );
+    for (diagnostic, direct_diagnostic) in parsed.diagnostics.iter().zip(direct.diagnostics) {
+        assert_eq!(
+            diagnostic.span,
+            JsSourceSpan::range(direct_diagnostic.range.start, direct_diagnostic.range.end),
+        );
+    }
 }
 
 // ------------------------
@@ -429,7 +540,7 @@ export function identityUint(value) {
     let func = &parsed.free_functions[0];
     assert_eq!(func.signature.parameters[0].type_name, "U32");
     assert_eq!(ordinary_returns(&func.signature).0[0].type_name, "U32");
-    assert_eq!(func.signature.abi_parameter_count(), 1);
+    assert_eq!(func.signature.parameters.len(), 1);
 }
 
 #[test]
@@ -453,7 +564,8 @@ fn delivered_fixed_scalar_signatures_parse_parameters_and_both_result_lanes() {
 #[test]
 fn unsupported_numeric_and_generic_annotations_remain_outside_the_signature_subset() {
     for type_name in [
-        "I8", "I16", "U8", "U16", "F16", "Byte", "Int", "Uint", "Float", "NUMERIC", "Item",
+        "I8", "I16", "U8", "U16", "F16", "Byte", "Dec", "Dec256", "Int", "Uint", "Float",
+        "NUMERIC", "Item",
     ] {
         let source = format!(
             "/** @moth.sig identity {{value {type_name} -> {type_name}}} */\nexport function identity(value) {{ return value; }}"

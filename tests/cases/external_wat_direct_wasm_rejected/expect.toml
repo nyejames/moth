@@ -1,0 +1,12 @@
+entry = "."
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0058"]
+message_contains = ["read_probe", "probe.wat:2:6", "is not supported by the Wasm backend", "HTML JavaScript asset route", "direct Wasm linking"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0058"
+path = "input/@entry.moth"
+line = 3

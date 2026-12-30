@@ -29,6 +29,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "runtime_glue_wasm_tests.rs"]
+mod wasm_tests;
+
 #[test]
 fn package_asset_import_specifiers_encode_the_emitted_file_name() {
     let asset = js_runtime_asset_import(
@@ -51,10 +54,10 @@ fn package_asset_import_specifiers_encode_the_emitted_file_name() {
     let paths = super::build_package_asset_path_map(&imports)
         .expect("validated output components must render a specifier");
 
-    assert_eq!(
-        paths.get(&ExternalPackageId(0)).map(String::as_str),
-        Some("../caf%C3%A9%20%231%2050%25%20%26%20%27quoted%27.js")
-    );
+    let Some(RuntimeAssetPath::JavaScript(path)) = paths.get(&ExternalPackageId(0)) else {
+        panic!("expected a JavaScript asset path");
+    };
+    assert_eq!(path, "../caf%C3%A9%20%231%2050%25%20%26%20%27quoted%27.js");
 }
 
 #[test]
@@ -69,6 +72,7 @@ fn generate_module_glue_returns_empty_when_no_external_exports() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
+        &BTreeSet::new(),
         &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
@@ -105,6 +109,7 @@ fn generate_module_glue_empty_when_export_registered_but_not_referenced() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
+        &BTreeSet::new(),
         &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
@@ -132,6 +137,7 @@ fn generate_module_glue_rejects_unknown_functions_in_deterministic_order() {
             &[],
             &HashSet::from(function_ids),
             &registry,
+            &BTreeSet::new(),
             &DocumentBase::of_file(Path::new("index.html")),
             false,
         )
@@ -187,6 +193,7 @@ fn generate_module_glue_rejects_missing_js_lowering_but_accepts_nonmodule_loweri
             &[],
             &HashSet::from([function_id]),
             &registry,
+            &BTreeSet::new(),
             &DocumentBase::of_file(Path::new("index.html")),
             false,
         );
@@ -234,10 +241,17 @@ fn generate_module_glue_rejects_incomplete_selected_runtime_metadata() {
         ("no matching entry runtime-import candidate", None),
         ("candidate has no runtime asset", Some(None)),
         (
-            "asset kind 'wasm', expected 'js'",
+            "asset kind 'wit', expected 'js' or 'wasm'",
+            Some(Some(non_js_runtime_asset_import(
+                "wit",
+                PathBuf::from("/project/lib.wit"),
+            ))),
+        ),
+        (
+            "candidate has no prepared Wasm asset",
             Some(Some(non_js_runtime_asset_import(
                 "wasm",
-                PathBuf::from("/project/lib.wasm"),
+                PathBuf::from("/project/lib.wat"),
             ))),
         ),
     ] {
@@ -263,6 +277,7 @@ fn generate_module_glue_rejects_incomplete_selected_runtime_metadata() {
             &external_imports,
             &HashSet::from([function_id]),
             &registry,
+            &BTreeSet::new(),
             &DocumentBase::of_file(Path::new("index.html")),
             false,
         )
@@ -318,6 +333,7 @@ fn generate_module_glue_emits_glue_file_for_referenced_export() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
+        &BTreeSet::new(),
         &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
@@ -371,6 +387,7 @@ fn generate_module_glue_nested_html_output_path() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
+        &BTreeSet::new(),
         &DocumentBase::of_file(Path::new("a/b/index.html")),
         false,
     )
@@ -408,6 +425,7 @@ fn generate_module_glue_asset_import_relative_to_glue_module() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
+        &BTreeSet::new(),
         &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
@@ -561,6 +579,7 @@ fn generate_module_glue_projects_never_external_exports() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
+        &BTreeSet::new(),
         &DocumentBase::of_file(Path::new("index.html")),
         false,
     )

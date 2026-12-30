@@ -1861,7 +1861,7 @@ pub(crate) struct ProjectLinkedModule<'a> {
     /// Stable source-package domain of the consuming graph, or `None` for the project graph.
     pub(crate) source_domain: Option<&'a StablePackageIdentity>,
     /// Sidecar spans belong to the declaring domain, even when a different graph owns the code.
-    pub(crate) generated_source_owner: Option<&'a FrozenIdentityHandle>,
+    generated_source_owner: Option<&'a FrozenIdentityHandle>,
     pub(crate) reachability: &'a HirReachability,
     /// Generated symbol lookup for the linked module's own boundary.
     pub(crate) generated_function_names: Arc<
@@ -1876,6 +1876,15 @@ impl ProjectLinkedModule<'_> {
     pub(crate) fn authored_source_domain(&self) -> Option<&StablePackageIdentity> {
         self.generated_source_owner
             .map_or(self.source_domain, FrozenIdentityHandle::domain)
+    }
+
+    /// Resolve linked spans in their authored domain rather than the entry's source database.
+    pub(crate) fn diagnostic_source_owner(&self) -> Option<FrozenIdentityHandle> {
+        self.generated_source_owner.cloned().or_else(|| {
+            self.authored_source_domain()
+                .cloned()
+                .map(FrozenIdentityHandle::for_domain)
+        })
     }
 }
 

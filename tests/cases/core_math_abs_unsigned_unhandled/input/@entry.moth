@@ -1,0 +1,7 @@
+@core/math abs
+
+sample U64 = 18_446_744_073_709_551_615
+magnitude U64 = abs(sample)
+
+$runtime
+[:[magnitude]]

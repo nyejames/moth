@@ -417,6 +417,26 @@ when the sum overflows. The raw literal `1` fits every `NUMERIC` type.
 parameter is invalid because the limit includes unsigned types.
 See @../generics/#generic-limits (Numeric limits) for all eight families.
 
+@../packages/core/math/ (Core math) takes one exact numeric type per call
+for `min`, `max`, `clamp` and `abs`. A result annotation can type the
+literals at a call site. A generic wrapper still needs to propagate or
+catch the `Error!` from `abs`.
+
+[codeblock, $code "moth":
+    @core/math abs, min
+
+    Reading = NUMERIC
+
+    magnitude {
+        value Reading -> Reading, Error!
+    :
+        return abs(value)!
+    }
+
+    low U8 = min(240, 200)
+    distance I16 = magnitude(-80) catch then 0
+]
+
 [codeblock, $code "moth":
     Item = {}
 

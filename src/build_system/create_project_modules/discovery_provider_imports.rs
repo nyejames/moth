@@ -7,22 +7,18 @@
 //!       shared with compiler-semantic dependencies. Single-file synthetic compilation keeps its
 //!       separate filesystem-backed resolver. Both lanes finish before the mutable fork
 //!       is moved into the provider context.
-use super::super::file_reference_resolution::SyntheticBoundaries;
+use super::super::file_reference_resolution::SyntheticProviderTarget;
 use super::*;
 use crate::builder_surface::external_import_providers::provider::ResolvedExternalImport;
 use crate::builder_surface::external_import_providers::provider_sources::ProviderSourceRegistrar;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::builder_surface::package_metadata::PackageSetMembership;
+use crate::compiler_frontend::compiler_messages::InvalidImportPathReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{imports, project_config};
-use crate::compiler_frontend::paths::compile_time_paths::CompileTimePathBase;
-use crate::compiler_frontend::paths::dependency_resolution::{
-    DependencyPathBase, validate_dependency_boundary,
-};
 use crate::compiler_frontend::paths::path_normalization::join_and_normalize_components;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 // -------------------------
 //  Provider-backed import resolution
 // -------------------------
@@ -75,64 +71,67 @@ pub(super) fn resolve_provider_backed_import(
         canonical_source_path,
         logical_source_path,
         provider_kind: provider.kind(),
+        binding_scope: match source_owner {
+            ExternalImportSourceOwner::RegisteredPackage(package)
+                if provider.package_scoped_bindings() =>
+            {
+                Some(package.clone())
+            }
+            _ => None,
+        },
     };
 
-    // Boundaries may share a provider result only when they give the file the same logical
-    // identity. An incoming shipped membership can then upgrade that result for later hits.
-    let cached = match external_imports.cache.get_mut(&cache_key) {
-        Some(cached) => {
-            merge_runtime_asset_membership(cached, package_set_membership);
-            Some(cached.clone())
-        }
-        None => None,
-    };
-    if let Some(cached) = cached {
-        external_imports.resolution_table.insert(
-            source_owner,
-            consumer_canonical_path,
-            raw_prefix,
-            cached,
-        );
-        return Ok(());
-    }
-
-    let provider_request = ExternalImportRequest {
-        import_path: path_fork.render_portable(import_path, string_table, &mut Vec::new()),
-        logical_source_path: cache_key.logical_source_path.clone(),
-        canonical_source_path: cache_key.canonical_source_path.clone(),
-        source_span,
-    };
-
-    let result = {
-        let mut context = ExternalImportProviderContext {
-            package_registry: external_imports.external_packages,
-            cache: external_imports.cache,
-            path_fork,
-            string_table,
-            provider_sources: Some(&mut *provider_sources),
+    let mut resolved = if let Some(cached) = external_imports.cache.get_mut(&cache_key) {
+        // Shipped membership upgrades the shared preparation for later hits.
+        merge_runtime_asset_membership(cached, package_set_membership);
+        cached.clone()
+    } else {
+        let provider_request = ExternalImportRequest {
+            import_path: path_fork.render_portable(import_path, string_table, &mut Vec::new()),
+            logical_source_path: cache_key.logical_source_path.clone(),
+            binding_scope: cache_key.binding_scope.clone(),
+            canonical_source_path: cache_key.canonical_source_path.clone(),
+            source_span,
         };
 
-        provider.resolve_external_import(provider_request, &mut context)
-    };
-    // The provider has returned every span builder it borrowed, even when it reported a source
-    // diagnostic, so the boundary can retain them ahead of diagnostic capture.
-    provider_sources.finish();
-    let result = result.map_err(SourceDiscoveryError::Premerge)?;
+        let result = {
+            let mut context = ExternalImportProviderContext {
+                package_registry: external_imports.external_packages,
+                cache: external_imports.cache,
+                path_fork,
+                string_table,
+                provider_sources: Some(&mut *provider_sources),
+            };
 
-    if let Some(mut resolved) = result {
-        // Providers own parsing and symbol registration, not package-set provenance. The
-        // boundary that admitted this source supplies it here.
+            provider.resolve_external_import(provider_request, &mut context)
+        };
+        // Retain the provider's returned span builders before capturing any diagnosis.
+        provider_sources.finish();
+        let Some(mut resolved) = result.map_err(SourceDiscoveryError::Premerge)? else {
+            return Ok(());
+        };
         merge_runtime_asset_membership(&mut resolved, package_set_membership);
         external_imports.cache.insert(cache_key, resolved.clone());
+        resolved
+    };
 
-        external_imports.resolution_table.insert(
-            source_owner,
-            consumer_canonical_path,
-            raw_prefix,
-            resolved,
-        );
+    // Only the consumer's resolution carries its authored site. Synthetic discovery will
+    // remap that site after the reachable source set receives its final IDs.
+    if let Some(asset) = &mut resolved.runtime_asset {
+        asset.source_span = source_span;
+        asset.source_domain = match source_owner {
+            ExternalImportSourceOwner::MainProject => None,
+            ExternalImportSourceOwner::RegisteredPackage(package) => {
+                Some(std::sync::Arc::new(package.clone()))
+            }
+        };
     }
-
+    external_imports.resolution_table.insert(
+        source_owner,
+        consumer_canonical_path,
+        raw_prefix,
+        resolved,
+    );
     Ok(())
 }
 
@@ -157,180 +156,81 @@ pub(super) fn provider_logical_source_path(
     PortableResourcePath::from_relative_logical_path(&logical_source)
 }
 
-/// Resolve a single-file provider import target through the filesystem.
-///
-/// WHAT: the single-file synthetic-module mode retains its filesystem-backed provider
-/// resolution, canonicalizing the normalized candidate and checking the module boundary from
-/// the resolver's root tables. This is deliberately separate from the directory index path.
+/// Resolve a provider target using the bounded ownership probes of the synthetic source walk.
 pub(super) fn resolve_provider_target_via_filesystem(
     request: &ProviderBackedImportRequest<'_>,
-    boundaries: &mut SyntheticBoundaries,
+    file_reference_resolver: &mut SingleFileReferenceResolver<'_>,
     string_table: &StringTable,
 ) -> Result<PathBuf, SourceDiscoveryError> {
-    let canonical_source_path =
-        resolve_provider_prefix_to_canonical_path(request, boundaries, string_table)?;
+    let resolver = request.project_path_resolver;
+    let import_path = request.import_path;
+    let span = request.source_span;
+    let mut scratch = Vec::new();
+    let components = request
+        .path_fork
+        .resolve_components(request.prefix_path, &mut scratch);
 
-    // Enforce module/package boundaries for provider-backed imports.
-    check_provider_dependency_module_boundary(
-        request.consumer_canonical_path,
-        &canonical_source_path,
-        request.import_path,
-        request.source_span,
-        request.project_path_resolver,
-    )?;
+    // An explicit registered package prefix never grants access to physical files, even if
+    // its backing tree is under the project or an ordinary module path shares its spelling.
+    if resolver
+        .source_package_root_for_dependency(components, string_table)
+        .is_some()
+    {
+        return Err(imports::cross_module_import_not_exported(import_path, span).into());
+    }
 
-    Ok(canonical_source_path)
+    // The consumer's canonical ancestry has already been probed when the walk reached it.
+    // Ordinary standalone selections have no prepared module root table.
+    let entry_root = resolver.entry_root();
+    let declaring_file = request.consumer_canonical_path;
+    let indexed_root;
+    let module_root = if let Some(root) = file_reference_resolver
+        .boundaries
+        .probed_module_directory(declaring_file, entry_root)
+    {
+        root
+    } else {
+        indexed_root = resolver.module_root_for_file(declaring_file);
+        indexed_root.as_deref().unwrap_or(entry_root)
+    };
+    let candidate = join_and_normalize_components(module_root, components, string_table);
+    let spelled = components.iter().map(|name| string_table.resolve(*name));
+
+    match file_reference_resolver.resolve_provider_target(
+        resolver,
+        module_root,
+        declaring_file,
+        &candidate,
+        spelled,
+    )? {
+        SyntheticProviderTarget::Owned(canonical) => Ok(canonical),
+        SyntheticProviderTarget::OutsideOwner => {
+            Err(imports::cross_module_import_not_exported(import_path, span).into())
+        }
+        SyntheticProviderTarget::Missing => {
+            Err(imports::missing_import_target(request.prefix_path, span).into())
+        }
+        SyntheticProviderTarget::EscapingLink => Err(imports::invalid_import_path(
+            request.prefix_path,
+            InvalidImportPathReason::EscapesProjectRoot,
+            span,
+        )
+        .into()),
+    }
 }
 
 /// Merge incoming boundary membership into one resolved runtime asset.
 ///
 /// Shipped membership is positive and order-independent: a provider result cached under an
 /// ordinary boundary may be reached again from a shipped package boundary, and the reverse must
-/// not erase the installed-set fact. Returns whether the asset changed.
+/// not erase the installed-set fact.
 fn merge_runtime_asset_membership(
     resolved: &mut ResolvedExternalImport,
     package_set_membership: PackageSetMembership,
-) -> bool {
-    let Some(runtime_asset) = resolved.runtime_asset.as_mut() else {
-        return false;
-    };
-    let merged = runtime_asset
-        .package_set_membership
-        .merge(package_set_membership);
-    if merged == runtime_asset.package_set_membership {
-        return false;
+) {
+    if let Some(asset) = &mut resolved.runtime_asset {
+        asset.package_set_membership = asset.package_set_membership.merge(package_set_membership);
     }
-    runtime_asset.package_set_membership = merged;
-    true
-}
-
-/// Resolves a provider import prefix to a canonical filesystem path without selecting a compiler
-/// source extension candidate.
-///
-/// WHAT: reuses the normal base/boundary/case rules from `ProjectPathResolver` but skips the
-/// extension candidate selection used by isolated compiler-source resolution.
-fn resolve_provider_prefix_to_canonical_path(
-    request: &ProviderBackedImportRequest<'_>,
-    boundaries: &mut SyntheticBoundaries,
-    string_table: &StringTable,
-) -> Result<PathBuf, SourceDiscoveryError> {
-    let prefix_path = request.prefix_path;
-    let source_span = request.source_span;
-    let path_fork = &*request.path_fork;
-    let declaring_file = request.consumer_canonical_path;
-    let project_path_resolver = request.project_path_resolver;
-    let mut components = Vec::new();
-    let components = path_fork.resolve_components(prefix_path, &mut components);
-    let base =
-        match project_path_resolver.source_package_root_for_dependency(components, string_table) {
-            Some(package_base) => package_base,
-            None => {
-                // Dependency paths are module-root-relative. Synthetic traversal has no indexed
-                // module namespace, so it derives the same owning boundary from the resolver's
-                // retained module roots and uses the entry root only for the default module.
-                let module_root = project_path_resolver
-                    .module_root_for_file(declaring_file)
-                    .unwrap_or_else(|| project_path_resolver.entry_root().to_path_buf());
-                DependencyPathBase {
-                    kind: CompileTimePathBase::EntryRoot,
-                    root: module_root,
-                    matched_components: 0,
-                }
-            }
-        };
-
-    // A package root already represents its complete registered prefix.
-    let normalized = join_and_normalize_components(
-        &base.root,
-        &components[base.matched_components..],
-        string_table,
-    );
-
-    let root = project_path_resolver.entry_root();
-    if boundaries.is_raw_source(&normalized, root)? {
-        return Err(
-            imports::cross_module_import_not_exported(request.import_path, source_span).into(),
-        );
-    }
-    let canonical = fs::canonicalize(&normalized).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            SourceDiscoveryError::from(imports::missing_import_target(prefix_path, source_span))
-        } else {
-            SourceDiscoveryError::from(InfrastructureFailure::filesystem(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                declaring_file,
-                format!(
-                    "Failed to canonicalize external import prefix '{}': {error}",
-                    portable_path_text(&normalized)
-                ),
-            ))
-        }
-    })?;
-
-    validate_dependency_boundary(&canonical, &base, prefix_path, path_fork)
-        .map_err(SourceDiscoveryError::from)?;
-    if boundaries.is_raw_source(&canonical, root)? {
-        return Err(
-            imports::cross_module_import_not_exported(request.import_path, source_span).into(),
-        );
-    }
-
-    Ok(canonical)
-}
-
-// -------------------------
-//  Provider import boundary check
-// -------------------------
-
-/// Enforce that a provider-backed dependency does not cross a module or source-backed package boundary.
-///
-/// WHAT: .js files are private implementation details of the module or package that owns them.
-///       Cross-module or cross-package .js dependencies bypass the public surface and are rejected.
-/// WHY: provider-backed dependencies must obey the same visibility boundaries as .moth source dependencies.
-fn check_provider_dependency_module_boundary(
-    declaring_file: &Path,
-    target_file: &Path,
-    dependency_path: PathId,
-    source_span: Option<SourceSpan>,
-    project_path_resolver: &ProjectPathResolver,
-) -> Result<(), SourceDiscoveryError> {
-    let consumer_container = provider_dependency_container(project_path_resolver, declaring_file);
-    let target_container = provider_dependency_container(project_path_resolver, target_file);
-
-    if consumer_container != target_container {
-        return Err(SourceDiscoveryError::from(
-            imports::cross_module_import_not_exported(dependency_path, source_span),
-        ));
-    }
-
-    Ok(())
-}
-
-/// Determine the boundary "container" of a file for provider import checks.
-///
-/// WHAT: returns the module root, source-backed package root, or entry root that contains the file.
-/// WHY: two files in the same container may freely import each other's .js files.
-fn provider_dependency_container(
-    project_path_resolver: &ProjectPathResolver,
-    file: &Path,
-) -> Option<PathBuf> {
-    // Module roots are the most specific boundaries.
-    if let Some(root) = project_path_resolver.module_root_for_file(file) {
-        return Some(root);
-    }
-
-    // Source-backed packages are the next boundary. Use the resolver's nearest-root policy so nested
-    // packages do not inherit provider access from an outer registered root.
-    if let Some((_, root)) = project_path_resolver.source_package_for_file(file) {
-        return Some(root.to_path_buf());
-    }
-
-    // Everything under the entry root belongs to the default module.
-    if file.starts_with(project_path_resolver.entry_root()) {
-        return Some(project_path_resolver.entry_root().to_path_buf());
-    }
-
-    None
 }
 
 // -------------------------

@@ -294,7 +294,23 @@ listed = sync_navigation(sidebar_id)!
             [: Numeric families and scalar bindings]
             [:[status_partial]]
             [: Frontend / HIR / HTML-JS and selected HTML-Wasm calls]
-            [$md: `family_limit_membership_runtime` covers the eight closed limits. Operators and literals must work for every member, including all admitted decimal scales. `scalar_binding_i32_parity` executes the same registered projection on JS and Wasm. These test bindings do not make generic Math or file-backed WAT available. See @./packages-and-builders (Packages and Builders Progress).]
+            [$md:
+                `family_limit_membership_runtime` covers the eight closed
+                limits. Operators and literals in generic bodies must work
+                for every member, including all admitted decimal scales.
+                `scalar_binding_i32_parity` exercises a test projection on
+                JS and direct Wasm.
+
+                Public Core Math links `min`, `max`, `clamp` and `abs` to one
+                exact numeric type per call. `core_math_wrapper_packages`
+                exercises concrete result receivers, nested calls and alias
+                imports across source packages. The Math conflict cases
+                reject mixed widths, mixed decimal scales and a literal
+                outside the selected width. `core_math_wrapper_universal_literal`
+                rejects a literal that doesn't fit every member of the
+                declared limit. See @./packages-and-builders (Packages and
+                Builders Progress) for asset and direct-target coverage.
+            ]
         ]
 
         [matrix_data:

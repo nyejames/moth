@@ -154,6 +154,9 @@ fn check_runtime_metadata_compatibility(
         {
             Some("runtime asset package-set membership")
         }
+        (Some(left), Some(right)) if left.wasm != right.wasm => {
+            Some("prepared Wasm implementation or helper")
+        }
         (Some(left), Some(right)) if left.canonical_source_path != right.canonical_source_path => {
             Some("runtime asset canonical byte-source path")
         }

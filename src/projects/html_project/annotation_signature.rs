@@ -1,42 +1,194 @@
-//! Parses the single-line, head-only `@moth.sig` grammar without the Moth source parser.
+//! Owns the concrete Moth head grammar shared by `@moth.sig` annotations.
 //!
-//! Binding checks arity and type names; the provider rejects receivers.
-//! This parser owns the restricted syntax, including rejection of compound types
-//! other than the text spelling `[Char]`.
+//! Hosts extract one authored payload from a comment, retain its byte offsets and associate it
+//! with a declaration. This module knows neither host syntax nor which named types a host ABI
+//! can carry. It returns typed issues and recovered head facts; hosts must not register an invalid
+//! head.
 
-use super::parsed_js_module::{
-    JsDiagnosticKind, JsParserDiagnostic, JsSourceSpan, ParsedParameter, ParsedReturnClause,
-    ParsedReturnType, ParsedSignature,
+use crate::compiler_frontend::compiler_messages::{NamingConvention, ReservedNameOwner};
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, compiler_owned_name, naming_violation,
 };
-use crate::compiler_frontend::symbols::identifier_policy::IdentifierNamingKind;
+use moth_lexical::identifier::is_reserved_user_name;
+use std::ops::Range;
 
-/// Raw head text and the directive byte used for signature diagnostics.
-pub struct SignatureParseInput<'a> {
-    pub text: &'a str,
-    pub base_byte: usize,
-    pub signature_start: usize,
+/// Name and head borrowed directly from the authored payload, without comment delimiters.
+pub(crate) struct SignaturePayload<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) name_start: usize,
+    pub(crate) head: &'a str,
+    pub(crate) head_start: usize,
 }
 
-/// Result of parsing one signature head.
-pub struct SignatureParseResult {
-    /// Without an opening brace there is no ABI head to validate.
-    pub signature: Option<ParsedSignature>,
-    pub diagnostics: Vec<JsParserDiagnostic>,
+/// Splits the text after `@moth.sig`. Name validation and head parsing are separate so a host
+/// can report a name issue even when there is no callable declaration to bind.
+pub(crate) fn split_signature_payload(
+    payload: &str,
+    payload_start: usize,
+) -> Option<SignaturePayload<'_>> {
+    let content = payload.trim_start();
+    let name_end = content
+        .find(|character: char| !character.is_alphanumeric() && character != '_')
+        .unwrap_or(content.len());
+    if name_end == 0 {
+        return None;
+    }
+
+    let (name, after_name) = content.split_at(name_end);
+    let head = after_name.trim_start();
+    Some(SignaturePayload {
+        name,
+        name_start: payload_start + (payload.len() - content.len()),
+        head,
+        head_start: payload_start + (payload.len() - head.len()),
+    })
+}
+
+/// Applies the source binding policy to a Moth-facing annotation name, never a host export name.
+pub(crate) fn check_annotation_name(
+    name: &str,
+    category: IdentifierNamingKind,
+) -> Option<AnnotationNameError> {
+    let reserved = if is_reserved_user_name(name) {
+        Some(ReservedNameOwner::Keyword)
+    } else {
+        compiler_owned_name(name)
+    };
+    if let Some(reserved_by) = reserved {
+        return Some(AnnotationNameError::Reserved {
+            name: name.to_owned(),
+            reserved_by,
+        });
+    }
+    naming_violation(name, category).map(|expected| AnnotationNameError::Naming {
+        name: name.to_owned(),
+        expected,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AnnotationNameError {
+    Naming {
+        name: String,
+        expected: NamingConvention,
+    },
+    Reserved {
+        name: String,
+        reserved_by: ReservedNameOwner,
+    },
+}
+
+/// Raw head text and its location in the original source.
+pub(crate) struct SignatureParseInput<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) head_start: usize,
+    pub(crate) directive_start: usize,
+}
+
+/// Recovered signature and all issues encountered parsing its head.
+pub(crate) struct SignatureParseResult {
+    /// Without an opening brace there is no head to validate.
+    pub(crate) signature: Option<ParsedSignature>,
+    pub(crate) diagnostics: Vec<SignatureDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignatureDiagnostic {
+    pub(crate) kind: SignatureDiagnosticKind,
+    /// Half-open UTF-8 byte range in the unmodified source. Grammar issues anchor at the directive;
+    /// name issues cover the complete identifier.
+    pub(crate) range: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SignatureDiagnosticKind {
+    Name(AnnotationNameError),
+    MissingHeadOpen,
+    MissingHeadClose,
+    TrailingSyntax,
+    MissingParameterSeparator,
+    RestParameter,
+    DestructuringParameter,
+    MissingParameterName,
+    OptionalParameter,
+    MissingParameterType,
+    ReceiverNotFirst,
+    DuplicateReceiver,
+    CollectionType,
+    CallbackType,
+    MissingTypeCloser(char),
+    OptionalType,
+    VoidReturn,
+    ErrorReturnNotFinal,
+    MultiSuccessReturn,
+    UnexpectedReturnSyntax,
+    MissingReturnType,
+    MixedNeverReturnContract,
+}
+
+/// Moth-facing parameter and access spelling. Hosts classify whether they admit receivers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedParameter {
+    pub(crate) name: String,
+    pub(crate) type_name: String,
+    pub(crate) is_receiver: bool,
+    pub(crate) is_mutable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedReturnType {
+    pub(crate) type_name: String,
+}
+
+/// Ordinary success and error slots are distinct from the whole `-> !` contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ParsedReturnClause {
+    Returns {
+        // Recovery retains the authored success slots even when there are too many.
+        returns: Vec<ParsedReturnType>,
+        has_error_return: bool,
+    },
+    Never,
+}
+
+impl Default for ParsedReturnClause {
+    fn default() -> Self {
+        Self::Returns {
+            returns: Vec::new(),
+            has_error_return: false,
+        }
+    }
+}
+
+/// Parsed source-level head. Named types still need resolution under the host's profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedSignature {
+    pub(crate) parameters: Vec<ParsedParameter>,
+    pub(crate) return_clause: ParsedReturnClause,
+}
+
+impl ParsedSignature {
+    /// Returns true if the first parameter is a receiver (`this`).
+    pub(crate) fn has_receiver(&self) -> bool {
+        self.parameters
+            .first()
+            .is_some_and(|parameter| parameter.is_receiver)
+    }
 }
 
 /// Parses the brace-delimited head following the Moth-facing name.
 ///
 /// Examples: `{id String -> CanvasElement, Error!}`, `{ctx ~Canvas2d, x F64}`, `{}`.
-pub fn parse_signature(input: SignatureParseInput<'_>) -> SignatureParseResult {
+pub(crate) fn parse_signature(input: SignatureParseInput<'_>) -> SignatureParseResult {
     SignatureScanner::new(input).parse()
 }
 
 struct SignatureScanner<'a> {
     text: &'a str,
     pos: usize,
-    base_byte: usize,
-    signature_start: usize,
-    diagnostics: Vec<JsParserDiagnostic>,
+    head_start: usize,
+    directive_start: usize,
+    diagnostics: Vec<SignatureDiagnostic>,
 }
 
 impl<'a> SignatureScanner<'a> {
@@ -44,8 +196,8 @@ impl<'a> SignatureScanner<'a> {
         Self {
             text: input.text,
             pos: 0,
-            base_byte: input.base_byte,
-            signature_start: input.signature_start,
+            head_start: input.head_start,
+            directive_start: input.directive_start,
             diagnostics: Vec::new(),
         }
     }
@@ -53,10 +205,7 @@ impl<'a> SignatureScanner<'a> {
     fn parse(mut self) -> SignatureParseResult {
         self.skip_whitespace();
         if !self.consume_char('{') {
-            self.emit_diagnostic(
-                "Signature head must open with `{`.",
-                JsDiagnosticKind::UnsupportedTypeSyntax,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::MissingHeadOpen);
             return SignatureParseResult {
                 signature: None,
                 diagnostics: self.diagnostics,
@@ -73,18 +222,12 @@ impl<'a> SignatureScanner<'a> {
 
         self.skip_whitespace();
         if !self.consume_char('}') && self.diagnostics.is_empty() {
-            self.emit_diagnostic(
-                "Expected `}` to close the signature head.",
-                JsDiagnosticKind::UnsupportedTypeSyntax,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::MissingHeadClose);
         }
 
         self.skip_whitespace();
         if !self.is_at_end() && self.diagnostics.is_empty() {
-            self.emit_diagnostic(
-                "Unsupported trailing syntax in Moth JS module signature.",
-                JsDiagnosticKind::UnsupportedTypeSyntax,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::TrailingSyntax);
         }
 
         SignatureParseResult {
@@ -128,10 +271,7 @@ impl<'a> SignatureScanner<'a> {
             }
 
             if !self.consume_char(',') {
-                self.emit_diagnostic(
-                    "Parameters in a signature must be separated by commas.",
-                    JsDiagnosticKind::UnsupportedTypeSyntax,
-                );
+                self.emit_diagnostic(SignatureDiagnosticKind::MissingParameterSeparator);
                 self.skip_to_parameter_boundary();
                 self.consume_char(',');
             }
@@ -148,10 +288,7 @@ impl<'a> SignatureScanner<'a> {
         // Rest parameters are rejected before type parsing so recovery can stop
         // at the next boundary instead of consuming the rest of the signature.
         if self.peek_str("...") {
-            self.emit_diagnostic(
-                "Rest parameters are not supported in Moth JS module signatures.",
-                JsDiagnosticKind::UnsupportedParameterPattern,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::RestParameter);
             self.skip_to_parameter_boundary();
             return None;
         }
@@ -159,42 +296,33 @@ impl<'a> SignatureScanner<'a> {
         // Destructuring patterns are rejected for the same reason: the subset
         // only accepts flat ABI slots.
         if self.peek_char('{') || self.peek_char('[') {
-            self.emit_diagnostic(
-                "Destructuring parameters are not supported in Moth JS module signatures.",
-                JsDiagnosticKind::UnsupportedParameterPattern,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::DestructuringParameter);
             self.skip_to_parameter_boundary();
             return None;
         }
 
         let name_start = self.pos;
         let Some(name) = self.parse_identifier() else {
-            self.emit_diagnostic(
-                "Expected a parameter name in the signature head.",
-                JsDiagnosticKind::UnsupportedTypeSyntax,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::MissingParameterName);
             self.skip_to_parameter_boundary();
             return None;
         };
 
         // Optional parameters are rejected in the external signature subset.
         if self.consume_char('?') {
-            self.emit_diagnostic(
-                "Optional parameters are not supported in Moth JS module signatures.",
-                JsDiagnosticKind::UnsupportedParameterPattern,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::OptionalParameter);
             self.skip_to_parameter_boundary();
             return None;
         }
 
         let is_receiver = name == "this";
-        if !is_receiver && let Some(kind) = super::name_error(name, IdentifierNamingKind::ValueLike)
+        if !is_receiver
+            && let Some(error) = check_annotation_name(name, IdentifierNamingKind::ValueLike)
         {
-            let start = self.signature_start + name_start;
-            self.diagnostics.push(JsParserDiagnostic {
-                message: String::new(),
-                span: JsSourceSpan::range(start, start + name.len()),
-                kind,
+            let start = self.head_start + name_start;
+            self.diagnostics.push(SignatureDiagnostic {
+                range: start..start + name.len(),
+                kind: SignatureDiagnosticKind::Name(error),
             });
         }
         self.skip_whitespace();
@@ -206,24 +334,15 @@ impl<'a> SignatureScanner<'a> {
         let type_name = self.parse_type_annotation();
 
         if type_name.is_empty() {
-            self.emit_diagnostic(
-                "Missing type annotation in signature parameter.",
-                JsDiagnosticKind::UnsupportedTypeSyntax,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::MissingParameterType);
         }
 
         if is_receiver {
             if parameter_index != 0 {
-                self.emit_diagnostic(
-                    "Receiver parameter `this` must be the first parameter in a Moth JS module signature.",
-                    JsDiagnosticKind::InvalidReceiverParameter,
-                );
+                self.emit_diagnostic(SignatureDiagnosticKind::ReceiverNotFirst);
             }
             if *has_seen_receiver {
-                self.emit_diagnostic(
-                    "Receiver parameter `this` may appear at most once in a Moth JS module signature.",
-                    JsDiagnosticKind::InvalidReceiverParameter,
-                );
+                self.emit_diagnostic(SignatureDiagnosticKind::DuplicateReceiver);
             }
             *has_seen_receiver = true;
         }
@@ -246,24 +365,15 @@ impl<'a> SignatureScanner<'a> {
         }
 
         let unsupported_compound = match self.current_char_opt() {
-            Some('[') => Some((
-                ']',
-                "Collection types are not supported in Moth JS module signatures yet.",
-            )),
-            Some('{') => Some((
-                '}',
-                "Callback types are not supported in Moth JS module signatures.",
-            )),
+            Some('[') => Some((']', SignatureDiagnosticKind::CollectionType)),
+            Some('{') => Some(('}', SignatureDiagnosticKind::CallbackType)),
             _ => None,
         };
-        if let Some((close, message)) = unsupported_compound {
+        if let Some((close, kind)) = unsupported_compound {
             if let Some(missing) = self.skip_delimited(close) {
-                self.emit_diagnostic(
-                    format!("Expected `{missing}` to close the type annotation."),
-                    JsDiagnosticKind::UnsupportedTypeSyntax,
-                );
+                self.emit_diagnostic(SignatureDiagnosticKind::MissingTypeCloser(missing));
             } else {
-                self.emit_diagnostic(message, JsDiagnosticKind::UnsupportedTypeSyntax);
+                self.emit_diagnostic(kind);
             }
             return self.text[start..self.pos].to_owned();
         }
@@ -278,10 +388,7 @@ impl<'a> SignatureScanner<'a> {
             let mut type_name = String::with_capacity(name.len() + 1);
             type_name.push_str(name);
             type_name.push('?');
-            self.emit_diagnostic(
-                "Option types are not supported in Moth JS module signatures yet.",
-                JsDiagnosticKind::UnsupportedTypeSyntax,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::OptionalType);
             return type_name;
         }
 
@@ -317,10 +424,7 @@ impl<'a> SignatureScanner<'a> {
                     if self.consume_char(',') {
                         self.skip_whitespace();
                         if !self.at_head_end() {
-                            self.emit_diagnostic(
-                                "`Error!` must be the final return slot.",
-                                JsDiagnosticKind::UnsupportedTypeSyntax,
-                            );
+                            self.emit_diagnostic(SignatureDiagnosticKind::ErrorReturnNotFinal);
                         }
                     }
                     break;
@@ -340,10 +444,7 @@ impl<'a> SignatureScanner<'a> {
                     || type_name.eq_ignore_ascii_case("none")
                     || type_name.eq_ignore_ascii_case("unit")
                 {
-                    self.emit_diagnostic(
-                        "Void/None/Unit return spellings are not supported. Omit `->` for no success return.",
-                        JsDiagnosticKind::VoidReturn,
-                    );
+                    self.emit_diagnostic(SignatureDiagnosticKind::VoidReturn);
                 }
                 type_name
             };
@@ -358,10 +459,7 @@ impl<'a> SignatureScanner<'a> {
         }
 
         if returns.len() > 1 {
-            self.emit_diagnostic(
-                "Multi-success returns are not supported in Moth JS module signatures yet.",
-                JsDiagnosticKind::MultiSuccessReturn,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::MultiSuccessReturn);
         }
 
         // `-> !` is a whole return contract, so a `!` after ordinary success returns (for
@@ -375,10 +473,7 @@ impl<'a> SignatureScanner<'a> {
 
         if !self.at_head_end() {
             if self.diagnostics.is_empty() {
-                self.emit_diagnostic(
-                    "Unexpected syntax in the signature result list.",
-                    JsDiagnosticKind::UnsupportedTypeSyntax,
-                );
+                self.emit_diagnostic(SignatureDiagnosticKind::UnexpectedReturnSyntax);
             }
             self.skip_to_head_close();
         } else if self.peek_char('}')
@@ -386,10 +481,7 @@ impl<'a> SignatureScanner<'a> {
             && !has_error_return
             && self.diagnostics.is_empty()
         {
-            self.emit_diagnostic(
-                "Expected a return type after `->`.",
-                JsDiagnosticKind::UnsupportedTypeSyntax,
-            );
+            self.emit_diagnostic(SignatureDiagnosticKind::MissingReturnType);
         }
 
         ParsedReturnClause::Returns {
@@ -399,10 +491,7 @@ impl<'a> SignatureScanner<'a> {
     }
 
     fn report_mixed_never_contract(&mut self) {
-        self.emit_diagnostic(
-            "`-> !` is a whole return contract and cannot be combined with success returns, `Error!` or return aliases.",
-            JsDiagnosticKind::MixedNeverReturnContract,
-        );
+        self.emit_diagnostic(SignatureDiagnosticKind::MixedNeverReturnContract);
         self.skip_to_head_close();
     }
 
@@ -550,10 +639,9 @@ impl<'a> SignatureScanner<'a> {
         Some(missing_closer.unwrap_or(close))
     }
 
-    fn emit_diagnostic(&mut self, message: impl Into<String>, kind: JsDiagnosticKind) {
-        self.diagnostics.push(JsParserDiagnostic {
-            message: message.into(),
-            span: JsSourceSpan::at(self.base_byte),
+    fn emit_diagnostic(&mut self, kind: SignatureDiagnosticKind) {
+        self.diagnostics.push(SignatureDiagnostic {
+            range: self.directive_start..self.directive_start,
             kind,
         });
     }

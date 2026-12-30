@@ -1,0 +1,7 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+flags = ["release"]
+warnings = "forbid"
+rendered_output_exact = "i8=8/301/Integer operation overflowed i16=16/301/Integer operation overflowed i32=32/301/Integer operation overflowed/finished=false i64=64/reading/301/Integer operation overflowed success=19/true/23"

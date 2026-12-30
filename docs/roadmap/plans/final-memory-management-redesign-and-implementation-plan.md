@@ -16,7 +16,15 @@ Milestone A is closed after the final multi-edge REC and target-aware physical-p
 
 Canonical memory references under `docs/developer-docs/memory-management/` own the semantic contracts. This plan owns implementation work for lifetime analysis, inferred regions, cleanup frontiers, declared regions, field-sensitive allocation splitting, physical memory planning, backend/profile parity, channel prerequisites and documentation migration. The Retained Edge Counting work covers its analysis, ABI, counters and lowering. The main roadmap owns sequencing.
 
-Physical layout and field-sensitive splitting consume validated representation constraints when compiler-owned `$layout` contracts exist. Detailed layout policy stays with its permanent language authority and the later Custom Type layout work. This plan does not invent ABI, C layout or SoA options.
+Physical layout and field-sensitive splitting consume validated representation constraints if the language later adopts `$layout`. Memory planning can proceed without it. Byte encoding uses logical collection offsets, independent decoded scalars and ordinary exclusive mutation. It guarantees no stable address, field layout or foreign ABI.
+
+Consume the concrete access and result-provenance facts from trusted scalar
+bindings, including a Dec result that retains an operand's backing. A
+memory-independent WAT kernel doesn't qualify a managed binding. Future
+memory-using adapters must consume the validated layout and memory plan
+through the existing runtime, not install a separate Core allocator. See
+[Runtime and backend memory lowering](../../developer-docs/memory-management/runtime-and-backend-lowering/runtime-and-backend-lowering.mtf)
+for the adapter contract.
 
 The former `docs/roadmap/plans/grouped-memory-design.md` plan is superseded as the umbrella memory roadmap. Its still-valid declared-region implementation detail is folded into Phases 7-10 and the canonical declared-region pages, and the old plan is deleted. Phases 7-8 establish source, topology and exit facts, Phase 9 validates physical plans and Phase 10 lowers them. Do not reintroduce a second overlapping implementation authority.
 

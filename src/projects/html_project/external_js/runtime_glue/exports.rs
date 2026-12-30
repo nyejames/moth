@@ -45,6 +45,7 @@ pub(super) fn collect_referenced_exports(
     external_imports: &[ModuleExternalImport],
     referenced_external_functions: &HashSet<ExternalFunctionId>,
     registry: &ExternalPackageRegistry,
+    required_packages: &mut HashSet<ExternalPackageId>,
 ) -> Result<Vec<ReferencedExport>, InfrastructureFailure> {
     let mut exports = Vec::new();
     // Validate in emission order so corrupt inputs also produce deterministic failures.
@@ -70,6 +71,11 @@ pub(super) fn collect_referenced_exports(
             )
         })?;
         let ExternalJsLowering::ExternalModuleExport { export_name } = lowering else {
+            if !external_imports.is_empty()
+                && let Some(id) = registry.resolve_function_package_id(*function_id)
+            {
+                required_packages.insert(id);
+            }
             continue;
         };
         let package_id = registry
@@ -82,6 +88,7 @@ pub(super) fn collect_referenced_exports(
                     "selected external module export has no owning package identity",
                 )
             })?;
+        required_packages.insert(package_id);
         registry.get_package_by_id(package_id).ok_or_else(|| {
             selected_export_error(
                 module,
@@ -91,8 +98,8 @@ pub(super) fn collect_referenced_exports(
             )
         })?;
 
-        // Canonical collection owns metadata compatibility. Selection makes the JS asset
-        // mandatory here, while inline and runtime helpers remain asset-free.
+        // Canonical collection owns metadata compatibility. Module exports need their emitted
+        // asset, while inline and runtime helpers remain asset-free.
         let candidate = external_imports
             .iter()
             .find(|candidate| candidate.package_id == package_id)
@@ -112,16 +119,27 @@ pub(super) fn collect_referenced_exports(
                 "matching entry runtime-import candidate has no runtime asset",
             )
         })?;
-        if asset.asset_kind != "js" {
-            return Err(selected_export_error(
-                module,
-                registry,
-                *function_id,
-                &format!(
-                    "matching entry runtime-import candidate has asset kind '{}', expected 'js'",
-                    asset.asset_kind
-                ),
-            ));
+        match asset.asset_kind.as_str() {
+            "js" => {}
+            "wasm" if asset.wasm.is_some() => {}
+            "wasm" => {
+                return Err(selected_export_error(
+                    module,
+                    registry,
+                    *function_id,
+                    "matching entry runtime-import candidate has no prepared Wasm asset",
+                ));
+            }
+            kind => {
+                return Err(selected_export_error(
+                    module,
+                    registry,
+                    *function_id,
+                    &format!(
+                        "matching entry runtime-import candidate has asset kind '{kind}', expected 'js' or 'wasm'"
+                    ),
+                ));
+            }
         }
 
         // A Never binding has no ordinary success or error channel. Collecting it here keeps the

@@ -1,0 +1,7 @@
+@core/math max as choose_larger
+
+narrow I32 = 29
+wide I64 = 43
+if false {
+    result = choose_larger(narrow, wide)
+}

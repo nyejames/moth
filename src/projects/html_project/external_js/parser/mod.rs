@@ -9,13 +9,13 @@
 //!
 //! ## Module layout
 //!
-//! - `parsed_js_module`: parser-owned data model (spans, diagnostics, signatures).
+//! - `parsed_js_module`: JS-specific parser data (spans, diagnostics and export associations).
 //! - `comment_extractor`: finds `/** ... */` blocks and extracts `@moth.*` annotations.
 //! - `export_scanner`: finds supported JS exports and top-level declarations, counts parameters
 //!   and provides shared JS lexical skipping used by import scanning.
 //! - `import_scan`: validates static import / `require()` forms against the runtime module
 //!   registry as an extra `ExportScanner` implementation.
-//! - `signature_parser`: parses the Moth parameter/return syntax inside `@moth.sig`.
+//! - `signature_diagnostics`: renders the shared annotation grammar's issues for JS.
 //! - `binding`: matches extracted annotations to the nearest scanned declaration, validates
 //!   signatures and constants, and deduplicates runtime imports.
 //! - `mod.rs` (this file): orchestrates extraction → scanning → binding.
@@ -25,43 +25,16 @@ mod comment_extractor;
 mod export_scanner;
 mod import_scan;
 pub(crate) mod parsed_js_module;
-mod signature_parser;
+mod signature_diagnostics;
 
-pub(crate) use export_scanner::scan_exports;
+pub(crate) use export_scanner::{JsExportKind, scan_exports};
 
 #[cfg(test)]
 mod tests;
 
-use comment_extractor::extract_annotations;
-use parsed_js_module::{JsDiagnosticKind, ParsedJsModule};
-
-use crate::compiler_frontend::compiler_messages::ReservedNameOwner;
-use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, compiler_owned_name, naming_violation,
-};
-use moth_lexical::identifier::is_reserved_user_name;
-
 use crate::projects::html_project::external_js::runtime_module_registry::RuntimeModuleRegistry;
-
-/// Apply the source binding policy before accepting either an annotation name
-/// or a signature parameter. Keep the owner's identity for the provider diagnostic.
-fn name_error(name: &str, category: IdentifierNamingKind) -> Option<JsDiagnosticKind> {
-    let reserved = if is_reserved_user_name(name) {
-        Some(ReservedNameOwner::Keyword)
-    } else {
-        compiler_owned_name(name)
-    };
-    if let Some(reserved_by) = reserved {
-        return Some(JsDiagnosticKind::ReservedMothName {
-            name: name.to_owned(),
-            reserved_by,
-        });
-    }
-    naming_violation(name, category).map(|expected| JsDiagnosticKind::InvalidMothName {
-        name: name.to_owned(),
-        expected,
-    })
-}
+use comment_extractor::extract_annotations;
+use parsed_js_module::ParsedJsModule;
 
 /// Parses a single JS source file into a `ParsedJsModule` using an explicit registry.
 ///

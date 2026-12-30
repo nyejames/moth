@@ -479,7 +479,10 @@ test("pinned parser inventory and mixed-range edits agree on actual native and W
                 assert.deepEqual(captures.filter(({ name }) => name === "error"),
                     detached ? [{ name: "error", start: exportStart, end: exportEnd }] : []);
                 roles("title String?", "?", "operator");
-                roles("Error!\r\n", "!", "operator");
+                roles("String?, Error!\r\n", "!", "operator");
+                roles("Number = NUMERIC", "Number", "type.definition");
+                roles("Number = NUMERIC", "NUMERIC", "constant.builtin");
+                roles("abs(value)!", "!", "operator");
                 roles("healthy = true", "healthy", "variable");
                 roles("healthy = true", "true", "boolean");
                 const raw = "-- return fake_call() 🦋";

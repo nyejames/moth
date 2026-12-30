@@ -261,13 +261,16 @@ its target adapter. Ordinary registration rejects copied contracts. Neither
 Core origin nor permission to evaluate a call at compile time grants numeric
 trust.
 
-Regular Core Math functions use ordinary semantics, have no provider-internal
-trap and have no recoverable error channel. A caller-side float validation of a
-returned value remains a trap hazard for `must NOT_FAIL`. `fast_hypot` registers
-fast semantics and a provider trap. A trusted contract with fast semantics makes
-HIR emit that caller-side validation in fatal mode, so no handler, `Error!`
-function or private lane recovers it. An `Error` the callee itself returns stays
-recoverable. Unclassified provider callables default to unknown.
+Core Math functions other than `fast_hypot` use ordinary semantics and
+have no provider-internal semantic trap. Of those functions, only `abs`
+declares a recoverable error channel. Signed minimum overflow returns
+the existing integer overflow `Error` through that channel. A caller-side
+float validation of a returned value remains a separate hazard for
+`must NOT_FAIL`. `fast_hypot` registers fast semantics and a provider trap.
+For a trusted fast contract, HIR emits the caller-side validation in
+fatal mode. No handler, `Error!` function or private lane recovers it.
+An `Error` the callee itself returns stays recoverable. Unclassified
+provider callables default to unknown.
 
 A trusted contract records `uses_fast_semantics`, `may_trap` and `may_fail` for
 one callable. `may_trap` means a reachable Moth semantic trap in the provider
@@ -286,9 +289,21 @@ Core classification is:
     ]
     [td:
         [: `@core/math`]
-        [: every registered F64 function except `fast_hypot`]
+        [: fixed-`F64` functions other than `fast_hypot`]
         [: false, false, false]
         [: JS `Math` inline expressions cannot raise a Moth trap or return an error. Caller-side float validation stays separate.]
+    ]
+    [td:
+        [: `@core/math`]
+        [: `min`, `max`, `clamp`]
+        [: false, false, false]
+        [: The selected kernel compares valid same-type inputs and returns one of them. Reversed clamp bounds aren't an error.]
+    ]
+    [td:
+        [: `@core/math`]
+        [: `abs`]
+        [: false, false, true]
+        [: A signed integer minimum returns builtin overflow through `Error!`. Inferring an instance never removes the declared error slot.]
     ]
     [td:
         [: `@core/math`]

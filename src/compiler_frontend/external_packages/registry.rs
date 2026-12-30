@@ -6,18 +6,19 @@
 //! registration and lookup in one place ensures consistency between the package surface maps,
 //! the ID-indexed maps, and the prelude.
 use crate::builder_surface::core_packages::OfficialBinding;
+use crate::builder_surface::core_packages::scalar_files::{NumericKernel, ScalarWatAdapter};
 use crate::builder_surface::{PackageBacking, PackageOrigin};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use moth_lexical::numeric::{decimal::NumberScale, fixed_scalar::FixedScalar};
 
-use super::UnmappedScalarId;
 use super::abi::{ExternalAccessKind, ExternalReturnAlias};
 use super::definitions::{
     ExternalConstantDef, ExternalFunctionDef, ExternalFunctionReturnContract, ExternalFunctionSpec,
     ExternalNumericContract, ExternalPackage, ExternalSuspension, ExternalTypeDef,
-    ExternalTypeSpec,
+    ExternalTypeSpec, PackageAccess,
 };
 use super::ids::{
     CanonicalBindingSymbolIdentity, CanonicalScalarBindingInstanceIdentity, ExternalConstantId,
@@ -27,16 +28,17 @@ use super::ids::{
 use super::scalar_bindings::is_privileged_scalar_type;
 use super::{
     ExternalJsLowering, ExternalSymbolPath, ExternalSymbolPathError, ScalarBindingContract,
-    ScalarBindingMapping, ScalarBindingTarget, ScalarJsAdapter, ScalarJsImplementation,
-    ScalarPhysicalIdentity, ScalarWasmProjection,
+    ScalarBindingTarget, ScalarJsAdapter, ScalarJsImplementation, ScalarPhysicalIdentity,
+    ScalarWasmProjection,
 };
+use super::{NumericInstanceId, SCALAR_ADAPTER_VERSION, ScalarMappings, UnmappedScalarId};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, OnceLock};
 
 /// Atomic reverse-identity record for one registered external symbol.
 ///
@@ -89,6 +91,7 @@ impl From<InfrastructureFailure> for ExternalRegistrationError {
 struct ScalarBindingDeclaration {
     identity: Arc<CanonicalBindingSymbolIdentity>,
     instance_ids: FxHashMap<Arc<[NumericScalar]>, ExternalFunctionId>,
+    numeric: Option<Arc<NumericInstances>>,
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +100,34 @@ struct ScalarBindingInstance {
     identity: CanonicalScalarBindingInstanceIdentity,
     js: Option<ScalarJsImplementation>,
     wasm: Option<ScalarWasmProjection>,
+    asset: Option<ScalarWatAdapter>,
+}
+
+#[derive(Debug)]
+struct NumericInstance {
+    binding: ScalarBindingInstance,
+    function: ExternalFunctionDef,
+}
+
+type InstanceCell = OnceLock<Box<NumericInstance>>;
+
+/// Registry clones share the immutable declarations and their completed definitions.
+/// Fixed operands do not allocate the decimal table. Each populated cell owns one exact
+/// signature, and its address stays stable while other scales are being completed.
+#[derive(Debug)]
+struct NumericInstances {
+    kernel: NumericKernel,
+    fixed: [InstanceCell; FixedScalar::ALL.len()],
+    decimals: LazyLock<Box<[InstanceCell]>>,
+}
+
+impl NumericInstances {
+    fn cell(&self, scalar: NumericScalar) -> &InstanceCell {
+        match scalar {
+            NumericScalar::Fixed(scalar) => &self.fixed[scalar as usize],
+            NumericScalar::Number(scale) => &self.decimals[scale.get() as usize],
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -203,8 +234,53 @@ impl ExternalPackageRegistry {
         self.register_package_with_metadata(
             path,
             crate::builder_surface::PackageMetadata::binding(origin),
-            true,
+            PackageAccess::Virtual,
         )
+    }
+
+    pub(crate) fn register_file_provider(
+        &mut self,
+        path: impl Into<String>,
+    ) -> Result<ExternalPackageId, ExternalRegistrationError> {
+        self.register_package_with_metadata(
+            path,
+            crate::builder_surface::PackageMetadata::binding(PackageOrigin::ProjectLocal),
+            PackageAccess::FileProvider,
+        )
+    }
+
+    /// Publish a function-only provider surface atomically. Undo only this new package's
+    /// insertions on failure; cloning the entire build registry would also copy unrelated
+    /// packages and concrete mappings for every imported file.
+    pub(crate) fn register_provider_functions(
+        &mut self,
+        path: String,
+        functions: impl ExactSizeIterator<Item = ExternalFunctionSpec>,
+    ) -> Result<(ExternalPackageId, Vec<ExternalFunctionId>), ExternalRegistrationError> {
+        let next_package = self.next_package_id;
+        let next_function = self.next_synthetic_id;
+        let package_id = self.register_file_provider(path)?;
+        let mut ids = Vec::with_capacity(functions.len());
+        for function in functions {
+            match self.register_external_function(package_id, function) {
+                Ok(id) => ids.push(id),
+                Err(error) => {
+                    let package = self
+                        .packages
+                        .remove(&package_id)
+                        .expect("new provider package");
+                    self.package_id_by_path.remove(&package.path);
+                    for id in ids {
+                        self.functions_by_id.remove(&id);
+                        self.function_reverse_identity_by_id.remove(&id);
+                    }
+                    self.next_package_id = next_package;
+                    self.next_synthetic_id = next_function;
+                    return Err(error);
+                }
+            }
+        }
+        Ok((package_id, ids))
     }
 
     /// Registers a compiler-owned package that no source dependency clause may name.
@@ -221,7 +297,7 @@ impl ExternalPackageRegistry {
         self.register_package_with_metadata(
             path,
             crate::builder_surface::PackageMetadata::binding(origin),
-            false,
+            PackageAccess::Implicit,
         )
     }
 
@@ -239,7 +315,7 @@ impl ExternalPackageRegistry {
         self.register_package_with_metadata(
             path,
             crate::builder_surface::PackageMetadata::host_binding(origin),
-            true,
+            PackageAccess::Virtual,
         )
     }
 
@@ -247,7 +323,7 @@ impl ExternalPackageRegistry {
         &mut self,
         path: impl Into<String>,
         metadata: crate::builder_surface::PackageMetadata,
-        source_bindable: bool,
+        access: PackageAccess,
     ) -> Result<ExternalPackageId, ExternalRegistrationError> {
         let path = path.into();
         let origin = metadata.origin;
@@ -279,7 +355,7 @@ impl ExternalPackageRegistry {
         }
         let id = ExternalPackageId(self.next_package_id);
         self.next_package_id += 1;
-        let package = ExternalPackage::new(id, path.clone(), metadata, source_bindable);
+        let package = ExternalPackage::new(id, path.clone(), metadata, access);
         self.packages.insert(id, package);
         self.package_id_by_path.insert(path, id);
         Ok(id)
@@ -327,7 +403,7 @@ impl ExternalPackageRegistry {
         builtin: Option<(ExternalFunctionId, ExternalSymbolPath)>,
         mut function: ExternalFunctionDef,
         limits: Vec<NumericFamily>,
-        mappings: Vec<ScalarBindingMapping>,
+        mappings: impl Into<ScalarMappings>,
     ) -> Result<ExternalFunctionId, ExternalRegistrationError> {
         let mut next_id = self.next_synthetic_id;
         let (id, path) = self.function_registration_identity(builtin, &function, &mut next_id)?;
@@ -356,6 +432,24 @@ impl ExternalPackageRegistry {
             return Err(invalid("cannot replace a dedicated builtin operation"));
         }
         let contract = ScalarBindingContract::admit(&mut function, limits).map_err(invalid)?;
+        let (mappings, numeric) = match mappings.into() {
+            ScalarMappings::Exact(rows) => (rows, None),
+            ScalarMappings::Numeric(kernel) => {
+                contract
+                    .validate_numeric_kernel(&function, kernel)
+                    .map_err(invalid)?;
+                (
+                    Vec::new(),
+                    Some(Arc::new(NumericInstances {
+                        kernel,
+                        fixed: Default::default(),
+                        decimals: LazyLock::new(|| {
+                            (0..=NumberScale::MAX).map(|_| OnceLock::new()).collect()
+                        }),
+                    })),
+                )
+            }
+        };
         let mut tuples = FxHashSet::with_capacity_and_hasher(mappings.len(), Default::default());
         let mut concrete_functions = Vec::with_capacity(mappings.len());
         for row in &mappings {
@@ -396,6 +490,7 @@ impl ExternalPackageRegistry {
                     },
                     js: row.js,
                     wasm: row.wasm,
+                    asset: None,
                 },
             );
         }
@@ -404,6 +499,7 @@ impl ExternalPackageRegistry {
             ScalarBindingDeclaration {
                 identity,
                 instance_ids,
+                numeric,
             },
         );
         self.next_synthetic_id = next_id;
@@ -455,6 +551,14 @@ impl ExternalPackageRegistry {
         let package = self.function_registration_package(package_id, &path)?;
         let package_path_str = &package.path;
 
+        if let Some(ExternalJsLowering::RuntimeFunction(name)) = &function.lowerings.js
+            && !super::is_plain_js_identifier(name)
+        {
+            return Err(ExternalRegistrationError::InvalidDefinition(format!(
+                "External function '{path}' in package '{package_path_str}' needs a plain JavaScript runtime helper name."
+            )));
+        }
+
         // Even official ordinary functions cannot claim the scalar profile through a descriptor.
         // Its semantic slots and adapters are admitted only as one validated mapping.
         if function
@@ -468,7 +572,11 @@ impl ExternalPackageRegistry {
                     .any(|slot| is_privileged_scalar_type(&slot.value_type))
                     || returns.error.is_some_and(is_privileged_scalar_type)
             })
-            || matches!(&function.lowerings.js, Some(ExternalJsLowering::RuntimeFunction(name)) if ScalarJsAdapter::owns_runtime_helper(name))
+            || function
+                .lowerings
+                .js
+                .as_ref()
+                .is_some_and(ScalarJsAdapter::references_private_helper)
         {
             return Err(ExternalRegistrationError::InvalidDefinition(format!(
                 "External function '{path}' in package '{package_path_str}' requires official scalar registration for its signature or adapter."
@@ -598,9 +706,9 @@ impl ExternalPackageRegistry {
         path: &ExternalSymbolPath,
         id: ExternalFunctionId,
     ) -> Result<(), ExternalRegistrationError> {
-        if matches!(id, ExternalFunctionId::UnmappedScalar(_)) {
+        if id.registry_id() != id {
             return Err(ExternalRegistrationError::InvalidDefinition(
-                "A module-local scalar instance cannot be registered as a declaration".into(),
+                "A scalar instance cannot be registered as a declaration".into(),
             ));
         }
         self.reject_duplicate_path(package_path, package_id, path, path.leaf(), "host function")?;
@@ -924,7 +1032,7 @@ impl ExternalPackageRegistry {
         public_name: &'static str,
         symbol_id: ExternalSymbolId,
     ) -> Result<(), InfrastructureFailure> {
-        if matches!(symbol_id, ExternalSymbolId::Function(id) if self.scalar_instances.contains_key(&id) || matches!(id,ExternalFunctionId::UnmappedScalar(_)))
+        if matches!(symbol_id, ExternalSymbolId::Function(id) if self.scalar_instances.contains_key(&id) || id.registry_id() != id)
         {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::DependencyResolution,
@@ -997,6 +1105,9 @@ impl ExternalPackageRegistry {
 
     /// Declaration-level effect, access and lowering facts. For exact slots use `resolved_function`.
     pub fn get_function_by_id(&self, id: ExternalFunctionId) -> Option<&ExternalFunctionDef> {
+        if let ExternalFunctionId::NumericInstance(key) = id {
+            return Some(&self.numeric_instance(key)?.function);
+        }
         self.functions_by_id.get(&id.registry_id())
     }
 
@@ -1016,11 +1127,61 @@ impl ExternalPackageRegistry {
         declaration: ExternalFunctionId,
         arguments: &[NumericScalar],
     ) -> Option<ExternalFunctionId> {
-        self.scalar_declarations
-            .get(&declaration)?
-            .instance_ids
-            .get(arguments)
-            .copied()
+        let binding = self.scalar_declarations.get(&declaration)?;
+        if binding.numeric.is_some() {
+            let (ExternalFunctionId::Synthetic(declaration), &[scalar]) = (declaration, arguments)
+            else {
+                return None;
+            };
+            return NumericFamily::Numeric.contains(scalar).then_some(
+                ExternalFunctionId::NumericInstance(NumericInstanceId {
+                    declaration,
+                    scalar,
+                }),
+            );
+        }
+        binding.instance_ids.get(arguments).copied()
+    }
+
+    fn numeric_instance(&self, key: NumericInstanceId) -> Option<&NumericInstance> {
+        let declaration = ExternalFunctionId::Synthetic(key.declaration);
+        let binding = self.scalar_declarations.get(&declaration)?;
+        let family = binding.numeric.as_ref()?;
+        Some(family.cell(key.scalar).get_or_init(|| {
+            let fixed = match key.scalar {
+                NumericScalar::Fixed(scalar) => Some(scalar),
+                NumericScalar::Number(_) => None,
+            };
+            let implementation = ScalarJsImplementation {
+                adapter: family.kernel.js(fixed),
+                version: SCALAR_ADAPTER_VERSION,
+            };
+            let mut function = ScalarBindingContract::substitute(
+                &self.functions_by_id[&declaration],
+                &[key.scalar],
+            );
+            function.lowerings.js = Some(implementation.lowering());
+            Box::new(NumericInstance {
+                function,
+                binding: ScalarBindingInstance {
+                    declaration,
+                    identity: CanonicalScalarBindingInstanceIdentity {
+                        declaration: Arc::clone(&binding.identity),
+                        arguments: Arc::from([key.scalar]),
+                    },
+                    js: Some(implementation),
+                    wasm: None,
+                    asset: fixed.and_then(|scalar| ScalarWatAdapter::new(family.kernel, scalar)),
+                },
+            })
+        }))
+    }
+
+    fn scalar_instance(&self, id: ExternalFunctionId) -> Option<&ScalarBindingInstance> {
+        match id {
+            ExternalFunctionId::NumericInstance(key) => Some(&self.numeric_instance(key)?.binding),
+            _ => self.scalar_instances.get(&id),
+        }
     }
 
     /// Resolve an already inferred tuple. Unsupported calls still need a concrete HIR
@@ -1078,13 +1239,12 @@ impl ExternalPackageRegistry {
         (identity.declaration == declaration.identity).then_some(definition)
     }
 
+    #[cfg(test)]
     pub(crate) fn canonical_scalar_instance_identity(
         &self,
         id: ExternalFunctionId,
     ) -> Option<&CanonicalScalarBindingInstanceIdentity> {
-        self.scalar_instances
-            .get(&id)
-            .map(|instance| &instance.identity)
+        Some(&self.scalar_instance(id)?.identity)
     }
 
     /// Physical compatibility combines exact semantic work and the selected adapter identity.
@@ -1096,12 +1256,24 @@ impl ExternalPackageRegistry {
         &CanonicalScalarBindingInstanceIdentity,
         ScalarPhysicalIdentity,
     )> {
-        let instance = self.scalar_instances.get(&id)?;
+        let instance = self.scalar_instance(id)?;
         let adapter = match target {
-            ScalarBindingTarget::Js => ScalarPhysicalIdentity::Js(instance.js?),
+            ScalarBindingTarget::Js => {
+                let implementation = instance.js?;
+                let file = implementation.adapter.file();
+                match instance.asset {
+                    Some(asset) => ScalarPhysicalIdentity::JsWithAsset(
+                        implementation,
+                        file,
+                        asset,
+                        asset.source(),
+                    ),
+                    None => ScalarPhysicalIdentity::Js(implementation, file),
+                }
+            }
             ScalarBindingTarget::Wasm => ScalarPhysicalIdentity::Wasm(instance.wasm?),
         };
-        Some((self.canonical_scalar_instance_identity(id)?, adapter))
+        Some((&instance.identity, adapter))
     }
 
     /// Wasm can lower only the registered projection, never any arbitrary equal-signature call.
@@ -1114,10 +1286,24 @@ impl ExternalPackageRegistry {
 
     /// Runtime discovery uses referenced, validated IDs instead of package or function spellings.
     pub(crate) fn scalar_js_adapter(&self, id: ExternalFunctionId) -> Option<ScalarJsAdapter> {
-        match self.scalar_physical_identity(id, ScalarBindingTarget::Js)? {
-            (_, ScalarPhysicalIdentity::Js(implementation)) => Some(implementation.adapter),
-            _ => None,
+        match self
+            .scalar_physical_identity(id, ScalarBindingTarget::Js)?
+            .1
+        {
+            ScalarPhysicalIdentity::Js(implementation, _)
+            | ScalarPhysicalIdentity::JsWithAsset(implementation, ..) => {
+                Some(implementation.adapter)
+            }
+            ScalarPhysicalIdentity::Wasm(_) => None,
         }
+    }
+
+    /// HTML asset support is not direct Wasm lowering support.
+    pub(crate) fn scalar_wat_adapter(&self, id: ExternalFunctionId) -> Option<ScalarWatAdapter> {
+        let ExternalFunctionId::NumericInstance(key) = id else {
+            return None;
+        };
+        self.numeric_instance(key)?.binding.asset
     }
 
     /// Iterates registered functions as `(id, definition)` pairs.
@@ -1299,7 +1485,7 @@ impl ExternalPackageRegistry {
     ///      rejection owner reads the registration fact instead of matching a package path.
     pub(crate) fn package_is_source_bindable(&self, package_path: &str) -> bool {
         self.get_package(package_path)
-            .is_some_and(|package| package.source_bindable)
+            .is_some_and(ExternalPackage::source_bindable)
     }
 
     /// Resolves any symbol (function, type, or constant) at a structured path within a
@@ -1501,7 +1687,9 @@ impl ExternalPackageRegistry {
             let package_path =
                 external_package_path_from_components(&components[..package_len], string_table);
 
-            if let Some(package_id) = self.package_id_by_path.get(&package_path).copied() {
+            if let Some(package_id) = self.package_id_by_path.get(&package_path).copied()
+                && self.packages[&package_id].access != PackageAccess::FileProvider
+            {
                 return Some(ExternalPackagePathMatch {
                     package_path,
                     package_id,

@@ -5,18 +5,20 @@
 //! WHY: annotation binding owns signature/type validation, literal materialisation and
 //!      runtime-import deduplication while leaving source scanning to its dedicated modules.
 
+use super::JsExportKind;
 use super::comment_extractor::{AnnotationKind, CommentExtractionResult};
 use super::export_scanner::{
-    DeclarationSite, ExportScanResult, JsDeclaration, JsExport, JsExportKind,
-    annotation_precedes_declaration,
+    DeclarationSite, ExportScanResult, JsDeclaration, JsExport, annotation_precedes_declaration,
 };
 use super::parsed_js_module::{
     JsDeclarationKind, JsDiagnosticKind, JsParserDiagnostic, JsSourceSpan, ParsedJsConstant,
-    ParsedJsFunction, ParsedJsModule, ParsedOpaqueType, ParsedReturnClause, ParsedRuntimeImport,
+    ParsedJsFunction, ParsedJsModule, ParsedOpaqueType, ParsedRuntimeImport,
 };
-use super::signature_parser::{SignatureParseInput, parse_signature};
 use crate::compiler_frontend::compiler_messages::{
     ExternalJsAnnotationDirective, ExternalJsDeclarationKind,
+};
+use crate::projects::html_project::annotation_signature::{
+    ParsedReturnClause, SignatureParseInput, parse_signature,
 };
 use crate::projects::html_project::external_js::runtime_module_registry::RuntimeModuleRegistry;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -213,15 +215,17 @@ pub(super) fn bind_js_module(
                     ) => {
                         let signature_result = parse_signature(SignatureParseInput {
                             text: signature_text,
-                            base_byte: annotation.directive_span.byte_start,
-                            signature_start: *signature_start,
+                            head_start: *signature_start,
+                            directive_start: annotation.directive_span.byte_start,
                         });
-                        diagnostics.extend(signature_result.diagnostics);
+                        diagnostics.extend(
+                            signature_result.diagnostics.into_iter().map(JsParserDiagnostic::from),
+                        );
 
                         let Some(signature) = signature_result.signature else {
                             continue;
                         };
-                        let abi_count = signature.abi_parameter_count();
+                        let abi_count = signature.parameters.len();
                         if abi_count != *parameter_count {
                             diagnostics.push(JsParserDiagnostic {
                                 message: format!(

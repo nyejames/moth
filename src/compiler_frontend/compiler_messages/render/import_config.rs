@@ -9,9 +9,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::imports:
     DirectSymbolPathImportView, DuplicateImportSurfaceMemberView,
     DuplicateMothTemplateInputPathView, ExplicitMothExtensionView, ExplicitSourceExtensionView,
     InvalidExternalModuleView, InvalidImportPathView, InvalidNamespaceDefaultNameView,
-    InvalidSourceFileEntryView, MissingImportTargetView,
-    MothTemplateInputsShareNoCommonAncestorView, UnsupportedExternalExtensionView,
-    UnsupportedSourceFileKindView,
+    InvalidSourceFileEntryView, InvalidWatModuleCode, InvalidWatModuleView,
+    MissingImportTargetView, MothTemplateInputsShareNoCommonAncestorView,
+    UnsupportedExternalExtensionView, UnsupportedSourceFileKindView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::InvalidCompileTimePathView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::InvalidDependencyClauseView;
@@ -982,6 +982,37 @@ pub(crate) fn render_unsupported_external_extension(
 ) -> RenderedPayload {
     RenderedPayload {
         message: unsupported_external_extension_message(view.path, view.extension, context),
+        guidance: Vec::new(),
+    }
+}
+
+pub(crate) fn render_invalid_wat_module(
+    _diagnostic: &DiagnosticView<'_>,
+    view: &InvalidWatModuleView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let outcome = match view.reason {
+        InvalidWatModuleCode::MissingErrorAdapter
+        | InvalidWatModuleCode::MissingScalarAdapter
+        | InvalidWatModuleCode::UnsupportedProfile
+        | InvalidWatModuleCode::UnregisteredImport => "requires an unavailable capability",
+        InvalidWatModuleCode::ResourceLimit => "exceeds a preparation limit",
+        InvalidWatModuleCode::BinaryValidation => "was rejected during Wasm validation",
+        InvalidWatModuleCode::NonUtf8Source
+        | InvalidWatModuleCode::ExpectedCoreModule
+        | InvalidWatModuleCode::InvalidText
+        | InvalidWatModuleCode::InvalidAssembly
+        | InvalidWatModuleCode::InvalidAnnotation
+        | InvalidWatModuleCode::InvalidBinding
+        | InvalidWatModuleCode::SignatureMismatch
+        | InvalidWatModuleCode::InvalidImport => "is invalid",
+    };
+    RenderedPayload {
+        message: format!(
+            "External WAT module `{}` {outcome}.\n{}",
+            context.render_path(view.path),
+            context.string_table.resolve(view.detail)
+        ),
         guidance: Vec::new(),
     }
 }

@@ -1,0 +1,7 @@
+@core/math abs
+
+sample F64 = -1.5
+magnitude F64 = abs(sample)
+
+$runtime
+[:[magnitude]]

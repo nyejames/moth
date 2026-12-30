@@ -12,7 +12,7 @@ log10_value = log10(100.0)
 exp_zero = exp(0.0)
 pow_value = pow(2.0, 3.0)
 sqrt_value = sqrt(16.0)
-abs_value = abs(-3.5)
+abs_value F64 = abs(-3.5) catch then -1.0
 floor_value = floor(3.8)
 ceil_value = ceil(3.2)
 round_value = round(3.4)
@@ -24,35 +24,35 @@ ceil_negative_value = ceil(-3.2)
 round_up_value = round(3.6)
 trunc_positive_value = trunc(3.8)
 
-min_value = min(4.0, 9.0)
-max_value = max(4.0, 9.0)
-clamp_value = clamp(5.0, 0.0, 10.0)
-clamp_low_value = clamp(-1.0, 0.0, 10.0)
-clamp_high_value = clamp(11.0, 0.0, 10.0)
+min_value F64 = min(4.0, 9.0)
+max_value F64 = max(4.0, 9.0)
+clamp_value F64 = clamp(5.0, 0.0, 10.0)
+clamp_low_value F64 = clamp(-1.0, 0.0, 10.0)
+clamp_high_value F64 = clamp(11.0, 0.0, 10.0)
 
 -- Round breaks ties toward positive infinity.
 round_tie_positive = round(3.5)
 round_tie_negative_half = round(-3.5)
 round_tie_negative_two_and_half = round(-2.5)
 
--- Reversed bounds make the upper bound win, so the result is the max.
-clamp_reversed_value = clamp(5.0, 10.0, 0.0)
+-- Reversed bounds make the upper bound win.
+clamp_reversed_value F64 = clamp(5.0, 10.0, 0.0)
 
 -- One sample from each atan2 quadrant around the origin.
-quadrant_one_ok = abs(atan2(1.0, 1.0) - 0.785398) < 0.000001
-quadrant_two_ok = abs(atan2(1.0, -1.0) - 2.356194) < 0.000001
-quadrant_three_ok = abs(atan2(-1.0, -1.0) - -2.356194) < 0.000001
-quadrant_four_ok = abs(atan2(-1.0, 1.0) - -0.785398) < 0.000001
+quadrant_one_ok = abs(atan2(1.0, 1.0) - 0.785398) < 0.000001 catch then false
+quadrant_two_ok = abs(atan2(1.0, -1.0) - 2.356194) < 0.000001 catch then false
+quadrant_three_ok = abs(atan2(-1.0, -1.0) - -2.356194) < 0.000001 catch then false
+quadrant_four_ok = abs(atan2(-1.0, 1.0) - -0.785398) < 0.000001 catch then false
 
 -- These six-decimal mathematical references use a one-micro-unit absolute error bound.
 -- The bound checks the numeric result without making host decimal rendering contractual.
-sin_ok = abs(sin_value - 0.841471) < 0.000001
-cos_ok = abs(cos_value - 0.540302) < 0.000001
-tan_ok = abs(tan_value - 1.557408) < 0.000001
-atan2_ok = abs(atan2_value - 0.463648) < 0.000001
-log_ok = abs(log_value - 1.098612) < 0.000001
+sin_ok = abs(sin_value - 0.841471) < 0.000001 catch then false
+cos_ok = abs(cos_value - 0.540302) < 0.000001 catch then false
+tan_ok = abs(tan_value - 1.557408) < 0.000001 catch then false
+atan2_ok = abs(atan2_value - 0.463648) < 0.000001 catch then false
+log_ok = abs(log_value - 1.098612) < 0.000001 catch then false
 
-adjusted ~= abs(-6.0)
+adjusted ~F64 = abs(-6.0) catch then -1.0
 if adjusted > 5.0 {
     ~adjusted = adjusted - 2.0
 else:

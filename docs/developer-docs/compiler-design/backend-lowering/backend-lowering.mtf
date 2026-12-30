@@ -199,8 +199,11 @@ Binding-backed calls use stable external IDs. The lowerer uses the selected
 target mapping to emit an import, a helper or a native operation. For the
 registered test `I32` projection, Wasm evaluates both operands once in source
 order and returns the second. It needs no host import or JavaScript helper.
-This tests the explicit adapter mechanism, not file-backed WAT or a public
-generic Math API. See @../../../docs/progress/packages-and-builders (Packages and builders progress) for support.
+That direct test adapter is separate from Core Math's file-backed
+selection kernels. HTML-JS uses the concrete registry mapping to call
+a validated Wasm asset after builder-owned startup. This doesn't give
+Math a direct Wasm lowering. See @../../../docs/progress/packages-and-builders
+(Packages and builders progress) for support.
 
 At a binding-backed boundary, the closed external-boundary classification and the `ValidatedMemoryPlan` supply the ownership and obligation behaviour for this physical variant. The lowerer encodes that settled result rather than rereading borrow facts to work out whether a call transfers or discharges responsibility.
 

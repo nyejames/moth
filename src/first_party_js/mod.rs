@@ -15,6 +15,8 @@
 //! - Package-manager manifests, vendored directories, or workspace traversal.
 //! - Generated runtime glue, documentation, tests or user-owned JavaScript.
 
+pub(crate) mod scalars;
+
 use crate::backends::js::collection_javascript_helpers;
 use crate::backends::js::package_bindings::core::core_javascript_helpers;
 use crate::builder_surface::core_packages::core_javascript_inline_expressions;
@@ -77,7 +79,7 @@ pub fn inventoried_javascript_sources() -> Vec<InventoriedJsSource> {
     for module in RuntimeModuleRegistry::v1().registered_modules() {
         sources.push(InventoriedJsSource {
             label: format!("runtime-module:{}", module.specifier),
-            source: module.source.clone(),
+            source: module.source.to_string(),
         });
     }
 
@@ -86,8 +88,26 @@ pub fn inventoried_javascript_sources() -> Vec<InventoriedJsSource> {
 
 /// Structured findings for import, require and re-export forms that first-party JavaScript must
 /// not use.
-pub fn javascript_import_findings(source: &str) -> Vec<FirstPartyJavascriptImportFinding> {
-    scan_exports(source, &RuntimeModuleRegistry::v1())
+pub fn javascript_import_findings(
+    path: &str,
+    source: &str,
+) -> Vec<FirstPartyJavascriptImportFinding> {
+    // Copying implementation bytes into another package cannot grant private imports.
+    let relative = path.strip_prefix("src/builder_surface/core_packages/");
+    use crate::builder_surface::core_packages::scalar_files::FILES;
+    let scalar = relative.and_then(|path| {
+        FILES
+            .iter()
+            .enumerate()
+            .find(|(_, file)| file.module.strip_prefix("@moth/") == Some(path))
+    });
+    let registry = if scalar.is_some() {
+        RuntimeModuleRegistry::scalar_files()
+    } else {
+        RuntimeModuleRegistry::v1()
+    };
+    let scan = scan_exports(source, &registry);
+    let mut findings: Vec<_> = scan
         .diagnostics
         .into_iter()
         .filter_map(|diagnostic| {
@@ -109,7 +129,17 @@ pub fn javascript_import_findings(source: &str) -> Vec<FirstPartyJavascriptImpor
                 message: diagnostic.message,
             })
         })
-        .collect()
+        .collect();
+    if let Some((index, file)) = scalar
+        && let Err(reason) =
+            scalars::check_imports(file, &FILES[..index], source, &scan.runtime_imports)
+    {
+        findings.push(FirstPartyJavascriptImportFinding {
+            kind: FirstPartyJavascriptImportFindingKind::InvalidRuntimeImport,
+            message: format!("{}: {reason}", file.module),
+        });
+    }
+    findings
 }
 
 #[cfg(test)]

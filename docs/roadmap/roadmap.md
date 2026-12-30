@@ -35,13 +35,14 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - **Core foundation delivered. Native vendor integration blocked.** Structural trait conformance and reusable Core bindings can use the delivered registration and public evidence. Only the vendor check waits for an approved Rust implementation and native package ABI installation. Resume it when both are available, without bringing native embedding forward.
 
-- [File-backed JavaScript, WAT and generic Core Math](./plans/file-backed-js-wat-and-core-math-plan.md) - **Accepted design, queued.** Consume concrete binding contracts. Share annotation semantics, validate adapters and execute scalar WAT through real imports. Deliver generic min, max, clamp and uniformly fallible abs before general mixed-Wasm work.
 
 - [HTML template prerequisites](./plans/html-template-prerequisites.md) - **Phase 1 complete, paused for integration.** `$escape_html` covers composed text and deferred URLs. Resolve the relevant template correctness and publication gaps and qualify the accepted Core HTML/CSS surface against delivered generated routes, released `type`, the template prelude, supported static paths and HTML-JS runtime support. This is a hard prerequisite for that package slice, not package activation. Experimental HTML-Wasm runtime gaps limit backend support only.
 
 - [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Use the delivered structural field evidence, reusable limits and second builder to test [immutable compositions](../trait-composition-design.md). Runtime selection of a whole composition is the proposed behaviour. Direct specialisation is optional. Later work can proceed if this waits.
 
-- TODO plan: Custom Type layout directives. Consume the delivered numeric scalar sizes, natural alignment and element strides. Define compiler-owned $layout contracts, permitted field types, aggregate alignment/padding, target validation and semantic/interface fingerprints before physical memory-layout decisions and Wasm aggregate lowering consume them. The nominal type model stays unchanged. Needs to be done before Wasm backend hardening.
+- [Fixed-width byte encoding](./plans/byte-encoding.md) - **Queued.** Deliver the six endian methods on fixed and growable byte collections, frontend checks, const execution and HTML-JS. Keep unsupported Wasm operations target-gated. Give memory planning the exact scalar and access contracts before it starts.
+
+- [Core byte utilities](./plans/packages/first-party-package-programme.md#programme-tracker) - **Queued.** Follow the scalar methods with the `@core/bytes` source package for sequential byte reads, appending, alignment and zero padding. This slice runs independently of the paused package programme. Stop at these utilities.
 
 - [Final memory design and Channels compatibility brief](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Reconcile the canonical memory model with accepted Channels V1, consolidate the memory work items and freeze the production semantic/physical handoff before implementation.
 
@@ -95,6 +96,23 @@ This roadmap owns the normal serial order. A plan owns its own work and nothing 
 # Deferred design and follow-ups
 
 This is a bunch of notes for work that will likely be picked up in the future, but has no set design plan yet.
+
+## Packed views and Custom Type layout
+
+Reopen packed views only when a real format or graphics workload exposes
+repeated offset mistakes or measured copying costs after using byte methods,
+Core utilities and ordinary Moth accessors. Bring one example with expected
+bytes, access patterns and a working baseline. Compare a borrowed view of
+existing bytes with a collection that owns packed storage. Address field
+validation, mutation, overlapping access, resizing, escape and invalidation
+before choosing syntax. No generated members or view types are reserved.
+
+Reopen `$layout` separately if a consumer requires a specific physical
+representation of a live Custom Type. Preserve nominal identity. Specify
+eligible fields, order, alignment, padding, stride, target checks and
+interface fingerprints before relying on offsets. C field order alone
+cannot define an ABI. Splitting fields into arrays needs its own design.
+Neither decision blocks memory planning or Wasm hardening.
 
 ## Immutable collection results from statement loops
 
@@ -365,8 +383,8 @@ until their contracts are settled.
   concrete use case. References to monomorphic, non-capturing named
   functions are a separate question.
 - Decimal ranges, rounded scale changes, lossy binary-float conversions,
-  bitwise operations, explicit wrapping controls and byte-buffer encoding
-  APIs each need precise behaviour. Grouped handlers, rewind, richer
+  bitwise operations and explicit wrapping controls each need precise
+  behaviour. Grouped handlers, rewind, richer
   effects and assertion trap optimisations remain exploratory.
 - [Proof-budget research](../developer-docs/memory-management/checked-proof-budget-research/checked-proof-budget-research.mtf)
   considers deeper static analysis. It reserves no source syntax. Preserve
@@ -380,9 +398,7 @@ until their contracts are settled.
   activation. Skipping an inactive region needs reliable structural and
   template boundaries even when its directives are unavailable. Ordinary
   `$config` values and static `if` cannot prune declarations or imports.
-- Layout constraints preserve nominal identity. C field order alone cannot
-  define an ABI, and splitting fields into arrays requires separate design.
-  Keep test-root purpose separate from `$export`. Custom metadata is open.
+- Keep test-root purpose separate from `$export`. Custom metadata is open.
   The `project` schema stays closed.
 - Moth-native MON should share lexical policy, constructor syntax and the
   standalone codec. Keep traversal and escape decoding local to MON. The

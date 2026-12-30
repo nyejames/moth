@@ -90,6 +90,9 @@ impl From<&str> for ExternalFileExtension {
 pub struct ExternalImportRequest {
     /// The import path as written in source (e.g. `@canvas/drawing.js`).
     pub import_path: String,
+    /// For providers whose binding namespace is local to each supplying source package.
+    pub(crate) binding_scope:
+        Option<crate::compiler_frontend::semantic_identity::StablePackageIdentity>,
     /// Portable, entry-root-relative logical path of the source inside its owning project.
     ///
     /// WHAT: the forward-slash spelling Stage 0 derives from the canonical file, independent
@@ -174,6 +177,12 @@ pub trait ExternalImportProvider: Send + Sync + std::fmt::Debug {
     /// Examples: `["js"]` for a JavaScript provider, `["wit"]` for a WIT provider.
     fn supported_extensions(&self) -> &[ExternalFileExtension];
 
+    /// Include the source package in the binding and cache identities, independently of
+    /// the output path. Existing providers that share a file across boundaries opt out.
+    fn package_scoped_bindings(&self) -> bool {
+        false
+    }
+
     /// Returns `Ok(None)` when the provider declines this request (e.g. the file extension
     /// matches but the content is unrecognizable). Returns a typed premerge failure carrying
     /// prepared diagnostics or infrastructure errors when resolution fails.
@@ -182,6 +191,38 @@ pub trait ExternalImportProvider: Send + Sync + std::fmt::Debug {
         request: ExternalImportRequest,
         context: &mut ExternalImportProviderContext,
     ) -> Result<Option<ResolvedExternalImport>, PreparedFailure>;
+}
+
+/// Original UTF-8 offsets of one validated export in its provider source. These are not
+/// offsets in the Moth importer or in the assembled binary.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct WasmExportSite {
+    pub export: String,
+    pub line: u32,
+    pub column: u32,
+    pub annotation: std::ops::Range<usize>,
+    pub declaration: std::ops::Range<usize>,
+}
+
+/// One immutable assembly shared across aliases and selected entry views. The optional
+/// compiler-owned leaf is linked only for a module that imports its registered function.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PreparedWasmAsset {
+    pub logical_source_path: PortableResourcePath,
+    pub output_path: PathBuf,
+    pub bytes: Vec<u8>,
+    pub source_map: Vec<WasmExportSite>,
+    pub helper: Option<Arc<PreparedWasmAsset>>,
+    pub fingerprint: u64,
+}
+
+impl PreparedWasmAsset {
+    pub(crate) fn export_site(&self, export: &str) -> Option<&WasmExportSite> {
+        self.source_map
+            .binary_search_by(|site| site.export.as_str().cmp(export))
+            .ok()
+            .map(|index| &self.source_map[index])
+    }
 }
 
 /// Identity for a runtime asset that the backend must emit.
@@ -209,6 +250,12 @@ pub struct RuntimeAssetIdentity {
     /// General asset category used by backends to decide emission strategy.
     /// Examples: `"js"`, `"wit"`, `"rust"`.
     pub asset_kind: String,
+    /// Present for assembled WAT. Its original text is never a deployable byte source.
+    pub(crate) wasm: Option<Arc<PreparedWasmAsset>>,
+    /// Stage 0 stamps the boundary that owns the import span. This is independent
+    /// of the binding package that owns the generated resource.
+    pub(crate) source_domain:
+        Option<Arc<crate::compiler_frontend::semantic_identity::StablePackageIdentity>>,
     /// Exact authored span of the import that requested the asset, when source-owned.
     pub source_span: Option<SourceSpan>,
 }

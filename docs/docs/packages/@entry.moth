@@ -21,6 +21,7 @@ package_origins_and_backing #= @package-origins-and-backing.mtf::Content
 package_origins_and_backing_basic #= @package-origins-and-backing-basic.mtf::Content
 external_binding_contracts #= @external-binding-contracts.mtf::Content
 external_binding_contracts_basic #= @external-binding-contracts-basic.mtf::Content
+scalar_wat #= @scalar-wat.mtf::Content
 
 [in title:["Packages and dependencies"]]
 [in description:["Dependency paths, module visibility, project-local packages and package origin and backing."]]
@@ -108,6 +109,10 @@ listed = sync_navigation(sidebar_id)!
 
         [external_binding_contracts_basic]
     ]
+]
+
+[section:
+    [scalar_wat]
 ]
 
 [section, $md:

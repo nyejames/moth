@@ -1,0 +1,75 @@
+@core/math min, max, clamp, abs
+
+-- These adjacent bounds would collapse if the coefficients passed through F64.
+whole_lower Dec0 = 100_000_000_000_000_000_000_000_000_001
+whole_inside Dec0 = 100_000_000_000_000_000_000_000_000_002
+whole_upper Dec0 = 100_000_000_000_000_000_000_000_000_003
+whole_min_left Dec0 = min(whole_lower, whole_upper)
+whole_min_right Dec0 = min(whole_upper, whole_lower)
+whole_max_left Dec0 = max(whole_upper, whole_lower)
+whole_max_right Dec0 = max(whole_lower, whole_upper)
+whole_below Dec0 = clamp(0, whole_lower, whole_upper)
+whole_middle Dec0 = clamp(whole_inside, whole_lower, whole_upper)
+whole_above Dec0 = clamp(100_000_000_000_000_000_000_000_000_004, whole_lower, whole_upper)
+whole_reversed Dec0 = clamp(whole_inside, whole_upper, whole_lower)
+whole_abs Dec0 = abs(-whole_upper)!
+
+cents_lower Dec2 = -9_007_199_254_740_992.03
+cents_inside Dec2 = -9_007_199_254_740_992.02
+cents_upper Dec2 = -9_007_199_254_740_992.01
+cents_min_left Dec2 = min(cents_lower, cents_upper)
+cents_min_right Dec2 = min(cents_upper, cents_lower)
+cents_max_left Dec2 = max(cents_upper, cents_lower)
+cents_max_right Dec2 = max(cents_lower, cents_upper)
+cents_below Dec2 = clamp(-9_007_199_254_740_992.04, cents_lower, cents_upper)
+cents_middle Dec2 = clamp(cents_inside, cents_lower, cents_upper)
+cents_above Dec2 = clamp(0, cents_lower, cents_upper)
+cents_reversed Dec2 = clamp(cents_inside, cents_upper, cents_lower)
+cents_abs Dec2 = abs(cents_upper)!
+
+-- The selected arguments are computed inside the call. The caller reads all
+-- three results after the original bindings and the callee frame are gone.
+retain_window {
+    base Dec256, quantum Dec256 -> Dec256, Dec256, Dec256
+:
+    lower = base + quantum
+    middle = lower + quantum
+    upper = middle + quantum
+    selected_lower Dec256 = min(upper, lower)
+    selected_middle Dec256 = clamp(middle, lower, upper)
+    selected_upper Dec256 = max(upper, lower)
+    return selected_lower, selected_middle, selected_upper
+}
+
+precise_lower, precise_inside, precise_upper = retain_window(17, 1e-256)
+expected_lower #Dec256 = 17 + 1e-256
+expected_inside #Dec256 = 17 + 2e-256
+expected_upper #Dec256 = 17 + 3e-256
+precise_min_left Dec256 = min(precise_lower, precise_upper)
+precise_max_right Dec256 = max(precise_lower, precise_upper)
+precise_below Dec256 = clamp(17, precise_lower, precise_upper)
+precise_above Dec256 = clamp(18, precise_lower, precise_upper)
+precise_reversed Dec256 = clamp(17, precise_upper, precise_lower)
+precise_abs Dec256 = abs(-precise_upper)!
+
+whole_min_ok = whole_min_left is whole_lower and whole_min_right is whole_lower
+whole_max_ok = whole_max_left is whole_upper and whole_max_right is whole_upper
+whole_clamp_ok = whole_below is whole_lower and whole_middle is whole_inside and whole_above is whole_upper and whole_reversed is whole_lower
+whole_abs_ok = whole_abs is whole_upper
+
+cents_min_ok = cents_min_left is cents_lower and cents_min_right is cents_lower
+cents_max_ok = cents_max_left is cents_upper and cents_max_right is cents_upper
+cents_clamp_ok = cents_below is cents_lower and cents_middle is cents_inside and cents_above is cents_upper and cents_reversed is cents_lower
+cents_abs_ok = cents_abs is 9_007_199_254_740_992.01
+
+precise_min_ok = precise_min_left is expected_lower and precise_lower is expected_lower
+precise_max_ok = precise_max_right is expected_upper and precise_upper is expected_upper
+precise_clamp_ok = precise_below is expected_lower and precise_inside is expected_inside and precise_above is expected_upper and precise_reversed is expected_lower and precise_lower < precise_inside and precise_inside < precise_upper
+precise_abs_ok = precise_abs is expected_upper
+
+$runtime
+[:Dec0 min=[whole_min_ok] max=[whole_max_ok] clamp=[whole_clamp_ok] abs=[whole_abs_ok]]
+$runtime
+[:Dec2 min=[cents_min_ok] max=[cents_max_ok] clamp=[cents_clamp_ok] abs=[cents_abs_ok]]
+$runtime
+[:Dec256 min=[precise_min_ok] max=[precise_max_ok] clamp=[precise_clamp_ok] abs=[precise_abs_ok]]

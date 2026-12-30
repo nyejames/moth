@@ -8,6 +8,7 @@ use crate::backends::js::{
     escape_js_string,
 };
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
+use std::sync::LazyLock;
 
 /// Formats a `__moth_error_result(message, code)` call for one builtin error.
 ///
@@ -18,6 +19,35 @@ pub(crate) fn error_result_source(error: BuiltinErrorCode) -> String {
         "__moth_error_result({}, {})",
         escape_js_string(error.default_message()),
         error.as_u32()
+    )
+}
+
+/// These constructors need no module-local runtime state, so isolated modules and shared
+/// scalar helpers use the same definitions in the page scope.
+pub(in crate::backends::js) fn error_constructor_source(release_build: bool) -> &'static str {
+    static DEVELOPMENT: LazyLock<String> = LazyLock::new(|| constructors(false));
+    static RELEASE: LazyLock<String> = LazyLock::new(|| constructors(true));
+    if release_build {
+        &RELEASE
+    } else {
+        &DEVELOPMENT
+    }
+}
+
+fn constructors(release_build: bool) -> String {
+    let message_field = builtin_error_message_js_field_name(release_build);
+    let code_field = builtin_error_code_js_field_name(release_build);
+    let indent = if release_build { "" } else { "    " };
+    format!(
+        "function __moth_make_error(message, code) {{\n\
+         {indent}return {{\n\
+         {indent}{indent}{message_field}: message,\n\
+         {indent}{indent}{code_field}: code,\n\
+         {indent}}};\n\
+         }}\n\n\
+         function __moth_error_result(message, code) {{\n\
+         {indent}return {{ tag: \"err\", value: __moth_make_error(message, code) }};\n\
+         }}\n\n"
     )
 }
 
@@ -35,34 +65,18 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_line("");
     }
 
-    /// Emits the built-in `Error` constructor, result carrier and field accessors used by
-    /// lowered code and runtime helpers. Accessors and the constructor use the field names
-    /// selected for the output profile.
+    /// Emits profile-aware `Error` accessors and, unless provided by the enclosing scope,
+    /// the constructor and result carrier. The message accessor reads module-local text.
     pub(crate) fn emit_runtime_error_helpers(&mut self) {
         let release_build = !self.config.pretty;
+        if !self.config.shared_runtime_prelude {
+            self.emit_javascript_source(error_constructor_source(release_build));
+        }
+
         let message_field = builtin_error_message_js_field_name(release_build);
         let code_field = builtin_error_code_js_field_name(release_build);
         let message_field_literal = format!("{message_field:?}");
         let code_field_literal = format!("{code_field:?}");
-
-        self.emit_line("function __moth_make_error(message, code) {");
-        self.with_indent(|emitter| {
-            emitter.emit_line("return {");
-            emitter.with_indent(|em| {
-                em.emit_line(&format!("{message_field}: message,"));
-                em.emit_line(&format!("{code_field}: code,"));
-            });
-            emitter.emit_line("};");
-        });
-        self.emit_line("}");
-        self.emit_line("");
-
-        self.emit_line("function __moth_error_result(message, code) {");
-        self.with_indent(|emitter| {
-            emitter.emit_line("return { tag: \"err\", value: __moth_make_error(message, code) };");
-        });
-        self.emit_line("}");
-        self.emit_line("");
 
         self.emit_line("function __moth_error_message(error) {");
         self.with_indent(|emitter| {

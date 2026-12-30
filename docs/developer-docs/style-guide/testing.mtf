@@ -411,7 +411,8 @@ Choose the narrowest field that owns the behaviour:
 - `runtime_error_contains` protects the message of an uncaught Moth runtime Error that ends page
   execution. Only values thrown as `new Error(...)` count. This field does not observe recovered
   `Error!` results, which need ordinary output assertions.
-- `runtime_trap_contains` protects an uncaught `WebAssembly.RuntimeError` message on `html_wasm`.
+- `runtime_trap_contains` protects an uncaught `WebAssembly.RuntimeError` message on `html_wasm`
+  or in an `html` module that executes a provider Wasm asset.
   It requires success mode and at least one non-empty fragment. It cannot accompany
   `runtime_error_contains`: a host trap never satisfies a Moth Error expectation.
 - `entry_error_code` expects a returned entry `Error` with exactly that `U32` code, including `0`.
@@ -445,8 +446,8 @@ output also protects success-only runtime fragment publication:
 ]
 
 Use `runtime_error_contains = ["assertion failed"]` for fatal Moth Error
-conditions. Use `runtime_trap_contains = ["unreachable"]` on `html_wasm` for an
-intended Wasm trap. Keep traps and Moth Errors distinct from unrelated host
+conditions. Use `runtime_trap_contains = ["unreachable"]` for an intended
+Wasm trap. Keep traps and Moth Errors distinct from unrelated host
 exceptions or Wasm memory faults.
 
 Use exact output for small deterministic behaviours such as loop or map operation results. Use
@@ -462,8 +463,9 @@ The harness parses the emitted page for a supported script shape and rejects eve
 than guessing:
 - a classic inline script is executed
 - exactly one inline `type="module"` script is executed as a native ES module with
-  its validated relative JS graph staged; mixed classic+module pages, multiple module
-  scripts and any import map are rejected by name
+  its validated relative JS graph staged. Provider glue can fetch only the emitted
+  Wasm assets in that stage. Mixed classic+module pages, multiple module scripts
+  and any import map are rejected by name
 - an external `src`, an unknown `type`, `nomodule`, `async`, and a malformed or unterminated tag are
   each rejected by name
 - the page script include must appear exactly once inside the body

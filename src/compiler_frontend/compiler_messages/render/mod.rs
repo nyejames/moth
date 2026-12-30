@@ -1102,39 +1102,45 @@ fn namespace_name(namespace: NameNamespace) -> &'static str {
     }
 }
 
-pub(crate) fn unsupported_external_function_message(
-    function_name: StringId,
-    package_path: Option<StringId>,
-    backend_name: StringId,
-    string_table: &dyn StringTableResolver,
-) -> String {
-    let function_name = string_table.resolve(function_name);
-    let backend_name = string_table.resolve(backend_name);
-
-    if let Some(package_path) = package_path {
-        let package_path = string_table.resolve(package_path);
-        format!(
-            "External function '{function_name}' from package '{package_path}' is not supported by the {backend_name} backend."
-        )
-    } else {
-        format!(
-            "External function '{function_name}' is not supported by the {backend_name} backend."
-        )
-    }
-}
-
 pub(crate) fn render_unsupported_external_function(
     _diagnostic: &DiagnosticView<'_>,
     facts: &UnsupportedExternalFunctionView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    RenderedPayload {
-        message: unsupported_external_function_message(
-            facts.function_name,
-            facts.package_path,
-            facts.backend_name,
-            context.string_table,
+    use super::diagnostics::families::types_borrows_targets::ExternalTarget;
+    let function = context.string_table.resolve(facts.function_name);
+    let origin = facts
+        .package_or_site
+        .map(|id| context.string_table.resolve(id));
+    let mut message = match facts.target {
+        ExternalTarget::HostedWat => format!(
+            "External function '{function}' at {} is not supported by the Wasm backend. WAT imports use the HTML JavaScript asset route, not direct Wasm linking.",
+            origin.expect("hosted WAT diagnostics carry a portable site")
         ),
+        target => {
+            let backend = if matches!(target, ExternalTarget::Wasm) {
+                "Wasm"
+            } else {
+                "JavaScript"
+            };
+            match origin {
+                Some(package) => format!(
+                    "External function '{function}' from package '{package}' is not supported by the {backend} backend."
+                ),
+                None => format!(
+                    "External function '{function}' is not supported by the {backend} backend."
+                ),
+            }
+        }
+    };
+    if let Some(contract) = facts.result_contract {
+        message.push_str(&format!(
+            " No direct adapter is registered for the result contract '{}'.",
+            context.string_table.resolve(contract)
+        ));
+    }
+    RenderedPayload {
+        message,
         guidance: Vec::new(),
     }
 }

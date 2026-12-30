@@ -1,0 +1,7 @@
+@core/math abs
+
+sample I32 = -19
+magnitude I32 = abs(sample) catch then 99
+
+$runtime
+[:signed=[magnitude]]

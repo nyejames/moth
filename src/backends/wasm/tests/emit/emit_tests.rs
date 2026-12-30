@@ -166,6 +166,7 @@ fn registered_wasm_scalar_projection_evaluates_both_operands_and_returns_the_sec
     validate_hir_external_package_support(
         &reachability,
         &registry,
+        &[],
         BackendTarget::Wasm,
         &mut diagnostic_strings,
     )

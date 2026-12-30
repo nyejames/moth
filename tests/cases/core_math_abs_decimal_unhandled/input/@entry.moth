@@ -1,0 +1,7 @@
+@core/math abs
+
+sample Dec2 = -1.25
+magnitude Dec2 = abs(sample)
+
+$runtime
+[:[magnitude]]

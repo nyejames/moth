@@ -43,6 +43,7 @@ pub(crate) struct ResourceDiagnosticSite {
 }
 
 impl ResourceDiagnosticSite {
+    #[cfg(test)]
     pub(crate) fn project(span: SourceSpan) -> Self {
         Self {
             span,

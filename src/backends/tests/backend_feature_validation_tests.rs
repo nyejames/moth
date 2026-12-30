@@ -3179,6 +3179,7 @@ fn js_only_scalar_mapping_reports_unsupported_wasm_at_the_selected_call() {
     validate_hir_external_package_support(
         &selected,
         &registry,
+        &[],
         BackendTarget::Js,
         &mut diagnostic_strings,
     )
@@ -3186,6 +3187,7 @@ fn js_only_scalar_mapping_reports_unsupported_wasm_at_the_selected_call() {
     let error = validate_hir_external_package_support(
         &selected,
         &registry,
+        &[],
         BackendTarget::Wasm,
         &mut diagnostic_strings,
     )
@@ -3256,6 +3258,7 @@ fn wasm_feature_validation_rejects_host_never_call_at_the_authored_call() {
     let error = validate_hir_external_package_support(
         &reachability,
         &registry,
+        &[],
         BackendTarget::Wasm,
         &mut diagnostic_strings,
     )

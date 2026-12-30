@@ -33,6 +33,7 @@ mod places;
 mod strings;
 
 pub(crate) use collections::collection_javascript_helpers;
+pub(in crate::backends::js) use errors::error_constructor_source;
 pub(crate) use errors::error_result_source;
 pub(crate) use numeric::fatal_numeric_trap_throw;
 

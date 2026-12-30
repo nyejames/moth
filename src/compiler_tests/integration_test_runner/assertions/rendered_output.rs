@@ -12,7 +12,9 @@
 use super::super::{ArtifactKind, FailureKind};
 use super::artifacts::BuiltArtifactIndex;
 use super::html_scripts::extract_executable_scripts;
-use super::node_harness::{RenderHarnessError, run_node_script, with_harness_workspace};
+use super::node_harness::{
+    HarnessWorkspace, RenderHarnessError, run_node_script, with_harness_workspace,
+};
 use crate::backends::js::ENTRY_FAILURE_NOTICE;
 use crate::build_system::build::OutputFile;
 use crate::build_system::create_project_modules::resource_inputs::ResourceInputRegistry;
@@ -146,6 +148,7 @@ fn run_wasm_harness_in(
             )?;
             harness.write_all(NODE_WASM_HARNESS_PREFIX.as_bytes())?;
             harness.write_all(NODE_TERMINAL_PROTOCOL.as_bytes())?;
+            harness.write_all(NODE_WASM_TRAP_CLASSIFIER.as_bytes())?;
             harness.write_all(NODE_WASM_HARNESS_SUFFIX.as_bytes())
         })
         .map_err(|error| {
@@ -571,7 +574,6 @@ fn execute_html_in_node(
 
     with_harness_workspace(|workspace| {
         let harness_path = if let Some(module_source) = module_source {
-            let module_path = Path::new("index.html").with_file_name("page.mjs");
             if index.contains("page.mjs") {
                 return Err(RenderHarnessError::artifact(
                     "rendered_output: the emitted module cannot be staged as 'page.mjs' because \
@@ -582,7 +584,7 @@ fn execute_html_in_node(
 
             workspace.write("package.json", "{\"type\":\"module\"}\n")?;
             for (relative_path, source) in index.javascript_artifacts() {
-                workspace.write_relative(Path::new(relative_path), source.as_bytes())?;
+                stage_module_artifact(workspace, relative_path, source.as_bytes())?;
             }
             for (relative_path, resource) in index.deferred_javascript_artifacts() {
                 let source = resource_inputs
@@ -594,17 +596,11 @@ fn execute_html_in_node(
                             error.message
                         ))
                     })?;
-                workspace.write_relative(Path::new(relative_path), source)?;
+                stage_module_artifact(workspace, relative_path, source)?;
             }
-            workspace.write_relative(&module_path, module_source)?;
+            workspace.write("page.mjs", module_source)?;
 
-            let module_specifier = format!(
-                "./{}",
-                module_path
-                    .to_str()
-                    .expect("the fixed inline module path is valid UTF-8")
-            );
-            let harness = build_node_module_harness(&module_specifier, math_random_samples);
+            let harness = build_node_module_harness(index, math_random_samples);
             workspace.write("harness.cjs", &harness)?
         } else {
             let harness = build_node_harness(&scripts.classic, math_random_samples);
@@ -614,6 +610,26 @@ fn execute_html_in_node(
         let run = run_node_script(&harness_path, workspace.path())?;
         parse_harness_output(run.stdout.trim())
     })
+}
+
+fn stage_module_artifact(
+    workspace: &HarnessWorkspace,
+    relative_path: &str,
+    bytes: &[u8],
+) -> Result<(), RenderHarnessError> {
+    let root_component = relative_path
+        .split_once('/')
+        .map_or(relative_path, |(root, _)| root);
+    if ["harness.cjs", "package.json", "page.mjs"]
+        .iter()
+        .any(|name| root_component.eq_ignore_ascii_case(name))
+    {
+        return Err(RenderHarnessError::artifact(format!(
+            "rendered_output: emitted artifact '{relative_path}' conflicts with module harness file '{root_component}'."
+        )));
+    }
+    workspace.write_relative(Path::new(relative_path), bytes)?;
+    Ok(())
 }
 
 /// Executes real HTML artifacts without applying a success expectation.
@@ -633,9 +649,9 @@ pub(crate) fn execute_html_harness_for_test(
 }
 
 const NODE_TERMINAL_PROTOCOL: &str = r#"// A Moth runtime Error is a value thrown as `new Error(message)`; subclasses and
-// non-Wasm engine errors such as TypeError remain harness faults. Only the HTML-Wasm adapter
-// recognizes WebAssembly.RuntimeError as a Wasm trap. Generated callers record returned entry
-// failure directly, independently of terminal notice text and host process status. Recording
+// non-Wasm engine errors such as TypeError remain harness faults. Each Wasm adapter supplies its
+// own trap classifier. Generated callers record returned entry failure directly, independently
+// of terminal notice text and host process status. Recording
 // serializes the summary at once, so later host output, faults or status changes cannot follow
 // or erase the terminal entry_failure event.
 // Summary serialization is synchronous so queued host work cannot extend a terminal event prefix.
@@ -747,13 +763,13 @@ setImmediate(__moth_write_summary);
 
 /// Builds the CJS entry point for one inline native-ESM page module.
 ///
-/// The page and all emitted JS artifacts are staged in the same relative tree. Setting the
-/// document stub on `globalThis` lets the imported ESM observe the same DOM and console event
-/// protocol as the classic harness.
+/// Only the page and its JS dependencies are staged as native modules. Wasm bytes are embedded
+/// in the driver and resolved by fetch. Import fulfillment includes transitive top-level awaits,
+/// so the summary waits for provider readiness and page execution before draining queued output.
 fn build_node_module_harness(
-    module_specifier: &str,
+    index: &BuiltArtifactIndex<'_>,
     math_random_samples: Option<&[f64]>,
-) -> String {
+) -> Vec<u8> {
     let prefix = r#"const __moth_events = [];
 const __moth_slot_by_id = new Map();
 globalThis.console.log = (...args) => __moth_events.push({ type: 'console', text: args.map(String).join(' ') });
@@ -778,14 +794,139 @@ globalThis.document = {
 
 "#;
     let random_setup = build_math_random_setup(math_random_samples);
-    let module_specifier = serde_json::to_string(module_specifier)
-        .expect("the inline module specifier is a valid string");
-
-    format!(
-        "{prefix}{NODE_TERMINAL_PROTOCOL}{random_setup}import({module_specifier})\n\
+    let wasm_sources: Vec<_> = index.wasm_artifacts().collect();
+    let mut harness = prefix.as_bytes().to_vec();
+    harness.extend_from_slice(NODE_TERMINAL_PROTOCOL.as_bytes());
+    if !wasm_sources.is_empty() {
+        harness.extend_from_slice(b"const wasmAssets = new Map(");
+        serde_json::to_writer(&mut harness, &wasm_sources)
+            .expect("artifact paths and byte slices serialize into a Vec");
+        harness.extend_from_slice(b");\n");
+        harness.extend_from_slice(NODE_MODULE_WASM_FETCH.as_bytes());
+    }
+    write!(
+        harness,
+        "{random_setup}\
+         import('./page.mjs')\n\
          .then(() => setImmediate(__moth_write_summary), __moth_handle_runtime_error);\n",
     )
+    .expect("writing harness source into a Vec cannot fail");
+    harness
 }
+
+/// The ESM loader never sees Wasm files. File URLs only identify entries in the fetch store,
+/// with decoding for escaped path segments and support for cache-busting query strings.
+const NODE_MODULE_WASM_FETCH: &str = r#"const fs = require("node:fs");
+const path = require("node:path");
+const { fileURLToPath, pathToFileURL } = require("node:url");
+const workspace = fs.realpathSync(__dirname);
+const page = pathToFileURL(path.join(workspace, 'page.mjs'));
+for (const [relativePath, bytes] of wasmAssets) {
+    wasmAssets.set(relativePath, Buffer.from(bytes));
+}
+const fetchedBytes = new WeakMap();
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+    try {
+        const requested = new URL(url instanceof Request ? url.url : url, page);
+        if (requested.protocol === 'data:') return nativeFetch(url, init);
+        const relativePath = requested.protocol === 'file:'
+            ? path.relative(workspace, fileURLToPath(requested)).split(path.sep).join('/')
+            : null;
+        const source = wasmAssets.get(relativePath);
+        if (source === undefined) {
+            throw new TypeError(`Unexpected Wasm fetch ${url}; expected an emitted Wasm artifact`);
+        }
+        const response = new Response(source, { headers: { 'Content-Type': 'application/wasm' } });
+        const arrayBuffer = response.arrayBuffer;
+        response.arrayBuffer = async function () {
+            const bytes = await arrayBuffer.call(this);
+            if (this === response) fetchedBytes.set(bytes, source);
+            return bytes;
+        };
+        return response;
+    } catch (error) {
+        __moth_report_harness_failure(error);
+        throw error;
+    }
+};
+
+{
+    const instantiate = WebAssembly.instantiate;
+    const runtimeErrorPrototype = WebAssembly.RuntimeError.prototype;
+    const nativeFunctions = new WeakMap();
+    const observedFunctions = new WeakMap();
+    const traps = new WeakMap();
+
+    // Resolve imports lazily as the engine would, but pass the original helper functions
+    // so instrumentation does not turn a native signature mismatch into a JS callback.
+    function mapImportProperties(object, mapValue) {
+        if (object === null || (typeof object !== 'object' && typeof object !== 'function')) {
+            return object;
+        }
+        return new Proxy(Object.create(null), {
+            get: (_, name) => mapValue(object[name]),
+        });
+    }
+
+    function observeFunction(native) {
+        let observed = observedFunctions.get(native);
+        if (observed === undefined) {
+            observed = new Proxy(native, {
+                apply(target, receiver, args) {
+                    // Scalar calls cannot run JS argument coercions that throw lookalikes.
+                    if (!args.every(value => typeof value === 'number' || typeof value === 'bigint')) {
+                        return Reflect.apply(target, receiver, args);
+                    }
+                    try {
+                        return Reflect.apply(target, receiver, args);
+                    } catch (error) {
+                        if (error !== null && typeof error === 'object'
+                            && Object.getPrototypeOf(error) === runtimeErrorPrototype) {
+                            traps.set(error, String(error.message));
+                        }
+                        throw error;
+                    }
+                },
+            });
+            observedFunctions.set(native, observed);
+            nativeFunctions.set(observed, native);
+        }
+        return observed;
+    }
+
+    WebAssembly.instantiate = (bytes, imports, options) => {
+        const source = fetchedBytes.get(bytes);
+        if (source === undefined || bytes.detached || !source.equals(Buffer.from(bytes))) {
+            return instantiate(bytes, imports, options);
+        }
+        let onlyProviderImports = true;
+        const nativeImports = mapImportProperties(imports, namespace =>
+            mapImportProperties(namespace, value => {
+                const native = nativeFunctions.get(value);
+                if (native !== undefined) return native;
+                // The scalar profile imports only other provider functions. Arbitrary
+                // JS imports could throw a RuntimeError while a native export is active.
+                onlyProviderImports = false;
+                return value;
+            })
+        );
+        return instantiate(bytes, nativeImports, options).then(result => {
+            if (onlyProviderImports) {
+                const exports = Object.create(null);
+                for (const [name, value] of Object.entries(result.instance.exports)) {
+                    exports[name] = typeof value === 'function' ? observeFunction(value) : value;
+                }
+                Object.defineProperty(result.instance, 'exports', { value: Object.freeze(exports) });
+            }
+            return result;
+        });
+    };
+    __moth_runtime_trap_message_hook = error => traps.get(error) ?? null;
+    // Freeze the terminal prefix before the dynamic import rejects and queued work runs.
+    globalThis.__moth_record_startup_fault = (_, error) => __moth_handle_runtime_error(error);
+}
+"#;
 
 fn build_math_random_setup(math_random_samples: Option<&[f64]>) -> String {
     let samples_json = math_random_samples
@@ -880,8 +1021,7 @@ globalThis.fetch = async (url) => {
 };
 "#;
 
-const NODE_WASM_HARNESS_SUFFIX: &str = r#"
-
+const NODE_WASM_TRAP_CLASSIFIER: &str = r#"
 __moth_runtime_trap_message_hook = (error) => {
     if (error !== null
         && typeof error === "object"
@@ -890,7 +1030,9 @@ __moth_runtime_trap_message_hook = (error) => {
     }
     return null;
 };
+"#;
 
+const NODE_WASM_HARNESS_SUFFIX: &str = r#"
 // The fetch adapter supplies bytes, not a streaming Response. Observe the actual
 // sibling instance used by the bootstrap's byte fallback, not the number of fetches.
 if (__moth_page) {

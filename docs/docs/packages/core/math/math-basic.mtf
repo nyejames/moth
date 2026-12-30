@@ -1,4 +1,5 @@
-`@core/math` gives you `F64` constants and helper functions for common math operations. Bind it explicitly when you need trigonometry, rounding or clamping.
+`@core/math` gives you `F64` constants and common maths functions. Import it
+explicitly when you need trigonometry, rounding or clamping.
 
 ### Binding
 
@@ -39,12 +40,23 @@ values. Use them directly in expressions.
 - `fast_hypot(x, y)` for a shorter `hypot` calculation that traps on overflow
 - `expm1`, `log1p` for precise small-value helpers
 - `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` for the hyperbolics
-- `min(a, b)`, `max(a, b)`, `clamp(x, min, max)` for comparisons
+- `min(left, right)`, `max(left, right)` and `clamp(value, lower, upper)` to select values
 
-`min`, `max`, `clamp` and `abs` preserve the numeric type you pass.
-Use the same type for all arguments in a call. Handle failure from `abs`
-even for floats. The smallest signed integer has no positive counterpart
-in its own type.
+`min`, `max`, `clamp` and `abs` preserve the numeric type you pass. All
+arguments in a call must have that exact type. A typed argument can set
+the type of a literal, but the literal still needs to fit.
+
+[codeblock, $code "moth":
+    @core/math clamp
+
+    level U8 = 180
+    limited U8 = clamp(level, 0, 100) -- 100
+]
+
+If the bounds are reversed, `clamp` returns the upper bound. Handle the
+`Error!` from `abs` even when passing an unsigned integer, float or
+decimal. The smallest signed integer has no positive counterpart in its
+own type:
 
 [codeblock, $code "moth":
     @core/math abs
@@ -58,5 +70,6 @@ Undefined or infinite results fail the shared finite-result boundary rather
 than returning `NaN` or infinity. That boundary is a fatal integrity guard,
 not an ordinary `catch`able failure: it halts execution unless an enclosing
 declared builtin `Error!` contract returns it. A `fast_hypot` failure always halts.
-For the full function list, see @./
-(Core math advanced).
+See @./ (Core math advanced) for the full function list and
+@../../../progress/packages-and-builders/ (Packages and Builders Progress)
+for target support.

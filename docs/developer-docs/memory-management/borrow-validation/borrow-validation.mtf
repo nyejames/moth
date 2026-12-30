@@ -265,10 +265,11 @@ Closed external boundary profiles override this general rule. WIT value-only cal
 
 Trusted scalar calls also take shared inputs without transferring cleanup
 responsibility. Borrow checking reads access and result provenance from the
-registry, using the declaration for an unmapped tuple. For a Dec projection,
-use the declared input root rather than treating the result as fresh or as a
-reference to the caller's writable binding cell. Consumers that need the exact
-substituted slot types resolve the signature in the paired type environment.
+registry, using the declaration for an unmapped tuple. For a Dec selection,
+use the declared possible input roots rather than treating the result as
+fresh or as a reference to the caller's writable binding cell. Consumers
+that need the exact substituted slot types resolve the signature in the
+paired type environment.
 
 `MayConsume`, `NeverConsumes` and `AlwaysConsumes` are analysis/lowering categories, not source-visible signature categories.
 

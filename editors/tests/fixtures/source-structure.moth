@@ -42,3 +42,13 @@ show_card {
     }
 }
 healthy = true
+
+@core/math abs
+
+Number = NUMERIC
+
+magnitude {
+    value Number -> Number, Error!
+:
+    return abs(value)!
+}

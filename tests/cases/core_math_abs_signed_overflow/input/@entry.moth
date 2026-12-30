@@ -1,0 +1,65 @@
+@core/math abs
+
+MagnitudeFailure = (operation String, code U32, message String)
+
+propagate_magnitude {
+    sample I32, finished ~Bool -> I32, Error!
+:
+    magnitude = abs(sample)!
+    ~finished = true
+    return magnitude
+}
+
+map_magnitude {
+    sample I64 -> I64, MagnitudeFailure!
+:
+    magnitude = abs(sample) catch |overflow| {
+        return! MagnitudeFailure("reading", overflow.code, copy overflow.message)
+    }
+    return magnitude
+}
+
+describe_builtin_error {
+    problem Error -> String
+:
+    return [:[problem.code]/[problem.message]]
+}
+
+inspect_minima {
+    narrow I8, half I16, word I32, wide I64 -> String
+:
+    narrow_report ~String = "no error"
+    narrow_result I8 = abs(narrow) catch |overflow| {
+        ~narrow_report = describe_builtin_error(overflow)
+        then 8
+    }
+
+    half_report ~String = "no error"
+    half_result I16 = abs(half) catch |overflow| {
+        ~half_report = describe_builtin_error(overflow)
+        then 16
+    }
+
+    finished ~= false
+    word_report ~String = "no error"
+    word_result I32 = propagate_magnitude(word, ~finished) catch |overflow| {
+        ~word_report = describe_builtin_error(overflow)
+        then 32
+    }
+
+    wide_report ~String = "no error"
+    wide_result I64 = map_magnitude(wide) catch |mapped| {
+        ~wide_report = [:[mapped.operation]/[mapped.code]/[mapped.message]]
+        then 64
+    }
+
+    return [:i8=[narrow_result]/[narrow_report] i16=[half_result]/[half_report] i32=[word_result]/[word_report]/finished=[finished] i64=[wide_result]/[wide_report]]
+}
+
+minima = inspect_minima(-128, -32_768, -2_147_483_648, -9_223_372_036_854_775_808)
+finished_success ~= false
+propagated_success = propagate_magnitude(-19, ~finished_success)!
+mapped_success I64 = map_magnitude(-23) catch then 0
+
+$runtime
+[:[minima] success=[propagated_success]/[finished_success]/[mapped_success]]

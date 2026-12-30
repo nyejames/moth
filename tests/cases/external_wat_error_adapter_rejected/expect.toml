@@ -1,0 +1,23 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-IMPORT-0031"]
+message_contains = ["no registered Error! adapter"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-IMPORT-0031"
+reason = "invalid_wat_module.missing_error_adapter"
+path = "input/probe.wat"
+line = 2
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/probe.wat"
+line = 3
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 1

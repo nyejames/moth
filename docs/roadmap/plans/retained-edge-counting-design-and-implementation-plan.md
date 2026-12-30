@@ -26,7 +26,7 @@ The canonical REC page now exists. REC implementation remains deferred and follo
 
 This plan owns the detailed implementation work for Retained Edge Counting, abbreviated REC. The canonical memory references own its contracts and the main roadmap owns sequencing.
 
-Physical layout refinement may later consume validated `$layout` representation constraints. REC does not define those contracts; the later struct-layout TODO plan and language authority do.
+Physical layout refinement may consume validated `$layout` constraints if the language later adopts them. REC proceeds without them. Scalar byte encoding introduces no retained reference to the encoded value.
 
 ## Compiler foundation prerequisite
 

@@ -344,7 +344,7 @@ fn is_javascript_file(path: &Path) -> bool {
 }
 
 fn audit_javascript_source(file: &str, source: &str) -> Vec<FirstPartyDepsFinding> {
-    javascript_import_findings(source)
+    javascript_import_findings(file, source)
         .into_iter()
         .map(|finding| FirstPartyDepsFinding {
             file: file.to_owned(),

@@ -21,7 +21,7 @@ use super::synthetic_build_results::{
     success_test_case,
 };
 use crate::backends::js::ENTRY_FAILURE_NOTICE;
-use crate::build_system::build::{DeferredResourceOutput, FileKind};
+use crate::build_system::build::{BuildResult, DeferredResourceOutput, FileKind};
 use crate::build_system::create_project_modules::resource_inputs::ResourceContentState;
 #[cfg(unix)]
 use crate::compiler_tests::test_fs::RestrictedDirectory;
@@ -29,8 +29,8 @@ use crate::compiler_tests::test_fs::assert_path_missing;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use wasm_encoder::{
-    CodeSection, ExportKind, ExportSection, Function, FunctionSection, Instruction, MemArg,
-    MemorySection, MemoryType, Module, TypeSection, ValType,
+    CodeSection, EntityType, ExportKind, ExportSection, Function, FunctionSection, ImportSection,
+    Instruction, MemArg, MemorySection, MemoryType, Module, TypeSection, ValType,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -489,17 +489,355 @@ document.getElementById("slot").insertAdjacentHTML("beforeend", state);
         (PathBuf::from("index.html"), FileKind::Html(html)),
         (
             PathBuf::from("nested/dep.js"),
-            FileKind::Js("console.log('dependency'); export const state = 'ready';".to_owned()),
+            FileKind::Js("console.log('dependency'); export const state = await (await fetch('data:text/plain,ready')).text();".to_owned()),
         ),
     ]);
 
     let result = validate_success_result(&case, build_result, None, &expectation);
+    assert!(result.passed, "JS-only fetch: {:?}", result.failure_reason);
 
-    assert!(
-        result.passed,
-        "module imports should run in order through the rendered-output protocol: {:?}",
-        result.failure_reason
+    let mut mixed = module_harness_build_result(
+        "console.log(await (await fetch('data:text/plain,ready')).text());",
+        vec![(
+            PathBuf::from("other.wasm"),
+            FileKind::Wasm(scalar_provider_module()),
+        )],
     );
+    let rendered = execute_html_harness_for_test(&mut mixed)
+        .expect("another page's Wasm asset must not intercept data URLs");
+    assert_eq!(rendered.combined_output(), "ready");
+}
+
+fn scalar_provider_module() -> Vec<u8> {
+    let mut module = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32], [ValType::I32]);
+    let mut functions = FunctionSection::new();
+    functions.function(0);
+    functions.function(0);
+    let mut exports = ExportSection::new();
+    exports.export("adjust", ExportKind::Func, 0);
+    exports.export("trap", ExportKind::Func, 1);
+
+    let mut code = CodeSection::new();
+    let mut adjust = Function::new([]);
+    adjust.instruction(&Instruction::LocalGet(0));
+    adjust.instruction(&Instruction::I32Const(8));
+    adjust.instruction(&Instruction::I32Add);
+    adjust.instruction(&Instruction::End);
+    code.function(&adjust);
+    let mut trap = Function::new([]);
+    trap.instruction(&Instruction::Unreachable);
+    trap.instruction(&Instruction::End);
+    code.function(&trap);
+
+    module
+        .section(&types)
+        .section(&functions)
+        .section(&exports)
+        .section(&code);
+    module.finish()
+}
+
+fn module_harness_build_result(
+    page_script: &str,
+    mut artifacts: Vec<(PathBuf, FileKind)>,
+) -> BuildResult {
+    let html = VALID_HTML.replace(
+        "  </body>",
+        &format!("  <script type=\"module\">\n{page_script}\n</script>\n  </body>"),
+    );
+    artifacts.push((PathBuf::from("index.html"), FileKind::Html(html)));
+    build_result_with_output_files(artifacts)
+}
+
+#[test]
+fn module_harness_awaits_fetched_wasm_but_keeps_it_out_of_native_imports() {
+    let glue = r#"
+const url = new URL('../../wasm/vendor/caf%C3%A9%20%2B%20%23.wasm?v=abcd', import.meta.url);
+try {
+    await import(url);
+    throw new TypeError('Native import unexpectedly found the Wasm asset');
+} catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+}
+const response = await fetch(url);
+if (!response.ok) throw new TypeError(`Wasm fetch failed: ${response.status}`);
+const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
+console.log('provider ready');
+export const adjust = instance.exports.adjust;
+"#;
+    let page = r#"
+import { adjust } from './_moth/js/glue/scalar.js';
+console.log('adjusted', adjust(34));
+document.getElementById('result').insertAdjacentHTML('beforeend', adjust(-8));
+"#;
+    let mut build = module_harness_build_result(
+        page,
+        vec![
+            (
+                PathBuf::from("_moth/js/glue/scalar.js"),
+                FileKind::Js(glue.to_owned()),
+            ),
+            (
+                PathBuf::from("_moth/wasm/vendor/café + #.wasm"),
+                FileKind::Wasm(scalar_provider_module()),
+            ),
+        ],
+    );
+
+    let output = execute_html_harness_for_test(&mut build)
+        .expect("only fetch should resolve the provider relative to the glue before page startup");
+    assert_eq!(output.combined_output(), "provider ready\nadjusted 42\n0");
+}
+
+const SCALAR_PROVIDER_PATH: &str = "_moth/wasm/provider.wasm";
+const FETCH_SCALAR_PROVIDER: &str =
+    "const response = await fetch(new URL('./_moth/wasm/provider.wasm', import.meta.url));";
+
+#[test]
+fn module_harness_reports_an_actual_wasm_export_trap_not_a_moth_error() {
+    let page = format!(
+        "{FETCH_SCALAR_PROVIDER}\n\
+         const {{ instance }} = await WebAssembly.instantiate(await response.arrayBuffer());\n\
+         console.log('before', instance.exports.adjust(1));\n\
+         instance.exports.trap(0);\n\
+         console.log('after');"
+    );
+    let mut build = module_harness_build_result(
+        &page,
+        vec![(
+            PathBuf::from(SCALAR_PROVIDER_PATH),
+            FileKind::Wasm(scalar_provider_module()),
+        )],
+    );
+
+    let output = execute_html_harness_for_test(&mut build)
+        .expect("an actual provider export trap should produce a terminal runtime event");
+    assert_eq!(
+        output.events(),
+        &[
+            RuntimeEvent::Console {
+                text: "before 9".to_owned(),
+            },
+            RuntimeEvent::WasmTrap {
+                message: "unreachable".to_owned(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn module_harness_rejects_javascript_lookalikes_for_wasm_traps() {
+    let expectation = SuccessExpectation {
+        warnings: WarningExpectation::Forbid,
+        success_contract: None,
+        artifact_assertions: Vec::new(),
+        golden: GoldenExpectation::default(),
+        rendered_output: RenderedOutputExpectation {
+            runtime_trap_contains: vec!["unreachable".to_owned()],
+            ..Default::default()
+        },
+        artifacts_must_not_exist: Vec::new(),
+    };
+    let case = success_test_case(BackendId::Html, expectation.clone());
+    let setup = format!(
+        "{FETCH_SCALAR_PROVIDER}\n\
+         const {{ instance }} = await WebAssembly.instantiate(await response.arrayBuffer());"
+    );
+    for (scenario, body) in [
+        ("unused asset", "fail();".to_owned()),
+        (
+            "successful provider call",
+            format!("{setup}\ninstance.exports.adjust(1);\nfail();"),
+        ),
+        (
+            "JS coercion inside an export call",
+            format!("{setup}\ninstance.exports.adjust({{ valueOf: fail }});"),
+        ),
+    ] {
+        let page = format!(
+            "import {{ fail }} from './lookalike.js';\n\
+             try {{\n{body}\n}} catch (error) {{\n\
+                 globalThis.__moth_record_startup_fault('startup_fault', error);\n\
+                 throw error;\n\
+             }}"
+        );
+        let build = module_harness_build_result(
+            &page,
+            vec![
+                (
+                    PathBuf::from("lookalike.js"),
+                    FileKind::Js(
+                        "export function fail() { throw new WebAssembly.RuntimeError('unreachable'); }"
+                            .to_owned(),
+                    ),
+                ),
+                (
+                    PathBuf::from(SCALAR_PROVIDER_PATH),
+                    FileKind::Wasm(scalar_provider_module()),
+                ),
+            ],
+        );
+
+        let result = validate_success_result(&case, build, None, &expectation);
+        assert!(
+            !result.passed,
+            "{scenario} satisfied a provider trap assertion"
+        );
+        assert_eq!(result.failure_kind, Some(FailureKind::HarnessFailed));
+        assert!(
+            result
+                .failure_reason
+                .as_deref()
+                .is_some_and(|message| message.contains("RuntimeError: unreachable")),
+            "{scenario}: {:?}",
+            result.failure_reason
+        );
+    }
+}
+
+#[test]
+fn module_harness_does_not_attribute_wasm_traps_from_unfetched_bytes_to_the_provider() {
+    let page = format!(
+        "{FETCH_SCALAR_PROVIDER}\n\
+         const copied = (await response.arrayBuffer()).slice(0);\n\
+         const {{ instance }} = await WebAssembly.instantiate(copied);\n\
+         instance.exports.trap(0);"
+    );
+    let mut build = module_harness_build_result(
+        &page,
+        vec![(
+            PathBuf::from(SCALAR_PROVIDER_PATH),
+            FileKind::Wasm(scalar_provider_module()),
+        )],
+    );
+
+    let error = execute_html_harness_for_test(&mut build)
+        .expect_err("a trap in a module not started through the provider route is a harness fault");
+    assert_eq!(error.kind, RenderHarnessErrorKind::ExitStatus, "{error}");
+    assert!(
+        error.message.contains("RuntimeError: unreachable"),
+        "{error}"
+    );
+}
+
+#[test]
+fn module_harness_keeps_wasm_compile_and_link_failures_out_of_runtime_events() {
+    let mut unlinked = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([], []);
+    let mut imports = ImportSection::new();
+    imports.import("fixture", "required", EntityType::Function(0));
+    unlinked.section(&types).section(&imports);
+    let unlinked = unlinked.finish();
+    let helper_setup = "\
+        const helperResponse = await fetch('./helper.wasm');\n\
+        const { instance: helper } = await WebAssembly.instantiate(await helperResponse.arrayBuffer());";
+
+    for (setup, import_fields, bytes, error_name) in [
+        ("", "", b"not Wasm".to_vec(), "CompileError"),
+        ("", "", unlinked.clone(), "LinkError"),
+        (
+            helper_setup,
+            "required: helper.exports.adjust",
+            unlinked,
+            "LinkError",
+        ),
+    ] {
+        let page = format!(
+            "{setup}\n{FETCH_SCALAR_PROVIDER}\n\
+             await WebAssembly.instantiate(await response.arrayBuffer(), \
+             {{ fixture: {{ {import_fields} }} }});"
+        );
+        let mut build = module_harness_build_result(
+            &page,
+            vec![
+                (PathBuf::from(SCALAR_PROVIDER_PATH), FileKind::Wasm(bytes)),
+                (
+                    PathBuf::from("helper.wasm"),
+                    FileKind::Wasm(scalar_provider_module()),
+                ),
+            ],
+        );
+
+        let error = execute_html_harness_for_test(&mut build)
+            .expect_err("a failed instantiation must remain a harness failure");
+        assert_eq!(error.kind, RenderHarnessErrorKind::ExitStatus, "{error}");
+        assert!(error.message.contains(error_name), "{error}");
+    }
+}
+
+#[test]
+fn module_harness_fetch_cannot_read_unemitted_urls() {
+    // The workspace and this file share the system temporary directory. A path-based reader
+    // without an artifact allowlist could reach real Wasm bytes via a parent-relative fetch.
+    let outside = tempfile::NamedTempFile::new().expect("outside Wasm test file should exist");
+    std::fs::write(outside.path(), scalar_provider_module()).expect("write outside Wasm bytes");
+    let outside_name = outside
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("the generated temporary filename is UTF-8");
+    let outside_url = format!("%2e%2e/{outside_name}");
+
+    for url in [
+        "./_moth/wasm/missing.wasm",
+        "./_moth/wasm/untyped.wasm",
+        "./staged.js",
+        "https://example.invalid/unemitted.wasm",
+        outside_url.as_str(),
+    ] {
+        let page = format!(
+            "try {{ await fetch(new URL({url:?}, import.meta.url)); }} catch {{}}\n\
+             console.log('unexpected continuation');"
+        );
+        let mut build = module_harness_build_result(
+            &page,
+            vec![
+                (
+                    PathBuf::from("_moth/wasm/allowed.wasm"),
+                    FileKind::Wasm(scalar_provider_module()),
+                ),
+                (
+                    PathBuf::from("_moth/wasm/untyped.wasm"),
+                    FileKind::Bytes(scalar_provider_module()),
+                ),
+                (
+                    PathBuf::from("staged.js"),
+                    FileKind::Js("export const staged = true;".to_owned()),
+                ),
+            ],
+        );
+
+        let error = execute_html_harness_for_test(&mut build)
+            .expect_err("a denied fetch must fail the harness even if page code catches it");
+        assert_eq!(
+            error.kind,
+            RenderHarnessErrorKind::ExitStatus,
+            "{url}: {error}"
+        );
+        assert!(
+            error.message.contains("Unexpected Wasm fetch"),
+            "{url}: {error}"
+        );
+    }
+}
+
+#[test]
+fn module_harness_assets_cannot_replace_the_harness_driver() {
+    let mut build = module_harness_build_result(
+        "console.log('loaded');",
+        vec![(
+            PathBuf::from("Harness.cjs"),
+            FileKind::Js("throw new Error('replaced the driver');".to_owned()),
+        )],
+    );
+
+    let error = execute_html_harness_for_test(&mut build)
+        .expect_err("a staged asset cannot alias the private harness driver");
+    assert_eq!(error.kind, RenderHarnessErrorKind::Artifact, "{error}");
+    assert!(error.message.contains("Harness.cjs"), "{error}");
 }
 
 #[test]
@@ -512,10 +850,10 @@ fn module_harness_stages_deferred_js_by_indexed_path_and_skips_other_resources()
     )
     .expect("the deferred JavaScript source should be writable");
 
-    let image_source =
-        tempfile::NamedTempFile::new().expect("the deferred image source should have a file");
-    std::fs::write(image_source.path(), b"<svg></svg>")
-        .expect("the deferred image source should be writable");
+    let wasm_source =
+        tempfile::NamedTempFile::new().expect("the deferred Wasm resource should have a file");
+    std::fs::write(wasm_source.path(), scalar_provider_module())
+        .expect("the deferred Wasm resource should be writable");
 
     let html = VALID_HTML.replace(
         "  </body>",
@@ -544,11 +882,11 @@ console.log(external_value);
             .canonicalize()
             .expect("the deferred JavaScript source should canonicalize"),
     );
-    let image_source_id = build_result.project.resource_inputs.register_source(
-        image_source
+    let wasm_source_id = build_result.project.resource_inputs.register_source(
+        wasm_source
             .path()
             .canonicalize()
-            .expect("the deferred image source should canonicalize"),
+            .expect("the deferred Wasm resource should canonicalize"),
     );
     build_result.project.deferred_resources = vec![
         DeferredResourceOutput {
@@ -556,8 +894,8 @@ console.log(external_value);
             source_id: javascript_source_id,
         },
         DeferredResourceOutput {
-            relative_output_path: PathBuf::from("assets/logo.svg"),
-            source_id: image_source_id,
+            relative_output_path: PathBuf::from("assets/ordinary.wasm"),
+            source_id: wasm_source_id,
         },
     ];
 
@@ -581,7 +919,7 @@ console.log(external_value);
     assert_eq!(
         resource_records[1].content(),
         ResourceContentState::Unhashed,
-        "rendering JavaScript should leave non-JavaScript resources unread"
+        "rendering JavaScript should leave ordinary Wasm resources unread"
     );
 }
 

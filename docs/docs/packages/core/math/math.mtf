@@ -1,5 +1,5 @@
-Import the functions you need from `@core/math`. The generic `clamp`
-contract illustrates how to limit opacity without changing precision.
+Import the functions you need from `@core/math`. Use `clamp` to limit a
+value without changing its type or precision.
 
 [codeblock, $code "moth":
     @core/math clamp
@@ -8,8 +8,8 @@ contract illustrates how to limit opacity without changing precision.
     bounded = clamp(opacity, 0.0, 1.0)
 ]
 
-Here `opacity` sets the type of both bounds and the result. `bounded`
-is an `F32` with value `1.0`. For a function such as `sin`, use `F64`.
+Here `opacity` sets the type of both literal bounds and the result.
+`bounded` is an `F32` with value `1.0`. For a function such as `sin`, use `F64`.
 
 [codeblock, $code "moth":
     @core/math as math
@@ -77,10 +77,11 @@ compatibility aliases. Host implementation names retain their own spelling.
 
 ### Functions
 
-All calls use positional arguments. In the table, `T` stands for one
-@../../../generics/#generic-limits (NUMERIC) type per call. The arguments
-and result share that exact type. No conversion reconciles mixed types.
-The other functions keep their `F64` signatures.
+All calls use positional arguments and shared access. In the table, `T`
+stands for one exact @../../../generics/#generic-limits (NUMERIC) type
+per call: a fixed-width integer, binary float or one `Dec` scale. Only
+`min`, `max`, `clamp` and `abs` are generic. The other 28 functions take
+and return `F64` as before.
 
 [table:
     [th:
@@ -150,7 +151,7 @@ The other functions keep their `F64` signatures.
     ]
 
     [td:
-        [: `abs(x)`]
+        [: `abs(value)`]
         [: `T`]
         [: `T, Error!`]
     ]
@@ -180,19 +181,19 @@ The other functions keep their `F64` signatures.
     ]
 
     [td:
-        [: `min(a, b)`]
+        [: `min(left, right)`]
         [: `T, T`]
         [: `T`]
     ]
 
     [td:
-        [: `max(a, b)`]
+        [: `max(left, right)`]
         [: `T, T`]
         [: `T`]
     ]
 
     [td:
-        [: `clamp(x, min, max)`]
+        [: `clamp(value, lower, upper)`]
         [: `T, T, T`]
         [: `T`]
     ]
@@ -282,13 +283,37 @@ The other functions keep their `F64` signatures.
     ]
 ]
 
-Only `abs` declares a typed error slot. The magnitude of the minimum signed
-integer does not fit its type and returns a numeric overflow error. Unsigned
-values stay unchanged. Floats and decimals keep their precision. Handle or
-propagate the declared error even for types whose magnitude always fits.
+### Exact selection and magnitude
 
-A non-finite float result is still rejected
-at the shared external floating-point boundary before ordinary Moth code observes it.
+`min` selects the smaller value and `max` the larger one. `clamp(value, lower, upper)`
+computes `min(max(value, lower), upper)`, so `upper` wins if `lower` exceeds
+it. Reversed bounds don't cause an error. These functions compare and
+select without rerounding. That includes the full `I64` and `U64` ranges,
+finite binary-float subnormals and exact decimal coefficients at their
+original scale.
+
+`abs` returns the magnitude in the same type. Unsigned values stay
+unchanged, and binary floats and decimals keep their precision. The
+minimum value of a signed integer type has no representable magnitude in
+that type. The call returns the builtin numeric overflow `Error` (code
+`301`) rather than wrapping or trapping. Every instance declares `Error!`,
+even if its magnitude always fits. Handle it with `catch` or propagate
+it with `!` through a compatible error slot.
+
+All inputs and the success result in one call share the exact type.
+Different integer widths, float precisions or `Dec` scales aren't promoted
+to a common type. A typed argument or result receiver can supply the type
+of an unresolved literal. For example, `limited U8 = clamp(level, 0, 100)`
+accepts a `U8` `level`, but replacing `100` with `256` fails because
+`256` doesn't fit `U8`. In a generic function body, a literal in a slot
+typed by the function's numeric parameter must fit every member of the
+limit. See @../../../numbers/#numeric-literals (Numeric literals) and
+@../../../generics/#generic-inference (Generic inference).
+
+### Numerical contract
+
+The shared external floating-point boundary rejects a non-finite result
+before ordinary Moth code observes it.
 That boundary is a fatal integrity guard, not implicit built-in failure: it halts
 unless a declared builtin `Error!` contract returns it, with code 304 for a
 non-finite result. `NaN`, positive infinity and negative infinity never become
@@ -300,8 +325,6 @@ unexpectedly or otherwise violates its declared value contract.
 Authored safety-catch eligibility does not manufacture a recoverable failure
 or make this fatal integrity guard catchable. `fast_hypot` never uses the
 `Error!` route. See @./#math-fast-hypot (Fast hypotenuse).
-
-### Numerical contract
 
 Angles are radians for `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and
 `atan2`. `pi` is the radian measure of a half turn and `tau` of a full turn.
@@ -326,9 +349,6 @@ argument, fails at the same boundary.
 `round(x)` breaks ties toward positive infinity. `round(3.5)` is `4`,
 `round(-3.5)` is `-3` and `round(-2.5)` is `-2`.
 
-`clamp(x, min, max)` is the composition `min(max(x, min), max)`. When `min`
-exceeds `max` the upper bound wins, so the result is `max`.
-
 `atan2(y, x)` returns the angle of the point `(x, y)` from the positive x
 axis, between negative `pi` and `pi`.
 
@@ -337,9 +357,10 @@ intermediate overflow.
 
 The sign of a zero result is not part of this contract.
 
-A result too small to be a normal `F64` stays finite. It becomes a
-subnormal value or zero and never fails the finite boundary. Which of the
-two occurs is unspecified, except for `fast_hypot`.
+For an approximate `F64` calculation, a result too small to be normal
+stays finite. It becomes a subnormal value or zero and never fails the
+finite boundary. Which of the two occurs is unspecified, except for
+`fast_hypot`.
 
 Transcendental results are approximations with target-defined accuracy, so
 comparisons use a tolerance. These identities are exact: `exp(0)` is `1`,
@@ -390,15 +411,50 @@ or `must NOT_FAIL`. See @../../../directives/#constraints (Constraints).
 The name describes the shorter calculation, not a speed guarantee. Measure
 both functions in the program that needs them.
 
-### Access and return contracts
+### Target support
 
-All parameters use shared access. No function requires mutable access. Selection preserves the exact input value, including a decimal coefficient and its scale.
+[table:
+    [th:
+        [: Operation and type]
+        [: HTML-JS]
+        [: Direct HTML-Wasm]
+    ]
 
-### Unsupported source forms
+    [td:
+        [: `min`, `max`, `clamp` on `I32`, `U32`, `I64`, `U64`, `F32` or `F64`]
+        [: Wasm helper asset]
+        [: Rejected]
+    ]
 
-- Select a name with `@core/math sin` or use a namespace.
-- Pass arguments by position.
-- The package does not expose receiver methods or opaque types.
+    [td:
+        [: `min`, `max`, `clamp` on `I8`, `I16`, `U8`, `U16`, `F16` or `Dec0` through `Dec256`]
+        [: JavaScript]
+        [: Rejected]
+    ]
+
+    [td:
+        [: `abs` on any `NUMERIC` type]
+        [: JavaScript with `Error!`]
+        [: Rejected]
+    ]
+
+    [td:
+        [: Other 28 functions on `F64`]
+        [: JavaScript]
+        [: Rejected]
+    ]
+]
+
+HTML-JS runs the Wasm helper behind a synchronous call after the page
+loads it. This is separate from direct HTML-Wasm lowering. An active
+call without a direct adapter is rejected rather than redirected to
+JavaScript. In particular, direct `abs` requires an adapter for its error
+channel even when the argument can't overflow. The six constants still
+fold as `F64` on either target. No Math function runs at compile time.
+
+The package has no receiver methods or opaque types. See
+@../../../progress/packages-and-builders/ (Packages and Builders Progress)
+for coverage.
 
 ### Numeric types
 

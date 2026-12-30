@@ -104,6 +104,8 @@ fn fixture_js_runtime_asset(
         package_set_membership:
             crate::builder_surface::package_metadata::PackageSetMembership::Ordinary,
         asset_kind: "js".to_owned(),
+        wasm: None,
+        source_domain: None,
         source_span: None,
     }
 }
@@ -195,11 +197,13 @@ fn cache_key_distinguishes_provider_kinds_and_matches_identical_keys() {
         canonical_source_path: path.clone(),
         logical_source_path: logical_source_path.clone(),
         provider_kind: "js".into(),
+        binding_scope: None,
     };
     let key_wit = ExternalImportCacheKey {
         canonical_source_path: path.clone(),
         logical_source_path: logical_source_path.clone(),
         provider_kind: "wit".into(),
+        binding_scope: None,
     };
 
     assert_ne!(key_js, key_wit);
@@ -209,6 +213,7 @@ fn cache_key_distinguishes_provider_kinds_and_matches_identical_keys() {
         canonical_source_path: path,
         logical_source_path,
         provider_kind: "js".into(),
+        binding_scope: None,
     };
     assert_eq!(key_js, key_js_again);
 }
@@ -237,6 +242,7 @@ fn dummy_provider_resolves_import_with_all_fields() {
 
     let request = ExternalImportRequest {
         import_path: "@builder/test/dummy".to_owned(),
+        binding_scope: None,
         logical_source_path: PortableResourcePath::from_relative_logical_path(
             std::path::Path::new("dummy.js"),
         )
@@ -331,6 +337,7 @@ fn cache_stores_and_retrieves_resolved_import() {
         logical_source_path: PortableResourcePath::from_relative_logical_path(Path::new("lib.js"))
             .unwrap(),
         provider_kind: "js".into(),
+        binding_scope: None,
     };
     let resolved = ResolvedExternalImport {
         package_id: ExternalPackageId(1),

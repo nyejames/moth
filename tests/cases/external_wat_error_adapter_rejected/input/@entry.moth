@@ -1,0 +1,5 @@
+@probe.wat read_probe
+
+reading = read_probe(5) catch then -1
+$runtime
+[:reading=[reading]]

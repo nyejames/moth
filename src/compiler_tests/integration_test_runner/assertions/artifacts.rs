@@ -169,6 +169,19 @@ impl<'a> BuiltArtifactIndex<'a> {
             })
     }
 
+    /// Emitted Wasm assets, excluding deferred resources and generic binary artifacts.
+    pub(super) fn wasm_artifacts<'index>(
+        &'index self,
+    ) -> impl Iterator<Item = (&'index str, &'index [u8])> + 'index {
+        self.by_path.iter().filter_map(|(path, artifact)| {
+            let IndexedArtifact::File(output) = artifact else {
+                return None;
+            };
+            let bytes = output_wasm_bytes(output)?;
+            Some((path.as_str(), bytes))
+        })
+    }
+
     /// Deferred JavaScript resources in the validated portable output set.
     ///
     /// Other deferred resources stay unread because rendered-output execution needs only the

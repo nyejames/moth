@@ -540,6 +540,15 @@ diagnostic_family! {
     }
 }
 
+unit_code! {
+    /// A hosted WAT import names its portable implementation site instead of a package.
+    pub(crate) enum ExternalTarget {
+        JavaScript = 1,
+        Wasm = 2,
+        HostedWat = 3,
+    }
+}
+
 diagnostic_family! {
     UNSUPPORTED_EXTERNAL_FUNCTION {
         internal: 3058,
@@ -549,8 +558,9 @@ diagnostic_family! {
         title: "Unsupported external function",
         facts: [
             function_name: StringFact,
-            package_path: OptStringFact,
-            backend_name: StringFact,
+            package_or_site: OptStringFact,
+            target: UnitFact<ExternalTarget>,
+            result_contract: OptStringFact,
         ],
         labels: [],
         extra: None,

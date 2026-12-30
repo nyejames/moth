@@ -1,0 +1,12 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "recovered=71:probe unavailable\nbefore-trap"
+runtime_trap_contains = ["unreachable"]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm/probe.wasm"
+kind = "wasm"
+must_export = ["check-status"]

@@ -1,0 +1,3 @@
+@core/math clamp, min
+
+result U8 = clamp(min(256, 12), 0, 255)

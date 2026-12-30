@@ -12,8 +12,7 @@ use crate::builder_surface::external_import_providers::provider::{
     ExternalImportProviderKind, ExternalImportRequest, ResolvedExternalImport,
 };
 use crate::builder_surface::external_import_providers::provider_sources::{
-    ProviderSourceHandle, ProviderSourceRegistrar, ProviderSourceRegistrationError,
-    ProviderSourceSpanError,
+    ProviderSourceHandle, ProviderSourceRegistrar,
 };
 use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -21,17 +20,16 @@ use crate::compiler_frontend::compiler_messages::diagnostic_bag::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    imports, names_declarations, token_lexical,
+    imports, names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, DiagnosticSeverity, InvalidExternalModuleReason, PreparedFailure,
-    SourceSpanCapacityResource,
 };
 use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
-use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
-use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternError};
+use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::projects::html_project::external_js::package_registration::{
     JsModuleRegistrationError, register_parsed_js_module, required_runtime_imports_from_parsed,
@@ -42,6 +40,7 @@ use crate::projects::html_project::external_js::parser::parsed_js_module::{
 };
 use crate::projects::html_project::external_js::runtime_assets::js_runtime_asset_identity;
 use crate::projects::html_project::external_js::runtime_module_registry::RuntimeModuleRegistry;
+use crate::projects::html_project::external_source::{SourceDiagnosticFailure, logical_path};
 
 /// HTML-owned JS external import provider.
 ///
@@ -92,41 +91,7 @@ impl ExternalImportProvider for JsExternalImportProvider {
             }
         };
 
-        let js_source_path = match context
-            .path_fork
-            .try_intern_portable_path(request.logical_source_path.as_str(), context.string_table)
-        {
-            Ok(path) => path,
-            Err(PathInternError::NonUtf8(non_utf8)) => {
-                return Err(InfrastructureFailure::filesystem(
-                    CompilerStage::ProjectBuildAssembly,
-                    &non_utf8.path,
-                    format!(
-                        "JS import source path {:?} contains a non-UTF-8 component; Moth identity requires UTF-8 paths.",
-                        non_utf8.path
-                    ),
-                )
-                .into());
-            }
-            Err(PathInternError::TableFull) => {
-                return Err(context.capture_diagnostic_failure(DiagnosticBag::from(
-                    token_lexical::source_span_capacity(
-                        0,
-                        u32::MAX,
-                        SourceSpanCapacityResource::LogicalPath,
-                        None,
-                    ),
-                )));
-            }
-            Err(PathInternError::BaseMismatch { .. }) => {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::ProjectBuildAssembly,
-                    "logical path merge base is not a structural prefix of the destination table",
-                )
-                .into());
-            }
-        };
-
+        let js_source_path = logical_path(&request, context, "JS")?;
         let source = match String::from_utf8(bytes) {
             Ok(source) => source,
             Err(error) => {
@@ -193,16 +158,7 @@ impl ExternalImportProvider for JsExternalImportProvider {
                     }
                     diagnostics
                 }
-                Err(JsSourceDiagnosticFailure::Registration(error)) => {
-                    return Err(js_source_registration_failure(
-                        error,
-                        request.source_span,
-                        context,
-                    ));
-                }
-                Err(JsSourceDiagnosticFailure::Span { error, source }) => {
-                    return Err(js_source_span_failure(error, source, context));
-                }
+                Err(error) => return Err(error.capture(request.source_span, context)),
             }
         };
 
@@ -217,10 +173,10 @@ impl ExternalImportProvider for JsExternalImportProvider {
         }
 
         let package_path = js_provider_package_path(&request.logical_source_path);
-        let package_id = match context.package_registry.register_package(
-            &package_path,
-            crate::builder_surface::PackageOrigin::ProjectLocal,
-        ) {
+        let package_id = match context
+            .package_registry
+            .register_file_provider(&package_path)
+        {
             Ok(package_id) => package_id,
             Err(error) => {
                 return Err(js_registration_failure(
@@ -330,14 +286,14 @@ fn collect_js_source_diagnostics(
     parsed: &ParsedJsModule,
     js_source_path: PathId,
     diagnostic_strings: &mut DiagnosticStringBuilder,
-) -> Result<Vec<DiagnosticDraft>, JsSourceDiagnosticFailure> {
+) -> Result<Vec<DiagnosticDraft>, SourceDiagnosticFailure> {
     let mut source_handle = registrar
         .register_provider_source(
             request.canonical_source_path.as_path(),
             request.logical_source_path.as_str(),
             source,
         )
-        .map_err(JsSourceDiagnosticFailure::Registration)?;
+        .map_err(SourceDiagnosticFailure::Registration)?;
     let mut diagnostics = convert_js_parser_diagnostics(
         &parsed.diagnostics,
         js_source_path,
@@ -359,77 +315,6 @@ fn collect_js_source_diagnostics(
     Ok(diagnostics)
 }
 
-/// A provider diagnostic that could not be completed inside the source-handle borrow.
-enum JsSourceDiagnosticFailure {
-    Registration(ProviderSourceRegistrationError),
-    Span {
-        error: ProviderSourceSpanError,
-        source: SourceId,
-    },
-}
-
-/// Map a provider-owned span failure after the source handle releases the registrar borrow.
-fn js_source_span_failure(
-    error: ProviderSourceSpanError,
-    source: SourceId,
-    context: &mut ExternalImportProviderContext,
-) -> PreparedFailure {
-    match error {
-        ProviderSourceSpanError::Capacity(capacity)
-            if capacity.reason().reports_as_source_diagnostic() =>
-        {
-            let source_start = SourceSpan::new(source, LocalSpan::source_start());
-            context.capture_diagnostic_failure(DiagnosticBag::from(
-                token_lexical::source_span_capacity(
-                    capacity.start(),
-                    capacity.length(),
-                    SourceSpanCapacityResource::ExtendedSpan,
-                    Some(source_start),
-                ),
-            ))
-        }
-        ProviderSourceSpanError::Capacity(capacity) => InfrastructureFailure::internal(
-            CompilerStage::SourceLoading,
-            format!(
-                "JavaScript source span at byte offset {} with length {} ends past u32::MAX",
-                capacity.start(),
-                capacity.length()
-            ),
-        )
-        .into(),
-        ProviderSourceSpanError::InvalidRange {
-            byte_start,
-            byte_end,
-            source_length,
-        } => InfrastructureFailure::internal(
-            CompilerStage::SourceLoading,
-            format!(
-                "JavaScript provider requested the invalid byte range {byte_start}..{byte_end} \
-                 for its {source_length}-byte registered source"
-            ),
-        )
-        .into(),
-    }
-}
-
-fn js_source_registration_failure(
-    error: ProviderSourceRegistrationError,
-    import_span: Option<SourceSpan>,
-    context: &mut ExternalImportProviderContext,
-) -> PreparedFailure {
-    match error {
-        ProviderSourceRegistrationError::Infrastructure(failure) => failure.into(),
-        ProviderSourceRegistrationError::SourceTooLarge => context.capture_diagnostic_failure(
-            DiagnosticBag::from(token_lexical::source_span_capacity(
-                0,
-                u32::MAX,
-                SourceSpanCapacityResource::SourceSnapshot,
-                import_span,
-            )),
-        ),
-    }
-}
-
 // ------------------------------------------
 //  Receiver method rejection
 // ------------------------------------------
@@ -440,7 +325,7 @@ fn reject_receiver_methods_in_project_local_js(
     import_span: Option<SourceSpan>,
     source: &mut ProviderSourceHandle<'_>,
     string_table: &mut DiagnosticStringBuilder,
-) -> Result<Vec<DiagnosticDraft>, JsSourceDiagnosticFailure> {
+) -> Result<Vec<DiagnosticDraft>, SourceDiagnosticFailure> {
     let mut diagnostics = Vec::with_capacity(parsed.receiver_methods.len());
 
     for receiver_method in &parsed.receiver_methods {
@@ -449,7 +334,7 @@ fn reject_receiver_methods_in_project_local_js(
                 receiver_method.annotation_span.byte_start,
                 receiver_method.annotation_span.byte_end,
             )
-            .map_err(|error| JsSourceDiagnosticFailure::Span {
+            .map_err(|error| SourceDiagnosticFailure::Span {
                 error,
                 source: source.source(),
             })?;
@@ -478,7 +363,7 @@ fn convert_js_parser_diagnostics(
     import_span: Option<SourceSpan>,
     source: &mut ProviderSourceHandle<'_>,
     string_table: &mut DiagnosticStringBuilder,
-) -> Result<Vec<DiagnosticDraft>, JsSourceDiagnosticFailure> {
+) -> Result<Vec<DiagnosticDraft>, SourceDiagnosticFailure> {
     let mut diagnostics = Vec::with_capacity(parser_diagnostics.len());
 
     for parser_diagnostic in parser_diagnostics {
@@ -487,7 +372,7 @@ fn convert_js_parser_diagnostics(
                 parser_diagnostic.span.byte_start,
                 parser_diagnostic.span.byte_end,
             )
-            .map_err(|error| JsSourceDiagnosticFailure::Span {
+            .map_err(|error| SourceDiagnosticFailure::Span {
                 error,
                 source: source.source(),
             })?;
@@ -530,7 +415,7 @@ fn convert_js_parser_diagnostics(
             } => Some(
                 source
                     .span(declaration_span.byte_start, declaration_span.byte_end)
-                    .map_err(|error| JsSourceDiagnosticFailure::Span {
+                    .map_err(|error| SourceDiagnosticFailure::Span {
                         error,
                         source: source.source(),
                     })?,

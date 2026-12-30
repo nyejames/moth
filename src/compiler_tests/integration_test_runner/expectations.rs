@@ -287,14 +287,6 @@ fn parse_matrix_expectation_file(
                 math_random_samples: backend_expectation.math_random_samples,
             },
         )?;
-        if !rendered_output.runtime_trap_contains.is_empty() && backend_id != BackendId::HtmlWasm {
-            return Err(FixtureLoadError::expectation_contract(format!(
-                "Expectation file '{}' {} uses 'runtime_trap_contains', which is only supported for the 'html_wasm' backend.",
-                path.display(),
-                context
-            )));
-        }
-
         if !backend_expectation.rendered_wasm_pages.is_empty() {
             if backend_id != BackendId::HtmlWasm
                 || backend_expectation.mode != ExpectationMode::Success

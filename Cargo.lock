@@ -683,6 +683,7 @@ dependencies = [
  "unicode-width",
  "wasm-encoder 0.247.0",
  "wasmparser 0.247.0",
+ "wast",
  "windows-sys",
 ]
 

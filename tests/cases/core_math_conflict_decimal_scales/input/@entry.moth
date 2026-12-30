@@ -1,0 +1,6 @@
+@core/math clamp
+
+amount Dec2 = 1.25
+lower Dec2 = 1.00
+upper Dec4 = 2.0000
+result = clamp(amount, lower, upper)

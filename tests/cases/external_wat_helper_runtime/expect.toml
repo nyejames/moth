@@ -1,0 +1,24 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "first-left\nfirst-right\nsecond-left\nsecond-right\nscores=-33/-22"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_exactly_once = ["_moth/js/glue/module-"]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm/vendor/weighted.wasm"
+kind = "wasm"
+validate_wasm = true
+must_import = ["@moth/scalar.min_i32"]
+must_export = ['weighted"score']
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm-helpers/scalar.wasm"
+kind = "wasm"
+validate_wasm = true
+must_export = ["min_i32"]

@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "narrow=-3/6/2/13 order=12345678\nword=-5/7/9/17 order=12345678"
+artifacts_must_not_exist = ["_moth/wasm-helpers/math/i16.wasm"]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm-helpers/math/i32.wasm"
+kind = "wasm"
+validate_wasm = true
+must_export = ["min", "max", "clamp"]

@@ -1,0 +1,76 @@
+### Calling a scalar Wasm export @#calling-a-scalar-wasm-export
+
+Save this module as `vendor/limits.wat` beside your entry's dependencies.
+The annotation names the Moth function. The inline export names the Wasm
+function. The two names needn't match.
+
+[codeblock, $code "text":
+    (module
+      ;; @moth.sig min_i32 {left I32, right I32 -> I32}
+      (func (export "minimum")
+        (param $left i32) (param $right i32) (result i32)
+        local.get $left
+        local.get $right
+        local.get $left
+        local.get $right
+        i32.lt_s
+        select))
+]
+
+Import the annotated name in `@entry.moth`:
+
+[codeblock, $code "moth":
+    @vendor/limits.wat min_i32
+
+    limit = min_i32(12, 8)
+    $runtime
+    [:Limit: [limit]]
+]
+
+The HTML-JS page displays `Limit: 8`. Serve the built site over HTTP so the
+browser can load its modules. The page waits for the Wasm asset before
+the first Moth call. The call itself is synchronous. Selecting HTML-Wasm
+instead asks the compiler to link the function directly. That route isn't
+available for these imports.
+
+#### Binding a declaration
+
+Use the concrete JavaScript `@moth.sig` grammar. Place the line comment
+immediately before a function with one inline export or before a separate
+function export in the same module. Whitespace and ordinary comments may
+intervene. A missing target, a non-function target, conflicting annotations
+or ambiguous exports are errors. A similar name can't resolve an ambiguity.
+
+Moth validates the assembled module and the actual export signature. For
+example, changing the result type to `F64` without changing the Wasm
+result to `f64` is an error. Changing it to `Dec2` also fails: there's no
+ordinary decimal adapter, even if the coefficient fits in `i32`.
+
+#### Registered imports
+
+A module can import the compiler's signed minimum helper. In the example,
+insert this declaration inside the module before the annotation:
+
+[codeblock, $code "text":
+    (import "@moth/scalar" "min_i32"
+      (func $minimum (param i32 i32) (result i32)))
+]
+
+Keep the first two `local.get` instructions and replace the remaining
+instructions with `call $minimum`. The builder prepares the helper first.
+The import names a registered implementation, not a file path or a package
+you can replace on disk. Other host imports, memory, tables, automatic
+start functions, branch hints, components and test scripts aren't part
+of this profile.
+
+A `.wat` file can be at most 1 MiB. Before assembly, Moth also caps
+function type lookup work at 1,000,000 steps. Each function definition
+without an inline signature uses one step per possible type entry.
+An explicit type reference also uses one step per parameter in the
+module's largest parameter list. To reduce this work, write inline
+`(param ...)` and `(result ...)` declarations. Use `(param)` for an
+empty signature.
+
+Moth validates each imported file even when no call survives.
+A file reference such as `@vendor/limits.wat` in an expression gives a
+resource URL and doesn't run the provider.

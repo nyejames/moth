@@ -102,6 +102,8 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [config_schema.rs](src/builder_surface/config_schema.rs): the flat catalogue of compiler and builder settings, with their types, defaults, permissions and name collisions.
     - [source_file_kind_registry.rs](src/builder_surface/source_file_kind_registry.rs): compiler-owned `.moth`/`.mtf` classification plus optional builder registrations such as plain Markdown.
     - [core_packages/](src/builder_surface/core_packages/): prelude, io, math, collections, text, random and time.
+        - [math.rs](src/builder_surface/core_packages/math.rs): four `NUMERIC` binding declarations, the remaining fixed `F64` functions and six constants.
+        - [scalar_files.rs](src/builder_surface/core_packages/scalar_files.rs): trusted scalar implementation manifest, private helper dependencies and concrete WAT mappings. [Math sources](src/builder_surface/core_packages/scalar/math/) supply the JS helpers and WAT selection kernels. [JS preparation](src/first_party_js/scalars.rs) checks imports and exports before [JS emission](src/backends/js/package_bindings/core/scalars.rs).
     - [external_import_providers/](src/builder_surface/external_import_providers/): provider registry and resolution table.
 
 ## Frontend stage map
@@ -327,8 +329,13 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [site_plan.rs](src/projects/html_project/site_plan.rs): pages, generated `routes` outputs and slot meaning, shared by `check` and `build`. [resource_output_plan.rs](src/projects/html_project/resource_output_plan.rs): one producer per output path and resource placement.
 - [site_links.rs](src/projects/html_project/site_links.rs): checks live `@family::key` links against generated outputs. [document_base.rs](src/projects/html_project/document_base.rs): where the URLs of a page start.
 - [HTML document assembly](src/projects/html_project/output_plan.rs), [root-slot interpretation](src/projects/html_project/html_slot_plan.rs), [document_shell.rs](src/projects/html_project/document_shell.rs), [document_config.rs](src/projects/html_project/document_config.rs)
-- [compile_input.rs](src/projects/html_project/compile_input.rs), [diagnostics.rs](src/projects/html_project/diagnostics.rs), [js_path.rs](src/projects/html_project/js_path.rs), [path_policy.rs](src/projects/html_project/path_policy.rs): build inputs/policy.
+- [compile_input.rs](src/projects/html_project/compile_input.rs), [diagnostics.rs](src/projects/html_project/diagnostics.rs), [path_policy.rs](src/projects/html_project/path_policy.rs): build inputs/policy.
+- [js_path.rs](src/projects/html_project/js_path.rs): HTML-JS lowering and runtime demand from entry and linked calls, including Core WAT adapters.
+- [annotation_signature.rs](src/projects/html_project/annotation_signature.rs): host-neutral, head-only `@moth.sig` grammar and byte ranges.
+- [external_source.rs](src/projects/html_project/external_source.rs): shared provider identities and span failures.
+- [external_wat](src/projects/html_project/external_wat/): scalar WAT annotations, assembly validation, registered helper and HTML-JS asset preparation. [math.rs](src/projects/html_project/external_wat/math.rs) prepares the registered Math selection exports once per demanded scalar.
 - [external_js](src/projects/html_project/external_js/): provider-backed JS imports, runtime modules/assets/glue.
+    - [runtime_glue](src/projects/html_project/external_js/runtime_glue/): entry wrappers and Wasm readiness. The [runtime emission plan](src/projects/html_project/external_js/runtime_emission_plan.rs) owns site-wide asset demand.
     - [parser](src/projects/html_project/external_js/parser/mod.rs): annotation extraction, JS export/import scanning and binding orchestration.
         - [binding.rs](src/projects/html_project/external_js/parser/binding.rs): annotation/export matching, signature and type validation, U32 literal materialisation and runtime-import deduplication.
 - [binding_packages](src/projects/html_project/binding_packages/): builder-owned binding packages for HTML projects.

@@ -1,0 +1,12 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "ratio=1.5\nguard=304\nhandled=0"
+runtime_error_contains = ["External floating-point boundary produced a non-finite value"]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm/division.wasm"
+kind = "wasm"
+must_export = ["divide"]

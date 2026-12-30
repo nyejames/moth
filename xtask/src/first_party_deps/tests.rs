@@ -176,6 +176,12 @@ fn rejects_a_vendor_directory() {
 #[test]
 fn rejects_an_unapproved_static_import() {
     let workspace = fixture_workspace();
+    let kernel = "src/builder_surface/core_packages/scalar/checked_value.js";
+    write_fixture_file(
+        workspace.path(),
+        kernel,
+        "import { __moth_scalar_ok } from \"unapproved\";\n",
+    );
     write_fixture_file(
         workspace.path(),
         "src/projects/html_project/binding_packages/untrusted.mjs",
@@ -183,13 +189,36 @@ fn rejects_an_unapproved_static_import() {
     );
 
     let findings = findings_for(&workspace);
-    assert_has_rule(&findings, FirstPartyDepsRule::UnapprovedModuleImport);
+    assert!(findings.iter().any(|finding| finding.file == kernel
+        && finding.rule == FirstPartyDepsRule::UnapprovedModuleImport));
     assert!(
         findings
             .iter()
             .any(|finding| finding.message.contains("lodash")),
         "the finding should identify the rejected module: {findings:?}"
     );
+}
+
+#[test]
+fn a_registered_helper_still_needs_an_edge_from_the_importing_scalar() {
+    let workspace = fixture_workspace();
+    let path = "src/builder_surface/core_packages/scalar/second.js";
+    for extra in ["", "export default 0;"] {
+        write_fixture_file(
+            workspace.path(),
+            path,
+            &format!(
+                r#"import {{ __moth_scalar_ok }} from "@moth/scalar/ok.js";
+export function __moth_scalar_second(first, second) {{ return __moth_scalar_ok(second); }}
+{extra}"#
+            ),
+        );
+        let report =
+            audit_first_party_deps(workspace.path()).expect("the dependency report must complete");
+        assert!(report.findings.iter().any(|finding| finding.file == path
+            && finding.rule == FirstPartyDepsRule::InvalidRuntimeImport
+            && finding.message.contains("undeclared")));
+    }
 }
 
 #[test]

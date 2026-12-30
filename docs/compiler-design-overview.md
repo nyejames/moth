@@ -338,7 +338,14 @@ The canonical binding declaration includes the package and symbol identity, sign
 
 An eligible call gets a concrete semantic instance even when no target adapter exists. AST uses the same declared-slot inference and limit checks as source generics, then resolves an ordinary external target with a fully substituted signature. It never requests a generated Moth body for the binding. Target validation decides availability for executable demand. A source wrapper still uses normal source materialisation, and its frozen binding references rebase against the issuing semantic contract, not donor-local registry IDs.
 
-The scalar registrations described here are installed for the integration-test builder, not the ordinary builder surface. They add no new compile-time evaluator and do not ship generic Core Math, WAT-provider or native host support. The [packages and builders progress matrix](docs/progress/packages-and-builders/@entry.moth) records exercised targets and limitations.
+Core Math uses this registration for `min`, `max`, `clamp` and `abs`.
+Selection can preserve the backing of a shared decimal input. `abs`
+declares `Error!` for every instance, independent of which exact types
+can overflow. Trusted file-backed implementations keep their Core
+origin. Their source files implement registry mappings, not new
+declarations or new compile-time evaluation capabilities. The
+[packages and builders progress matrix](docs/progress/packages-and-builders/@entry.moth)
+records the available physical routes and their limits.
 
 ## Exact numeric identities and physical representation
 

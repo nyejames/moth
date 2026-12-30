@@ -1,0 +1,27 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """\
+F16 min=true max=true clamp=true abs=true zero=true
+F32 min=true max=true clamp=true abs=true zero=true
+F64 min=true max=true clamp=true abs=true zero=true"""
+artifacts_must_not_exist = ["_moth/wasm-helpers/math/f16.wasm"]
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_exactly_once = ["_moth/js/glue/module-"]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm-helpers/math/f32.wasm"
+kind = "wasm"
+validate_wasm = true
+must_export = ["min", "max", "clamp"]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm-helpers/math/f64.wasm"
+kind = "wasm"
+validate_wasm = true
+must_export = ["min", "max", "clamp"]

@@ -1,0 +1,9 @@
+@core/math max
+
+Number = NUMERIC
+
+unreachable_floor {
+    value Number -> Number
+:
+    return max(value, 128)
+}

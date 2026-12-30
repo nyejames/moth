@@ -90,12 +90,12 @@ Consume these completed compiler/build inputs. The referenced permanent document
 - per-function `ModuleLinkFacts` (see `docs/compiler-design-overview.md` "Per-function link facts")
 - explicit target-validation roots (see `docs/build-system-design.md` "Target-validation roots")
 - build-owned target assignment (see `docs/build-system-design.md` "Mixed-target planning and validation")
-- stable source and binding call identities (see `docs/compiler-design-overview.md` "Stable semantic identities")
+- stable source and binding call identities, including concrete scalar instances distinct from the selected physical adapter and implementation bytes (see `docs/compiler-design-overview.md` "Stable semantic identities")
 - selected builder capability metadata (see `docs/build-system-design.md` "Selected command and capability surface")
 - backend config fingerprints (see `docs/build-system-design.md` "Physical variants")
 - output manifest ownership (see `docs/build-system-design.md` "Output ownership")
 - direct const `@entry.moth` builder-slot destinations, entry-presence facts and runtime-fragment counts from compiled module metadata (see `docs/build-system-design.md` "Builder slots and entry roots" and "Entry candidates and selection")
-- validated `$layout` representation contracts when delivered. ABI and aggregate-lowering phases honour offsets, alignment and those contracts without inventing a new nominal type category
+- validated byte operation identities, scalar types, access and failure facts when delivered. Custom Type layout directives are deferred and do not gate this work.
 - canonical exact numeric identities, scalar size/alignment/stride facts and explicit numeric failure/conversion HIR, with no pending inference state
 - dense HIR stores and typed ranges, native result shapes and the final success/error CFG after private failure-channel convergence
 
@@ -171,16 +171,20 @@ integrity guard. Plain cast requires an immediate concrete destination and
 does not infer its source backwards. Safety-catch eligibility does not add an
 actual failure edge or permit catching a fatal guard.
 
-The numeric checkpoint adds no Wasm capabilities. Preserve its revised reachable rejection
-inventory: every user aggregate holding a fixed scalar, recoverable numeric failure, unsupported
-conversions, collections and host bindings. A fixed scalar field remains unsupported even when
-its width matches a Wasm carrier. Retain the pre-existing runtime Bool template-interpolation
-gap separately from numeric regressions. The numeric checkpoint predates generic Core Math and scalar WAT assets.
-Require the delivered concrete scalar binding instances and file-backed provider
-matrix before activation. Preserve exact `min`, `max` and `clamp`, the uniform
-`abs` error slot and remaining F64 contracts. Reuse validated adapters. A scalar
-WAT asset executing through HTML glue proves no general Wasm call or Error ABI.
-Core IO, Text, Time, Random and Canvas retain their documented Wasm gaps.
+Inventory direct-Wasm refusals for aggregates, recoverable numeric failure,
+unsupported conversions, collections and host bindings separately from the
+runtime Bool interpolation gap. A fixed scalar field still needs aggregate
+support even if its width matches a Wasm carrier.
+
+Reuse the delivered concrete scalar binding and provider contracts. HTML-JS
+already prepares and validates ordinary scalar WAT modules and the six Core
+Math modules that supply `min`, `max` and `clamp`, then instantiates them before
+synchronous calls. The provider and builder own input validation, registered
+helper dependencies and startup. None of this supplies direct Wasm linking,
+automatic Moth partitioning, managed carriers, a Wasm Dec representation or a
+recoverable `Error!` adapter. Preserve the current route while adding explicit
+new target mappings. Recheck existing Core and Builder target refusals against
+the packages-and-builders progress matrix.
 
 This mixed-backend plan owns the remaining Wasm conversion, error-channel, Math and Dec support.
 Activation inventories and phases below must carry these gaps through to explicit delivery and
@@ -335,7 +339,7 @@ See `docs/build-system-design.md` "Runtime and memory".
 - Emit one Moth Wasm bundle for the selected Wasm-owned function closure of each entry physical variant.
 - Bundle ordinary Moth module dependencies into that entry output rather than creating per-module Wasm modules.
 - Import runtime memory into the entry bundle.
-- Keep imported WIT components separate with private component memory.
+- Keep foreign assets out of the Moth entry bundle's shared memory unless an explicit validated adapter assigns them a memory capability. The delivered scalar WAT assets need no Moth memory. A later WIT component loader keeps the accepted component-private memory contract.
 - Keep separately emitted Moth-source package artefacts on Moth-native link and ABI contracts rather than WIT.
 - Project-level runtime bytes may be emitted once and instantiated separately for each page.
 - Remove per-module memory section emission for user modules.
@@ -366,6 +370,7 @@ Context: consume the delivered scalar ABI and complete aggregate/runtime lowerin
 - Consume compiler-owned physical Custom Type layouts: common fields, selected payload, optional discriminant, field offsets, alignment, scalar widths/strides and representation constraints. Lower construction, field access, mutation and ownership hooks from those facts. Hidden anonymous identities use the same layout owner as named types.
 - Honour compiler-owned `$layout` contracts when present. Do not manufacture a new nominal type category, a universal C ABI or SoA layout here.
 - Preserve one-byte Byte/U8/I8 fields, two-byte I16/U16/F16 fields and compact scalar collection strides rather than widening stored values to their carrier width.
+- With byte collections and recoverable calls available, lower fixed-width byte reads, replacements and appends from resolved operations. Check logical bounds and capacity before mutation. Support unaligned offsets, both byte orders, full-width integers and finite float decoding. Run the shared byte and Core utility cases against actual Wasm before lifting each target gate. This requires no packed views or aggregate layout directive.
 - Error payloads retain `code U32 = 0` with i32 carrier semantics. Values above I32::MAX remain valid.
 - Document-title capability belongs to JavaScript affinity where the host advertises it. This mixed-backend plan does not implement `io.set_title`, feature selection or `$export` migration.
 - Complete Wasm Custom Type lowering from validated common-field/tag/payload layouts: construction, nominal equality, resolved shared/mutable pattern projections, whole-value replacement and generic instances. Preserve source-field/discriminant separation and graph-sharing facts. Retire reachable aggregate/access rejections only when executable coverage proves the delivered operations.
@@ -385,8 +390,9 @@ See `docs/build-system-design.md` "External JavaScript".
 - Entry-level glue generation emits only wrappers for external functions referenced by the selected JavaScript bundle, required import preambles and import-map entries.
 - Direct builder packages and provider-created packages use the same binding identity and runtime asset model.
 - Preserve exact foreign I*/U*/F* signatures independently of default-language APIs, which use I32/U32/F64 where applicable. Retain shared finite validation, F16 operation/conversion boundaries and U32 runtime error codes.
-- Deliver Wasm Core Math lowerings under an accepted F64 numerical contract. Preserve the shared finite-result boundary and package-specific approximation/rounding rules rather than translating host JS expressions without a contract.
-- Reserve WIT/component handling for a later foreign-Wasm binding delivery. This phase must not encode Moth-source package interfaces as WIT.
+- Add direct Wasm Math mappings without retyping a concrete instance or substituting a trap for `abs`'s declared `Error!`. Preserve exact selection and same-type magnitude. For the remaining F64 functions, keep the finite-result boundary and package-specific approximation and rounding rules rather than translating host JS mechanically.
+- Additional ordinary WAT shapes, managed carriers and error delivery need explicit target/runtime adapters and the applicable memory contract. Decline unsupported routes rather than falling back to JavaScript.
+- Leave actual WIT component loading to separate foreign binding work under the accepted value-only profile. Broader external dependency graphs need separate design. Neither change re-encodes a Moth-source interface as WIT.
 
 ### Phase 9: Physical variants, manifests and output ownership
 

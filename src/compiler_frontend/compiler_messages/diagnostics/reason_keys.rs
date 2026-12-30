@@ -21,7 +21,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
     InvalidReceiverDeclarationCode, InvalidThisUsageCode, InvalidTraitConformanceCode,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
-    InvalidExternalModuleCode, InvalidImportPathCode,
+    InvalidExternalModuleCode, InvalidImportPathCode, InvalidWatModuleCode,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
     DeferredFeatureCode, InvalidDeclarationCode, InvalidTypeAnnotationCode,
@@ -367,7 +367,22 @@ define_stable_reason_keys! {
         &InvalidExternalModuleCode::OrphanedAnnotation => "invalid_external_module.orphaned_annotation",
         &InvalidExternalModuleCode::MixedNeverReturnContract => "invalid_external_module.mixed_never_return_contract",
     },
-
+    InvalidWatModuleCode => {
+        &InvalidWatModuleCode::NonUtf8Source => "invalid_wat_module.non_utf8_source",
+        &InvalidWatModuleCode::ResourceLimit => "invalid_wat_module.resource_limit",
+        &InvalidWatModuleCode::ExpectedCoreModule => "invalid_wat_module.expected_core_module",
+        &InvalidWatModuleCode::InvalidText => "invalid_wat_module.invalid_text",
+        &InvalidWatModuleCode::InvalidAssembly => "invalid_wat_module.invalid_assembly",
+        &InvalidWatModuleCode::BinaryValidation => "invalid_wat_module.binary_validation",
+        &InvalidWatModuleCode::InvalidAnnotation => "invalid_wat_module.invalid_annotation",
+        &InvalidWatModuleCode::InvalidBinding => "invalid_wat_module.invalid_binding",
+        &InvalidWatModuleCode::SignatureMismatch => "invalid_wat_module.signature_mismatch",
+        &InvalidWatModuleCode::MissingErrorAdapter => "invalid_wat_module.missing_error_adapter",
+        &InvalidWatModuleCode::MissingScalarAdapter => "invalid_wat_module.missing_scalar_adapter",
+        &InvalidWatModuleCode::UnsupportedProfile => "invalid_wat_module.unsupported_profile",
+        &InvalidWatModuleCode::UnregisteredImport => "invalid_wat_module.unregistered_import",
+        &InvalidWatModuleCode::InvalidImport => "invalid_wat_module.invalid_import",
+    },
 
     InvalidCompileTimePathReason => {
         @delegate(reason => InvalidCompileTimePathCode::of(reason).stable_reason_key());

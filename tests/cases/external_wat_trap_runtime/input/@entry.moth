@@ -1,0 +1,16 @@
+@probe.wat check_status
+@queue_output.js queue_late_output
+
+read_probe {
+    -> String, Error!
+:
+    return! Error("probe unavailable", 71)
+}
+
+check_status(0)
+recovered = read_probe() catch |problem| then [:recovered=[problem.code]:[problem.message]]
+io.line(recovered)
+io.line("before-trap")
+queue_late_output()
+check_status(1)
+io.line("after-trap")

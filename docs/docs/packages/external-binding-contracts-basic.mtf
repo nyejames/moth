@@ -55,9 +55,8 @@ not Moth references.
 
 ### Calling WebAssembly text
 
-This example illustrates the file-backed WAT design. Check
-@../progress/packages-and-builders/ (Packages and Builders Progress)
-for target support. Suppose `vendor/limits.wat` exports a function annotated with
+The HTML-JS builder can also run scalar Wasm functions from a WAT file.
+Suppose `vendor/limits.wat` exports a function annotated with
 `@moth.sig min_i32 {left I32, right I32 -> I32}`.
 
 [codeblock, $code "moth":

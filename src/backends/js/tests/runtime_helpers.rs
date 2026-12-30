@@ -2,8 +2,11 @@
 
 use super::support::*;
 use crate::backends::js::{
-    ScalarHelperDemands, builtin_error_code_js_field_name, builtin_error_message_js_field_name,
+    JS_TEXT_CELL_SET, JsEmitter, ScalarHelperDemands, builtin_error_code_js_field_name,
+    builtin_error_message_js_field_name,
 };
+use crate::builder_surface::core_packages::register_core_math_package;
+use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -11,10 +14,13 @@ use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapEntry, ValueKind};
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirNodeId, LocalId, RegionId};
+use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirLocalDestination, HirStatementKind};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
+use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use std::sync::Arc;
 
 // Runtime helper contract tests
 // ---------------------------------------------------------------------------
@@ -68,25 +74,225 @@ fn linked_scalar_helper_demands_share_projection_and_preserve_checked_carriers()
     let mut source = String::new();
     demands.emit_shared(&mut source, true);
     assert_eq!(source.matches("function __moth_scalar_second(").count(), 1);
+    assert_eq!(source.matches("function __moth_scalar_ok(").count(), 1);
+    assert!(!source.contains("@moth/scalar/"));
     assert!(!source.contains("function __moth_scalar_try_value("));
     let message_field = builtin_error_message_js_field_name(true);
     let code_field = builtin_error_code_js_field_name(true);
+    let mut config = JsLoweringConfig::direct_js(true);
+    config.shared_runtime_prelude = true;
+    let isolated = emit_scalar_test_prelude(config, &[]);
+    let mut ordinary_shared = String::new();
+    ScalarHelperDemands::default().emit_shared(&mut ordinary_shared, true);
+    let driver = format!(
+        r#"
+        const boundsError = (() => {{
+            {JS_TEXT_CELL_SET}
+            {ordinary_shared}
+            return (() => {{
+                {isolated}
+                const result = __moth_collection_get([], 0);
+                return [result.tag, __moth_error_code(result.value)];
+            }})();
+        }})();
+        (() => {{
+            {source}
+            const events = [];
+            const evaluate = (label, value) => {{ events.push(label); return value; }};
+            const exact = 9007199254740993n;
+            const selected = __moth_scalar_second(evaluate("first", 3n), evaluate("second", exact));
+            const success = __moth_scalar_checked_value(true, 9, selected);
+            const failure = __moth_scalar_checked_value(false, -1, selected);
+            console.log(events.join(","), typeof success.value, success.tag, String(success.value),
+                failure.tag, failure.value[{message_field:?}], failure.value[{code_field:?}],
+                ...boundsError);
+        }})();
+        "#
+    );
+    let bounds_code = BuiltinErrorCode::CollectionIndexOutOfBounds.as_u32();
+    assert_eq!(
+        run_javascript(&driver),
+        format!(
+            "first,second bigint ok 9007199254740993 err unavailable 4294967295 err {bounds_code}\n"
+        )
+    );
+}
+
+fn math_scalar_instance(
+    registry: &ExternalPackageRegistry,
+    name: &str,
+    scalar: NumericScalar,
+) -> ExternalFunctionId {
+    let (declaration, _) = registry
+        .resolve_package_function("@core/math", name)
+        .expect("registered Math declaration");
+    registry
+        .scalar_instance_id(declaration, &[scalar])
+        .expect("registered Math instance")
+}
+
+fn emit_scalar_test_prelude(
+    config: JsLoweringConfig<'_>,
+    references: &[ExternalFunctionId],
+) -> String {
+    let string_table = StringTable::new();
+    let path_table = PathInternerFork::empty().snapshot_table();
+    let (type_environment, _) = build_type_environment();
+    let hir = HirModule::new();
+    let numeric_proofs = NumericProofs::default();
+    let mut emitter = JsEmitter::new(
+        &hir,
+        &numeric_proofs,
+        &string_table,
+        &path_table,
+        config,
+        &type_environment,
+    );
+    emitter
+        .referenced_external_functions
+        .extend(references.iter().copied());
+    emitter.emit_runtime_prelude(false, Default::default());
+    emitter.emit_core_package_helpers();
+    emitter.out
+}
+
+#[test]
+fn scalar_math_preserves_primitive_carriers_and_argument_order() {
+    let mut registry = ExternalPackageRegistry::new();
+    register_core_math_package(&mut registry);
+    // Dec256's scale belongs to the instance. Its JS value is only the exact coefficient.
+    let decimal = NumericScalar::Number(NumberScale::new(256).unwrap());
+    // Direct JS has no page loader. A fixed instance with a hosted WAT adapter
+    // must still bring its selection helpers into this standalone scope.
+    let references = [
+        math_scalar_instance(&registry, "clamp", NumericScalar::Fixed(FixedScalar::I64)),
+        math_scalar_instance(&registry, "abs", decimal),
+    ];
+    let mut config = JsLoweringConfig::direct_js(false);
+    config.external_package_registry = Arc::new(registry);
+    let source = emit_scalar_test_prelude(config, &references);
+    assert!(!source.contains("function __moth_math_overflow("));
+
     let driver = format!(
         r#"{source}
+        const assert = require("node:assert/strict");
         const events = [];
         const evaluate = (label, value) => {{ events.push(label); return value; }};
-        const exact = 9007199254740993n;
-        const selected = __moth_scalar_second(evaluate("first", 3n), evaluate("second", exact));
-        const success = __moth_scalar_checked_value(true, 9, selected);
-        const failure = __moth_scalar_checked_value(false, -1, selected);
-        console.log(events.join(","), typeof success.value, success.tag, String(success.value),
-            failure.tag, failure.value[{message_field:?}], failure.value[{code_field:?}]);
+        const signedMin = -9223372036854775808n;
+        const unsignedMax = 18446744073709551615n;
+        const lower = -(10n ** 256n + 5n);
+        const middle = lower + 1n;
+        const upper = middle + 1n;
+        const subnormal = Number.MIN_VALUE;
+
+        // Each pair of adjacent BigInts would compare equal after a Number conversion.
+        assert.equal(__moth_math_min(evaluate("min.left", signedMin + 1n),
+            evaluate("min.right", signedMin)), signedMin);
+        assert.equal(__moth_math_min(signedMin, signedMin + 1n), signedMin);
+        assert.equal(__moth_math_max(evaluate("max.left", unsignedMax - 1n),
+            evaluate("max.right", unsignedMax)), unsignedMax);
+        assert.equal(__moth_math_max(unsignedMax, unsignedMax - 1n), unsignedMax);
+        assert.equal(__moth_math_clamp(evaluate("clamp.value", lower),
+            evaluate("clamp.lower", middle), evaluate("clamp.upper", upper)), middle);
+        assert.equal(__moth_math_clamp(upper, lower, middle), middle);
+        assert.equal(__moth_math_clamp(middle, lower, upper), middle);
+        assert.equal(__moth_math_clamp(middle, upper, lower), lower);
+        assert.equal(__moth_math_min(-subnormal, 0), -subnormal);
+        assert.equal(__moth_math_max(0, subnormal), subnormal);
+        assert(__moth_math_clamp(-0, -0, 0) === 0);
+
+        assert.deepEqual(__moth_math_abs(evaluate("abs.value", lower)), {{ tag: "ok", value: -lower }});
+        assert.deepEqual(__moth_math_abs(unsignedMax), {{ tag: "ok", value: unsignedMax }});
+        assert.deepEqual(__moth_math_abs(-subnormal), {{ tag: "ok", value: subnormal }});
+        console.log(events.join(","));
         "#
     );
     assert_eq!(
         run_javascript(&driver),
-        "first,second bigint ok 9007199254740993 err unavailable 4294967295\n"
+        "min.left,min.right,max.left,max.right,clamp.value,clamp.lower,clamp.upper,abs.value\n"
     );
+}
+
+#[test]
+fn signed_scalar_abs_preserves_builtin_errors_in_standalone_and_shared_scopes() {
+    let mut registry = ExternalPackageRegistry::new();
+    register_core_math_package(&mut registry);
+    let references = [
+        FixedScalar::I8,
+        FixedScalar::I16,
+        FixedScalar::I32,
+        FixedScalar::I64,
+    ]
+    .map(|scalar| math_scalar_instance(&registry, "abs", NumericScalar::Fixed(scalar)));
+    let registry = Arc::new(registry);
+    let mut demands = ScalarHelperDemands::default();
+    for id in references {
+        assert!(demands.record_reference(&registry, id));
+    }
+
+    let error = BuiltinErrorCode::IntOverflow;
+    let message = error.default_message();
+    let code = error.as_u32();
+    for release in [false, true] {
+        let mut config = JsLoweringConfig::direct_js(release);
+        config.external_package_registry = Arc::clone(&registry);
+        let standalone = emit_scalar_test_prelude(config.clone(), &references);
+
+        config.shared_runtime_prelude = true;
+        let entry = emit_scalar_test_prelude(config.clone(), &references[..2]);
+        let linked = emit_scalar_test_prelude(config, &references[2..]);
+        let mut shared = String::new();
+        demands.emit_shared(&mut shared, release);
+        for constructor in [
+            "function __moth_make_error(",
+            "function __moth_error_result(",
+        ] {
+            assert_eq!(standalone.matches(constructor).count(), 1);
+            assert!(!entry.contains(constructor) && !linked.contains(constructor));
+            assert_eq!(shared.matches(constructor).count(), 1);
+        }
+        let message_field = builtin_error_message_js_field_name(release);
+        let code_field = builtin_error_code_js_field_name(release);
+        let driver = format!(
+            r#"
+            const assert = require("node:assert/strict");
+            const minima = [-128, -32768, -2147483648, -9223372036854775808n];
+            const verify = (operations, read) => {{
+                for (const [index, abs] of operations.entries()) {{
+                    const minimum = minima[index];
+                    const failure = abs(minimum);
+                    assert.deepEqual(failure, {{ tag: "err", value: {{
+                        [{message_field:?}]: {message:?}, [{code_field:?}]: {code}
+                    }} }});
+                    assert.deepEqual(read(failure.value), [{message:?}, {code}]);
+                    const near = minimum + (typeof minimum === "bigint" ? 1n : 1);
+                    assert.deepEqual(abs(near), {{ tag: "ok", value: -near }});
+                }}
+            }};
+
+            (() => {{
+                {standalone}
+                verify([__moth_math_abs_i8, __moth_math_abs_i16, __moth_math_abs_i32, __moth_math_abs_i64],
+                    error => [__moth_error_message(error), __moth_error_code(error)]);
+            }})();
+            {JS_TEXT_CELL_SET}
+            const entry = (() => {{
+                {entry}
+                return {{
+                    operations: [value => __moth_math_abs_i8(value), value => __moth_math_abs_i16(value)],
+                    read: error => [__moth_error_message(error), __moth_error_code(error)],
+                }};
+            }})();
+            const linked = (() => {{
+                {linked}
+                return [value => __moth_math_abs_i32(value), value => __moth_math_abs_i64(value)];
+            }})();
+            {shared}
+            verify([...entry.operations, ...linked], entry.read);
+            "#
+        );
+        run_javascript(&driver);
+    }
 }
 
 /// Verifies that computed-place helpers root reads and writes in the base storage captured at

@@ -22,6 +22,7 @@ const DEC2: NumericScalar = NumericScalar::Number(NumberScale::new(2).unwrap());
 const DEC4: NumericScalar = NumericScalar::Number(NumberScale::new(4).unwrap());
 
 pub(crate) fn register_test_scalar_packages(registry: &mut ExternalPackageRegistry) {
+    crate::first_party_js::scalars::prepared_sources();
     for (path, origin) in [
         ("@core/scalars", PackageOrigin::Core),
         ("@builder/test/scalars", PackageOrigin::Builder),
@@ -58,7 +59,7 @@ pub(crate) fn register_test_scalar_packages(registry: &mut ExternalPackageRegist
                         version: ADAPTER_VERSION,
                     }),
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
             )
             .expect("compiler-owned second mappings match the test declaration");
         if origin == PackageOrigin::Builder {

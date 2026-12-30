@@ -248,7 +248,7 @@ test("source-structure directive attachment survives native and Wasm edits", (t)
     assertReplay(parserFixture(t, "moth"), original, [
         [blank, 0, "\r\n", 0, /\(invalid_source_annotations\b[^]*\(function_definition\b/],
         [blank, 2, "", 0, /\(export_directive\b[^]*target: \(function_definition\b/],
-    ], /\n  \(binding \[[^\n]+\n    name: \(identifier [^\n]+\n    value: \(boolean [^\n]+\)\)\)$/);
+    ], /\n  \(binding \[[^\n]+\n    name: \(identifier [^\n]+\n    value: \(boolean [^\n]+\)\)\n  \(dependency_clause\b/);
 });
 
 test("a dangling directive retains its marker at EOF across runtimes", (t) => {

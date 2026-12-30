@@ -1,4 +1,4 @@
-//! Real-source regression for directly registered raw Fixed F64 external boundaries.
+//! Real-source standalone JavaScript regressions for raw Fixed F64 and Core Math bindings.
 //!
 //! WHAT: compiles a real Moth project whose only external function is registered directly on the
 //!       builder surface as a raw Fixed F64 boundary (a JS runtime helper with no Wasm lowering),
@@ -109,7 +109,7 @@ impl RawFixedF64Function {
 }
 
 /// A compiled fixture project's emitted JavaScript and the emitted name of its source function.
-struct CompiledRawFixedF64Fixture {
+struct CompiledFixture {
     js_source: String,
     function_name: String,
 }
@@ -124,21 +124,25 @@ fn compile_raw_fixed_f64_fixture(
     source: &str,
     source_function: &str,
     function: &RawFixedF64Function,
-) -> CompiledRawFixedF64Fixture {
-    let temporary_project = tempfile::tempdir().expect("fixture should create a temporary project");
-    let root = temporary_project.path().to_path_buf();
-    fs::write(root.join(CONFIG_FILE_NAME), CONFIG_SOURCE)
-        .expect("fixture should write the project config");
-    fs::write(root.join("@entry.moth"), source).expect("fixture should write the entry module");
-
-    // The registered boundary lives on the builder surface's external registry, the same surface
-    // the canonical service clones into each module's effective registry for frontend resolution
-    // and backend lowering.
+) -> CompiledFixture {
     let mut surface = BuilderSurface::with_mandatory_core();
     surface
         .binding_packages
         .register_function(function.definition())
         .expect("fixture external function registration should not collide");
+    compile_direct_js_fixture(source, source_function, surface)
+}
+
+fn compile_direct_js_fixture(
+    source: &str,
+    source_function: &str,
+    mut surface: BuilderSurface,
+) -> CompiledFixture {
+    let temporary_project = tempfile::tempdir().expect("fixture should create a temporary project");
+    let root = temporary_project.path().to_path_buf();
+    fs::write(root.join(CONFIG_FILE_NAME), CONFIG_SOURCE)
+        .expect("fixture should write the project config");
+    fs::write(root.join("@entry.moth"), source).expect("fixture should write the entry module");
 
     let style_directives = StyleDirectiveRegistry::built_ins();
     let build_config_inputs = BuildConfigInputSet::new();
@@ -221,7 +225,7 @@ fn compile_raw_fixed_f64_fixture(
             panic!("the fixture source function `{source_function}` must emit a JavaScript name")
         });
 
-    CompiledRawFixedF64Fixture {
+    CompiledFixture {
         js_source: js.source,
         function_name,
     }
@@ -242,6 +246,42 @@ fn run_javascript(source: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).expect("Node.js output is UTF-8")
+}
+
+#[test]
+fn standalone_math_calls_use_exact_js_and_deliver_signed_overflow_without_html() {
+    let mut surface = BuilderSurface::with_mandatory_core();
+    crate::builder_surface::core_packages::register_core_math_package(
+        &mut surface.binding_packages,
+    );
+    let fixture = compile_direct_js_fixture(
+        r#"@core/math min, abs
+
+magnitude {
+    value I64 -> I64, Error!
+:
+    selected I64 = min(value, 9_007_199_254_740_993)
+    return abs(selected)!
+}
+"#,
+        "magnitude",
+        surface,
+    );
+    let script = format!(
+        r#"{}
+const success = {}(9007199254740994n);
+const overflow = {}(-9223372036854775808n);
+console.log(success.tag, String(success.value), overflow.tag, __moth_error_code(overflow.value));
+"#,
+        fixture.js_source, fixture.function_name, fixture.function_name
+    );
+    assert_eq!(
+        run_javascript(&script),
+        format!(
+            "ok 9007199254740993 err {}\n",
+            BuiltinErrorCode::IntOverflow.as_u32()
+        )
+    );
 }
 
 /// Verifies an infallible raw fixed F64 boundary keeps binary64 width.

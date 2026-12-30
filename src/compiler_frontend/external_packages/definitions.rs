@@ -83,12 +83,25 @@ pub struct ExternalFunctionLowerings {
 /// JavaScript backend lowering strategy for an external function.
 #[derive(Debug, Clone)]
 pub enum ExternalJsLowering {
-    /// Emit a call to a named JS runtime helper function.
+    /// Emit a call to a bare JS runtime helper identifier, not a callee expression.
     RuntimeFunction(String),
     /// Emit an inline JS expression by substituting lowered arguments into a template.
     InlineExpression(String),
     /// Provider-created ES module export that generated HTML glue must import and call.
     ExternalModuleExport { export_name: String },
+}
+
+/// The plain named-import and runtime-helper profiles use unescaped ASCII identifiers.
+pub(crate) fn is_plain_js_identifier(name: &str) -> bool {
+    let mut characters = name.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || matches!(first, '_' | '$'))
+        && characters.all(is_js_name_character)
+}
+
+pub(super) fn is_js_name_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '$')
 }
 
 /// Compiler-owned Rust evaluation selected by trusted registration; it is not a source
@@ -490,19 +503,22 @@ pub struct ExternalConstantDef {
     pub value: ExternalConstantValue,
 }
 
+/// File providers publish a normal selection surface only through an admitted file clause.
+/// Their internal package identity is not an authored virtual dependency prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PackageAccess {
+    Virtual,
+    FileProvider,
+    Implicit,
+}
+
 /// A single virtual package provided by a project builder.
 #[derive(Debug)]
 pub struct ExternalPackage {
     pub id: ExternalPackageId,
     pub path: String,
     pub metadata: crate::builder_surface::PackageMetadata,
-    /// Whether source dependency clauses may bind symbols from this package.
-    ///
-    /// WHAT: implicit compiler-owned packages back language-owned surfaces and carry no
-    ///       source-visible dependency surface.
-    /// WHY: receiver methods and other compiler-owned syntax resolve these packages directly, so
-    ///      the package must stay registered while authored dependency clauses stay rejected.
-    pub source_bindable: bool,
+    pub(crate) access: PackageAccess,
     /// Path-to-ID surface map for registered functions.
     ///
     /// WHAT: maps the full symbol path inside this package to its stable function ID.
@@ -522,7 +538,7 @@ impl Clone for ExternalPackage {
             id: self.id,
             path: self.path.clone(),
             metadata: self.metadata,
-            source_bindable: self.source_bindable,
+            access: self.access,
             function_ids: self.function_ids.clone(),
             type_ids: self.type_ids.clone(),
             constant_ids: self.constant_ids.clone(),
@@ -535,17 +551,21 @@ impl ExternalPackage {
         id: ExternalPackageId,
         path: impl Into<String>,
         metadata: crate::builder_surface::PackageMetadata,
-        source_bindable: bool,
+        access: PackageAccess,
     ) -> Self {
         Self {
             id,
             path: path.into(),
             metadata,
-            source_bindable,
+            access,
             function_ids: FxHashMap::default(),
             type_ids: FxHashMap::default(),
             constant_ids: FxHashMap::default(),
         }
+    }
+
+    pub(crate) fn source_bindable(&self) -> bool {
+        self.access != PackageAccess::Implicit
     }
 
     /// Iterates over function symbol paths and their IDs.

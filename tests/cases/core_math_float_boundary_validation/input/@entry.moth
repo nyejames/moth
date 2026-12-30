@@ -8,7 +8,7 @@ finite_namespace = math.sqrt(16.0)
 -- `exp` approximates, so the alias path is bounded against the six-decimal
 -- reference rather than fixed to the host's exact decimal rendering.
 finite_alias = exponential(1.0)
-alias_ok = abs(finite_alias - 2.718282) < 0.000001
+alias_ok = abs(finite_alias - 2.718282) < 0.000001 catch then false
 
 -- Fast mode covers arithmetic, so an ordinary Math failure must stay recoverable here.
 $fast_math

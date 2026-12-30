@@ -205,48 +205,18 @@ or violations of the declared value contract.
 
 ### Scalar WAT dependencies
 
-In the file-backed WAT design, `vendor/limits.wat` can contain this
-module. The annotation describes the Moth call. The inline export
-identifies the Wasm function to run.
+The HTML-JS builder accepts annotated core modules with shared scalar
+parameters and zero or one success value. Use `I32` or `U32` with `i32`,
+`I64` or `U64` with `i64`, `F32` with `f32` and `F64` with `f64`.
+The Moth signature determines signedness. The Wasm adapter preserves all
+64 bits through BigInt. This doesn't change the safe-Number restriction
+on ordinary JavaScript exports.
 
-[codeblock, $code "text":
-    (module
-      ;; @moth.sig min_i32 {left I32, right I32 -> I32}
-      (func $min_i32 (export "min_i32")
-        (param $left i32) (param $right i32) (result i32)
-        local.get $left
-        local.get $right
-        local.get $left
-        local.get $right
-        i32.lt_s
-        select))
-]
-
-[codeblock, $code "moth":
-    @vendor/limits.wat min_i32
-
-    limit = min_i32(12, 8)
-]
-
-The comparison selects the smaller signed integer, so `limit` is 8.
-Use the same concrete `@moth.sig` grammar as JavaScript. Place the
-comment immediately before the function with its inline export or before
-a separate function export in the same module. Whitespace and ordinary
-comments may intervene. A missing target, a non-function export,
-conflicting annotations or ambiguous exports are errors. A similar
-function name can't resolve an ambiguity.
-
-Moth checks the assembled module, actual export type, imports and target
-capabilities. The scalar profile covers `I32`, `U32`, `I64`, `U64`, `F32`
-and `F64`. The Moth signature determines signedness. Any other type needs
-an explicit adapter. A machine integer alone can't describe a string,
-a memory layout or an error. An `Error!` result needs a registered error
-adapter. Several machine results used by an adapter still represent at
-most one Moth success value.
-
-This WAT profile excludes generic annotations, constant bindings, an automatic start
-function and arbitrary host dependencies. A bare `@vendor/limits.wat` in
-an expression gives a resource URL and never invokes the provider.
+A non-finite float result violates the value contract. A Wasm trap stops
+execution and isn't a recoverable Moth error. No ordinary WAT adapter
+implements `Error!`, `Never`, managed values, decimal coefficients or
+narrow storage. An annotation can't invent a carrier or error convention.
+See the worked example below for export placement and registered imports.
 
 ### Trusted Core bindings
 
@@ -258,25 +228,33 @@ contract. This is not a foreign ABI for generic collections or callbacks.
 Compiler-owned scalar adapters are not ordinary host crossings. A `Dec`
 result can retain the selected input's representation when its registered
 contract declares that provenance. This gives no foreign code permission
-to retain a reference into Moth storage.
+to retain a reference into Moth storage. A result can retain its backing
+after the original argument binding ends. It doesn't alias that binding's
+writable cell.
 
 Ordinary source inference fixes the exact types before implementation
 selection. Targets preserve the same access, result provenance and error
 contract. If reachable work requires a concrete instance without a validated
 target adapter, the compiler rejects that target rather than choosing a
 different type. A file annotation cannot grant itself trust or change a
-public generic signature. The WAT example fixes `min_i32` to `I32`.
-In the generic @./core/math/ (Core math) design, `min` instead preserves
-the numeric type supplied by the caller. For a concrete `F64` call:
+public generic signature.
+
+For example, the @#calling-a-scalar-wasm-export (ordinary WAT example)
+fixes `min_i32` to `I32`.
+The registered @./core/math/ (Core math) `min` instead links both
+arguments and the result to one exact numeric type per call:
 
 [codeblock, $code "moth":
     @core/math min
 
-    smaller F64 = min(4.0, 9.0)
+    smaller U8 = min(4, 9)
 ]
 
-See @../progress/packages-and-builders/ (Packages and Builders Progress)
-for the distinction between trusted registration and public package support.
+Core Math ships private JavaScript implementations and scalar WAT
+selection kernels. The registration chooses the adapter for the
+concrete call. Neither the shipped export names nor the use of WAT expands
+the ordinary foreign profile. See @../progress/packages-and-builders/
+(Packages and Builders Progress) for the supported routes.
 
 ### Wasm components
 

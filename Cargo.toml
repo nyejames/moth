@@ -65,6 +65,9 @@ serde_json = "1.0.145"
 toml = "1.1.2"
 wasm-encoder = "0.247.0"
 wasmparser = "0.247.0"
+# Retain WAT spans while assembling core modules. Match Lappet's locked text tooling;
+# the compiler's wasmparser still validates the binary with its own feature policy.
+wast = { version = "=261.0.0", default-features = false, features = ["wasm-module"] }
 notify = "8.2.0"
 moth-host = { path = "crates/moth-host" }
 moth-lexical = { path = "crates/moth-lexical" }

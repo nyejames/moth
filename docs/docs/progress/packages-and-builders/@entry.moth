@@ -19,9 +19,8 @@ listed = sync_navigation(sidebar_id)!
     **Programme status:** first-party Core and Builder package API design and
     expansion are currently **paused**. See
     @https://github.com/nyejames/moth/blob/main/docs/roadmap/roadmap.md (the roadmap).
-    Notes below reflect the delivered exact-numeric baseline (`F64` Core Math,
-    `I32`/`F64` defaults, `String` aliasing `["[Char]"]`). These changes add no
-    HTML-Wasm package capabilities.
+    The rows distinguish HTML-JS execution using Wasm assets from direct
+    HTML-Wasm lowering.
 
     The @../ (Compiler Progress) page owns core language, compiler, memory and
     backend implementation, including Wasm parity. Package acquisition,
@@ -215,17 +214,51 @@ listed = sync_navigation(sidebar_id)!
         ]
 
         [matrix_data:
+            [: Scalar WAT imports]
+            [:[status_partial]]
+            [: Frontend / HTML-JS (direct Wasm rejected)]
+            [$md: Annotated `.wat` dependencies run as validated Wasm assets in HTML-JS. `I32`, `U32`, `I64`, `U64`, `F32` and `F64` have adapters. Memory, arbitrary host imports and `Error!` aren't supported. See @../../packages/#external-binding-contracts (External binding contracts).]
+        ]
+
+        [matrix_data:
             [: Trusted scalar bindings]
             [:[status_partial]]
             [: Compiler registration / HTML-JS / selected HTML-Wasm]
-            [$md: Test-only Core and Builder declarations link numeric parameters, preserve exact types and keep the declared error channel. `scalar_binding_wrapped_runtime` exercises aliases, generic wrappers, shared JS helpers and retained Dec values. `scalar_binding_wasm_only` runs an I32 projection without a JS adapter. Missing implementations reject active calls. `scalar_binding_forged_annotation_rejected` checks that JS annotations cannot grant these privileges. File-backed WAT, generic container bindings and public generic Math are not available.]
+            [$md: Compiler-owned declarations link numeric parameters, preserve exact types and keep any declared error channel. Core Math uses this contract on the ordinary builder surface. `scalar_binding_wrapped_runtime` exercises aliases, generic wrappers, file-backed JS exports with private helper imports and retained decimal values. `scalar_binding_wasm_only` runs a test `I32` projection directly in Wasm without a JS adapter. `scalar_binding_forged_annotation_rejected` checks that JS annotations cannot grant these privileges. Generic container bindings remain unsupported.]
         ]
 
         [matrix_data:
             [: Core math package]
             [:[status_partial]]
-            [: HTML-JS, constants compile-time (Wasm rejected)]
-            [$md: All 32 registered `F64` functions and 6 compile-time constants require an explicit dependency. `fast_hypot` is the only fast counterpart. Its failures always trap. Coverage includes direct, alias, namespace and re-exported calls, constraints and Wasm rejection. Use `F64` inputs and results as in `core_math_basic_functions`. The generic `min`, `max`, `clamp` and fallible `abs` examples describe the accepted design, not the registered package. File-backed WAT is not available. HTML-Wasm lowering and const evaluation of function calls stay unsupported. See @../../packages/core/math (@core/math).]
+            [: HTML-JS (JS and Wasm assets), compile-time constants, direct HTML-Wasm calls rejected]
+            [$md:
+                `min`, `max`, `clamp` and `abs` run on every `NUMERIC` type in
+                HTML-JS. Selection uses Wasm assets for `I32`, `U32`, `I64`,
+                `U64`, `F32` and `F64`. Narrow integers, `F16` and `Dec0`
+                through `Dec256` use JS. `abs` uses JS for every type and
+                always declares `Error!`. The other 28 functions and all
+                six compile-time constants stay `F64`. Function calls
+                aren't compile-time operations.
+
+                The `core_math_generic_integers_runtime` and
+                `core_math_generic_floats_runtime` cases check exact results
+                and the emitted Wasm exports. `core_math_argument_order`
+                exercises once-only evaluation on both implementation
+                paths. `core_math_generic_decimals_runtime` checks exact
+                selection and retained results, and `core_math_abs_signed_overflow`
+                checks the builtin overflow error through recovery,
+                propagation and explicit mapping. Unhandled `abs` calls
+                on unsigned integers, floats and decimals are rejected.
+                `core_math_basic_functions` and `core_math_constants`
+                retain the existing `F64` checks.
+
+                Direct HTML-Wasm rejects active Math calls. The target
+                cases for signed and unsigned `abs` and selection on `F16`
+                and `Dec` check `MOTH-RULE-0058` at the call.
+                `core_math_target_unreachable` checks that inactive calls
+                don't require an adapter. See @../../packages/core/math/
+                (@core/math) for the full contract.
+            ]
         ]
 
         [matrix_data:

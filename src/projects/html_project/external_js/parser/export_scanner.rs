@@ -38,6 +38,163 @@ pub struct JsExport {
     pub span: JsSourceSpan,
 }
 
+impl JsExport {
+    /// Unlike ordinary external modules, a private scalar implementation is linked into
+    /// page scope. Admit only its complete function, with no top-level side effects or
+    /// accidental references to helpers contributed by another module.
+    pub(crate) fn scalar_function<'a>(
+        &self,
+        source: &'a str,
+        registry: &RuntimeModuleRegistry,
+        imports: &[ParsedRuntimeImport],
+    ) -> Result<&'a str, &'static str> {
+        let start = self.span.byte_start;
+        let mut cursor = ExportScanner::new(source, registry);
+        cursor.pos = start;
+        if !cursor.consume_str("export function ")
+            || !cursor.consume_str(&self.js_name)
+            || !cursor.consume_char('(')
+        {
+            return Err("expected a scalar function declaration");
+        }
+        // The ordinary scanner counts parameters for arity diagnostics. Here the exact
+        // identifier list must also be safe to splice into a strict function declaration.
+        let mut parameters = Vec::new();
+        cursor.skip_whitespace();
+        if !cursor.consume_char(')') {
+            loop {
+                cursor.skip_whitespace();
+                let parameter = cursor.pos;
+                if !cursor.skip_identifier() {
+                    return Err("expected a scalar parameter");
+                }
+                let name = &source[parameter..cursor.pos];
+                if parameters.contains(&name) || reserved_scalar_parameter(name) {
+                    return Err("invalid strict scalar parameter");
+                }
+                parameters.push(name);
+                cursor.skip_whitespace();
+                if cursor.consume_char(')') {
+                    break;
+                }
+                if !cursor.consume_char(',') {
+                    return Err("expected a scalar parameter separator");
+                }
+            }
+        }
+        if cursor.pos != self.span.byte_end
+            || !cursor.skip_whitespace_and_comments()
+            || !cursor.consume_char('{')
+        {
+            return Err("expected a scalar function body");
+        }
+        // Removing `export` must not change the function's semantics in classic scripts.
+        if !cursor.skip_whitespace_and_comments() || !cursor.consume_str("\"use strict\";") {
+            return Err("scalar functions require a strict-mode directive");
+        }
+        let mut depth = 1;
+        while !cursor.is_at_end() {
+            // Private kernels are plain functions, without computed template code or
+            // escaped identifiers that could obscure a helper reference.
+            if cursor.peek_str("`") || cursor.peek_str("\\") {
+                return Err("unsupported scalar implementation syntax");
+            }
+            if cursor.skip_lexical_content_at_current() {
+                continue;
+            }
+            // No regular expressions, division or module metadata in these kernels.
+            // A slash inside a string or comment was already consumed above.
+            if cursor.peek_str("/")
+                || (cursor.peek_str("import") && cursor.is_word_boundary_around(6))
+            {
+                return Err("unsupported scalar implementation syntax");
+            }
+            if cursor.consume_char('{') {
+                depth += 1;
+            } else if cursor.consume_char('}') {
+                depth -= 1;
+                if depth == 0 {
+                    let end = cursor.pos;
+                    if !cursor.skip_whitespace_and_comments() || !cursor.is_at_end() {
+                        return Err("unexpected source after scalar function");
+                    }
+                    return Ok(&source[start + "export ".len()..end]);
+                }
+            } else if cursor.peek_str("__moth_") {
+                let name_start = cursor.pos;
+                cursor.skip_identifier();
+                let name = &source[name_start..cursor.pos];
+                if !imports.iter().any(|import| {
+                    import
+                        .imported_names
+                        .iter()
+                        .any(|imported| imported == name)
+                }) {
+                    return Err("undeclared scalar helper reference");
+                }
+            } else {
+                cursor.advance_char();
+            }
+        }
+        Err("unterminated scalar function body")
+    }
+}
+
+/// BindingIdentifier exclusions for strict JS functions emitted in either script mode.
+fn reserved_scalar_parameter(name: &str) -> bool {
+    matches!(
+        name,
+        "arguments"
+            | "await"
+            | "break"
+            | "case"
+            | "catch"
+            | "class"
+            | "const"
+            | "continue"
+            | "debugger"
+            | "default"
+            | "delete"
+            | "do"
+            | "else"
+            | "enum"
+            | "eval"
+            | "export"
+            | "extends"
+            | "false"
+            | "finally"
+            | "for"
+            | "function"
+            | "if"
+            | "implements"
+            | "import"
+            | "in"
+            | "instanceof"
+            | "interface"
+            | "let"
+            | "new"
+            | "null"
+            | "package"
+            | "private"
+            | "protected"
+            | "public"
+            | "return"
+            | "static"
+            | "super"
+            | "switch"
+            | "this"
+            | "throw"
+            | "true"
+            | "try"
+            | "typeof"
+            | "var"
+            | "void"
+            | "while"
+            | "with"
+            | "yield"
+    )
+}
+
 /// One ordered top-level declaration an annotation may bind to.
 ///
 /// WHAT: records supported exports together with supported-looking unexported declarations.

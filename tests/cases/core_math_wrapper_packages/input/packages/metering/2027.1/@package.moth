@@ -1,0 +1,11 @@
+$export
+@steps bound_reading as normalize_measure, initial_reading as lowest
+
+CountValue = INTEGER
+
+$export
+normalize_count {
+    reading CountValue, lower CountValue, upper CountValue -> CountValue, Error!
+:
+    return normalize_measure(reading, lower, upper)!
+}

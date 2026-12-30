@@ -702,7 +702,7 @@ fn resolve_public_export_dependency_or_provider(
                     Some(dependency.dependency.span),
                 ))
             })?;
-        if !package.source_bindable {
+        if !package.source_bindable() {
             return Err(HeaderParseFailure::Diagnostic(
                 imports::invalid_import_path(
                     dependency.dependency.path,

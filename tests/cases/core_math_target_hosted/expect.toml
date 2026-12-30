@@ -1,0 +1,23 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "unsigned=4294967295"
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm-helpers/math/u32.wasm"
+kind = "wasm"
+validate_wasm = true
+must_export = ["max"]
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0058"]
+message_contains = ["'max'", "@core/math", "Wasm backend", "U32"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0058"
+path = "input/@entry.moth"
+line = 4

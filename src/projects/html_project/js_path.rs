@@ -1,10 +1,8 @@
-//! HTML builder JavaScript-only rendering path.
+//! HTML builder JavaScript rendering path, including hosted scalar Wasm assets.
 //!
-//! WHAT: owns HIR -> JS lowering and inline HTML assembly for the JS-only build path.
-//! WHY: keeping this path isolated lets the HTML builder add a Wasm mode without
-//! blending two output strategies into one large module.
+//! Owns HIR -> JS lowering and inline HTML assembly, not direct Wasm lowering.
 //!
-//! JS-only HTML lifecycle contract (in emission order):
+//! HTML-JS lifecycle contract (in emission order):
 //!   1. Static entry fragments are emitted as raw HTML in source order.
 //!   2. Runtime fragment slots are emitted as `<div id="moth-slot-N">` placeholders.
 //!   3. The compiled JS bundle is embedded in an inline `<script>` block.
@@ -21,6 +19,7 @@ use crate::backends::js::{
 use crate::build_system::build::{FileKind, OutputFile, ProjectLinkedModule};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::module_compilation::{ModuleExternalImport, ResolvedConstFragment};
@@ -30,6 +29,7 @@ use crate::projects::html_project::document_config::HtmlDocumentConfig;
 use crate::projects::html_project::document_shell::{
     HtmlDocumentShellInput, render_html_document_shell,
 };
+use crate::projects::html_project::external_js::runtime_emission_plan::HtmlExternalRuntimeEmissionPlan;
 use crate::projects::html_project::external_js::runtime_glue::{
     ModuleGlueResult, generate_module_glue,
 };
@@ -37,7 +37,7 @@ use crate::projects::html_project::html_slot_plan::HtmlSlotPlan;
 use crate::projects::html_project::output_plan::CanonicalPageRoute;
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
 use crate::timing_scope;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// Fixed release fallback, inserted as text rather than application HTML.
@@ -123,6 +123,7 @@ pub(crate) struct HtmlJsCompileInput<'a> {
 pub(crate) fn compile_html_module_js(
     input: HtmlJsCompileInput<'_>,
     string_table: &StringTable,
+    runtime_plan: &mut HtmlExternalRuntimeEmissionPlan,
 ) -> Result<Vec<OutputFile>, InfrastructureFailure> {
     let HtmlJsCompileInput {
         external_imports,
@@ -170,13 +171,23 @@ pub(crate) fn compile_html_module_js(
         )?
     };
 
+    // Numeric proofs may prune additional edges during JS lowering. Resolve only emitted
+    // calls in their issuing registry, selecting Wasm before either source of JS glue.
+    let mut core_wasm_adapters = BTreeSet::new();
+    let mut scalar_helpers = ScalarHelperDemands::default();
+    let mut keep_js_reference = |registry: &ExternalPackageRegistry, id| {
+        if let Some(adapter) = registry.scalar_wat_adapter(id) {
+            core_wasm_adapters.insert(adapter);
+            return false;
+        }
+        // The unlinked lowerer already emitted its own JS helpers.
+        linked_modules.is_empty() || !scalar_helpers.record_reference(registry, id)
+    };
+    js_module
+        .referenced_external_functions
+        .retain(|&id| keep_js_reference(entry_registry, id));
+
     if !linked_modules.is_empty() {
-        // JS lowering can prune additional edges with numeric proofs. Only emitted
-        // references demand helpers, resolved in the registry that issued each ID.
-        let mut scalar_helpers = ScalarHelperDemands::default();
-        js_module
-            .referenced_external_functions
-            .retain(|&id| !scalar_helpers.record_reference(entry_registry, id));
         let mut isolated_modules = Vec::with_capacity(linked_modules.len() + 1);
         for linked in linked_modules {
             let linked_registry = &linked.module.link_facts.external_package_registry;
@@ -239,7 +250,7 @@ pub(crate) fn compile_html_module_js(
                 linked_js
                     .referenced_external_functions
                     .into_iter()
-                    .filter(|&id| !scalar_helpers.record_reference(linked_registry, id)),
+                    .filter(|&id| keep_js_reference(linked_registry, id)),
             );
         }
         let hir = &executable.hir;
@@ -273,22 +284,27 @@ pub(crate) fn compile_html_module_js(
         scalar_helpers.emit_shared(&mut js_module.source, input.build_profile.is_release());
     }
 
-    // Generate glue modules and import preamble only for external module exports referenced by
-    // emitted JS. In HTML page bundles, JS lowering has already filtered unreachable wrappers.
     let glue_result = generate_module_glue(
         module,
         external_imports,
         &js_module.referenced_external_functions,
         entry_registry,
+        &core_wasm_adapters,
         structural_url_renderer.base(),
         input.build_profile.is_release(),
     )?;
 
     let ModuleGlueResult {
+        required_imports,
+        required_core_wasm,
         glue_output_files,
         bundle_import_preamble,
         import_map_html,
     } = glue_result;
+    runtime_plan.require_imports(required_imports);
+    for asset in required_core_wasm {
+        runtime_plan.require_core_wasm(asset);
+    }
     let use_module_script = bundle_import_preamble.is_some();
 
     let html = render_html_document(&HtmlDocumentRenderInput {

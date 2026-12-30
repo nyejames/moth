@@ -93,6 +93,11 @@ impl<'hir> JsEmitter<'hir> {
                 })?;
                 match lowering {
                     ExternalJsLowering::RuntimeFunction(name) => {
+                        if self.config.external_module_export_glue_enabled
+                            && let Some(asset) = self.config.external_package_registry.scalar_wat_adapter(*id)
+                        {
+                            return Ok(LoweredCallTarget::FunctionName(asset.wrapper_name()));
+                        }
                         Ok(LoweredCallTarget::FunctionName(name.clone()))
                     }
                     ExternalJsLowering::InlineExpression(template) => {

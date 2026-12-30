@@ -119,8 +119,11 @@ equality and copy.
 
 Reachable aggregate or mutable-alias operations require the target's explicit
 capability. Wasm rejects them through ordinary target validation until the
-required lowering exists. These contracts do not claim full Wasm aggregate,
-ownership or memory-plan implementation. The progress matrix owns support.
+required lowering exists. The scalar binding profile doesn't supply an ABI for
+generic container or Custom Type values. Any such profile needs an explicit
+layout, access, mutation, provenance, ownership and allocation contract. It
+must consume the validated layout for the concrete type without changing
+nominal identity. The progress matrix owns support.
 
 ## Planning order
 
@@ -420,11 +423,25 @@ storage ownership to the ABI.
 The Wasm projection exercised by the integration builder accepts shared
 `I32` inputs and returns the registered operand. The selected test adapter
 returns the second after both inputs have executed once in source order.
-It lowers directly in Wasm, without a host import. This path does not add a
-Wasm Dec layout, a generic foreign signature, an ordinary host return alias
-or a file-backed WAT provider. A missing adapter on a reachable call is a
-target capability diagnostic, not an excuse to change the source type or
-discard evaluation. See @../../../docs/progress/packages-and-builders (Packages and builders progress) for current coverage.
+It lowers directly in Wasm, without a host import. Core Math's WAT
+selection kernels use a different path: the HTML builder instantiates
+validated Wasm assets and wraps their concrete scalar exports. The
+wrappers keep signed and unsigned interpretations distinct and carry full
+64-bit integer values as BigInt. HIR still owns finite-float validation.
+That path needs no shared Moth memory. It provides neither a Wasm Dec
+layout nor a recoverable `Error!` carrier. A Wasm trap can't stand in for
+that carrier.
+
+A future memory-using adapter must follow the concrete binding's declared
+access and provenance and consume the validated layout, allocation and cleanup
+plan through the existing runtime. It may not hard-code internal pointers,
+select a private allocator for Moth values or retain Moth references through
+the ordinary non-retaining profile.
+
+A missing adapter on a reachable call is a target capability diagnostic,
+not an excuse to change the source type or discard evaluation. See
+@../../../docs/progress/packages-and-builders (Packages and builders progress)
+for current coverage.
 
 ## Deferred resource-capable profiles
 

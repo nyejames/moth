@@ -19,8 +19,8 @@ use crate::projects::html_project::external_js::runtime_glue::paths::runtime_mod
 ///      the import map lets the browser resolve those without rewriting user files.
 ///
 /// Returns an error when a runtime module path cannot be rendered as an encoded browser specifier.
-pub(super) fn build_import_map_html(
-    external_imports: &[ModuleExternalImport],
+pub(super) fn build_import_map_html<'a>(
+    external_imports: impl IntoIterator<Item = &'a ModuleExternalImport>,
     page_base: &DocumentBase,
 ) -> Result<Option<String>, InfrastructureFailure> {
     let mut entries: Vec<(String, String)> = Vec::new();

@@ -555,8 +555,10 @@ those diagnostics onto two rules and does not keep a second lexer. Classificatio
 covers the forms the scanner parses: static `import` declarations including a clause-less
 side-effect import, dynamic `import()`, CommonJS `require()` and re-export `from` clauses.
 
-The only allowed JavaScript module specifier is an exact compiler-owned runtime module registered
-by `RuntimeModuleRegistry`. Dynamic `import()`, `require()`, relative, absolute, URL and data
+Allowed JavaScript imports name exact compiler-owned modules registered by `RuntimeModuleRegistry`.
+Ordinary assets can import only public runtime exports. The embedded scalar implementations have
+their own closed set of named helper imports, checked against the implementation manifest.
+Dynamic `import()`, `require()`, relative, absolute, URL and data
 imports are rejected. Exact package-manager manifest and lockfile basenames, and `node_modules`,
 `vendor` and `third_party` directory names, are rejected under the scoped roots.
 Invalid named imports or unsupported import forms from a registered runtime module are reported

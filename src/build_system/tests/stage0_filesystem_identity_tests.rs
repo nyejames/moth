@@ -9,8 +9,13 @@
 //!      without duplicating them in the larger orchestration suites.
 
 use super::*;
+use crate::build_system::build::BackendBuilder;
 #[cfg(unix)]
 use crate::build_system::create_project_modules::ProjectFrontendCompilation;
+use crate::build_system::create_project_modules::create_project_modules_tests::{
+    diagnosed_reports, successful_compilation_value,
+};
+use crate::builder_surface::PackageOrigin;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 #[cfg(unix)]
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
@@ -19,6 +24,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMod
 use crate::compiler_frontend::compiler_messages::{DiagnosticSeverity, PreparedFailure};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use std::path::Path;
 
 fn prepared_failure_reports(
@@ -348,6 +354,193 @@ fn resource_root_single_file_rejection_names_the_actual_marker_on_either_end_of_
         fs::remove_file(selected).unwrap();
         fs::remove_file(root.join(target)).unwrap();
     }
+}
+
+const SCALAR_WAT_SOURCE: &str =
+    "(module\n;; @moth.sig score {-> I32}\n(func (export \"run\") (result i32) i32.const 42))";
+
+#[test]
+fn wat_provider_single_file_rejects_nonregular_and_private_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let entry = root.join("standalone.moth");
+    fs::create_dir(root.join("directory.wat")).unwrap();
+    fs::create_dir(root.join("child")).unwrap();
+    fs::write(root.join("child/@mod.moth"), "").unwrap();
+    fs::write(root.join("child/private.wat"), SCALAR_WAT_SOURCE).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("child/private.wat", root.join("child_alias.wat")).unwrap();
+
+    for (target, code) in [
+        ("directory.wat", "MOTH-IMPORT-0005"),
+        ("child/private.wat", "MOTH-IMPORT-0015"),
+        #[cfg(unix)]
+        ("child_alias.wat", "MOTH-IMPORT-0015"),
+    ] {
+        fs::write(&entry, format!("@{target} score\nvalue = score()\n")).unwrap();
+        let result = compile_single_file_for_filesystem_test(
+            &Config::new(entry.clone()),
+            &mut HtmlProjectBuilder::new().frontend_surface(),
+            entry.extension().unwrap(),
+            &mut StringTable::new(),
+        );
+        let (_, diagnostic) = diagnosed_reports(&result).iter().next().unwrap();
+        assert_eq!(diagnostic.descriptor().code, code, "{target}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn wat_provider_single_file_checks_link_target_kind_and_directory_exclusions() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let entry = root.join("standalone.moth");
+    fs::write(root.join("actual.wat"), SCALAR_WAT_SOURCE).unwrap();
+    fs::write(root.join("ordinary.txt"), SCALAR_WAT_SOURCE).unwrap();
+    symlink("ordinary.txt", root.join("wrong_kind.wat")).unwrap();
+    for directory in ["_private", "node_modules"] {
+        fs::create_dir(root.join(directory)).unwrap();
+        symlink("../actual.wat", root.join(directory).join("bounce.wat")).unwrap();
+    }
+    symlink("_private", root.join("visible")).unwrap();
+
+    for target in [
+        "wrong_kind.wat",
+        "_private/bounce.wat",
+        "node_modules/bounce.wat",
+        "visible/bounce.wat",
+    ] {
+        fs::write(&entry, format!("@{target} score\nvalue = score()\n")).unwrap();
+        let result = compile_single_file_for_filesystem_test(
+            &Config::new(entry.clone()),
+            &mut HtmlProjectBuilder::new().frontend_surface(),
+            entry.extension().unwrap(),
+            &mut StringTable::new(),
+        );
+        let (_, diagnostic) = diagnosed_reports(&result).iter().next().unwrap();
+        assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0005", "{target}");
+    }
+}
+
+#[test]
+fn wat_provider_single_file_keeps_registered_package_files_private() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let entry = root.join("@entry.moth");
+    let package = root.join("bundled");
+    fs::create_dir(&package).unwrap();
+    fs::write(
+        package.join("@package.moth"),
+        "$export\npublic_value #= 1\n",
+    )
+    .unwrap();
+    fs::write(package.join("private.wat"), SCALAR_WAT_SOURCE).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("bundled/private.wat", root.join("package_alias.wat")).unwrap();
+
+    for target in [
+        "bundled/private.wat",
+        "builder/test/bundled/private.wat",
+        #[cfg(unix)]
+        "package_alias.wat",
+    ] {
+        let mut surface = HtmlProjectBuilder::new().frontend_surface();
+        surface
+            .source_packages
+            .register_filesystem_root(
+                "builder/test/bundled",
+                package.clone(),
+                PackageOrigin::Builder,
+            )
+            .unwrap();
+        fs::write(&entry, format!("@{target} score\nvalue = score()\n")).unwrap();
+        let result = compile_single_file_for_filesystem_test(
+            &Config::new(entry.clone()),
+            &mut surface,
+            entry.extension().unwrap(),
+            &mut StringTable::new(),
+        );
+        let (_, diagnostic) = diagnosed_reports(&result).iter().next().unwrap();
+        assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0015", "{target}");
+    }
+}
+
+#[test]
+fn wat_provider_synthetic_cache_hit_uses_the_final_consumer_span() {
+    use crate::builder_surface::external_import_providers::cache::ExternalImportCacheKey;
+    use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let entry = root.join("z_start.moth");
+    let helper = root.join("a_helper.moth");
+    let provider = root.join("limits.wat");
+    fs::write(
+        &entry,
+        "@a_helper bonus\n@limits.wat as first\nvalue = first.score()\nother = bonus()\n",
+    )
+    .unwrap();
+    let helper_source = concat!(
+        "-- Import again from the helper, at a different byte offset.\n",
+        "@limits.wat score\n",
+        "bonus {\n    -> I32\n:\n    return score()\n}\n",
+    );
+    fs::write(&helper, helper_source).unwrap();
+    fs::write(&provider, SCALAR_WAT_SOURCE).unwrap();
+
+    let mut surface = HtmlProjectBuilder::new().frontend_surface();
+    let compilation = successful_compilation_value(compile_single_file_for_filesystem_test(
+        &Config::new(entry.clone()),
+        &mut surface,
+        entry.extension().unwrap(),
+        &mut StringTable::new(),
+    ));
+    let sources = compilation.project_source_database.as_deref().unwrap();
+    let helper_id = sources.get_by_canonical_path(&helper).unwrap().id;
+    let entry_id = sources.get_by_canonical_path(&entry).unwrap().id;
+    // The entry was reached first, but the helper sorts first in the final source table.
+    assert!(helper_id < entry_id);
+
+    let asset = compilation
+        .project
+        .successful_module_views()
+        .flat_map(|module| &module.link_facts.external_import_candidates)
+        .filter_map(|candidate| candidate.runtime_asset.as_ref())
+        .find(|asset| asset.canonical_source_path == provider)
+        .expect("the repeated import must publish its runtime asset");
+    let span = asset
+        .source_span
+        .expect("the cache hit must have an authored site");
+    assert_eq!(span.source(), helper_id);
+    let range = span.byte_range(sources);
+    assert_eq!(
+        &helper_source[range.start() as usize..range.end() as usize],
+        "@limits.wat"
+    );
+
+    let key = ExternalImportCacheKey {
+        canonical_source_path: provider,
+        logical_source_path: PortableResourcePath::from_relative_logical_path(Path::new(
+            "limits.wat",
+        ))
+        .unwrap(),
+        provider_kind: surface
+            .external_import_providers
+            .find_by_extension("wat")
+            .unwrap()
+            .kind(),
+        binding_scope: None,
+    };
+    let prepared_asset = surface
+        .external_import_cache
+        .get(&key)
+        .unwrap()
+        .runtime_asset
+        .as_ref()
+        .unwrap();
+    assert!(prepared_asset.source_span.is_none() && prepared_asset.source_domain.is_none());
 }
 
 #[cfg(test)]

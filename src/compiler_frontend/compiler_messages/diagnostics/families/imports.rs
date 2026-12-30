@@ -21,7 +21,7 @@ use crate::compiler_frontend::compiler_messages::render::{
     render_duplicate_moth_template_input_path, render_explicit_moth_extension,
     render_explicit_source_extension, render_import_name_collision, render_invalid_external_module,
     render_invalid_import_path, render_invalid_namespace_default_name,
-    render_invalid_source_file_entry, render_missing_import_target,
+    render_invalid_source_file_entry, render_invalid_wat_module, render_missing_import_target,
     render_missing_module_root_public_surface, render_missing_package_symbol,
     render_moth_template_inputs_share_no_common_ancestor, render_not_exported_by_public_surface,
     render_not_exported_by_source_file, render_root_local_declaration_not_visible,
@@ -72,6 +72,25 @@ unit_code! {
         MissingExportKeyword = 5,
         OrphanedAnnotation = 6,
         MixedNeverReturnContract = 7,
+    }
+}
+
+unit_code! {
+    pub(crate) enum InvalidWatModuleCode {
+        NonUtf8Source = 1,
+        ResourceLimit = 2,
+        ExpectedCoreModule = 3,
+        InvalidText = 4,
+        InvalidAssembly = 5,
+        BinaryValidation = 6,
+        InvalidAnnotation = 7,
+        InvalidBinding = 8,
+        SignatureMismatch = 9,
+        MissingErrorAdapter = 10,
+        MissingScalarAdapter = 11,
+        UnsupportedProfile = 12,
+        UnregisteredImport = 13,
+        InvalidImport = 14,
     }
 }
 
@@ -652,6 +671,23 @@ pub(crate) fn invalid_import_path(
     })
 }
 
+diagnostic_family! {
+    INVALID_WAT_MODULE {
+        internal: 4031,
+        stable: "MOTH-IMPORT-0031",
+        category: DiagnosticCategory::Import,
+        severity: DiagnosticSeverity::Error,
+        title: "External WAT module rejected",
+        facts: [path: PathFact, reason: UnitFact<InvalidWatModuleCode>, detail: StringFact],
+        labels: [LabelMessageCode::EXTERNAL_IMPORT_SITE],
+        extra: None,
+        ctor: generated invalid_wat_module,
+        reason_key: reason,
+        view: InvalidWatModuleView,
+        render: render_invalid_wat_module,
+    }
+}
+
 /// Stores one typed invalid external-module reason and its source sites.
 ///
 /// WHAT: the reason code and binding shape occupy typed fact words, while the primary authored
@@ -991,4 +1027,5 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     DUPLICATE_MOTH_TEMPLATE_INPUT_PATH,
     MOTH_TEMPLATE_INPUTS_SHARE_NO_COMMON_ANCESTOR,
     ROOT_LOCAL_DECLARATION_NOT_VISIBLE,
+    INVALID_WAT_MODULE,
 ];

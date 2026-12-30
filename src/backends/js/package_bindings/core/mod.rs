@@ -35,7 +35,7 @@ pub(crate) fn core_javascript_helpers() -> Vec<CoreJsHelper> {
     helpers.extend_from_slice(io::CORE_IO_JS_HELPERS);
     helpers.push(io::core_io_input_js_helper());
     helpers.push(math::core_math_js_helper());
-    helpers.extend(scalars::scalar_javascript_helpers());
+    // The first-party audit reads scalar modules from disk, before linker preparation.
     helpers.extend(
         time::core_time_js_helpers()
             .iter()

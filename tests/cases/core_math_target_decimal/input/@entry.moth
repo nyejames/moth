@@ -1,0 +1,8 @@
+@core/math min
+
+high Dec2 = 9007199254740993.02
+low Dec2 = 9007199254740993.01
+selected Dec2 = min(high, low)
+
+$runtime
+[:decimal=[selected]]

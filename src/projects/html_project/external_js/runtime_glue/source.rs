@@ -1,10 +1,10 @@
 //! Glue module source generation for HTML JS external exports.
 //!
-//! WHAT: generates ES module source that imports raw JS exports and re-exports stable wrapper
-//!       functions, including fallible result-shape validation.
-//! WHY: the JS backend calls wrappers by stable names; wrappers adapt raw JS return shapes
-//!      to Moth's internal conventions.
+//! Coordinates module imports and wrapper emission. This module also owns the ordinary foreign JS
+//! carrier and result-shape adapters. Scalar Wasm uses its separate physical bridge in `wasm`.
 
+use super::exports::{ReferencedExport, ReferencedExportReturn};
+use super::{CoreWasmModule, RuntimeAssetPath, wasm};
 use crate::backends::js::{
     JsNumericCarrier, NEVER_RETURNED_MESSAGE, builtin_error_code_js_field_name,
     builtin_error_message_js_field_name, escape_js_string,
@@ -16,12 +16,9 @@ use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalPackageId, ExternalSignatureType,
 };
-use crate::projects::html_project::external_js::runtime_glue::exports::{
-    ReferencedExport, ReferencedExportReturn,
-};
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::precision::BinaryFloatPrecision;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 /// The largest integer a foreign JavaScript `Number` represents exactly, `2^53 - 1`.
@@ -34,13 +31,14 @@ const MAX_SAFE_FOREIGN_INTEGER: i128 = (1_i128 << 53) - 1;
 /// Generate the glue module ES module source.
 pub(super) fn generate_glue_module_source(
     exports: &[ReferencedExport],
-    package_asset_paths: &HashMap<ExternalPackageId, String>,
+    package_asset_paths: &HashMap<ExternalPackageId, RuntimeAssetPath<'_>>,
+    core_wasm_modules: &BTreeMap<FixedScalar, CoreWasmModule>,
     release_build: bool,
 ) -> Result<String, InfrastructureFailure> {
     let mut source = String::new();
 
-    // Group imports by asset path so we emit one import statement per asset.
-    let mut imports_by_path: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut imports_by_path: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    let mut wasm_startup = wasm::ModuleStartup::new(release_build);
     for export in exports {
         let path = package_asset_paths.get(&export.package_id).ok_or_else(|| {
             InfrastructureFailure::internal(
@@ -51,17 +49,23 @@ pub(super) fn generate_glue_module_source(
                 ),
             )
         })?;
-        imports_by_path
-            .entry(path.clone())
-            .or_default()
-            .push((export.export_name.clone(), export.raw_import_name.clone()));
+        match path {
+            RuntimeAssetPath::JavaScript(path) => imports_by_path
+                .entry(path.as_str())
+                .or_default()
+                .push((&export.export_name, &export.raw_import_name)),
+            RuntimeAssetPath::Wasm {
+                module_url,
+                helper_url,
+                prepared,
+            } => wasm_startup.require(module_url, helper_url.as_deref(), prepared),
+        }
+    }
+    for module in core_wasm_modules.values() {
+        wasm_startup.require(&module.url, None, module.asset);
     }
 
-    // Emit import statements.
-    let mut sorted_paths: Vec<_> = imports_by_path.keys().cloned().collect();
-    sorted_paths.sort();
-    for path in sorted_paths {
-        let mut names = imports_by_path.get(&path).cloned().unwrap_or_default();
+    for (path, mut names) in imports_by_path {
         names.sort();
         names.dedup();
         let import_names = names
@@ -74,11 +78,30 @@ pub(super) fn generate_glue_module_source(
             path
         ));
     }
+    wasm_startup.write_to(&mut source);
 
-    // Emit wrapper functions.
+    // Emit wrapper functions only after the imports and module readiness preamble.
     for export in exports {
         let wrapper_name = external_module_export_glue_function_name(export.function_id);
         source.push('\n');
+
+        // The collection above checked that every selected package has an asset.
+        let asset = &package_asset_paths[&export.package_id];
+        if let RuntimeAssetPath::Wasm {
+            module_url,
+            prepared,
+            ..
+        } = asset
+        {
+            wasm_startup.write_external_wrapper(
+                &mut source,
+                &wrapper_name,
+                module_url,
+                prepared,
+                export,
+            )?;
+            continue;
+        }
 
         match &export.return_contract {
             ReferencedExportReturn::Never => source.push_str(&generate_never_wrapper(
@@ -105,6 +128,23 @@ pub(super) fn generate_glue_module_source(
                 &export.parameter_types,
                 return_types,
             )?),
+        }
+    }
+
+    for (&scalar, module) in core_wasm_modules {
+        for &adapter in &module.adapters {
+            source.push('\n');
+            wasm_startup.write_wrapper(
+                &mut source,
+                &adapter.wrapper_name(),
+                &module.url,
+                module.asset,
+                wasm::ScalarWasmExport {
+                    name: adapter.export(),
+                    parameter_count: adapter.parameter_count(),
+                    result: Some(scalar),
+                },
+            );
         }
     }
 

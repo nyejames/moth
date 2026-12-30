@@ -1,0 +1,120 @@
+@core/math min, max, clamp, abs
+
+-- Every result enters a collection of the original exact type. Within each row:
+-- min and max select both argument positions, then clamp sees below, inside,
+-- above and reversed limits. Signed abs stops just short of the minimum.
+i8_low I8 = -128
+i8_high I8 = 127
+i8_results [I8] = [
+    min(i8_low, i8_high), min(i8_high, i8_low),
+    max(i8_low, i8_high), max(i8_high, i8_low),
+    clamp(i8_low, -100, 100), clamp(13, -100, 100),
+    clamp(i8_high, -100, 100), clamp(13, 100, -100),
+    abs(-127)!, abs(i8_high)!,
+]
+
+i16_low I16 = -32_768
+i16_high I16 = 32_767
+i16_results [I16] = [
+    min(i16_low, i16_high), min(i16_high, i16_low),
+    max(i16_low, i16_high), max(i16_high, i16_low),
+    clamp(i16_low, -30_000, 30_000), clamp(13, -30_000, 30_000),
+    clamp(i16_high, -30_000, 30_000), clamp(13, 30_000, -30_000),
+    abs(-32_767)!, abs(i16_high)!,
+]
+
+i32_low I32 = -2_147_483_648
+i32_high I32 = 2_147_483_647
+i32_results [I32] = [
+    min(i32_low, i32_high), min(i32_high, i32_low),
+    max(i32_low, i32_high), max(i32_high, i32_low),
+    clamp(i32_low, -2_000_000_000, 2_000_000_000), clamp(13, -2_000_000_000, 2_000_000_000),
+    clamp(i32_high, -2_000_000_000, 2_000_000_000), clamp(13, 2_000_000_000, -2_000_000_000),
+    abs(-2_147_483_647)!, abs(i32_high)!,
+]
+
+i64_low I64 = -9_223_372_036_854_775_808
+i64_high I64 = 9_223_372_036_854_775_807
+i64_results [I64] = [
+    min(i64_low, i64_high), min(i64_high, i64_low),
+    max(i64_low, i64_high), max(i64_high, i64_low),
+    clamp(i64_low, -9_000_000_000_000_000_000, 9_000_000_000_000_000_000),
+    clamp(13, -9_000_000_000_000_000_000, 9_000_000_000_000_000_000),
+    clamp(i64_high, -9_000_000_000_000_000_000, 9_000_000_000_000_000_000),
+    clamp(13, 9_000_000_000_000_000_000, -9_000_000_000_000_000_000),
+    abs(-9_223_372_036_854_775_807)!, abs(i64_high)!,
+]
+
+u8_low U8 = 0
+u8_high U8 = 255
+u8_results [U8] = [
+    min(u8_low, u8_high), min(u8_high, u8_low),
+    max(u8_low, u8_high), max(u8_high, u8_low),
+    clamp(u8_low, 100, 200), clamp(150, 100, 200),
+    clamp(u8_high, 100, 200), clamp(150, 200, 100),
+    abs(u8_low)!, abs(u8_high)!,
+]
+
+u16_low U16 = 0
+u16_high U16 = 65_535
+u16_results [U16] = [
+    min(u16_low, u16_high), min(u16_high, u16_low),
+    max(u16_low, u16_high), max(u16_high, u16_low),
+    clamp(u16_low, 30_000, 40_000), clamp(35_000, 30_000, 40_000),
+    clamp(u16_high, 30_000, 40_000), clamp(35_000, 40_000, 30_000),
+    abs(u16_low)!, abs(u16_high)!,
+]
+
+u32_low U32 = 0
+u32_high U32 = 4_294_967_295
+u32_results [U32] = [
+    min(u32_low, u32_high), min(u32_high, u32_low),
+    max(u32_low, u32_high), max(u32_high, u32_low),
+    clamp(u32_low, 2_147_483_647, 4_000_000_000), clamp(2_147_483_648, 2_147_483_647, 4_000_000_000),
+    clamp(u32_high, 2_147_483_647, 4_000_000_000), clamp(2_147_483_648, 4_000_000_000, 2_147_483_647),
+    abs(u32_low)!, abs(u32_high)!,
+]
+
+u64_low U64 = 0
+u64_high U64 = 18_446_744_073_709_551_615
+u64_results [U64] = [
+    min(u64_low, u64_high), min(u64_high, u64_low),
+    max(u64_low, u64_high), max(u64_high, u64_low),
+    clamp(u64_low, 9_223_372_036_854_775_807, 18_000_000_000_000_000_000),
+    clamp(9_223_372_036_854_775_808, 9_223_372_036_854_775_807, 18_000_000_000_000_000_000),
+    clamp(u64_high, 9_223_372_036_854_775_807, 18_000_000_000_000_000_000),
+    clamp(9_223_372_036_854_775_808, 18_000_000_000_000_000_000, 9_223_372_036_854_775_807),
+    abs(u64_low)!, abs(u64_high)!,
+]
+
+-- A Number conversion collapses the adjacent high values, so either fixed
+-- tie policy would be wrong for one argument order.
+i64_adjacent I64 = 9_223_372_036_854_775_806
+u64_adjacent U64 = 18_446_744_073_709_551_614
+i64_adjacent_results [I64] = [
+    min(i64_adjacent, i64_high), min(i64_high, i64_adjacent),
+    max(i64_adjacent, i64_high), max(i64_high, i64_adjacent),
+]
+u64_adjacent_results [U64] = [
+    min(u64_adjacent, u64_high), min(u64_high, u64_adjacent),
+    max(u64_adjacent, u64_high), max(u64_high, u64_adjacent),
+]
+
+$runtime
+[:I8:[loop i8_results |result|: [result]]]
+$runtime
+[:I16:[loop i16_results |result|: [result]]]
+$runtime
+[:I32:[loop i32_results |result|: [result]]]
+$runtime
+[:I64:[loop i64_results |result|: [result]]]
+$runtime
+[:U8:[loop u8_results |result|: [result]]]
+$runtime
+[:U16:[loop u16_results |result|: [result]]]
+$runtime
+[:U32:[loop u32_results |result|: [result]]]
+$runtime
+[:U64:[loop u64_results |result|: [result]]]
+$runtime
+[:adjacent I64:[loop i64_adjacent_results |result|: [result]] U64:[loop u64_adjacent_results |result|: [result]]]

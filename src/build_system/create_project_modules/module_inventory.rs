@@ -240,6 +240,7 @@ struct DirectoryDependencyServices<'a> {
     project_module_graph: &'a ProjectModuleGraph,
     directory_dependency_resolution: DirectoryDependencyResolution<'a>,
     source_tree_index: &'a SourceTreeIndex,
+    file_reference_resolver: &'a FileReferenceResolver<'a>,
     source_files: &'a SourceDatabase,
     consumer_module_id: ModuleId,
     consumer_role: ModuleRootRole,
@@ -284,6 +285,12 @@ fn resolve_authored_directory_dependency(
             provider,
             resolved.as_ref(),
         );
+    }
+
+    if let Some(target) = &provider.provider_target {
+        services
+            .file_reference_resolver
+            .record_provider_lookup(services.consumer_module_id, target.raw_prefix());
     }
 
     let action = {
@@ -1146,6 +1153,7 @@ fn prepare_check_only_module(
             project_module_graph,
             directory_dependency_resolution,
             source_tree_index,
+            file_reference_resolver: &file_reference_resolver,
             source_files: preparation_context.source_files,
             consumer_module_id: owner_module_id,
             consumer_role,
@@ -1618,6 +1626,7 @@ fn discover_modules_serial_provider_capable(
                 project_module_graph,
                 directory_dependency_resolution,
                 source_tree_index,
+                file_reference_resolver: &file_reference_resolver,
                 source_files,
                 consumer_module_id: seed.module_id,
                 consumer_role,

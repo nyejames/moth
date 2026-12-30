@@ -1,0 +1,16 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "word=-2147483648/2147483648/4294967295/1 wide=-9223372036854775807/-9223372036854775808/18446744073709551614/18446744073709551615/1\nleft=-2147483648/2147483648/-9223372036854775808/18446744073709551614 proven=3\nfloat=1.5/2.25 subnormal=1/1 zero=-2147483648/-9223372036854775808/0/0"
+artifacts_must_not_exist = ["_moth/wasm/vendor/reserve.wasm", "_moth/wasm-helpers/scalar.wasm"]
+
+[[backends.html.artifact_assertions]]
+path = "_moth/wasm/vendor/scalars.wasm"
+kind = "wasm"
+validate_wasm = true
+must_export = [
+    "signed-word-min", "unsigned-word-min", "signed-wide-min", "unsigned-wide-min",
+    "single-negate", "double-negate", "single-bits", "double-bits",
+]

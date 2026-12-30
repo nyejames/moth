@@ -12,6 +12,7 @@
 //! - `structural_url_renderer` — final context-sensitive URL text, rendered per consuming
 //!   artefact once output planning has assigned that artefact a URL context
 
+pub(crate) mod annotation_signature;
 pub(crate) mod binding_packages;
 pub(crate) mod compile_input;
 pub(crate) mod diagnostics;
@@ -19,6 +20,8 @@ pub(crate) mod document_base;
 pub(crate) mod document_config;
 pub(crate) mod document_shell;
 pub(crate) mod external_js;
+mod external_source;
+pub(crate) mod external_wat;
 pub mod html_project_builder;
 pub(crate) mod html_slot_plan;
 pub(crate) mod js_path;

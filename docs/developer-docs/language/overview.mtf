@@ -314,9 +314,11 @@ Builder packages have paired Advanced and Basic pages:
 
 For generics, read Stage 2 `Interface binding`, Stage 4 `Generics` and
 `Generated concrete functions`. `Trusted scalar-parametric bindings` describes
-the separate internal binding mechanism. Use the external binding reference
-for source annotation rules, the memory overview for alias and ABI contracts
-and the packages-and-builders progress matrix for implemented target support.
+the separate internal binding mechanism. `docs/docs/packages/core/math/math.mtf`
+owns the public Core Math signatures and numeric behaviour. Use the external
+binding reference for source annotation rules, the memory overview for alias
+and ABI contracts and the packages-and-builders progress matrix for
+implemented target support.
 
 For MON work, read `language-overview/mon-syntax.mtf`, `functions/calls-and-access.mtf`,
 `constants/constant-custom-values.mtf` and `custom-types/anonymous-custom-types.mtf` under `docs/docs/`

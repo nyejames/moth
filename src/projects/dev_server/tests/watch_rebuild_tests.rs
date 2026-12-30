@@ -87,6 +87,7 @@ impl DevBuildWorker for EditingWorker {
 struct DevProject {
     _temp: tempfile::TempDir,
     root: PathBuf,
+    entry_target: PathBuf,
     state: Arc<DevServerState>,
     executor: EditingExecutor,
     session: WatchSession,
@@ -100,23 +101,34 @@ impl DevProject {
         prepare: Edit,
         edit_after_reading: Option<Edit>,
     ) -> Self {
+        Self::start_for_target(start, edit_after_reading, |root| {
+            fs::create_dir(root.join("data")).expect("create data directory");
+            fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("write config");
+            let body = if selection.contains('*') {
+                "[loop selected |text|: ([text])]"
+            } else {
+                "[:([selected])]"
+            };
+            fs::write(
+                root.join("@entry.moth"),
+                format!("selected #= {selection}::Utf8\n[:<main>]\n{body}\n[:</main>]\n"),
+            )
+            .expect("write entry");
+            prepare(root);
+            root.to_path_buf()
+        })
+    }
+
+    fn start_for_target(
+        start: impl FnOnce(WatchScope, Duration) -> WatchSession,
+        edit_after_reading: Option<Edit>,
+        prepare: impl FnOnce(&Path) -> PathBuf,
+    ) -> Self {
         let temp = tempfile::tempdir().expect("create dev project");
         let root = temp.path().canonicalize().expect("canonical dev project");
-        fs::create_dir(root.join("data")).expect("create data directory");
-        fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("write config");
-        let body = if selection.contains('*') {
-            "[loop selected |text|: ([text])]"
-        } else {
-            "[:([selected])]"
-        };
-        fs::write(
-            root.join("@entry.moth"),
-            format!("selected #= {selection}::Utf8\n[:<main>]\n{body}\n[:</main>]\n"),
-        )
-        .expect("write entry");
-        prepare(&root);
+        let entry_target = prepare(&root);
 
-        let paths = resolve_dev_runtime_paths(&root);
+        let paths = resolve_dev_runtime_paths(&entry_target);
         let state = Arc::new(DevServerState::new(paths.output_dir));
         let executor = EditingExecutor {
             inner: ProjectBuildExecutor::new(
@@ -132,10 +144,11 @@ impl DevProject {
             )),
         };
         let mut session = start(paths.watch_scope, POLL_INTERVAL);
-        run_initial_build(&state, &executor, &root, &[], &mut session);
+        run_initial_build(&state, &executor, &entry_target, &[], &mut session);
         Self {
             _temp: temp,
             root,
+            entry_target,
             state,
             executor,
             session,
@@ -147,7 +160,7 @@ impl DevProject {
         self.consumed = run_builds_until_stable(
             &self.state,
             &self.executor,
-            &self.root,
+            &self.entry_target,
             &[],
             &mut self.session,
         );
@@ -164,7 +177,7 @@ impl DevProject {
         match expected {
             Expected::Texts(texts) => {
                 assert!(build.last_build_ok, "{context}: {summary}");
-                let page = fs::read_to_string(self.root.join("_dev/index.html"))
+                let page = fs::read_to_string(build.output_dir.join("index.html"))
                     .expect("read the published page");
                 let shown = page
                     .split_once("<main>")
@@ -178,6 +191,30 @@ impl DevProject {
             ),
         }
     }
+
+    /// Each edit alone must wake the watcher and reach the result of a fresh build.
+    fn assert_edits_converge(
+        &mut self,
+        context: &str,
+        initial: Expected,
+        edits: &[(&str, Edit, Expected)],
+    ) {
+        self.assert_result(initial, &format!("{context}: initial"));
+        // A native backend can still report the setup writes. Consume them before the first edit.
+        self.rebuild();
+
+        for &(name, edit, expected) in edits {
+            let context = format!("{context}: {name}");
+            let version = self.version();
+            let root = &self.root;
+            self.session
+                .wait_for_stable_change_after_edit(self.consumed, || edit(root))
+                .unwrap_or_else(|error| panic!("{context}: no wake: {error}"));
+            self.rebuild();
+            assert!(self.version() > version, "{context}: no new build");
+            self.assert_result(expected, &context);
+        }
+    }
 }
 
 fn for_each_backend(run: impl Fn(&str, StartSession)) {
@@ -188,7 +225,6 @@ fn for_each_backend(run: impl Fn(&str, StartSession)) {
     }
 }
 
-/// Each edit alone must wake the watcher and reach the result of a fresh build.
 fn assert_edits_converge(
     selection: &str,
     prepare: Edit,
@@ -197,20 +233,7 @@ fn assert_edits_converge(
 ) {
     for_each_backend(|backend, start| {
         let mut project = DevProject::start(start, selection, prepare, None);
-        project.assert_result(initial, &format!("{backend}: {selection}: initial"));
-        // A native backend can still report the setup writes. Consume them before the first edit.
-        project.rebuild();
-
-        for &(name, edit, expected) in edits {
-            let context = format!("{backend}: {selection}: {name}");
-            let root = &project.root;
-            project
-                .session
-                .wait_for_stable_change_after_edit(project.consumed, || edit(root))
-                .unwrap_or_else(|error| panic!("{context}: no wake: {error}"));
-            project.rebuild();
-            project.assert_result(expected, &context);
-        }
+        project.assert_edits_converge(&format!("{backend}: {selection}"), initial, edits);
     });
 }
 
@@ -418,6 +441,77 @@ fn unusable_link_members_are_diagnosed_and_recover() {
             ),
         ],
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn provider_link_retargets_rebuild_and_recover() {
+    use std::os::unix::fs::symlink;
+
+    fn retarget(root: &Path, target: &str) {
+        // Keep the staging link out of ordinary watch interest so only the replacement can wake.
+        let staging = root.join("_private/next");
+        symlink(target, &staging).unwrap();
+        fs::rename(staging, root.join("probe.wat")).unwrap();
+    }
+
+    const WAT: &str =
+        "(module\n;; @moth.sig score {-> I32}\n(func (export \"run\") (result i32) i32.const 42))";
+
+    fn restore_file(root: &Path) {
+        let staging = root.join("_private/next");
+        fs::write(&staging, WAT).unwrap();
+        fs::rename(staging, root.join("probe.wat")).unwrap();
+    }
+
+    fn restore_link(root: &Path) {
+        retarget(root, "visible.wat");
+    }
+
+    for_each_backend(|backend, start| {
+        for (entry_name, restore) in [
+            ("index.moth", restore_link as Edit),
+            ("@entry.moth", restore_file),
+        ] {
+            let mut project = DevProject::start_for_target(start, None, |root| {
+                fs::create_dir(root.join("_private")).unwrap();
+                for target in ["visible.wat", "_private/first.wat", "_private/second.wat"] {
+                    fs::write(root.join(target), WAT).unwrap();
+                }
+                // Only standalone discovery admits a visible provider under an alias.
+                restore(root);
+                let entry = root.join(entry_name);
+                fs::write(&entry, "@probe.wat score\n[:<main>ready</main>]\n").unwrap();
+                if entry_name == "@entry.moth" {
+                    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").unwrap();
+                    root.to_path_buf()
+                } else {
+                    entry
+                }
+            });
+            project.assert_edits_converge(
+                &format!("{backend}: {entry_name} provider link"),
+                Expected::Texts("ready"),
+                &[
+                    (
+                        "retarget into a hidden directory",
+                        |root| retarget(root, "_private/first.wat"),
+                        Expected::Diagnosed("MOTH-IMPORT-0005"),
+                    ),
+                    (
+                        "retarget after the failed lookup",
+                        |root| retarget(root, "_private/second.wat"),
+                        Expected::Diagnosed("MOTH-IMPORT-0005"),
+                    ),
+                    (
+                        "restore the public provider",
+                        restore,
+                        Expected::Texts("ready"),
+                    ),
+                ],
+            );
+        }
+    });
 }
 
 #[test]

@@ -14671,6 +14671,146 @@ contract = "language.aliases.aggregate_alias_annotation_only_rejected"
 role = "boundary"
 
 [[case]]
+id = "core_math_generic_integers_runtime"
+path = "core_math_generic_integers_runtime"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "js-backend", "external-wat", "runtime"]
+contract = "language.dependencies.core_math_exact_fixed_integers"
+role = "primary"
+
+[[case]]
+id = "core_math_generic_floats_runtime"
+path = "core_math_generic_floats_runtime"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "js-backend", "external-wat", "runtime"]
+contract = "language.dependencies.core_math_exact_binary_floats"
+role = "primary"
+
+[[case]]
+id = "core_math_generic_decimals_runtime"
+path = "core_math_generic_decimals_runtime"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "js-backend", "runtime"]
+contract = "language.dependencies.core_math_exact_decimals_and_retention"
+role = "primary"
+
+[[case]]
+id = "core_math_abs_signed_overflow"
+path = "core_math_abs_signed_overflow"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "results", "runtime", "js-backend"]
+contract = "language.dependencies.core_math_abs_overflow_error"
+role = "primary"
+
+[[case]]
+id = "core_math_abs_unsigned_unhandled"
+path = "core_math_abs_unsigned_unhandled"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "results", "diagnostics"]
+contract = "language.dependencies.core_math_abs_unhandled_error_rejected"
+role = "boundary"
+
+[[case]]
+id = "core_math_abs_float_unhandled"
+path = "core_math_abs_float_unhandled"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "results", "diagnostics"]
+contract = "language.dependencies.core_math_abs_unhandled_error_rejected"
+role = "primary"
+
+[[case]]
+id = "core_math_abs_decimal_unhandled"
+path = "core_math_abs_decimal_unhandled"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "results", "diagnostics"]
+contract = "language.dependencies.core_math_abs_unhandled_error_rejected"
+role = "boundary"
+
+[[case]]
+id = "core_math_argument_order"
+path = "core_math_argument_order"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "runtime", "wasm-bindings"]
+contract = "language.dependencies.core_math_file_backed_argument_order"
+role = "primary"
+
+[[case]]
+id = "core_math_wrapper_packages"
+path = "core_math_wrapper_packages"
+tags = ["integration", "math", "core-math", "math-generic", "generics", "generic-families", "source-packages", "aliases", "runtime"]
+contract = "language.dependencies.core_math_public_generic_wrappers"
+role = "primary"
+
+[[case]]
+id = "core_math_wrapper_universal_literal"
+path = "core_math_wrapper_universal_literal"
+tags = ["integration", "math", "core-math", "math-generic", "generics", "generic-families", "numeric", "diagnostics"]
+contract = "language.dependencies.core_math_public_generic_wrappers"
+role = "boundary"
+
+[[case]]
+id = "core_math_wrapper_unrestricted"
+path = "core_math_wrapper_unrestricted"
+tags = ["integration", "math", "core-math", "math-generic", "generics", "generic-families", "diagnostics"]
+contract = "language.dependencies.core_math_public_generic_wrappers"
+role = "boundary"
+
+[[case]]
+id = "core_math_conflict_integer_widths"
+path = "core_math_conflict_integer_widths"
+tags = ["integration", "math", "core-math", "math-generic", "generics", "numeric", "diagnostics"]
+contract = "language.dependencies.core_math_exact_numeric_inference"
+role = "primary"
+
+[[case]]
+id = "core_math_conflict_decimal_scales"
+path = "core_math_conflict_decimal_scales"
+tags = ["integration", "math", "core-math", "math-generic", "generics", "numeric", "diagnostics"]
+contract = "language.dependencies.core_math_exact_numeric_inference"
+role = "boundary"
+
+[[case]]
+id = "core_math_conflict_narrow_literal"
+path = "core_math_conflict_narrow_literal"
+tags = ["integration", "math", "core-math", "math-generic", "generics", "numeric", "diagnostics"]
+contract = "language.dependencies.core_math_exact_numeric_inference"
+role = "boundary"
+
+[[case]]
+id = "core_math_target_abs_signed"
+path = "core_math_target_abs_signed"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "errors", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.core_math_abs_requires_error_adapter"
+role = "backend"
+
+[[case]]
+id = "core_math_target_abs_unsigned"
+path = "core_math_target_abs_unsigned"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "errors", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.core_math_abs_requires_error_adapter"
+role = "backend"
+
+[[case]]
+id = "core_math_target_decimal"
+path = "core_math_target_decimal"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.core_math_selection_adapter_reachability"
+role = "backend"
+
+[[case]]
+id = "core_math_target_hosted"
+path = "core_math_target_hosted"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.core_math_selection_adapter_reachability"
+role = "backend"
+
+[[case]]
+id = "core_math_target_f16"
+path = "core_math_target_f16"
+tags = ["integration", "math", "core-math", "math-generic", "numeric", "wasm-backend", "diagnostics"]
+contract = "backend.html_wasm.core_math_selection_adapter_reachability"
+role = "backend"
+
+[[case]]
+id = "core_math_target_unreachable"
+path = "core_math_target_unreachable"
+tags = ["integration", "math", "core-math", "math-generic", "generics", "wasm-backend", "reachability", "runtime"]
+contract = "backend.html_wasm.core_math_selection_adapter_reachability"
+role = "backend"
+
+[[case]]
 id = "core_math_basic_functions"
 path = "core_math_basic_functions"
 tags = ["integration", "math", "js-backend"]
@@ -15873,6 +16013,76 @@ path = "html_js_binding_runtime_topology"
 tags = ["integration", "imports", "external-js"]
 contract = "build.external_js.reexport_runtime_linking"
 role = "boundary"
+
+[[case]]
+id = "external_wat_scalar_runtime"
+path = "external_wat_scalar_runtime"
+tags = ["integration", "dependencies", "external-imports", "external-wat", "html", "runtime", "reachability"]
+contract = "backend.html.external_wat_scalar_transport"
+role = "primary"
+
+[[case]]
+id = "external_wat_file_identity"
+path = "external_wat_file_identity"
+tags = ["integration", "dependencies", "external-imports", "external-wat", "html", "runtime"]
+contract = "build.external_wat.file_identity"
+role = "primary"
+
+[[case]]
+id = "external_wat_helper_runtime"
+path = "external_wat_helper_runtime"
+tags = ["integration", "dependencies", "external-imports", "external-wat", "html", "runtime"]
+contract = "backend.html.external_wat_helper_startup"
+role = "primary"
+
+[[case]]
+id = "external_wat_nonfinite_runtime"
+path = "external_wat_nonfinite_runtime"
+tags = ["integration", "external-imports", "external-wat", "html", "runtime"]
+contract = "backend.html.external_wat_terminal_outcomes"
+role = "boundary"
+
+[[case]]
+id = "external_wat_trap_runtime"
+path = "external_wat_trap_runtime"
+tags = ["integration", "external-imports", "external-wat", "html", "runtime"]
+contract = "backend.html.external_wat_terminal_outcomes"
+role = "primary"
+
+[[case]]
+id = "external_wat_error_adapter_rejected"
+path = "external_wat_error_adapter_rejected"
+tags = ["integration", "dependencies", "external-imports", "external-wat", "html", "diagnostics"]
+contract = "language.dependencies.external_wat_error_adapter_required"
+role = "primary"
+
+[[case]]
+id = "external_wat_unused_malformed_rejected"
+path = "external_wat_unused_malformed_rejected"
+tags = ["integration", "dependencies", "external-imports", "external-wat", "html", "diagnostics", "reachability"]
+contract = "language.dependencies.external_wat_source_validation"
+role = "adversarial"
+
+[[case]]
+id = "external_wat_invalid_module_rejected"
+path = "external_wat_invalid_module_rejected"
+tags = ["integration", "dependencies", "external-imports", "external-wat", "html", "diagnostics"]
+contract = "language.dependencies.external_wat_source_validation"
+role = "primary"
+
+[[case]]
+id = "external_wat_signature_mismatch_rejected"
+path = "external_wat_signature_mismatch_rejected"
+tags = ["integration", "dependencies", "external-imports", "external-wat", "html", "diagnostics"]
+contract = "language.dependencies.external_wat_source_validation"
+role = "boundary"
+
+[[case]]
+id = "external_wat_direct_wasm_rejected"
+path = "external_wat_direct_wasm_rejected"
+tags = ["integration", "external-imports", "external-wat", "html-wasm", "diagnostics"]
+contract = "backend.html_wasm.external_wat_function_unsupported"
+role = "primary"
 
 [[case]]
 id = "unsupported_external_js_import_rejected"

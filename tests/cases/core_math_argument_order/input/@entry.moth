@@ -1,0 +1,54 @@
+@core/math min, max, clamp, abs
+
+mark {
+    order ~I32, step I32
+:
+    ~order = order * 10 + step
+}
+
+read_narrow {
+    order ~I32, step I32, sample I16 -> I16
+:
+    mark(~order, step)
+    return sample
+}
+
+read_word {
+    order ~I32, step I32, sample I32 -> I32
+:
+    mark(~order, step)
+    return sample
+}
+
+-- Narrow selections run in JS. Word selections run in HTML-hosted Wasm.
+-- In both groups abs uses the declared JS Error channel.
+narrow_order ~= 0
+narrow_min = min(read_narrow(~narrow_order, 1, 9), read_narrow(~narrow_order, 2, -3))
+narrow_max = max(read_narrow(~narrow_order, 3, 6), read_narrow(~narrow_order, 4, -2))
+narrow_clamp = clamp(
+    read_narrow(~narrow_order, 5, -11),
+    read_narrow(~narrow_order, 6, 2),
+    read_narrow(~narrow_order, 7, 8),
+)
+narrow_abs I16 = abs(read_narrow(~narrow_order, 8, -13)) catch {
+    mark(~narrow_order, 9)
+    then 0
+}
+
+word_order ~= 0
+word_min = min(read_word(~word_order, 1, 11), read_word(~word_order, 2, -5))
+word_max = max(read_word(~word_order, 3, -4), read_word(~word_order, 4, 7))
+word_clamp = clamp(
+    read_word(~word_order, 5, 13),
+    read_word(~word_order, 6, 4),
+    read_word(~word_order, 7, 9),
+)
+word_abs I32 = abs(read_word(~word_order, 8, -17)) catch {
+    mark(~word_order, 9)
+    then 0
+}
+
+$runtime
+[:narrow=[narrow_min]/[narrow_max]/[narrow_clamp]/[narrow_abs] order=[narrow_order]]
+$runtime
+[:word=[word_min]/[word_max]/[word_clamp]/[word_abs] order=[word_order]]

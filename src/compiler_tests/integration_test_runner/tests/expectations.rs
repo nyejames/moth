@@ -1125,16 +1125,33 @@ fn runtime_error_contains_is_accepted_for_html_and_html_wasm_success_modes() {
 }
 
 #[test]
-fn runtime_trap_contains_rejects_wrong_backend_mode_and_fragments() {
+fn html_runtime_trap_expectation_retains_output_prefix() {
+    let (_root, case_root) = write_fixture(
+        "[:ok]\n",
+        "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nrendered_output_exact = \"before trap\"\nruntime_trap_contains = [\"unreachable\"]\n",
+    );
+
+    let cases = load_canonical_case_specs(&case_root, None)
+        .expect("HTML-JS can observe traps from Wasm provider assets");
+    let ExpectedOutcome::Success(expectation) = &cases[0].expected else {
+        panic!("a Wasm trap is a runtime contract, not compile-failure intent");
+    };
+    assert_eq!(
+        expectation.rendered_output.exact.as_deref(),
+        Some("before trap")
+    );
+    assert_eq!(
+        expectation.rendered_output.runtime_trap_contains,
+        ["unreachable"]
+    );
+}
+
+#[test]
+fn runtime_trap_contains_rejects_wrong_mode_and_fragments() {
     for (name, expectation_text, expected_message) in [
         (
-            "html_backend",
-            "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nruntime_trap_contains = [\"unreachable\"]\n",
-            "only supported for the 'html_wasm' backend",
-        ),
-        (
             "failure_mode",
-            "[backends.html_wasm]\nmode = \"failure\"\nwarnings = \"ignore\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\nruntime_trap_contains = [\"unreachable\"]\n",
+            "[backends.html]\nmode = \"failure\"\nwarnings = \"ignore\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\nruntime_trap_contains = [\"unreachable\"]\n",
             "runtime_trap_contains",
         ),
         (

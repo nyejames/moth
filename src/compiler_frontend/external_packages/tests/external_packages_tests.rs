@@ -2668,6 +2668,13 @@ fn core_math_registers_ordinary_and_fast_f64_contracts() {
 
     let mut ordinary_count = 0;
     for (id, definition) in registry.functions() {
+        if registry.scalar_limits(id).is_some() {
+            continue; // The numeric declarations have their own fault and provenance contracts.
+        }
+        for parameter in &definition.parameters {
+            assert_eq!(parameter.language_type, float);
+            assert_eq!(parameter.access_kind, ExternalAccessKind::Shared);
+        }
         if id != fast_hypot {
             assert_eq!(
                 definition.numeric_contract,
@@ -2683,7 +2690,7 @@ fn core_math_registers_ordinary_and_fast_f64_contracts() {
         assert_eq!(returns.success[0].value_type, float);
         assert_eq!(returns.success[0].alias, ExternalReturnAlias::Fresh);
     }
-    assert_eq!(ordinary_count, 31);
+    assert_eq!(ordinary_count, 27);
 }
 
 #[test]

@@ -1,0 +1,19 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-IMPORT-0031"]
+message_contains = ["not followed by a function declaration or function export"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-IMPORT-0031"
+reason = "invalid_wat_module.invalid_annotation"
+path = "input/spare.wat"
+line = 6
+column = 6
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1

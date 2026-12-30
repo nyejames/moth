@@ -349,8 +349,12 @@ records, and failure payloads to the database-owned cold array.
   compilation root, which is not a file and has no lexical kind.
 - `SourceKind` needs a provider-owned variant because the database is registered from Stage 0's
   whole sorted canonical inventory, which includes provider-owned physical files such as an
-  external `.js` module. Those slots exist to hold an identity, not to be compiled, so they
-  carry no compiler source kind and their extension stays in `canonical_os_path`.
+  external `.js` or `.wat` module. Those slots exist to hold an identity, not to be compiled,
+  so they carry no compiler source kind and their extension stays in `canonical_os_path`.
+  Both providers measure signature ranges from the original UTF-8 bytes, including CRLF
+  and the host comment prefix. A rejected WAT module transfers the text it parsed to the
+  boundary registrar. Successful export-to-declaration ranges stay beside the shared
+  assembly, not in every `SourceSpan`, call or diagnostic record.
 - a candidate's kind states what the compiler recognizes, not what the active builder supports, and
   it is the kind of the authored spelling rather than of whatever the path resolves to. Registration
   is unconditional: an unsupported kind still gets an identity, and support is diagnosed where the

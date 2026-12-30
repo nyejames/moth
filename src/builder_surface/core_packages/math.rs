@@ -1,6 +1,7 @@
 //! `@core/math` package registration.
 
-use super::ORDINARY_TOTAL;
+use super::{ORDINARY_FALLIBLE, ORDINARY_TOTAL, OfficialBinding, scalar_files::NumericKernel};
+use crate::compiler_frontend::datatypes::generic_parameters::NumericFamily;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
@@ -10,6 +11,9 @@ use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantValue, ExternalFunctionLowerings, ExternalFunctionSpec,
     ExternalJsLowering, ExternalNumericContract, ExternalParameter, ExternalSuspension,
     TrustedExternalNumericContract, external_success_returns,
+};
+use crate::compiler_frontend::external_packages::{
+    ExternalFunctionDef, ExternalReturnSlot, ScalarMappings,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -34,9 +38,57 @@ impl MathFunctionSpec {
 }
 
 pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
+    crate::first_party_js::scalars::prepared_sources();
+    register_math_declarations(registry);
+}
+
+pub(super) fn register_math_declarations(registry: &mut ExternalPackageRegistry) {
     let package_id = registry
         .register_package("@core/math", crate::builder_surface::PackageOrigin::Core)
         .expect("builtin package registration should not collide");
+
+    for (name, kernel) in [
+        ("min", NumericKernel::Min),
+        ("max", NumericKernel::Max),
+        ("clamp", NumericKernel::Clamp),
+        ("abs", NumericKernel::Abs),
+    ] {
+        let arity = kernel.parameter_count();
+        let fallible = kernel == NumericKernel::Abs;
+        let linked = ExternalSignatureType::NumericParameter(0);
+        // Selection may preserve any operand. Even magnitude can retain the original
+        // coefficient. The same conservative provenance applies to every exact scale.
+        registry
+            .register_official_scalar_function(
+                OfficialBinding(()),
+                package_id,
+                None,
+                ExternalFunctionDef {
+                    name: name.to_owned(),
+                    parameters: (0..arity)
+                        .map(|_| ExternalParameter {
+                            language_type: linked.clone(),
+                            access_kind: ExternalAccessKind::Shared,
+                        })
+                        .collect(),
+                    return_contract: external_returns(
+                        vec![ExternalReturnSlot::alias_args(linked, (0..arity).collect())],
+                        fallible.then_some(ExternalSignatureType::BuiltinError),
+                    ),
+                    const_eval: None,
+                    numeric_contract: if fallible {
+                        ORDINARY_FALLIBLE
+                    } else {
+                        ORDINARY_TOTAL
+                    },
+                    suspension: ExternalSuspension::Never,
+                    lowerings: ExternalFunctionLowerings::default(),
+                },
+                vec![NumericFamily::Numeric],
+                ScalarMappings::Numeric(kernel),
+            )
+            .expect("Core Math scalar contract must agree with its adapters");
+    }
 
     let math_float_param = || ExternalParameter {
         language_type: ExternalSignatureType::Abi(ExternalAbiType::Fixed(FixedScalar::F64)),
@@ -54,14 +106,10 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
         MathFunctionSpec::inline("exp", "Math.exp(#0)", 1),
         MathFunctionSpec::inline("pow", "Math.pow(#0, #1)", 2), // base, exponent
         MathFunctionSpec::inline("sqrt", "Math.sqrt(#0)", 1),
-        MathFunctionSpec::inline("abs", "Math.abs(#0)", 1),
         MathFunctionSpec::inline("floor", "Math.floor(#0)", 1),
         MathFunctionSpec::inline("ceil", "Math.ceil(#0)", 1),
         MathFunctionSpec::inline("round", "Math.round(#0)", 1),
         MathFunctionSpec::inline("trunc", "Math.trunc(#0)", 1),
-        MathFunctionSpec::inline("min", "Math.min(#0, #1)", 2),
-        MathFunctionSpec::inline("max", "Math.max(#0, #1)", 2),
-        MathFunctionSpec::inline("clamp", "Math.min(Math.max(#0, #1), #2)", 3), // x, min, max
         MathFunctionSpec::inline("asin", "Math.asin(#0)", 1),
         MathFunctionSpec::inline("acos", "Math.acos(#0)", 1),
         MathFunctionSpec::inline("atan", "Math.atan(#0)", 1),

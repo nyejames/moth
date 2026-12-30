@@ -27,6 +27,7 @@ use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureSource,
 };
+use crate::compiler_frontend::hir::ids::HirNodeId;
 use crate::compiler_frontend::hir::numeric::NumericFailureMode;
 use crate::compiler_frontend::hir::reachability::{
     HirReachability, collect_reachability_from_function_link_facts,
@@ -40,7 +41,9 @@ use crate::compiler_frontend::public_interface::{
 use crate::compiler_frontend::semantic_identity::{ModuleRootRole, OriginDeclarationId};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
-use crate::compiler_tests::integration_test_runner::assertions::validate_success_result;
+use crate::compiler_tests::integration_test_runner::assertions::{
+    execute_html_harness_for_test, validate_success_result,
+};
 use crate::compiler_tests::integration_test_runner::{
     BackendId, ExpectedOutcome, SuccessExpectation, TestCaseSpec, WarningExpectation,
 };
@@ -584,6 +587,75 @@ fn build_registered_packages_html(
     )
     .unwrap_or_else(|never| match never {});
     (temp, result)
+}
+
+#[test]
+fn linked_source_package_wat_rejection_points_to_the_wrapper_call() {
+    let package_prefix = "builder/test/probes";
+    let package_files = [
+        (
+            "@package.moth",
+            r#"@probe.wat read_probe
+
+Item = {}
+read_private {
+    value I32 -> I32
+:
+    return read_probe(value)
+}
+
+$export
+probe_value {
+    witness Item -> I32
+:
+    return read_private(5)
+}
+"#,
+        ),
+        (
+            "probe.wat",
+            include_str!(
+                "../../../../tests/cases/external_wat_direct_wasm_rejected/input/probe.wat"
+            ),
+        ),
+    ];
+    let packages = [(
+        package_prefix,
+        PackageOrigin::Builder,
+        package_files.as_slice(),
+    )];
+    // An ordinary cross-module call is rejected in the entry before linked validation.
+    // A generated wrapper selects its package-private callee before that final gate.
+    let entry = "@builder/test/probes probe_value\n\nreading = probe_value(5)\n$runtime\n[:reading=[reading]]\n";
+    assert_eq!(
+        render_registered_packages_html(&packages, entry),
+        "reading=6"
+    );
+    let (temp, result) = build_registered_packages_html(
+        &packages,
+        entry,
+        false,
+        &[crate::compiler_frontend::Flag::HtmlWasm],
+    );
+
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let (report, diagnostic) = reports
+        .iter()
+        .find(|(_, diagnostic)| diagnostic.descriptor().code == "MOTH-RULE-0058")
+        .unwrap_or_else(|| panic!("expected a WAT capability diagnostic: {}", crate::compiler_frontend::compiler_messages::render::terse::format_terse_diagnostic_reports(reports).join("\n")));
+    let primary = DiagnosticRenderContext::for_report(report)
+        .site_position(diagnostic.primary_site())
+        .expect("the linked WAT call must resolve to an authored source");
+    let package_facade = temp
+        .path()
+        .join("packages")
+        .join(package_prefix)
+        .join("@package.moth")
+        .canonicalize()
+        .expect("the package facade should exist");
+    assert_eq!(primary.host_path, Some(package_facade.as_path()));
+    assert_eq!((primary.start.line, primary.start.column), (6, 11));
+    assert_eq!((primary.end.line, primary.end.column), (6, 21));
 }
 
 const COUNTER_PACKAGE: &str = "builder/test/counterpkg";
@@ -2252,6 +2324,295 @@ fn late_catch_pruning_publishes_only_live_nested_generic_instances() {
             );
         }
     }
+}
+
+#[test]
+fn late_math_handler_pruning_drops_requests_facts_and_artifacts() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let page = r#"@core/math clamp
+
+Whole = INTEGER
+
+attempt {
+    value Whole -> Whole
+:
+    return value
+}
+
+fallback_seed {
+    -> Whole
+:
+    return 42
+}
+
+bound {
+    candidate Whole -> Whole
+:
+    return clamp(candidate, 0, 7)
+}
+
+reading I32 = 2_147_483_647
+recovered ~I32 = 0
+verified = attempt(reading) is attempt(reading) catch {
+    left I8 = -128
+    right U8 = 255
+    sum I16 = left + right
+    hosted U32 = bound(fallback_seed())
+    narrow I8 = bound(fallback_seed())
+    io.line([:hosted=[hosted] narrow=[narrow] sum=[sum]])
+    ~recovered = 1
+    then false
+}
+
+passed ~I32 = 0
+if verified {
+    ~passed = 1
+}
+$runtime
+[:verified=[passed]; recovered=[recovered]]
+"#;
+    // Only the protected instance's body changes. Its implicit failure is provisional until
+    // materialisation; the live overflow must route to the same fully typed handler.
+    let live_page = page.replacen("return value", "return value + 1", 1);
+    use crate::compiler_tests::integration_test_runner::assertions::RuntimeEvent;
+    let assert_live = |events: &[RuntimeEvent], expected: &str| {
+        assert!(
+            matches!(events, [
+            RuntimeEvent::Console { text },
+            RuntimeEvent::FragmentInsert { html, .. }
+        ] if text == expected && html == "verified=0; recovered=1"),
+            "{events:?}"
+        );
+    };
+    for (live, source) in [(false, page), (true, live_page.as_str())] {
+        let root = write_project_fixture(&[("src/@entry.moth", source)]);
+        let mut warnings = BoundaryAccumulator::with_root_string_table(StringTable::new());
+        let frontend = successful_compilation_value(compile_project_frontend(
+            &mut Config::new(root.path().to_path_buf()),
+            None,
+            &StyleDirectiveRegistry::built_ins(),
+            &mut HtmlProjectBuilder::new().frontend_surface(),
+            &mut warnings,
+        ));
+        let module = &entry_artifact(&frontend).module;
+        let executable = &module.executable;
+        let hir = &executable.hir;
+        assert_eq!(
+            hir.blocks.iter().any(|block| matches!(
+                &block.terminator,
+                HirTerminator::Invoke {
+                    operation: HirFallibleOperation::Call {
+                        target: CallTarget::Generated(identity),
+                        ..
+                    },
+                    ..
+                } if identity.declaration().defining_name() == "attempt"
+            )),
+            live,
+            "only the fallible attempt instance should retain an error edge"
+        );
+        assert_link_facts_match_final_cfg(module);
+
+        let sidecars = &frontend.project.generated;
+        let mut expected_instances = vec![("attempt", FixedScalar::I32)];
+        if live {
+            expected_instances.extend([
+                ("fallback_seed", FixedScalar::U32),
+                ("fallback_seed", FixedScalar::I8),
+                ("bound", FixedScalar::U32),
+                ("bound", FixedScalar::I8),
+            ]);
+        }
+        let entry_demand = published_runtime_demand(module);
+        use crate::compiler_frontend::external_packages::ExternalFunctionId;
+        assert_eq!(!entry_demand.reachable_external_calls.is_empty(), live);
+        assert!(
+            entry_demand
+                .reachable_external_calls
+                .iter()
+                .all(|call| call.function_id == ExternalFunctionId::IoLine),
+            "only the rendered output is external to the entry; Math belongs to bound"
+        );
+        let mut published_requests = entry_demand.reachable_generated_functions;
+        assert_eq!(sidecars.sidecars().count(), expected_instances.len());
+        for (name, scalar) in expected_instances {
+            let arguments = [CanonicalTypeIdentity::Builtin(
+                CanonicalBuiltinType::FixedScalar(scalar),
+            )];
+            let sidecar = sidecars
+                .sidecars()
+                .find(|sidecar| {
+                    sidecar.identity.declaration().defining_name() == name
+                        && sidecar.identity.type_arguments() == arguments.as_slice()
+                })
+                .unwrap_or_else(|| panic!("missing {name}<{scalar:?}> sidecar"));
+            assert!(
+                published_requests.remove(&sidecar.identity),
+                "{name}<{scalar:?}> must be linked by the entry"
+            );
+            let demand = published_runtime_demand(&sidecar.module);
+            if name == "bound" {
+                let [call] = demand.reachable_external_calls.as_slice() else {
+                    panic!("bound<{scalar:?}> must call exactly one concrete Math binding");
+                };
+                let environment = &sidecar.module.executable.type_environment;
+                let registry = &sidecar.module.link_facts.external_package_registry;
+                let function = registry
+                    .resolved_function(call.function_id, environment)
+                    .expect("published call must resolve in the sidecar");
+                assert_eq!(function.name, "clamp");
+                assert_eq!(
+                    call.first_operand_type
+                        .and_then(|id| environment.fixed_scalar(id)),
+                    Some(scalar)
+                );
+            } else {
+                assert!(demand.reachable_external_calls.is_empty());
+            }
+        }
+        assert!(
+            published_requests.is_empty(),
+            "unexpected generated request"
+        );
+
+        let proofs = assert_published_numeric_proofs_match_final_hir(module);
+        assert_eq!(
+            proofs.operations.as_slice(),
+            if live { &[true][..] } else { &[] }
+        );
+        let statements = hir.blocks.iter().flat_map(|block| &block.statements);
+        let last_id = statements
+            .clone()
+            .map(|statement| statement.id.0)
+            .max()
+            .expect("the entry must have statements");
+        let borrow = executable.borrow_analysis.borrow_facts();
+        // Removing blocks preserves statement IDs. Look into the gaps too: comparing only
+        // surviving operations could miss an old proof or borrow fact keyed to the handler.
+        let proof_count = (0..=last_id)
+            .filter(|&id| {
+                executable
+                    .numeric_proofs
+                    .integer_operation_is_safe(HirNodeId(id))
+            })
+            .count();
+        assert_eq!(proof_count, usize::from(live));
+        // Compaction can reuse a removed handler's block ID for the merge. Check the
+        // facts themselves against a cold pass, not just membership of the surviving IDs.
+        let table = &executable.path_table;
+        let mut paths = PathInternerFork::empty();
+        for index in 1..table.len() {
+            let path = PathId::try_from_index(index).unwrap();
+            assert_eq!(
+                paths.try_intern_child(table.parent(path).unwrap(), table.component(path).unwrap()),
+                Some(path)
+            );
+        }
+        let cold =
+            crate::compiler_frontend::tests::borrow_fixture_support::run_borrow_checker_with_types(
+                hir,
+                &executable.type_environment,
+                &module.link_facts.external_package_registry,
+                &paths,
+                warnings.string_table(),
+            )
+            .expect("the published entry must independently pass borrow validation");
+        assert_eq!(borrow.statement_facts, cold.borrow_facts().statement_facts);
+        assert_eq!(borrow.value_facts, cold.borrow_facts().value_facts);
+        assert_eq!(
+            borrow.terminator_facts,
+            cold.borrow_facts().terminator_facts
+        );
+        if live {
+            let sum = statements
+                .clone()
+                .find(|statement| matches!(statement.kind, HirStatementKind::NumericOp { .. }))
+                .expect("the live handler must compute the sum");
+            assert!(borrow.statement_facts.contains_key(&sum.id));
+        }
+
+        let (_root, result) = build_registered_packages_html(&[], source, false, &[]);
+        let mut built = successful_compilation_value(result);
+        assert_eq!(
+            built.project.output_files.iter().any(|file| {
+                file.relative_output_path() == Path::new("_moth/wasm-helpers/math/u32.wasm")
+                    && matches!(file.file_kind(), FileKind::Wasm(_))
+            }),
+            live,
+            "only the live U32 instance should deliver a hosted Wasm asset"
+        );
+        for helper in [
+            "function __moth_math_clamp(",
+            "function __moth_math_min(",
+            "function __moth_math_max(",
+            "__moth_math_wasm_clamp_u32",
+        ] {
+            let emitted = built
+                .project
+                .output_files
+                .iter()
+                .any(|file| match file.file_kind() {
+                    FileKind::Html(text) | FileKind::Js(text) => text.contains(helper),
+                    _ => false,
+                });
+            assert_eq!(
+                emitted, live,
+                "unexpected reachability for Math helper {helper}"
+            );
+        }
+        let rendered = execute_html_harness_for_test(&mut built).unwrap();
+        if live {
+            assert_live(rendered.events(), "hosted=7 narrow=7 sum=127");
+            // The narrow call already demands JS clamp. Replacing the hosted bytes
+            // must change only the U32 result, independently of the I8 sidecar.
+            let file = built
+                .project
+                .output_files
+                .iter_mut()
+                .find(|file| {
+                    file.relative_output_path() == Path::new("_moth/wasm-helpers/math/u32.wasm")
+                })
+                .unwrap();
+            let source = wast::parser::ParseBuffer::new(
+                r#"(module (func (export "clamp") (param i32 i32 i32) (result i32) i32.const 6))"#,
+            )
+            .unwrap();
+            let mut replacement = wast::parser::parse::<wast::Wat>(&source).unwrap();
+            *file = crate::build_system::build::OutputFile::new(
+                file.relative_output_path().to_owned(),
+                FileKind::Wasm(replacement.encode().unwrap()),
+            );
+            let rendered = execute_html_harness_for_test(&mut built).unwrap();
+            assert_live(rendered.events(), "hosted=6 narrow=7 sum=127");
+        } else {
+            assert!(
+                matches!(rendered.events(), [RuntimeEvent::FragmentInsert { html, .. }]
+                if html == "verified=1; recovered=0"),
+                "{:?}",
+                rendered.events()
+            );
+        }
+    }
+
+    // Native Wasm still cannot call attempt<I32>. It must see that surviving
+    // limitation, not a capability requirement from the discarded Math calls.
+    let (_root, result) =
+        build_registered_packages_html(&[], page, false, &BackendId::HtmlWasm.default_flags());
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    use crate::compiler_frontend::compiler_messages::UnsupportedBackendFeatureReason;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::UnsupportedBackendFeatureView;
+    let reasons = reports
+        .iter()
+        .map(|(_, view)| {
+            view.family_view::<UnsupportedBackendFeatureView>()
+                .unwrap()
+                .reason
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons,
+        [UnsupportedBackendFeatureReason::LinkedFunctionTargets]
+    );
 }
 
 #[test]

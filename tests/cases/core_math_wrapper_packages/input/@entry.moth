@@ -1,0 +1,16 @@
+@readings normalize_count as normalize, normalize_measure as normalize_exact, lowest as seed
+
+Count as U8
+
+ceiling Count = 200
+-- The last argument gives the preceding result-only call its exact type.
+from_peer = normalize(0, seed(), ceiling) catch then 255
+-- The result annotation, not a concrete argument, supplies this instance's type.
+from_receiver Count = normalize(255, seed(), 220) catch then 254
+fraction Dec2 = normalize_exact(-9007199254740993.25, seed(), 9007199254740993.24) catch then 42
+negative I16 = normalize(-75, 100, 200) catch then 254
+capped I32 = normalize(13, 0, 0) catch then 254
+recovered I8 = normalize(-128, 0, 127) catch then 77
+
+$runtime
+[:peer=[from_peer] receiver=[from_receiver] decimal=[fraction] negative=[negative] capped=[capped] recovered=[recovered]]

@@ -6,6 +6,9 @@
 use super::export_scanner::ExportScanner;
 use super::parsed_js_module::{JsDiagnosticKind, JsParserDiagnostic, JsSourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::IdentifierNamingKind;
+use crate::projects::html_project::annotation_signature::{
+    check_annotation_name, split_signature_payload,
+};
 use crate::projects::html_project::external_js::runtime_module_registry::RuntimeModuleRegistry;
 use moth_lexical::identifier::is_identifier;
 
@@ -173,12 +176,8 @@ impl<'a> CommentScanner<'a> {
                         return;
                     }
 
-                    self.validate_name(
-                        line,
-                        type_name,
-                        &directive_span,
-                        IdentifierNamingKind::TypeLike,
-                    );
+                    let name_start = annotation_name_start(line, directive.len(), &directive_span);
+                    self.validate_name(type_name, name_start, IdentifierNamingKind::TypeLike);
                     self.annotations.push(ExtractedAnnotation {
                         kind: AnnotationKind::Opaque {
                             type_name: type_name.to_string(),
@@ -189,22 +188,19 @@ impl<'a> CommentScanner<'a> {
                 }
             }
             "@moth.sig" => {
-                let remainder = line[directive.len()..].trim_start();
-                if let Some((moth_name, signature_text)) =
-                    Self::split_signature_name_and_head(remainder)
-                {
+                let payload = &line[directive.len()..];
+                let payload_start = directive_span.byte_start + directive.len();
+                if let Some(signature) = split_signature_payload(payload, payload_start) {
                     self.validate_name(
-                        line,
-                        moth_name,
-                        &directive_span,
+                        signature.name,
+                        signature.name_start,
                         IdentifierNamingKind::ValueLike,
                     );
                     self.annotations.push(ExtractedAnnotation {
                         kind: AnnotationKind::Sig {
-                            moth_name: moth_name.to_string(),
-                            signature_text,
-                            signature_start: directive_span.byte_start + line.len()
-                                - signature_text.len(),
+                            moth_name: signature.name.to_owned(),
+                            signature_text: signature.head,
+                            signature_start: signature.head_start,
                         },
                         block_span,
                         directive_span,
@@ -226,12 +222,8 @@ impl<'a> CommentScanner<'a> {
                     (moth_name, type_name, tokens.next())
                     && is_identifier(moth_name)
                 {
-                    self.validate_name(
-                        line,
-                        moth_name,
-                        &directive_span,
-                        IdentifierNamingKind::ValueLike,
-                    );
+                    let name_start = annotation_name_start(line, directive.len(), &directive_span);
+                    self.validate_name(moth_name, name_start, IdentifierNamingKind::ValueLike);
                     self.annotations.push(ExtractedAnnotation {
                         kind: AnnotationKind::Const {
                             moth_name: moth_name.to_string(),
@@ -270,34 +262,18 @@ impl<'a> CommentScanner<'a> {
     }
 
     /// Validate the authored Moth name, not the independent JavaScript export name.
-    fn validate_name(
-        &mut self,
-        line: &str,
-        name: &str,
-        directive_span: &JsSourceSpan,
-        category: IdentifierNamingKind,
-    ) {
-        if let Some(kind) = super::name_error(name, category) {
-            let directive_end = line.find(char::is_whitespace).unwrap_or(line.len());
-            let remainder = line[directive_end..].trim_start();
-            let start = directive_span.byte_start + line.len() - remainder.len();
+    fn validate_name(&mut self, name: &str, name_start: usize, category: IdentifierNamingKind) {
+        if let Some(error) = check_annotation_name(name, category) {
             self.diagnostics.push(JsParserDiagnostic {
                 message: String::new(),
-                span: JsSourceSpan::range(start, start + name.len()),
-                kind,
+                span: JsSourceSpan::range(name_start, name_start + name.len()),
+                kind: error.into(),
             });
         }
     }
+}
 
-    fn split_signature_name_and_head(remainder: &str) -> Option<(&str, &str)> {
-        let end_of_name = remainder
-            .find(|ch: char| !ch.is_alphanumeric() && ch != '_')
-            .unwrap_or(remainder.len());
-        if end_of_name == 0 {
-            return None;
-        }
-
-        let (name, head) = remainder.split_at(end_of_name);
-        Some((name, head.trim_start()))
-    }
+fn annotation_name_start(line: &str, directive_len: usize, directive_span: &JsSourceSpan) -> usize {
+    let remainder = line[directive_len..].trim_start();
+    directive_span.byte_start + (line.len() - remainder.len())
 }

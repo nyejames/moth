@@ -9,6 +9,7 @@
 //!      HTML-project boundary.
 
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 /// A single builder-registered core JS runtime module.
@@ -20,7 +21,7 @@ use std::fmt::Write as _;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreJsRuntimeModule {
     pub specifier: String,
-    pub source: String,
+    pub source: Cow<'static, str>,
     /// Symbol names exported by this runtime module that are valid import targets.
     pub exported_names: Vec<String>,
 }
@@ -50,7 +51,7 @@ impl CoreJsRuntimeModule {
 
         Self {
             specifier: "@moth/runtime".to_owned(),
-            source,
+            source: Cow::Owned(source),
             exported_names,
         }
     }
@@ -116,6 +117,20 @@ impl RuntimeModuleRegistry {
         }
     }
 
+    /// Private linker namespace. Ordinary providers always receive the public registry.
+    pub(crate) fn scalar_files() -> Self {
+        Self {
+            modules: crate::builder_surface::core_packages::scalar_files::FILES
+                .iter()
+                .map(|file| CoreJsRuntimeModule {
+                    specifier: file.module.to_owned(),
+                    source: Cow::Borrowed(file.source),
+                    exported_names: vec![file.export.to_owned()],
+                })
+                .collect(),
+        }
+    }
+
     /// Creates the v1 registry containing only `@moth/runtime`.
     pub fn v1() -> Self {
         Self {
@@ -146,6 +161,6 @@ impl RuntimeModuleRegistry {
         self.modules
             .iter()
             .find(|m| m.specifier == specifier)
-            .map(|m| m.source.as_str())
+            .map(|m| m.source.as_ref())
     }
 }

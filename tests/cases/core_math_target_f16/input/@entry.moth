@@ -1,0 +1,8 @@
+@core/math max
+
+low F16 = 1.5
+high F16 = 1.75
+selected F16 = max(low, high)
+
+$runtime
+[:half=[selected]]

@@ -1,0 +1,19 @@
+@core/math min as lower_of, max as higher_of, clamp as limit_to, abs as magnitude_of
+
+Reading = NUMERIC
+
+$export
+initial_reading {
+    -> Reading
+:
+    return lower_of(3, 5)
+}
+
+$export
+bound_reading {
+    reading Reading, lower Reading, upper Reading -> Reading, Error!
+:
+    magnitude = magnitude_of(reading)!
+    bounded = limit_to(magnitude, lower, upper)
+    return lower_of(higher_of(bounded, 1), upper)
+}

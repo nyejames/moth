@@ -1,0 +1,7 @@
+@core/math max
+
+large U32 = 4_294_967_295
+selected U32 = max(large, 0)
+
+$runtime
+[:unsigned=[selected]]

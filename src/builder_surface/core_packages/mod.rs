@@ -9,6 +9,7 @@ mod io;
 mod math;
 mod prelude;
 mod random;
+pub(crate) mod scalar_files;
 mod test_scalars;
 mod text;
 mod time;
@@ -61,6 +62,10 @@ pub use time::register_core_time_package;
 /// Registers the optional Core binding packages offered by the HTML builder.
 pub(crate) fn register_optional_core_packages(registry: &mut ExternalPackageRegistry) {
     register_core_math_package(registry);
+    register_other_optional_core_packages(registry);
+}
+
+fn register_other_optional_core_packages(registry: &mut ExternalPackageRegistry) {
     register_core_text_package(registry);
     register_core_random_package(registry);
     register_core_time_package(registry);
@@ -75,7 +80,10 @@ pub(crate) fn register_optional_core_packages(registry: &mut ExternalPackageRegi
 ///      second copy of the lowering strings or a frontend harvest API.
 pub(crate) fn core_javascript_inline_expressions() -> Vec<(String, String)> {
     let mut registry = ExternalPackageRegistry::new();
-    register_optional_core_packages(&mut registry);
+    // Inventory must remain readable when the dependency audit diagnoses a broken
+    // on-disk scalar import. Do not initialise the embedded linker on this path.
+    math::register_math_declarations(&mut registry);
+    register_other_optional_core_packages(&mut registry);
 
     let mut expressions = Vec::new();
     for (id, definition) in registry.functions() {

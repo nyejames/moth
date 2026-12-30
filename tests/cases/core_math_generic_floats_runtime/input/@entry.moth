@@ -1,0 +1,101 @@
+@core/math min, max, clamp, abs
+
+-- Compare typed results as numbers, not as formatted decimal text. These
+-- windows include both finite extremes and the smallest positive subnormal.
+f16_low F16 = -65_504.0
+f16_high F16 = 65_504.0
+f16_tiny F16 = 5.9604644775390625e-8
+f16_lower F16 = -1.0009765625
+f16_upper F16 = 1.0009765625
+f16_neg_zero F16 = -0.0
+f16_zero F16 = 0.0
+f16_min_left F16 = min(f16_low, f16_high)
+f16_min_right F16 = min(f16_high, f16_low)
+f16_max_left F16 = max(f16_high, f16_low)
+f16_max_right F16 = max(f16_low, f16_high)
+f16_min_tiny F16 = min(f16_tiny, f16_upper)
+f16_max_tiny F16 = max(f16_zero, f16_tiny)
+f16_below F16 = clamp(f16_low, f16_lower, f16_upper)
+f16_inside F16 = clamp(f16_tiny, f16_lower, f16_upper)
+f16_above F16 = clamp(f16_high, f16_lower, f16_upper)
+f16_reversed F16 = clamp(f16_tiny, f16_upper, f16_lower)
+f16_magnitude F16 = abs(f16_low)!
+f16_tiny_magnitude F16 = abs(-f16_tiny)!
+f16_min_zero F16 = min(f16_neg_zero, f16_zero)
+f16_max_zero F16 = max(f16_zero, f16_neg_zero)
+f16_clamp_zero F16 = clamp(f16_neg_zero, f16_zero, f16_neg_zero)
+f16_abs_zero F16 = abs(f16_neg_zero)!
+
+f32_low F32 = -3.4028234663852886e38
+f32_high F32 = 3.4028234663852886e38
+f32_tiny F32 = 1.401298464324817e-45
+f32_lower F32 = -1.00000011920928955078125
+f32_upper F32 = 1.00000011920928955078125
+f32_neg_zero F32 = -0.0
+f32_zero F32 = 0.0
+f32_min_left F32 = min(f32_low, f32_high)
+f32_min_right F32 = min(f32_high, f32_low)
+f32_max_left F32 = max(f32_high, f32_low)
+f32_max_right F32 = max(f32_low, f32_high)
+f32_min_tiny F32 = min(f32_tiny, f32_upper)
+f32_max_tiny F32 = max(f32_zero, f32_tiny)
+f32_below F32 = clamp(f32_low, f32_lower, f32_upper)
+f32_inside F32 = clamp(f32_tiny, f32_lower, f32_upper)
+f32_above F32 = clamp(f32_high, f32_lower, f32_upper)
+f32_reversed F32 = clamp(f32_tiny, f32_upper, f32_lower)
+f32_magnitude F32 = abs(f32_low)!
+f32_tiny_magnitude F32 = abs(-f32_tiny)!
+f32_min_zero F32 = min(f32_neg_zero, f32_zero)
+f32_max_zero F32 = max(f32_zero, f32_neg_zero)
+f32_clamp_zero F32 = clamp(f32_neg_zero, f32_zero, f32_neg_zero)
+f32_abs_zero F32 = abs(f32_neg_zero)!
+
+f64_low F64 = -1.7976931348623157e308
+f64_high F64 = 1.7976931348623157e308
+f64_tiny F64 = 5e-324
+f64_lower F64 = -1.0000000000000002
+f64_upper F64 = 1.0000000000000002
+f64_neg_zero F64 = -0.0
+f64_zero F64 = 0.0
+f64_min_left F64 = min(f64_low, f64_high)
+f64_min_right F64 = min(f64_high, f64_low)
+f64_max_left F64 = max(f64_high, f64_low)
+f64_max_right F64 = max(f64_low, f64_high)
+f64_min_tiny F64 = min(f64_tiny, f64_upper)
+f64_max_tiny F64 = max(f64_zero, f64_tiny)
+f64_below F64 = clamp(f64_low, f64_lower, f64_upper)
+f64_inside F64 = clamp(f64_tiny, f64_lower, f64_upper)
+f64_above F64 = clamp(f64_high, f64_lower, f64_upper)
+f64_reversed F64 = clamp(f64_tiny, f64_upper, f64_lower)
+f64_magnitude F64 = abs(f64_low)!
+f64_tiny_magnitude F64 = abs(-f64_tiny)!
+f64_min_zero F64 = min(f64_neg_zero, f64_zero)
+f64_max_zero F64 = max(f64_zero, f64_neg_zero)
+f64_clamp_zero F64 = clamp(f64_neg_zero, f64_zero, f64_neg_zero)
+f64_abs_zero F64 = abs(f64_neg_zero)!
+
+-- The zero oracle deliberately accepts either sign.
+f16_min_ok = f16_min_left is f16_low and f16_min_right is f16_low and f16_min_tiny is f16_tiny and f16_tiny > f16_zero and min(f16_tiny, f16_zero) is f16_zero and min(f16_zero, f16_tiny) is f16_zero
+f16_max_ok = f16_max_left is f16_high and f16_max_right is f16_high and f16_max_tiny is f16_tiny and max(f16_tiny, f16_zero) is f16_tiny
+f16_clamp_ok = f16_below is f16_lower and f16_inside is f16_tiny and f16_above is f16_upper and f16_reversed is f16_lower
+f16_abs_ok = f16_magnitude is f16_high and f16_tiny_magnitude is f16_tiny
+f16_zero_ok = f16_min_zero is f16_zero and f16_max_zero is f16_zero and f16_clamp_zero is f16_zero and f16_abs_zero is f16_zero
+
+f32_min_ok = f32_min_left is f32_low and f32_min_right is f32_low and f32_min_tiny is f32_tiny and f32_tiny > f32_zero and min(f32_tiny, f32_zero) is f32_zero and min(f32_zero, f32_tiny) is f32_zero
+f32_max_ok = f32_max_left is f32_high and f32_max_right is f32_high and f32_max_tiny is f32_tiny and max(f32_tiny, f32_zero) is f32_tiny
+f32_clamp_ok = f32_below is f32_lower and f32_inside is f32_tiny and f32_above is f32_upper and f32_reversed is f32_lower
+f32_abs_ok = f32_magnitude is f32_high and f32_tiny_magnitude is f32_tiny
+f32_zero_ok = f32_min_zero is f32_zero and f32_max_zero is f32_zero and f32_clamp_zero is f32_zero and f32_abs_zero is f32_zero
+
+f64_min_ok = f64_min_left is f64_low and f64_min_right is f64_low and f64_min_tiny is f64_tiny and f64_tiny > f64_zero and min(f64_tiny, f64_zero) is f64_zero and min(f64_zero, f64_tiny) is f64_zero
+f64_max_ok = f64_max_left is f64_high and f64_max_right is f64_high and f64_max_tiny is f64_tiny and max(f64_tiny, f64_zero) is f64_tiny
+f64_clamp_ok = f64_below is f64_lower and f64_inside is f64_tiny and f64_above is f64_upper and f64_reversed is f64_lower
+f64_abs_ok = f64_magnitude is f64_high and f64_tiny_magnitude is f64_tiny
+f64_zero_ok = f64_min_zero is f64_zero and f64_max_zero is f64_zero and f64_clamp_zero is f64_zero and f64_abs_zero is f64_zero
+
+$runtime
+[:F16 min=[f16_min_ok] max=[f16_max_ok] clamp=[f16_clamp_ok] abs=[f16_abs_ok] zero=[f16_zero_ok]]
+$runtime
+[:F32 min=[f32_min_ok] max=[f32_max_ok] clamp=[f32_clamp_ok] abs=[f32_abs_ok] zero=[f32_zero_ok]]
+$runtime
+[:F64 min=[f64_min_ok] max=[f64_max_ok] clamp=[f64_clamp_ok] abs=[f64_abs_ok] zero=[f64_zero_ok]]

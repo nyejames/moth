@@ -67,9 +67,24 @@ includes `Dec0`. A cast destination can't infer a generic type argument
 for its operand or change the precision of calculations inside it.
 A declared error slot stays present for every instance.
 
+Each reusable generic declaration is file-private and has one explicit
+limit. Multiple simultaneous or alternative limits and reusing a declaration
+by copying or aliasing it are open design questions, not planned changes
+to that locality rule. Generic constants and additional closed families,
+including a family restricted to positive decimal scales, also need separate
+justification and design. Bodies don't infer limits, users can't extend
+numeric families and a generic declaration can't change its error slots
+between instances.
+
+Ordinary foreign signatures stay concrete. Compiler-owned scalar bindings,
+such as @../packages/core/math/ (Core math), don't grant source-level
+generic foreign declarations or compile-time foreign execution.
+
 An arithmetic `catch` remains legal when the operation is provably safe.
-Its handler must still type-check. A tool can point out that the handler
-is unreachable without making the catch a compiler warning.
+Its handler must still type-check. After failure analysis, an editor
+could optionally explain why the handler is unreachable without making
+the catch a compiler warning. Other tooling and syntax ideas need to
+preserve the explicit public contract.
 
 See @../generics/ (Generics), @../numbers/#operators (Operators)
 and @../errors/ (Errors).

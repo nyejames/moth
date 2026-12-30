@@ -23,6 +23,7 @@ use crate::compiler_frontend::paths::file_references::{
 };
 use crate::compiler_frontend::paths::file_selection::{FileSelection, FileView, FileViewSet};
 use crate::compiler_frontend::paths::path_normalization::path_has_hidden_component_below;
+use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOwnerId,
@@ -36,6 +37,7 @@ use crate::compiler_frontend::source_packages::root_file::{
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::projects::settings::CONFIG_FILE_NAME;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -562,6 +564,22 @@ impl<'a> FileReferenceResolver<'a> {
         }
     }
 
+    /// A retargeted link can disappear from the namespace. Keep watching its authored
+    /// name even when the indexed lookup fails, never a path outside this module.
+    pub(super) fn record_provider_lookup(&self, consumer: ModuleId, prefix: &str) {
+        if prefix.split('/').any(|part| part == "..") {
+            return;
+        }
+        self.resource_inputs.record_lookup(|| {
+            let root = self
+                .source_tree_index
+                .module_identities()
+                .record(consumer)
+                .root_directory();
+            FileLookup::File(root.join(prefix))
+        });
+    }
+
     /// Resolve one graph-active occurrence from its consumer's module root.
     ///
     /// User-authored resolution failures become retained diagnostic outcomes. Missing targets
@@ -1001,7 +1019,7 @@ fn resolve_physical_target_cached(
 
     let resolution = match lexical_case_check(
         root_directory,
-        authored_components,
+        authored_components.iter().map(String::as_str),
         package_libraries,
         &mut directory_rejection,
         containment_root,
@@ -1338,9 +1356,9 @@ fn reserved_file_reason(path: &Path) -> Option<InvalidCompileTimePathReason> {
 }
 
 /// Check each resolved directory prefix before inspecting the spelling of a private child.
-fn lexical_case_check(
+fn lexical_case_check<'a>(
     root_directory: &Path,
-    components: &[String],
+    components: impl ExactSizeIterator<Item = &'a str>,
     package_libraries: &[ValidatedPackageLibrary],
     directory_rejection: &mut impl FnMut(
         &Path,
@@ -1349,7 +1367,8 @@ fn lexical_case_check(
     containment_root: &Path,
 ) -> Result<Option<PhysicalInvalidReason>, InfrastructureFailure> {
     let mut current = root_directory.to_path_buf();
-    'components: for (position, component) in components.iter().enumerate() {
+    let component_count = components.len();
+    'components: for (position, component) in components.enumerate() {
         let entries = match fs::read_dir(&current) {
             Ok(entries) => entries,
             Err(error)
@@ -1374,7 +1393,7 @@ fn lexical_case_check(
             };
             if name == component {
                 current.push(component);
-                let is_prefix = position + 1 < components.len();
+                let is_prefix = position + 1 < component_count;
                 if is_prefix {
                     let file_type = entry.file_type().map_err(|error| {
                         InfrastructureFailure::filesystem(
@@ -2052,11 +2071,31 @@ fn synthetic_exclusion(directory: &Path, root: &Path) -> Option<PhysicalInvalidR
     None
 }
 
+fn provider_target_denial(reason: PhysicalInvalidReason) -> SyntheticProviderTarget {
+    match reason {
+        PhysicalInvalidReason::EscapesModuleBoundary
+        | PhysicalInvalidReason::Reserved(_)
+        | PhysicalInvalidReason::PackageLibraryPath => SyntheticProviderTarget::OutsideOwner,
+        PhysicalInvalidReason::EscapesSymlink => SyntheticProviderTarget::EscapingLink,
+        PhysicalInvalidReason::CaseMismatch { .. }
+        | PhysicalInvalidReason::TargetNotRegular
+        | PhysicalInvalidReason::HiddenPath
+        | PhysicalInvalidReason::ExcludedDirectory => SyntheticProviderTarget::Missing,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DirectoryBoundary {
     Ordinary,
     Semantic,
     Resource,
+}
+
+pub(super) enum SyntheticProviderTarget {
+    Owned(PathBuf),
+    Missing,
+    OutsideOwner,
+    EscapingLink,
 }
 
 /// One bounded probe cache shared by synthetic dependencies, providers and file values.
@@ -2065,6 +2104,109 @@ pub(super) struct SyntheticBoundaries {
     directories: FxHashMap<PathBuf, DirectoryBoundary>,
     /// Indexed ownership and reverse links, extended only by probes this walk needs.
     pub(super) linked_targets: Option<Arc<LinkedSourceTargets>>,
+}
+
+impl SingleFileReferenceResolver<'_> {
+    /// Check both the authored path and the destination before admitting a provider's bytes.
+    pub(super) fn resolve_provider_target<'a>(
+        &mut self,
+        resolver: &ProjectPathResolver,
+        module_root: &Path,
+        declaring_file: &Path,
+        candidate: &Path,
+        components: impl ExactSizeIterator<Item = &'a str>,
+    ) -> Result<SyntheticProviderTarget, InfrastructureFailure> {
+        // An atomic retarget can make the alias ineligible for ordinary watch interest.
+        // Retain its authored spelling even if the new target fails admission.
+        self.resource_inputs
+            .record_lookup(|| FileLookup::File(candidate.to_path_buf()));
+
+        let entry_root = resolver.entry_root();
+        let mut reject = |directory: &Path| {
+            // Registered package boundaries take precedence over project module ownership,
+            // including when the indexed project directory itself was not a semantic cut.
+            if resolver
+                .source_package_for_file(directory)
+                .is_some_and(|(_, root)| root != entry_root && root.starts_with(entry_root))
+            {
+                return Ok(Some(PhysicalInvalidReason::EscapesModuleBoundary));
+            }
+            synthetic_directory_rejection(&mut self.boundaries, directory, module_root)
+        };
+        // The spelling can contain a skipped directory that disappears during the symlink walk.
+        // Check it without probing boundary markers until the walk has verified each prefix.
+        if let Some(parent) = candidate.parent()
+            && let Some(reason) = synthetic_exclusion(parent, module_root)
+        {
+            return Ok(provider_target_denial(reason));
+        }
+        if let Some(reason) =
+            lexical_case_check(module_root, components, &[], &mut reject, module_root)?
+        {
+            return Ok(provider_target_denial(reason));
+        }
+        let canonical = match fs::canonicalize(candidate) {
+            Ok(canonical) => canonical,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(SyntheticProviderTarget::Missing);
+            }
+            Err(error) => {
+                return Err(InfrastructureFailure::filesystem(
+                    CompilerStage::ProjectBuildAssembly,
+                    declaring_file,
+                    format!(
+                        "Failed to canonicalize external import prefix '{}': {error}",
+                        portable_path_text(candidate)
+                    ),
+                ));
+            }
+        };
+        if !canonical.starts_with(module_root) {
+            return Ok(SyntheticProviderTarget::EscapingLink);
+        }
+        // Intermediate aliases may leave and re-enter the owner even when the two
+        // endpoint directories are both visible.
+        if canonical != candidate
+            && let Some(denial) = walk_file_links(candidate, module_root, &mut reject)?
+        {
+            return Ok(match denial {
+                PhysicalResolution::Invalid(reason) => provider_target_denial(reason),
+                _ => SyntheticProviderTarget::Missing,
+            });
+        }
+        if let Some(parent) = canonical.parent()
+            && let Some(reason) = reject(parent)?
+        {
+            return Ok(provider_target_denial(reason));
+        }
+        if self.boundaries.reserved_file_reason(&canonical).is_some()
+            || self
+                .boundaries
+                .linked_targets
+                .as_ref()
+                .is_some_and(|targets| targets.semantic.contains(&canonical))
+        {
+            return Ok(SyntheticProviderTarget::OutsideOwner);
+        }
+
+        // A symlink cannot make a compiler source or a file of another kind provider-owned.
+        if canonical.extension() != candidate.extension()
+            || physical_source_kind(&canonical).is_some()
+        {
+            return Ok(SyntheticProviderTarget::Missing);
+        }
+        let metadata = fs::metadata(&canonical).map_err(|error| {
+            InfrastructureFailure::filesystem(
+                CompilerStage::SourceLoading,
+                &canonical,
+                format!("Failed to inspect provider dependency: {error}"),
+            )
+        })?;
+        if !metadata.is_file() {
+            return Ok(SyntheticProviderTarget::Missing);
+        }
+        Ok(SyntheticProviderTarget::Owned(canonical))
+    }
 }
 
 impl SyntheticBoundaries {

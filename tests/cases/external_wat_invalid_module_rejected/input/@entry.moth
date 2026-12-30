@@ -1,0 +1,5 @@
+@reading.wat read_value
+
+value = read_value()
+$runtime
+[:value=[value]]

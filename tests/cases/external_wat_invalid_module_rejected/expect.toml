@@ -1,0 +1,17 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-IMPORT-0031"]
+message_contains = ["Wasm validation failed", "type mismatch"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-IMPORT-0031"
+reason = "invalid_wat_module.binary_validation"
+path = "input/reading.wat"
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1

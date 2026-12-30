@@ -131,6 +131,8 @@ fn fixture_dummy_js_runtime_asset(canonical_source_path: PathBuf) -> RuntimeAsse
         package_set_membership:
             crate::builder_surface::package_metadata::PackageSetMembership::Ordinary,
         asset_kind: "js".to_owned(),
+        wasm: None,
+        source_domain: None,
         source_span: None,
     }
 }
@@ -2061,6 +2063,267 @@ fn html_js_provider_missing_export_keyword_points_into_the_js_source() {
         ),
         "provider diagnostic should render the typed missing-export message, got: {rendered}"
     );
+}
+
+#[test]
+fn wat_provider_checks_unused_input_bytes_before_publication() {
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
+        InvalidWatModuleCode, InvalidWatModuleView,
+    };
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("@config.moth"),
+        "[in project_name:limits]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("@entry.moth"),
+        "@spare.wat as spare\nvalue = 1\n",
+    )
+    .unwrap();
+    let builder = crate::projects::html_project::html_project_builder::HtmlProjectBuilder::new();
+    // A byte beyond the read cap must not be mistaken for an encoding failure or
+    // silently discarded, even when the entire prefix is itself a valid module.
+    let mut bytes = b"(module)".to_vec();
+    bytes.resize(1024 * 1024, b' ');
+    bytes.push(0xff);
+    for (content, reason) in [
+        (bytes.as_slice(), InvalidWatModuleCode::ResourceLimit),
+        (&[0xff][..], InvalidWatModuleCode::NonUtf8Source),
+    ] {
+        fs::write(root.path().join("spare.wat"), content).unwrap();
+        let result = compile_project_frontend(
+            &mut Config::new(root.path().to_path_buf()),
+            None,
+            &StyleDirectiveRegistry::built_ins(),
+            &mut builder.frontend_surface(),
+            &mut fresh_warning_owner(),
+        );
+        let reports = diagnosed_reports(&result);
+        let (report, view) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .find(|(_, view)| view.descriptor().code == "MOTH-IMPORT-0031")
+            .expect("typed WAT source failure");
+        assert_eq!(
+            view.family_view::<InvalidWatModuleView>().unwrap().reason,
+            reason
+        );
+        let site = DiagnosticRenderContext::for_report(report)
+            .site_position(view.primary_site())
+            .unwrap();
+        assert!(site.path.ends_with("@entry.moth"));
+        assert_eq!(site.start.line, 0);
+    }
+}
+
+#[test]
+fn wat_provider_diagnostics_retain_both_wat_sites_and_the_import_site() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("@config.moth"), "[in project_name:docs]\n").unwrap();
+    fs::write(
+        root.path().join("@entry.moth"),
+        "@scale.wat as scale\nvalue = scale.read()\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("scale.wat"),
+        "(module ;; Ω\r\n  ;; @moth.sig read {-> I32}\r\n  (func (export \"value\") (result f64) f64.const 1))\r\n").unwrap();
+    let mut config = Config::new(root.path().to_path_buf());
+    let builder = crate::projects::html_project::html_project_builder::HtmlProjectBuilder::new();
+    let result = compile_project_frontend(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut builder.frontend_surface(),
+        &mut fresh_warning_owner(),
+    );
+    let reports = diagnosed_reports(&result);
+    let (report, view) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .find(|(_, view)| view.descriptor().code == "MOTH-IMPORT-0031")
+        .expect("typed WAT rejection");
+    let context = DiagnosticRenderContext::for_report(report);
+    let primary = context.site_position(view.primary_site()).unwrap();
+    assert!(primary.path.ends_with("scale.wat"));
+    assert_eq!(primary.start.line, 1);
+    let mut labels = view.durable_labels();
+    let declaration = context.site_position(labels.next().unwrap().site).unwrap();
+    assert!(declaration.path.ends_with("scale.wat"));
+    assert_eq!(declaration.start.line, 2);
+    let import = labels.next().unwrap();
+    assert!(matches!(
+        import.message,
+        DurableLabelMessage::ExternalImportSite
+    ));
+    assert!(
+        context
+            .site_position(import.site)
+            .unwrap()
+            .path
+            .ends_with("@entry.moth")
+    );
+}
+
+#[test]
+fn provider_assets_in_hir_only_handler_do_not_reach_page() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("@config.moth"),
+        "[in project_name:proof]\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("@entry.moth"),
+        "@reserve.wat reserve_score\n@bonus.js bonus\n@live.js display_score\nseed ~I32 = 0\n~seed = 1\nproven = seed + 2 catch {\n    then reserve_score(bonus())\n}\n$runtime\n[:[display_score(proven)]]\n").unwrap();
+    fs::write(
+        root.path().join("live.js"),
+        "/**\n * @moth.sig display_score {score I32 -> I32}\n */\nexport function display_score(score) { return score + 10; }\n",
+    ).unwrap();
+    fs::write(
+        root.path().join("bonus.js"),
+        "import { mothOk } from \"@moth/runtime\";\n/**\n * @moth.sig bonus {-> I32}\n */\nexport function bonus() { return mothOk(9).value; }\n",
+    ).unwrap();
+    fs::write(
+        root.path().join("reserve.wat"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/cases/external_wat_scalar_runtime/input/vendor/reserve.wat"
+        )),
+    )
+    .unwrap();
+    let builder = crate::projects::html_project::html_project_builder::HtmlProjectBuilder::new();
+    let mut config = Config::new(root.path().to_path_buf());
+    let mut warnings = fresh_warning_owner();
+    let modules = successful_compilation_value(compile_project_frontend(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut builder.frontend_surface(),
+        &mut warnings,
+    ));
+    let compilation =
+        crate::build_system::build::ProjectCompilation::from_frontend(modules).unwrap();
+    assert!(
+        compilation.entries()[0]
+            .external_imports
+            .iter()
+            .any(|import| import
+                .runtime_asset
+                .as_ref()
+                .is_some_and(|asset| asset.wasm.is_some())),
+        "this regression needs a provider remaining in the HIR union before JS numeric proofs"
+    );
+    assert!(
+        compilation.entries()[0]
+            .external_imports
+            .iter()
+            .any(|import| {
+                import
+                    .required_runtime_imports
+                    .iter()
+                    .any(|dependency| dependency.module_name == "@moth/runtime")
+            }),
+        "the ordinary JS helper edge must still be present before lowering"
+    );
+    let project = build_html_backend(
+        &builder,
+        compilation,
+        &config,
+        crate::build_system::BuildProfile::Dev,
+        &mut warnings,
+    )
+    .unwrap();
+    let [asset] = project.deferred_resources.as_slice() else {
+        panic!("only the live JS provider should be copied");
+    };
+    assert!(asset.relative_output_path.ends_with("live.js"));
+    use crate::build_system::build::FileKind;
+    for file in &project.output_files {
+        match file.file_kind() {
+            FileKind::Wasm(_) => panic!(
+                "discarded handler emitted {:?}",
+                file.relative_output_path()
+            ),
+            FileKind::Js(js) => {
+                assert!(crate::projects::html_project::external_js::runtime_glue::is_glue_module_output_path(file.relative_output_path()));
+                assert!(!js.contains("bonus.js"));
+            }
+            FileKind::Html(html) => assert!(!html.contains("@moth/runtime")),
+            _ => {}
+        }
+    }
+    assert_html_output(root.path(), "13");
+}
+
+#[test]
+fn wat_provider_rebuild_owns_the_prepared_bytes_and_rejects_a_removed_export() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let root = tempfile::tempdir().unwrap();
+    let dependency = root.path().join("scale.wat");
+    fs::write(root.path().join("@config.moth"), "[in project_name:docs]\n").unwrap();
+    fs::write(
+        root.path().join("@entry.moth"),
+        "@scale.wat as scale\n$runtime\n[:[scale.read()]]\n",
+    )
+    .unwrap();
+    let source =
+        "(module\n;; @moth.sig read {-> I32}\n(func (export \"read\") (result i32) i32.const 42))";
+    let builder = crate::projects::html_project::html_project_builder::HtmlProjectBuilder::new();
+    let compile = |config: &mut Config, warnings: &mut BoundaryAccumulator| {
+        compile_project_frontend(
+            config,
+            None,
+            &StyleDirectiveRegistry::built_ins(),
+            &mut builder.frontend_surface(),
+            warnings,
+        )
+    };
+    let build = |source: &str| {
+        fs::write(&dependency, source).unwrap();
+        let mut config = Config::new(root.path().to_path_buf());
+        let mut warnings = fresh_warning_owner();
+        let modules = successful_compilation_value(compile(&mut config, &mut warnings));
+        let compilation =
+            crate::build_system::build::ProjectCompilation::from_frontend(modules).unwrap();
+        fs::remove_file(&dependency).unwrap();
+        let project = build_html_backend(
+            &builder,
+            compilation,
+            &config,
+            crate::build_system::BuildProfile::Dev,
+            &mut warnings,
+        )
+        .unwrap();
+        let glue = project.output_files.iter().find(|output| {
+            crate::projects::html_project::external_js::runtime_glue::is_glue_module_output_path(output.relative_output_path())
+        }).expect("selected provider needs glue").relative_output_path().to_owned();
+        let mut wasm = project.output_files.into_iter().filter(|output| {
+            output.relative_output_path() == std::path::Path::new("_moth/wasm/scale.wasm")
+        });
+        let output = wasm.next().unwrap();
+        assert!(wasm.next().is_none());
+        let crate::build_system::build::FileKind::Wasm(bytes) = output.file_kind() else {
+            panic!("assembled Wasm expected")
+        };
+        (crate::build_system::utils::stable_content_hash(bytes), glue)
+    };
+    let (original_bytes, original_glue) = build(source);
+    let (updated_bytes, updated_glue) = build(&source.replace("42", "43"));
+    assert_ne!(original_bytes, updated_bytes);
+    assert_ne!(original_glue, updated_glue);
+    let (same_bytes, new_site_glue) = build(&source.replace(";; @moth.sig", ";;   @moth.sig"));
+    assert_eq!(original_bytes, same_bytes);
+    assert_ne!(
+        original_glue, new_site_glue,
+        "a relocated annotation must refresh the glue's source attribution"
+    );
+    fs::write(dependency, source.replace("(export \"read\")", "")).unwrap();
+    let result = compile(
+        &mut Config::new(root.path().to_path_buf()),
+        &mut fresh_warning_owner(),
+    );
+    assert_has_diagnostic_code(&result, "MOTH-IMPORT-0031");
 }
 
 #[test]

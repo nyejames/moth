@@ -11,6 +11,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
 use crate::compiler_frontend::external_packages::{ExternalFunctionId, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::reachability::{HirReachability, ReachableExternalCall};
+use crate::compiler_frontend::module_compilation::ModuleExternalImport;
 
 /// Backend target for external-package support validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,9 +37,10 @@ impl BackendTarget {
 /// reachable call site instead of a backend-internal `LirTransformation` or `WasmGeneration`
 /// error. Unused source-backed package wrappers stay type-checked HIR, but they are not executable page
 /// code and must not fail backend support validation.
-pub fn validate_hir_external_package_support(
+pub(crate) fn validate_hir_external_package_support(
     reachability: &HirReachability,
     registry: &ExternalPackageRegistry,
+    imports: &[ModuleExternalImport],
     target: BackendTarget,
     string_table: &mut DiagnosticStringBuilder,
 ) -> Result<(), DiagnosticDraft> {
@@ -55,8 +57,13 @@ pub fn validate_hir_external_package_support(
             continue;
         }
         if !has_backend_lowering(registry, call.function_id, &target) {
-            let diagnostic =
-                unsupported_external_function_diagnostic(registry, call, &target, string_table);
+            let diagnostic = unsupported_external_function_diagnostic(
+                registry,
+                imports,
+                call,
+                &target,
+                string_table,
+            );
 
             return Err(diagnostic);
         }
@@ -88,6 +95,7 @@ fn has_backend_lowering(
 
 fn unsupported_external_function_diagnostic(
     registry: &ExternalPackageRegistry,
+    imports: &[ModuleExternalImport],
     call: &ReachableExternalCall,
     target: &BackendTarget,
     string_table: &mut DiagnosticStringBuilder,
@@ -104,10 +112,41 @@ fn unsupported_external_function_diagnostic(
 
     let package_path = registry.resolve_function_package(call.function_id);
 
+    // The provider's byte ranges belong to its own boundary, not the Moth call's source
+    // database. Use its retained portable location rather than inventing a local SourceId.
+    let wat_site = registry.resolve_function_package_id(call.function_id).and_then(|package| {
+        let module = imports.iter().find(|import| import.package_id == package)?.runtime_asset.as_ref()?.wasm.as_ref()?;
+        let crate::compiler_frontend::external_packages::ExternalJsLowering::ExternalModuleExport { export_name } =
+            registry.get_function_by_id(call.function_id)?.lowerings.js.as_ref()? else { return None; };
+        let site = module.export_site(export_name)?;
+        Some(string_table.intern(&format!("{}:{}:{}",module.logical_source_path.as_str(),site.line,site.column)))
+    });
+
+    let result_contract = if let ExternalFunctionId::NumericInstance(instance) = call.function_id {
+        let fallible = registry
+            .get_function_by_id(call.function_id)
+            .expect("registered numeric function")
+            .is_fallible();
+        let scalar = instance.scalar();
+        Some(string_table.intern(&format!(
+            "{scalar}{}",
+            if fallible { ", Error!" } else { "" }
+        )))
+    } else {
+        None
+    };
+
+    use types_borrows_targets::ExternalTarget;
+    let target = match (target, wat_site) {
+        (BackendTarget::Wasm, Some(_)) => ExternalTarget::HostedWat,
+        (BackendTarget::Wasm, None) => ExternalTarget::Wasm,
+        (BackendTarget::Js, _) => ExternalTarget::JavaScript,
+    };
     types_borrows_targets::unsupported_external_function(
         string_table.intern(&function_name),
-        package_path.map(|path| string_table.intern(path)),
-        string_table.intern(target.as_str()),
+        wat_site.or_else(|| package_path.map(|path| string_table.intern(path))),
+        target,
+        result_contract,
         call.span,
     )
 }

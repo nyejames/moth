@@ -860,9 +860,29 @@ The HTML JavaScript lowerer emits the selected function set and demanded runtime
 
 A standalone JavaScript request may explicitly select all HIR functions. The standalone Wasm backend owns HIR-to-Wasm-LIR lowering, request validation, runtime contracts, binary emission and backend debug output. HTML-Wasm orchestration wraps that backend rather than becoming another compiler pipeline.
 
+### Scalar WAT in HTML-JS
+
+The HTML builder registers `.wat` as a dependency provider. Stage 0 owns its boundary, portable identity and build-local cache. A resource expression still refers to the original file: a bare file gives its URL and `::Bytes` selects its bytes. The provider reads bounded UTF-8 text once. It uses the locked `wast` tooling already used by the workspace for core text assembly, preserving syntax offsets without adding a second WAT grammar or an external assembler. The compiler's `wasmparser` validates the assembled module against the scalar profile before registration. There is no module execution during compilation.
+
+The ordinary binding has shared scalar arguments and at most one fresh result. Signedness comes from the annotation, not the carrier. The only helper import is the registered `@moth/scalar` `min_i32` leaf. It uses the same preparation path without a resolver for further imports. The provider retains the assembly and export ranges once across aliases. Its implementation fingerprint covers the annotated source, adapter and feature profile version and the helper fingerprint. A source change triggers normal project rebuilding. An embedded helper change rebuilds the compiler.
+
+Only reachable bindings claim generated Wasm outputs in the site-wide conflict plan. The writer receives assembled bytes rather than a deferred read of the WAT. Existing page module imports wait for glue to instantiate the leaf and then the consumer before synchronous calls. This is a foreign asset route, not partitioning or direct Wasm linkage. An explicit HTML-Wasm request still rejects these external calls.
+
+Compiler-owned Core Math kernels use the same validated asset and
+readiness path without entering the authored dependency graph. The
+issuing registry identifies the exact scalar instance and any attached
+WAT adapter. HTML-JS uses that adapter in place of the JS helper for the
+covered concrete selection call. The builder collects demand from emitted
+calls across the entry and linked modules. One validated asset per
+demanded scalar serves `min`, `max` and `clamp`, with a single output
+claim across entries. A file's source and versioned adapter contribute
+to physical implementation identity, not semantic instance identity.
+There is no Wasm result adapter for Math's `abs` error channel and no
+direct Wasm mapping for these kernels.
+
 ### External JavaScript
 
-Build-wide provider emission deduplicates runtime assets, module specifiers and shared provider files. Entry-level glue contains only wrappers, import preambles and import-map entries required by the selected JavaScript bundle.
+Build-wide provider emission deduplicates runtime assets, module specifiers and shared provider files. Select these from each page's emitted calls after numeric proof lowering. A checked handler can remain in the entry import union without requiring a deployed file. Entry-level glue contains only wrappers, import preambles and import-map entries required by the selected JavaScript bundle.
 
 Each glue module is named by a stable hash of its final source and emitted under `_moth/js/glue/`. Entries whose glue is byte-identical share that one file, and each page imports it through a URL rendered for its own address. Different bytes under one hash-derived path are an internal failure, never a silent choice. Only generated glue shares paths this way. Other repeated builder outputs keep the strict duplicate-path diagnostic.
 
@@ -872,7 +892,9 @@ Imported JavaScript parser failures remain typed source diagnostics. The provide
 
 Foreign `@moth.sig` annotations use concrete braced head-only signatures within their own bounded ABI. They cannot claim a linked scalar parameter, trusted evidence or an official adapter. Moth-facing names follow their resolved source category, while host export and implementation identities keep their host spelling. A registered Wasm projection lowers validated operands directly and needs no host import or provider asset. It does not implement the separate WAT file-provider contract.
 
-Selected JavaScript module exports require a definition and applicable lowering in their issuing registry and matching entry metadata with a JavaScript runtime asset. Glue preparation checks these closed inputs before source emission. Missing candidates, absent assets and wrong asset kinds identify inconsistent validated metadata, while valid non-module helper lowerings need no wrapper or provider asset.
+Selected external module exports require a definition and applicable lowering in their issuing registry and matching entry metadata with a JavaScript or prepared Wasm runtime asset. Glue preparation checks these closed inputs before source emission. Missing candidates, absent assets and wrong asset kinds identify inconsistent validated metadata, while valid non-module helper lowerings need no wrapper or provider asset.
+
+Compiler-owned scalar JavaScript files ship inside the compiler. Registration checks the closed manifest against each file's callable export and named helper imports before exposing the package. A helper must precede its users in the manifest. This private module set is not part of the ordinary JavaScript provider's runtime namespace. A binding's physical compatibility includes its versioned adapter and transitive implementation sources. After lowering, each page links the files needed by its emitted calls once in dependency order across entry and linked modules. A change to an embedded file rebuilds the compiler, not the public Moth signature.
 
 ### Resource emission
 
