@@ -1993,6 +1993,135 @@ mod windows {
             Ok(buffer)
         }
 
+        // CreateHardLinkW adds a name, not a new security descriptor. Keep both handles
+        // live and reverse the read order to distinguish a stable difference from drift.
+        #[test]
+        fn hard_link_dacl_views_by_parent() -> Result<(), (io::ErrorKind, Option<i32>)> {
+            // TempDir setup and cleanup errors may include the user's directory name.
+            compare_hard_link_views().map_err(|error| (error.kind(), error.raw_os_error()))
+        }
+
+        fn compare_hard_link_views() -> io::Result<()> {
+            use windows_sys::Win32::Storage::FileSystem::{
+                BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+            };
+
+            fn identity(file: &File, links: u32) -> io::Result<(u32, u32, u32)> {
+                let mut info = BY_HANDLE_FILE_INFORMATION::default();
+                // SAFETY: the handle is live and info is writable.
+                check(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) })?;
+                assert!(info.nNumberOfLinks == links, "unexpected hard-link count");
+                Ok((
+                    info.dwVolumeSerialNumber,
+                    info.nFileIndexHigh,
+                    info.nFileIndexLow,
+                ))
+            }
+
+            fn snapshot(file: &File) -> io::Result<[Descriptor; 3]> {
+                Ok([
+                    Descriptor::get(file, DISCRETIONARY_SECURITY)?,
+                    Descriptor::get(file, DISCRETIONARY_SECURITY | ACCESS_POLICY)?,
+                    kernel(file)?,
+                ])
+            }
+
+            fn changed(label: &str, a: &Descriptor, b: &Descriptor) -> io::Result<bool> {
+                let left = TestDaclFlags::read(a)?;
+                let right = TestDaclFlags::read(b)?;
+                let owner = same_sid(a.owner()?, b.owner()?);
+                let group = same_sid(a.group()?, b.group()?);
+                let entries = a.dacl()?.entries()? == b.dacl()?.entries()?;
+                if left == right && owner && group && entries {
+                    return Ok(false);
+                }
+                log(format_args!(
+                    "hard-link {label}: {left:?} -> {right:?} owner_equal={owner} group_equal={group}"
+                ));
+                if !entries {
+                    compare(label, a, b)?;
+                }
+                Ok(true)
+            }
+
+            let temp = tempfile::tempdir()?;
+            let root = directory_or_file(temp.path(), FILE_READ_ATTRIBUTES)?;
+            let mut fs_name = [0_u16; 32];
+            // SAFETY: root is live, the name buffer is writable, all other outputs are omitted.
+            check(unsafe {
+                GetVolumeInformationByHandleW(
+                    root.as_raw_handle(),
+                    ptr::null_mut(),
+                    0,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    fs_name.as_mut_ptr(),
+                    fs_name.len() as u32,
+                )
+            })?;
+            if String::from_utf16_lossy(&fs_name).trim_end_matches('\0') != "NTFS" {
+                return Err(unsupported("hard-link diagnostic requires NTFS"));
+            }
+
+            drop(root);
+            let first = temp.path().join("first");
+            let second = temp.path().join("second");
+            create_test_directory(&first, "D:P(A;OICI;FA;;;OW)(A;OICI;FR;;;WD)")?;
+            create_test_directory(&second, "D:P(A;OICI;FA;;;OW)")?;
+            let source = first.join("leaf");
+            let alias = second.join("leaf");
+            fs::write(&source, b"fixture")?;
+            let seed = File::open(&source)?;
+            let id = identity(&seed, 1)?;
+            let before = snapshot(&seed)?;
+            fs::hard_link(&source, &alias)?;
+            assert!(identity(&seed, 2)? == id, "seed identity changed");
+            let after = snapshot(&seed)?;
+
+            // Both comparison handles see the same link topology from open onwards.
+            let a = File::open(&source)?;
+            let b = File::open(&alias)?;
+            assert!(
+                identity(&a, 2)? == id && identity(&b, 2)? == id,
+                "different file identity"
+            );
+            let (a1, b1) = (snapshot(&a)?, snapshot(&b)?);
+            let (b2, a2) = (snapshot(&b)?, snapshot(&a)?);
+
+            // Compare policy only between views that requested it.
+            let policy = before[1].policy()?;
+            let mut drift = false;
+            for view in [&after, &a1, &b1, &b2, &a2] {
+                drift |= view[1].policy()? != policy;
+            }
+            if drift {
+                log(format_args!("hard-link D+policy: access policy differs"));
+            }
+            let mut varies = false;
+            for (i, name) in ["D", "D+policy", "kernel-D"].iter().enumerate() {
+                drift |= changed(&format!("{name} seed before/after"), &before[i], &after[i])?;
+                drift |= changed(&format!("{name} seed/reopened A"), &after[i], &a1[i])?;
+                drift |= changed(&format!("{name} A/repeat"), &a1[i], &a2[i])?;
+                drift |= changed(&format!("{name} B/repeat"), &b1[i], &b2[i])?;
+                varies |= changed(&format!("{name} A/B"), &a1[i], &b1[i])?;
+            }
+            for (name, views) in [("A", &a1), ("B", &b1)] {
+                changed(&format!("{name} D/D+policy"), &views[0], &views[1])?;
+                changed(&format!("{name} D/kernel-D"), &views[0], &views[2])?;
+                changed(&format!("{name} D+policy/kernel-D"), &views[1], &views[2])?;
+            }
+            let result = match (drift, varies) {
+                (true, _) => "inconclusive: same-name drift or policy discrepancy",
+                (false, true) => "stable difference between names",
+                (false, false) => "inconclusive: no name difference observed",
+            };
+            drop((seed, a, b));
+            temp.close()?;
+            log(format_args!("hard-link NTFS identity confirmed: {result}"));
+            Ok(())
+        }
+
         // Each comparison uses the caller's existing handle. Diagnostic errors never select a view.
         pub(super) fn views(
             point: &str,
