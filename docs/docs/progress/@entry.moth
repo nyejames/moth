@@ -137,9 +137,12 @@ listed = sync_navigation(sidebar_id)!
       @../template-directives/ (Template directives) and @../moth-templates/
       (Moth template files).
       `$escape_html` encodes composed text, including imported slots and
-      placed URLs, in static HTML on both targets and at runtime on HTML-JS.
-      Experimental HTML-Wasm supports folded escapes and rejects runtime
-      encoding with `MOTH-RULE-0064`.
+      placed URLs. Both HTML targets support `$escape_html`, typed value
+      slots and slot predicates at compile time. HTML-JS also supports
+      them at runtime. Experimental HTML-Wasm has limited support for
+      runtime value slots. It rejects runtime escaping and the Boolean
+      slot predicate in `template_value_predicate_facade_runtime` with
+      `MOTH-RULE-0064`.
     - **Project model, modules and directives:** selected-directory project
       roots (hidden `_` excluded), flat `@config.moth` settings and `$config`
       contracts, fixed root roles (`@mod.moth`, `@package.moth`, `@entry.moth`

@@ -611,6 +611,10 @@ impl MothTemplateScopeFixture {
             r#"$export
 p #String = [$html:<p style="[from style]">[from]</p>]
 $export
+button #String = [$html:<button[if from disabled is true: disabled][if from style: style="[$escape_html:[from style]]"]>[from]</button>]
+$export
+disabled #= [in disabled, true]
+$export
 collision #= "html"
 $export
 html_defaults #= HtmlDefaults(color = "green")
@@ -633,6 +637,11 @@ render_html {  -> String:
             &css_root_file,
             r#"$export
 center #String = [in style:text-align: center;]
+$export
+font #= (
+    bold = [in style, $css "inline":font-weight: 700;],
+    normal = [in style, $css "inline":font-weight: 400;],
+)
 $export
 css_runtime {  -> String:
     return "runtime"
@@ -1677,6 +1686,46 @@ fn moth_template_body_sees_flat_html_and_css_prelude_constants() {
 
     folded_content_contains(&ast, &string_table, &path_fork, "text-align: center;");
     folded_content_contains(&ast, &string_table, &path_fork, "Hello");
+}
+
+#[test]
+fn moth_template_prelude_grouped_styles_and_boolean_insert_match_explicit_imports() {
+    let fixture = MothTemplateScopeFixture::new(&[
+        (
+            "src/@entry.moth",
+            r#"@core/html button as action, disabled as off
+@core/css font as weight
+
+explicit #String = [$html:[action, off, weight.bold, weight.bold, weight.normal:Save][action:Back]]
+"#,
+        ),
+        (
+            "src/intro.mtf",
+            "[$html:[button, disabled, font.bold, font.bold, font.normal:Save][button:Back]]",
+        ),
+    ]);
+    let (ast, string_table, path_fork) = fixture.compile_moth_template_ast_ok(
+        "src/intro.mtf",
+        &[
+            "@core/html/@package.moth",
+            "@core/css/@package.moth",
+            "src/@entry.moth",
+            "src/intro.mtf",
+        ],
+    );
+
+    let expected = concat!(
+        r#"<button disabled style="font-weight: 700;font-weight: 700;font-weight: 400;">Save</button>"#,
+        "<button>Back</button>",
+    );
+    assert_eq!(
+        folded_constant_value(&ast, &string_table, &path_fork, "explicit"),
+        expected
+    );
+    assert_eq!(
+        folded_content_value(&ast, &string_table, &path_fork),
+        expected
+    );
 }
 
 #[test]

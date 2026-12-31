@@ -52,10 +52,6 @@ Compare `functions_to_emit` and `collect_reachable_blocks` in `src/backends/js/e
 - **Unconfirmed** at `d89b8fc25`. In `src/projects/dev_server/watch.rs:1141–1162,1201–1222,1275–1279`, the registered callback drops errors. With stable config, a pathless rescan notice cannot advance the revision. Polling fallback covers registration failure, not later loss of events.
 - Check the locked `notify` backends and replay a local edit burst at the callback boundary. Can a lost input change produce only an error or a pathless rescan notice? A guaranteed subsequent actionable path event would rule out this stale-build scenario. Neither platform delivery nor a missed edit was observed.
 
-### Downstream plans still describe delivered reusable generic prerequisites as pending
-
-Confirmed status mismatch. When revisiting [HTML vocabulary](./roadmap/plans/html-template-prerequisites.md), reconcile its `type` prerequisite with the progress matrix. This does not establish package readiness.
-
 ### A non-regular root config may block before discovery
 
 Static lead at `45c0d2712`. `src/build_system/project_config.rs` excludes directories but can pass a FIFO to `source_loading.rs` for a blocking read. Compare the selected-package regular-file check. In a bounded Unix child process test an exact `@config.moth` FIFO and a link to it with no writer. Require a typed refusal before any read, retaining the directory default and valid regular-link case.

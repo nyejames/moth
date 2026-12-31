@@ -1,9 +1,8 @@
 # Core HTML and CSS v1
 
-**Status:** Accepted design, implementation blocked and paused. The package
-programme controls activation. Complete the HTML template prerequisite gate
-before starting this package slice. This plan does not claim new exports or
-compiler support.
+**Status:** Accepted design, compiler prerequisites met. Implementation
+remains paused until the package programme explicitly activates Phase 5a.
+The examples describe the planned exports, not the current packages.
 
 ## Scope and package layout
 
@@ -659,16 +658,11 @@ article_card #= [in style:
 
 ## Delivery
 
-The HTML template prerequisite gate in the
-[roadmap](../../roadmap.md) owns compiler qualification before any package
-expansion. Require complete escaping, template correctness, supported
-static paths and HTML-JS runtime support. Experimental HTML-Wasm runtime
-limitations block full support on that backend only, not package delivery.
-The package remains paused even after those prerequisites pass until the
-programme is explicitly resumed. The examples above use the accepted
-surface, not the existing package exports. Qualify equivalent local and
-imported wrappers during the prerequisite gate. Compile the complete
-examples against the real exports during the package slice.
+Local and imported wrappers established the compiler prerequisites on
+both static HTML targets and at runtime on HTML-JS. During the package
+slice, compile the complete examples against the real exports. Keep
+experimental HTML-Wasm runtime limitations explicit without adding
+package workarounds.
 
 - [ ] Refresh the baseline and inventory all current consumers and prelude
   collisions. Use the delivered lexical policy, including `type`.
@@ -696,6 +690,5 @@ examples against the real exports during the package slice.
 - [ ] Run the package programme's phase gate and the documentation release
   build. Remove superseded planning detail after publication and validation.
 
-Generated route integration is qualified with the compiler prerequisite gate.
-No package-specific routing or eager stringification is needed. The
-builder alone owns URL placement and optional release output optimisation.
+Pass generated routes and tracked resources directly to typed URL slots.
+The builder owns URL placement and optional release output optimisation.

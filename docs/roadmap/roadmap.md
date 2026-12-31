@@ -25,7 +25,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Release CI and open audit remediation](./plans/ci-and-open-audit-remediation-plan.md) - **ACTIVE.** Qualify macOS release packaging first, then fix verified open findings in bounded checkpoints without blocking independent work on design questions.
 
-- [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). Partially complete and underway. **PAUSED.** The accepted Core HTML/CSS v1 slice separately requires complete HTML escaping, template and name correctness, resource and route qualification and HTML-JS runtime support before activation.
+- [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). **PAUSED.** The compiler prerequisites for Core HTML/CSS v1 are met. The package slice still requires explicit activation.
 
 - [Boracle research](./plans/boracle-next-research-plans) and [production borrow checker development](./plans/production-borrow-checker.md): BC-06 B2 is accepted and supports C4 shared publication. Generated-relay targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Both optimisation proposals remain uncommissioned. Boracle research packages still need explicit activation. **ONGOING, RESEARCH RESTART PAUSED**
 
@@ -34,9 +34,6 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 ## Sequenced work
 
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - **Core foundation delivered. Native vendor integration blocked.** Structural trait conformance and reusable Core bindings can use the delivered registration and public evidence. Only the vendor check waits for an approved Rust implementation and native package ABI installation. Resume it when both are available, without bringing native embedding forward.
-
-
-- [HTML template prerequisites](./plans/html-template-prerequisites.md) - **Phase 2 active.** `$escape_html` covers composed text and deferred URLs. The standalone `.mtf` outer-body Markdown compiler and documentation checks passed. Qualify combined documentation output after integration, resolve the remaining template correctness and publication gaps and qualify the accepted Core HTML/CSS surface. This is a hard prerequisite for that package slice, not package activation. Experimental HTML-Wasm runtime gaps limit backend support only.
 
 - [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Use the delivered structural field evidence, reusable limits and second builder to test [immutable compositions](../trait-composition-design.md). Runtime selection of a whole composition is the proposed behaviour. Direct specialisation is optional. Later work can proceed if this waits.
 

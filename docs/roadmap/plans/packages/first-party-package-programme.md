@@ -19,7 +19,7 @@ plans under this directory.
 ```text
 STATUS: paused under the main roadmap
 CURRENT_SLICE: `@builder/web/graphics` is scaffolded with its README plan. Fixed `U32`/`F32` slots, flat `U32` constants and error-code exports are delivered while the remaining prerequisite binding designs await user review. Delivered Math and Time work remains complete
-BLOCKERS: result-slot/Core const-eval-dependent slices retain their capability gates; Core HTML and CSS v1 requires complete HTML escaping, template correctness, released type, resource/route qualification and HTML-JS runtime support; shared numeric/ABI/expression changes require coordination with their serial compiler owners
+BLOCKERS: result-slot/Core const-eval-dependent slices retain their capability gates; shared numeric/ABI/expression changes require coordination with their serial compiler owners
 NEXT_ACTION: when the roadmap resumes the programme, refresh the intended package's living plan and run the package gate for an eligible slice
 ```
 
@@ -517,7 +517,7 @@ materially safer to implement. Record the reason in the tracker rather than sile
 | 3 | `@core/math` | [core-math.md](./core-math.md) | Activated ahead of order 2 because its existing surface needed no new compiler capability. The scalar expansion and four file-backed `NUMERIC` operations are delivered | Preserve the six constants, remaining F64 functions and shared finite-result boundary. Select further generic operations from real package use |
 | 4 | `@core/time` | [core-time.md](./core-time.md) | v1 delivered: the semantic contract is published, the four defects it exposed are corrected and the accepted Duration and Timestamp arithmetic is registered and covered | Complete the common Duration, TimeMark and Timestamp slice, then stop before an unreviewed civil-time or time-zone design |
 | 5 | `@builder/web/canvas` | [canvas README](../../../../packages/builder/web/canvas/README.md) | README seeded from accepted direction and the deferred notes formerly in `canvas.js`; expansion not started | Expand drawing, state, path, transform, text, image and pixel workflows deeply enough to support substantial visual stress-test programs |
-| 5a | `@core/html` and `@core/css` | [html.md](./html.md) | Accepted design, blocked and paused | Compose HTML elements and inline styles through ordinary MothSource templates. Complete the roadmap's HTML template prerequisite gate before activation. Runtime canvas wrappers stay in `@builder/web/canvas` |
+| 5a | `@core/html` and `@core/css` | [html.md](./html.md) | Compiler prerequisites met, paused | Compose HTML elements and inline styles through ordinary MothSource templates. Runtime canvas wrappers stay in `@builder/web/canvas` |
 | 5b | `@builder/web/graphics` | [graphics README](../../../../packages/builder/web/graphics/README.md) | Scaffolded: registered with no public symbols, canonical page and progress row added. Fixed `U32`/`F32` scalar slots, flat named `U32` constants and compiler-owned error-code exports are delivered. Cross-package opaque types, nested annotated paths and bulk collection/data mapping still await user design review | A WebGL2 renderer written directly against `graphics.gl`, through textured, indexed and instanced drawing, without placeholder APIs |
 | 6 | `@core/io` | [core-io.md](./core-io.md) | Scope review accepted and Phase 1 snapshot input hardening complete; Phase 2 candidates await user selection | Add portable snapshot input, then an ordered queue only where its final value shape crosses the binding boundary |
 | 7 | `@core/collections` | `core-collections.md` | TODO: create when activated | Audit common non-sorting gaps and integrate specialised collection work without duplicating its accepted contracts |
@@ -582,13 +582,12 @@ programs. WebGL belongs to `@builder/web/graphics`.
 
 #### HTML and CSS templates
 
-Follow [html.md](./html.md) for the accepted v1 inventory. The compiler
-prerequisite gate requires complete `$escape_html`, relevant template and
-publication correctness fixes, the release of `type`, resource and route
-qualification and HTML-JS runtime support. Experimental HTML-Wasm runtime
-limitations affect backend coverage, not package activation. Do not
-expand either package before the gate passes or resume the paused
-programme implicitly.
+The compiler supports the template composition, escaping, names (including
+`type`), generated routes and tracked resources required by the accepted
+[v1 inventory](./html.md). HTML-JS supports the required runtime behaviour.
+Experimental HTML-Wasm runtime limitations don't block the package slice.
+Resume the programme and explicitly activate Phase 5a before expanding
+either package.
 
 #### `@builder/web/graphics`
 
