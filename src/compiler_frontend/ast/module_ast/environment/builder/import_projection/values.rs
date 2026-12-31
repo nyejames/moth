@@ -30,9 +30,11 @@ use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_cap
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::folded_template::{
-    BindingRead, ConstTemplatePattern, LocalBindingField, LocalLeaves, LocalTemplateSites,
-    PublicLeaves, SlotReceiver, SlotValue, StoredBindingTest, TemplateOutput, TemplatePatternKind,
-    TemplatePiece, TemplateReceiverSite, TemplateSites, TemplateSlot,
+    BindingRead, ConstTemplatePattern, InsertCheck, LocalBindingField, LocalLeaves,
+    LocalTemplateSites, PublicLeaves, PublicTemplateSites, SlotDeclaration, SlotReceiver,
+    SlotReceiverDefault, SlotReceiverValue, SlotValue, StoredBindingTest, TemplateOccurrenceSite,
+    TemplateOutput, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
+    TemplateSlot,
 };
 use crate::compiler_frontend::folded_value::{FoldedSite, FoldedSites};
 use crate::compiler_frontend::folded_value::{
@@ -265,31 +267,21 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // to the package that defined this constant; a receiver
         // keeps its own donor package when a wrapper composes another one.
         let donor = origin.module_origin().package();
-        let site_owners = &mut self.imported_site_owners;
-        let mut template_sites = Vec::with_capacity(constant.template_sites.len());
-        for sites in &constant.template_sites {
-            let receivers = sites
-                .receivers
-                .iter()
-                .map(|site| TemplateReceiverSite {
-                    span: site.span,
-                    owner: Some(site_owners.handle(site.owner.as_ref().unwrap_or(donor))),
-                })
-                .collect::<Vec<_>>()
-                .into_boxed_slice();
-            template_sites.push(TemplateSites {
-                declaration: sites.declaration,
-                receivers,
-                owner: Some(site_owners.handle(sites.owner.as_ref().unwrap_or(donor))),
-            });
-        }
         let budget_owner = self
             .binding_environment
             .imported_projection_request_owner
             .clone();
+        // Lend the owner cache to the decoder so it can convert each template's
+        // sites only after reserving their storage in that import's transaction.
+        let mut owners = std::mem::take(&mut self.imported_site_owners);
         let root = ImportedRootMetadata::new(span, budget_owner.as_ref(), None)
-            .with_sites(&constant.sites, Some((site_owners, donor)));
-        let id = self.with_owned_const_values(|builder, const_values| {
+            .with_sites(&constant.sites, Some((&mut owners, donor)));
+        let template_sites = (!constant.template_sites.is_empty()).then(|| ImportedTemplateSites {
+            remaining: constant.template_sites.iter(),
+            donor,
+            owners: &mut owners,
+        });
+        let result = self.with_owned_const_values(|builder, const_values| {
             import_folded_value(
                 builder,
                 &constant.folded_value,
@@ -302,8 +294,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     ..root
                 },
             )
-        })?;
-        Ok((type_id, id))
+        });
+        self.imported_site_owners = owners;
+        Ok((type_id, result?))
     }
 
     /// Runs one projection with the constant store moved out of the builder.
@@ -439,6 +432,8 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_const_template<
     if let Some(sites) = &sites {
         budget.charge_scratch(
             std::mem::size_of::<LocalTemplateSites>()
+                .saturating_add(std::mem::size_of_val(sites.declarations.as_ref()))
+                .saturating_add(std::mem::size_of_val(sites.checks.as_ref()))
                 .saturating_add(std::mem::size_of_val(sites.receivers.as_ref())),
         )?;
     }
@@ -457,19 +452,20 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_const_template<
                 peak: 0,
                 parents: Vec::new(),
             };
-            let pieces = match decoder.run(ImportStep::Pieces(PieceList::new(
+            let step = decoder.receivers(&template.receivers)?;
+            let ImportStep::ReadyReceivers(receivers) = decoder.run(step)? else {
+                unreachable!("standalone receiver list")
+            };
+            let ImportStep::Built(pieces) = decoder.run(ImportStep::Pieces(PieceList::new(
                 &template.pieces,
                 &template.output,
-            )))? {
-                ImportStep::Built(pieces) => pieces,
-                _ => unreachable!("a standalone template yields a piece list"),
+            )))?
+            else {
+                unreachable!("standalone template piece list")
             };
-            let (kind, payload) = decoder.template(template, sites, folded, pieces)?;
+            let (kind, payload) = decoder.template(template, sites, folded, pieces, receivers)?;
             let mut roots = Vec::new();
-            try_visit_payload_children(&payload, |id| {
-                roots.push(id);
-                Ok::<_, TemplateError>(())
-            })?;
+            try_visit_payload_children(&payload, |id| decoder.budget.push(&mut roots, id))?;
             Ok::<_, TemplateError>(Some(StagedTemplatePayload {
                 kind,
                 payload,
@@ -482,10 +478,13 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_const_template<
                 "Imported template has no staged payload",
             )
         })?;
+    let bytes = staged.roots.capacity() * std::mem::size_of::<ConstValueId>();
     let mut roots = staged.roots.into_iter();
     remap_payload_children(&mut staged.payload, |id| {
         *id = roots.next().expect("template root count")
     });
+    drop(roots);
+    budget.release_scratch(bytes);
     budget.commit();
     Ok((staged.kind, staged.payload))
 }
@@ -568,13 +567,83 @@ impl ImportedSiteOwners {
     }
 }
 
+struct ImportedTemplateSites<'a> {
+    remaining: std::slice::Iter<'a, PublicTemplateSites>,
+    donor: &'a StablePackageIdentity,
+    owners: &'a mut ImportedSiteOwners,
+}
+
+impl ImportedTemplateSites<'_> {
+    fn next(
+        &mut self,
+        budget: &mut EagerOrderedPublication,
+        stage: CompilerStage,
+    ) -> Result<Box<LocalTemplateSites>, ConstValueStoreError> {
+        let sites = self.remaining.next().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                stage,
+                "Imported constant published fewer template sites than templates",
+            )
+        })?;
+        budget.charge_scratch(
+            std::mem::size_of::<LocalTemplateSites>()
+                .saturating_add(
+                    sites
+                        .declarations
+                        .len()
+                        .saturating_add(sites.checks.len())
+                        .saturating_mul(std::mem::size_of::<
+                            TemplateOccurrenceSite<Option<FrozenIdentityHandle>>,
+                        >()),
+                )
+                .saturating_add(sites.receivers.len().saturating_mul(std::mem::size_of::<
+                    TemplateReceiverSite<Option<FrozenIdentityHandle>>,
+                >())),
+        )?;
+        let mut owner = |package: &Option<StablePackageIdentity>| {
+            Some(self.owners.handle(package.as_ref().unwrap_or(self.donor)))
+        };
+        Ok(Box::new(TemplateSites {
+            declaration: sites.declaration,
+            declarations: sites
+                .declarations
+                .iter()
+                .map(|site| site.map_owner(&mut owner))
+                .collect(),
+            checks: {
+                let mut mapped = Vec::with_capacity(sites.checks.len());
+                for site in sites.checks.iter() {
+                    budget.step()?;
+                    mapped.push(site.map_owner(&mut owner));
+                }
+                crate::compiler_frontend::ast::templates::tir::insert_checks::freeze_range(
+                    mapped, budget,
+                )?
+            },
+            receivers: sites
+                .receivers
+                .iter()
+                .map(|site| TemplateReceiverSite {
+                    default: site
+                        .default
+                        .as_ref()
+                        .map(|default| default.map_owner(&mut owner)),
+                    span: site.span,
+                    owner: owner(&site.owner),
+                })
+                .collect(),
+            owner: owner(&sites.owner),
+        }))
+    }
+}
+
 /// Boundary inputs for one imported projection: the root's declaration provenance, the
 /// site's donor domain and the published sites consumed as each nested value is rebuilt.
 #[derive(Default)]
 pub(in crate::compiler_frontend::ast) struct ImportedRootMetadata<'a> {
     sites: Option<(&'a FoldedSites, Option<Arc<StablePackageIdentity>>)>,
     synthetic_interface_provenance: SyntheticInterfaceProvenance,
-    template_sites: Vec<LocalTemplateSites>,
+    template_sites: Option<ImportedTemplateSites<'a>>,
     budget_span: Option<SourceSpan>,
     budget_owner: Option<&'a FrozenIdentityHandle>,
     resource_span: Option<SourceSpan>,
@@ -675,8 +744,7 @@ pub(in crate::compiler_frontend::ast) fn import_folded_value<M: FoldedValueMater
                     template_values: sites.template_values.iter(),
                     owner,
                 }),
-                template_sites: (!root.template_sites.is_empty())
-                    .then(|| root.template_sites.into_iter()),
+                template_sites: root.template_sites,
                 peak: 0,
                 parents: Vec::new(),
             };
@@ -725,7 +793,7 @@ pub(in crate::compiler_frontend::ast) fn import_folded_value<M: FoldedValueMater
 // starts a fresh allocation namespace without resetting the enclosing depth, work or site cursors.
 struct FoldedImport<'a, 'store, 'input, M> {
     sites: Option<ImportedOccurrenceSites<'input>>,
-    template_sites: Option<std::vec::IntoIter<LocalTemplateSites>>,
+    template_sites: Option<ImportedTemplateSites<'input>>,
     materialiser: &'a mut M,
     const_values: &'a mut ConstValueCandidate<'store>,
     strings: &'a mut StringTable,
@@ -740,6 +808,8 @@ struct FoldedImport<'a, 'store, 'input, M> {
 
 type LocalPieces = Vec<TemplatePiece<LocalLeaves>>;
 type PublicOutput = TemplateOutput<CanonicalTypeIdentity>;
+type LocalReceivers = Vec<SlotReceiver<LocalLeaves>>;
+
 struct PieceList<'a> {
     remaining: &'a [TemplatePiece<PublicLeaves>],
     output: &'a PublicOutput,
@@ -759,6 +829,8 @@ enum ImportStep<'a> {
     Ready(ConstValueId),
     Pieces(PieceList<'a>),
     Built(LocalPieces),
+    Receivers(&'a [SlotReceiver<PublicLeaves>], LocalReceivers),
+    ReadyReceivers(LocalReceivers),
 }
 
 enum ImportParent<'a> {
@@ -794,6 +866,7 @@ enum ImportParent<'a> {
         &'a PublicConstTemplate,
         Option<Box<LocalTemplateSites>>,
         Option<&'a OwnedFoldedString>,
+        LocalReceivers,
     ),
     Nested(
         PieceList<'a>,
@@ -827,6 +900,12 @@ enum ImportParent<'a> {
         BindingRead<LocalLeaves>,
         StoredBindingTest<LocalLeaves>,
     ),
+    ReceiverDefault {
+        remaining: &'a [SlotReceiver<PublicLeaves>],
+        built: LocalReceivers,
+        output: TemplateOutput<TypeId>,
+        outer: ImportedAllocations,
+    },
 }
 
 impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
@@ -844,6 +923,10 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 ImportStep::Pieces(list) => {
                     self.check_depth(1)?;
                     self.pieces(list)?
+                }
+                ImportStep::Receivers(remaining, built) => {
+                    self.check_depth(1)?;
+                    self.prepare_receivers(remaining, built)?
                 }
                 returned => {
                     let Some(parent) = self.parents.pop() else {
@@ -876,6 +959,118 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
             },
         )
     }
+    fn receivers(
+        &mut self,
+        receivers: &'input [SlotReceiver<PublicLeaves>],
+    ) -> Result<ImportStep<'input>, ConstValueStoreError> {
+        self.budget.charge_scratch(
+            receivers
+                .len()
+                .saturating_mul(std::mem::size_of::<SlotReceiver<LocalLeaves>>()),
+        )?;
+        Ok(ImportStep::Receivers(
+            receivers,
+            Vec::with_capacity(receivers.len()),
+        ))
+    }
+
+    /// Each default is an independent folded root. Finish it before the next
+    /// receiver so embedded occurrence sites are consumed in export order.
+    fn prepare_receivers(
+        &mut self,
+        mut remaining: &'input [SlotReceiver<PublicLeaves>],
+        mut built: LocalReceivers,
+    ) -> Result<ImportStep<'input>, ConstValueStoreError> {
+        while let Some((receiver, rest)) = remaining.split_first() {
+            self.budget.step()?;
+            let output = self.output(&receiver.output)?;
+            if let Some(default) = receiver
+                .value
+                .as_ref()
+                .and_then(|value| value.default.as_deref())
+            {
+                let type_id = ConstructionOutput::from_pattern_output(&output).result_type();
+                self.budget
+                    .charge_scratch(default.provenance.cloned_allocation_bytes())?;
+                let outer = self.start_template_value();
+                self.budget.push(
+                    &mut self.parents,
+                    ImportParent::ReceiverDefault {
+                        remaining,
+                        built,
+                        output,
+                        outer,
+                    },
+                )?;
+                return Ok(ImportStep::Value(
+                    &default.value,
+                    type_id,
+                    default.provenance.clone(),
+                ));
+            }
+            built.push(self.receiver(receiver, output, None)?);
+            remaining = rest;
+        }
+        if let Some(ImportParent::Template(_, template, _, _, receivers)) = self.parents.last_mut()
+        {
+            *receivers = built;
+            Ok(ImportStep::Pieces(PieceList::new(
+                &template.pieces,
+                &template.output,
+            )))
+        } else {
+            Ok(ImportStep::ReadyReceivers(built))
+        }
+    }
+
+    fn receiver(
+        &mut self,
+        receiver: &SlotReceiver<PublicLeaves>,
+        output: TemplateOutput<TypeId>,
+        default: Option<Box<SlotReceiverDefault<LocalLeaves>>>,
+    ) -> Result<SlotReceiver<LocalLeaves>, ConstValueStoreError> {
+        let replay_condition = if let Some(chains) = &receiver.replay_condition {
+            let bytes = chains.iter().fold(
+                chains
+                    .len()
+                    .saturating_mul(std::mem::size_of::<Vec<SlotKey>>()),
+                |bytes, chain| {
+                    bytes.saturating_add(chain.len().saturating_mul(std::mem::size_of::<SlotKey>()))
+                },
+            );
+            self.budget.charge_scratch(bytes)?;
+            Some(
+                chains
+                    .iter()
+                    .map(|chain| chain.iter().map(|key| self.key(key)).collect())
+                    .collect::<Result<Vec<_>, ConstValueStoreError>>()?,
+            )
+        } else {
+            None
+        };
+        let value = match &receiver.value {
+            None => None,
+            Some(value) => Some(SlotReceiverValue {
+                type_id: self
+                    .materialiser
+                    .intern_canonical_type(&value.type_id, self.strings)?,
+                body: value
+                    .body
+                    .as_ref()
+                    .map(|body| self.output(body))
+                    .transpose()?,
+                default,
+            }),
+        };
+        Ok(SlotReceiver {
+            key: self.key(&receiver.key)?,
+            output,
+            consumes_value: receiver.consumes_value,
+            value,
+            replay_condition,
+        })
+    }
+
     fn finish_root(&mut self, id: ConstValueId) -> Result<(), ConstValueStoreError> {
         let allocations = std::mem::take(&mut self.allocations);
         if allocations.has_capacity_erasure {
@@ -907,7 +1102,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         if self
             .template_sites
             .as_ref()
-            .is_some_and(|sites| sites.len() != 0)
+            .is_some_and(|sites| sites.remaining.len() != 0)
         {
             return Err(InfrastructureFailure::internal(
                 M::IMPORT_STAGE,
@@ -1067,6 +1262,30 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 self.budget
                     .push(&mut self.parents, P::BindingBody(list, read, test))?;
                 Ok(ImportStep::Pieces(PieceList::new(body, output)))
+            }
+            P::ReceiverDefault {
+                remaining,
+                mut built,
+                output,
+                outer,
+            } => {
+                self.finish_root(id)?;
+                self.allocations = outer;
+                let (receiver, rest) = remaining.split_first().expect("scheduled receiver");
+                let default = receiver
+                    .value
+                    .as_ref()
+                    .and_then(|v| v.default.as_deref())
+                    .expect("scheduled default");
+                self.budget
+                    .charge_scratch(std::mem::size_of::<SlotReceiverDefault<LocalLeaves>>())?;
+                let default = Box::new(SlotReceiverDefault {
+                    value: id,
+                    provenance: default.provenance.clone(),
+                    kind: default.kind.clone(),
+                });
+                built.push(self.receiver(receiver, output, Some(default))?);
+                Ok(ImportStep::Receivers(rest, built))
             }
             P::Template(..) | P::Nested(..) | P::BindingBody(..) => {
                 unreachable!("template parent requires a piece list")
@@ -1412,22 +1631,8 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 let sites = self
                     .template_sites
                     .as_mut()
-                    .map(|sites| {
-                        sites.next().ok_or_else(|| {
-                            InfrastructureFailure::internal(
-                                M::IMPORT_STAGE,
-                                "Imported constant published fewer template sites than templates",
-                            )
-                        })
-                    })
+                    .map(|sites| sites.next(self.budget, M::IMPORT_STAGE))
                     .transpose()?;
-                if let Some(sites) = &sites {
-                    self.budget.charge_scratch(
-                        std::mem::size_of::<LocalTemplateSites>()
-                            .saturating_add(std::mem::size_of_val(sites.receivers.as_ref())),
-                    )?;
-                }
-                let sites = sites.map(Box::new);
                 self.budget.push(
                     &mut self.parents,
                     ImportParent::Template(
@@ -1435,12 +1640,10 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                         template,
                         sites,
                         folded.as_ref(),
+                        Vec::new(),
                     ),
                 )?;
-                Ok(ImportStep::Pieces(PieceList::new(
-                    &template.pieces,
-                    &template.output,
-                )))
+                self.receivers(&template.receivers)
             }
             PublicFoldedValue::Collection(values) => {
                 let shape = materialiser
@@ -1594,36 +1797,49 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         sites: Option<Box<LocalTemplateSites>>,
         folded: Option<&OwnedFoldedString>,
         pieces: LocalPieces,
+        receivers: LocalReceivers,
     ) -> Result<(ConstValueKind, ConstValuePayload), ConstValueStoreError> {
         let kind = match template.kind {
             TemplatePatternKind::Wrapper => ConstValueKind::TemplateWrapper,
             TemplatePatternKind::SlotInsert(_) => ConstValueKind::SlotInsertTemplate,
         };
+        if let Some(sites) = &sites
+            && sites.declarations.len() != template.declarations.len()
+        {
+            return Err(InfrastructureFailure::internal(
+                M::IMPORT_STAGE,
+                "Imported template published a different number of declaration sites than declaration events",
+            )
+            .into());
+        }
+        if let Some(sites) = &sites
+            && sites.checks.len() != template.checks.len()
+        {
+            return Err(InfrastructureFailure::internal(
+                M::IMPORT_STAGE,
+                "Imported template published a different number of operand sites than checks",
+            )
+            .into());
+        }
         if let Some(value) = folded {
             charge_imported_string(self.budget, value)?;
         }
-        let mut bytes = std::mem::size_of::<ConstTemplatePattern<LocalLeaves>>()
-            .saturating_add(
-                template
-                    .receivers
-                    .len()
-                    .saturating_mul(std::mem::size_of::<SlotReceiver<LocalLeaves>>()),
-            )
-            .saturating_add(template.folded_provenance.cloned_allocation_bytes());
-        for receiver in &template.receivers {
-            if let Some(chains) = &receiver.replay_condition {
-                bytes = bytes.saturating_add(
-                    chains
+        self.budget.charge_scratch(
+            std::mem::size_of::<ConstTemplatePattern<LocalLeaves>>()
+                .saturating_add(template.folded_provenance.cloned_allocation_bytes())
+                .saturating_add(
+                    template
+                        .declarations
                         .len()
-                        .saturating_mul(std::mem::size_of::<Vec<SlotKey>>()),
-                );
-                for chain in chains {
-                    bytes = bytes
-                        .saturating_add(chain.len().saturating_mul(std::mem::size_of::<SlotKey>()));
-                }
-            }
-        }
-        self.budget.charge_scratch(bytes)?;
+                        .saturating_mul(std::mem::size_of::<SlotDeclaration<TypeId>>()),
+                )
+                .saturating_add(
+                    template
+                        .checks
+                        .len()
+                        .saturating_mul(std::mem::size_of::<InsertCheck<TypeId>>()),
+                ),
+        )?;
         let folded = folded
             .map(|value| {
                 materialize_owned_folded_string(value, self.strings, |origin| {
@@ -1631,6 +1847,29 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 })
             })
             .transpose()?;
+        let mut declarations = Vec::with_capacity(template.declarations.len());
+        for event in &template.declarations {
+            self.budget.step()?;
+            if let SlotDeclaration::Guard { receiver, .. } | SlotDeclaration::Read { receiver, .. } =
+                event
+                && *receiver >= receivers.len()
+            {
+                return Err(InfrastructureFailure::internal(
+                    M::IMPORT_STAGE,
+                    "Imported template declaration has no receiver",
+                )
+                .into());
+            }
+            declarations.push(event.try_map(|output| self.output(output))?);
+        }
+        let mut checks = Vec::with_capacity(template.checks.len());
+        for check in template.checks.iter() {
+            self.budget.step()?;
+            checks.push(check.try_map(|identity| {
+                self.materialiser
+                    .intern_canonical_type(identity, self.strings)
+            })?);
+        }
         let pattern = ConstTemplatePattern {
             kind: match &template.kind {
                 TemplatePatternKind::Wrapper => TemplatePatternKind::Wrapper,
@@ -1639,38 +1878,12 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 }
             },
             output: self.output(&template.output)?,
-            receivers: template
-                .receivers
-                .iter()
-                .map(|receiver| {
-                    let replay_condition = receiver
-                        .replay_condition
-                        .as_ref()
-                        .map(|chains| {
-                            chains
-                                .iter()
-                                .map(|chain| chain.iter().map(|key| self.key(key)).collect())
-                                .collect::<Result<Vec<_>, ConstValueStoreError>>()
-                        })
-                        .transpose()?;
-                    Ok(SlotReceiver {
-                        key: self.key(&receiver.key)?,
-                        output: self.output(&receiver.output)?,
-                        consumes_value: receiver.consumes_value,
-                        value: receiver
-                            .value
-                            .as_ref()
-                            .map(|value| {
-                                value.try_map(|identity| {
-                                    self.materialiser
-                                        .intern_canonical_type(identity, self.strings)
-                                })
-                            })
-                            .transpose()?,
-                        replay_condition,
-                    })
-                })
-                .collect::<Result<_, ConstValueStoreError>>()?,
+            declarations,
+            checks: crate::compiler_frontend::ast::templates::tir::insert_checks::freeze_range(
+                checks,
+                self.budget,
+            )?,
+            receivers,
             pieces,
             formatted_insert: template.formatted_insert,
             folded_provenance: template.folded_provenance.clone(),
@@ -1687,6 +1900,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
             },
         ))
     }
+
     fn binding_read(
         &mut self,
         read: &BindingRead<PublicLeaves>,
@@ -1889,8 +2103,8 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         pieces: LocalPieces,
     ) -> Result<ImportStep<'input>, ConstValueStoreError> {
         let (mut list, piece, first) = match parent {
-            ImportParent::Template(mut metadata, template, sites, folded) => {
-                let (kind, payload) = self.template(template, sites, folded, pieces)?;
+            ImportParent::Template(mut metadata, template, sites, folded, receivers) => {
+                let (kind, payload) = self.template(template, sites, folded, pieces, receivers)?;
                 metadata.value_kind = kind;
                 return self.insert(metadata, payload);
             }
@@ -2034,6 +2248,9 @@ fn validate_imported_collection_views<M: FoldedValueMaterialiser>(
                 };
                 budget.push(&mut pending, (*inner, inner_view))?;
             }
+            // Each embedded value, including a shared default, finished its own
+            // allocation root. Its capacity views cannot alias the enclosing graph.
+            ConstValuePayload::Template { .. } => {}
             payload => {
                 let other_view = match view {
                     Exposed => Erased,

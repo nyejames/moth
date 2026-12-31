@@ -29,4 +29,8 @@ local runtime {<az>}{<aB>}{<az>}{1}{2}{0}{1}{2}<{1}{2}>
 imported const <{1}>
 imported runtime <{1}>
 local const <{1}>
-local runtime <{1}>"""
+local runtime <{1}>
+imported const <><{}><>{}{A}{}/{}{AZ}{B}
+imported runtime <><{}><>{}{A}{}/{}{AZ}{B}
+local const <><{}><>{}{A}{}/{}{AZ}{B}
+local runtime <><{}><>{}{A}{}/{}{AZ}{B}"""

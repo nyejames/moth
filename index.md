@@ -250,6 +250,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
         - [expression_overlays.rs](src/compiler_frontend/ast/templates/tir/expression_overlays.rs): structural/effective expression-overlay collection and precedence.
         - [expression_constness.rs](src/compiler_frontend/ast/templates/tir/expression_constness.rs): shared expression constness and narrow structural queries.
         - [public_const_rebuild.rs](src/compiler_frontend/ast/templates/tir/public_const_rebuild.rs): rebuilds imported const-template projections into the importing module's TIR at reference time, so composition and slot routing still see a template.
+        - [insert_checks.rs](src/compiler_frontend/ast/templates/tir/insert_checks.rs): records the receiver checks a stored insert owes even when folding skips its body.
         - [preparation.rs](src/compiler_frontend/ast/templates/tir/preparation.rs): exact-view semantic preparation for completed values, runtime rendering and structural helpers.
         - [capacity_proof.rs](src/compiler_frontend/ast/templates/tir/capacity_proof.rs): fixed result bounds from composed contribution occurrences.
         - [fold/](src/compiler_frontend/ast/templates/tir/fold/), [formatter_view.rs](src/compiler_frontend/ast/templates/tir/formatter_view.rs), [render_unit.rs](src/compiler_frontend/ast/templates/tir/render_unit.rs): TIR-native fold reducer, control-flow/wrapper owners, output estimates, format and render-unit preparation.

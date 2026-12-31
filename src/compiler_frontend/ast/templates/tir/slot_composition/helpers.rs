@@ -238,6 +238,7 @@ pub(super) fn compose_wrapper_application(
     loop_head: Option<(TemplateIrNodeId, super::super::ConstructionOutput)>,
 ) -> SlotCompositionResult<TemplateTirChildReference> {
     let wrapper = receiver.root;
+    let forwarded = routed.resolve_declarations(schema, inputs.const_values, store)?;
     // A guard-only payload has no occurrence that can render it; drop it before deciding
     // whether this application needs a runtime plan. The dropped nodes are kept beside the
     // composed application so const preparation still validates them.
@@ -273,35 +274,19 @@ pub(super) fn compose_wrapper_application(
             });
         // Open runtime sources can carry effects even without a required call.
         let open_runtime = inputs.allow_runtime_plans && routed.leaves_open_occurrences;
-        let retain_sources = if hidden_argument || open_runtime {
-            true
-        } else if routed.check_required_calls {
-            let child = receiver.composed(wrapper);
-            let view = TirView::new(store, child.root, child.phase, child.context)?;
-            sources_have_required_call(
-                &view,
-                inputs.expressions,
-                routed.authored_nodes().map(|(_, node)| node),
-            )?
-        } else {
-            false
-        };
+        let mut retain_sources = hidden_argument || open_runtime;
 
         // Attach capture identity before expansion: a repeated occurrence must
         // replay the same source even if a later application selects its guard.
         // Keep one authored order across both slot kinds. A shared const loop
         // captures all arguments on entry, even if it never emits output.
         let loop_entry = loop_head.is_some() && !inputs.allow_runtime_plans;
-        let capture_text = loop_entry || retain_sources;
         let mut ordered_sources = Vec::new();
         routed.detach_captured_sources(store)?;
         for (key, node) in routed.authored_nodes() {
             let Some(receiving) = schema.receiving_type(key) else {
                 continue;
             };
-            if receiving.output.is_text() && !capture_text {
-                continue;
-            }
             let source = store.node_mut(node)?;
             match source.kind {
                 TemplateIrNodeKind::Slot { .. } | TemplateIrNodeKind::AggregateOutput => continue,
@@ -312,15 +297,29 @@ pub(super) fn compose_wrapper_application(
                 }
                 _ => {}
             }
+            // Guard-only payloads are already gone. Both collecting and typed
+            // text can fail at entry even without a call or a surviving read.
+            retain_sources |= receiving.output.is_text();
             source.ordered_slot_capture = Some((node, receiving.output));
             ordered_sources.push(node);
+        }
+        if !retain_sources && routed.check_required_calls && !ordered_sources.is_empty() {
+            let child = receiver.composed(wrapper);
+            let view = TirView::new(store, child.root, child.phase, child.context)?;
+            retain_sources = sources_have_required_call(
+                &view,
+                inputs.expressions,
+                routed.authored_nodes().map(|(_, node)| node),
+            )?;
         }
         let replay = routed.replay_buckets(schema);
         let (expanded_root, capture_remaps) =
             super::schema::expand_tir_slot_placeholders_into(store, wrapper, &replay)?;
 
-        let composed_template_id =
-            store.push_structurally_derived_template(wrapper, expanded_root)?;
+        let composed_template_id = store.push_applied_template(wrapper, expanded_root)?;
+        if let Some(forwarded) = forwarded {
+            store.set_slot_declarations(composed_template_id, forwarded);
+        }
         store.remap_ordered_slot_fold_sources(composed_template_id, &capture_remaps);
         head_source_count = ordered_sources.len();
         store.record_ordered_slot_fold_sources(

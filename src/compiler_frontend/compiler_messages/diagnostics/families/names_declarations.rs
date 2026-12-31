@@ -195,6 +195,7 @@ unit_code! {
         ExpectedReusableGenericParameter = 34,
         UnlistedNominalGenericParameter = 35,
         GenericParameterOutsideOwner = 36,
+        DuplicatePublicConstantOrigin = 37,
     }
 }
 
@@ -276,6 +277,9 @@ impl InvalidDeclarationCode {
             }
             InvalidDeclarationReason::ConstFunctionCannotReturnNever => {
                 (Self::ConstFunctionCannotReturnNever, None)
+            }
+            InvalidDeclarationReason::DuplicatePublicConstantOrigin => {
+                (Self::DuplicatePublicConstantOrigin, None)
             }
         }
     }
@@ -360,6 +364,9 @@ impl InvalidDeclarationCode {
             }
             Self::ConstFunctionCannotReturnNever => {
                 InvalidDeclarationReason::ConstFunctionCannotReturnNever
+            }
+            Self::DuplicatePublicConstantOrigin => {
+                InvalidDeclarationReason::DuplicatePublicConstantOrigin
             }
         })
     }

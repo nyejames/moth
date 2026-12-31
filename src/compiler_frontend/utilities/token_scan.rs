@@ -255,6 +255,41 @@ impl SlotTypeScan {
     }
 }
 
+/// Index explicit typed defaults in lexical order, including deferred operands.
+/// A plain read, presence test or collecting fallback is not a default author.
+pub(crate) fn typed_default_sites(mut cursor: TokenCursor<'_>) -> Vec<TokenIndex> {
+    let mut sites = Vec::new();
+    let mut scan = SlotTypeScan::Outside;
+    let mut previous = None;
+    let mut opening = None;
+    while let Some(token) = cursor.advance().filter(|token| !token.is_eof()) {
+        let tag = token.tag();
+        if tag == TokenTag::NEWLINE {
+            continue;
+        }
+        if tag == TokenTag::FROM {
+            opening = Some(token.index());
+        } else if tag == TokenTag::ASSIGN
+            && matches!(
+                scan,
+                SlotTypeScan::InType {
+                    form: TypedSlotForm::Declaration,
+                    depth: 0
+                }
+            )
+        {
+            sites.push(opening.take().expect("typed slot opening"));
+        }
+        // A slot declaration has a single type. Unlike the dependency scan,
+        // keep looking for its `=` across generic arguments (`Pair of A, B`).
+        if tag == TokenTag::COMMA && matches!(scan, SlotTypeScan::InType { .. }) {
+            continue;
+        }
+        scan = scan.after(previous.replace(tag), tag);
+    }
+    sites
+}
+
 fn collect_symbol_references(
     tokens: impl Iterator<Item = (TokenShape, LocalSpan)>,
     source_id: SourceId,

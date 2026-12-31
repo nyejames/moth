@@ -159,7 +159,7 @@ impl PreparedHirFixture {
                         const_values: &ast.const_values,
                         module_resources: resources.as_deref(),
                     })
-                    .build()
+                    .build(&mut Default::default())
                     .expect("fixture donor declaration should project from authored source");
                 let public_origins = projected
                     .callable_seeds

@@ -531,6 +531,8 @@ impl ConstantResolutionSession {
             return Err(error.into());
         };
 
+        scope_context.arena.borrow_mut().default_owner =
+            Some(declaration.initializer_range.unwrap_or(header.tokens));
         let file_owner = module_view.source_token_owners.get(&header.tokens.source());
         let file_tokens = file_owner.map(|owner| owner.tokens_ref());
         let payload = header.synthetic_content_payload;

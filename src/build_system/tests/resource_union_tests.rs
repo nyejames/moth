@@ -15,7 +15,10 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::folded_template::{SlotReceiver, SlotValue, TemplateOutput};
+use crate::compiler_frontend::folded_template::{
+    SlotDefaultKind, SlotReceiver, SlotReceiverDefault, SlotReceiverValue, SlotValue,
+    TemplateOutput,
+};
 use crate::compiler_frontend::folded_value::{
     FoldedAllocationDefinition, OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate,
     PublicConstTemplateKind, PublicConstTemplatePiece, PublicConstTemplateSlot, PublicFoldedField,
@@ -38,8 +41,8 @@ use crate::compiler_frontend::public_interface::{
     PublicSemanticInterface,
 };
 use crate::compiler_frontend::semantic_identity::{
-    CustomTypeMemberRouteSegment, ExportBinding, ModuleRootRole, OriginConstantId,
-    OriginDeclarationId, OriginTypeCategory, OriginTypeId, PublicExportRoute,
+    ConstSiteOrigin, ConstSiteOwner, CustomTypeMemberRouteSegment, ExportBinding, ModuleRootRole,
+    OriginConstantId, OriginDeclarationId, OriginTypeCategory, OriginTypeId, PublicExportRoute,
     StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
@@ -312,6 +315,8 @@ fn an_imported_insert_child_keeps_its_resource_live() {
                 )),
                 output: TemplateOutput::Text,
                 receivers: Vec::new(),
+                declarations: Vec::new(),
+                checks: Default::default(),
                 pieces: vec![PublicConstTemplatePiece::InsertChild {
                     body: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(
                         vec![OwnedFoldedStringPiece::Resource(resource.clone(), 0)],
@@ -343,6 +348,8 @@ fn an_imported_loop_head_keeps_the_resources_of_both_parts() {
                 kind: PublicConstTemplateKind::Wrapper,
                 output: TemplateOutput::Text,
                 receivers: Vec::new(),
+                declarations: Vec::new(),
+                checks: Default::default(),
                 pieces: vec![PublicConstTemplatePiece::LoopHead {
                     output: TemplateOutput::Text,
                     aggregate: vec![text(&aggregate)],
@@ -370,6 +377,8 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
             replay_condition: None,
             value: None,
         }],
+        declarations: Vec::new(),
+        checks: Default::default(),
         pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
             key: PublicTemplateSlotKey::Default,
             default: Some(SlotValue {
@@ -400,6 +409,66 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
         &[default_resource],
         "a resource used only by an occurrence fallback must stay live"
     );
+}
+
+#[test]
+fn typed_receiver_default_resource_survives_without_a_selected_read() {
+    let default_resource = origin("assets/typed-default.svg");
+    let module_origin = StableModuleOriginIdentity::from_portable_path(
+        StablePackageIdentity::project_local("resource-union-tests"),
+        String::new(),
+        ModuleRootRole::Normal,
+    );
+    let default_author = ConstSiteOrigin {
+        owner: ConstSiteOwner::Declaration(OriginDeclarationId::Constant(OriginConstantId::new(
+            module_origin,
+            "wrapper".to_owned(),
+        ))),
+        ordinal: 0,
+    };
+    let resource_value = |resource: &StableResourceOriginId| {
+        PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
+            OwnedFoldedStringPiece::Resource(resource.clone(), 0),
+        ]))
+    };
+    let value_type = CanonicalTypeIdentity::Collection {
+        element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char)),
+        fixed_capacity: None,
+    };
+    let template = PublicConstTemplate {
+        kind: PublicConstTemplateKind::Wrapper,
+        output: TemplateOutput::Text,
+        receivers: vec![SlotReceiver {
+            key: PublicTemplateSlotKey::Default,
+            output: TemplateOutput::Text,
+            consumes_value: true,
+            replay_condition: None,
+            value: Some(SlotReceiverValue {
+                type_id: value_type,
+                body: None,
+                default: Some(Box::new(SlotReceiverDefault {
+                    value: resource_value(&default_resource),
+                    provenance: SyntheticInterfaceProvenance::empty(),
+                    kind: SlotDefaultKind::Authored(Arc::new(default_author)),
+                })),
+            }),
+        }],
+        declarations: Vec::new(),
+        checks: Default::default(),
+        pieces: vec![],
+        formatted_insert: false,
+        folded_provenance: Default::default(),
+    };
+    let mut union = ResourceOriginUnion::new();
+    append_public_folded_value(
+        &mut union,
+        &PublicFoldedValue::ConstTemplate {
+            template: Box::new(template),
+            folded: None,
+        },
+    );
+
+    assert_eq!(union.origins(), &[default_resource]);
 }
 
 #[test]

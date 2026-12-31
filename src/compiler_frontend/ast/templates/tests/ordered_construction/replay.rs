@@ -1,6 +1,8 @@
 //! Slot capture, iteration, presence and replay at structural occurrences.
 
 use super::*;
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 
 #[cfg(feature = "benchmark_counters")]
 #[test]
@@ -262,6 +264,141 @@ fn ordinary_hidden_and_reordered_slots_capture_in_source_order() {
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0053", Some(&format!("compile_time_evaluation_error.{reason}")));
         assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, marker, marker.len());
+    }
+}
+
+#[track_caller]
+fn assert_const_slot_failure(source: &str, reason: &str, operator: &str) {
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some(&format!("compile_time_evaluation_error.{reason}")),
+    );
+    assert_eq!(ast_error_count(&failure), 1, "{source}");
+    assert_inline_span_at_marker(
+        ast_error_primary_span(diagnostic),
+        source,
+        operator,
+        operator.len(),
+    );
+
+    let label = diagnostic
+        .durable_labels()
+        .find(|label| matches!(label.message, DurableLabelMessage::ConstCallSite))
+        .expect("expected an authored const call site");
+    let SiteRef::Local(span) = label.site else {
+        panic!("expected a local const call site for {source}");
+    };
+    let range = span.local().inline_range().expect("short call site");
+    assert_eq!(
+        range.start() as usize,
+        source.find("f(").expect("fixture call"),
+        "{source}"
+    );
+}
+
+#[test]
+fn inactive_text_reads_still_evaluate_their_supplies_on_entry() {
+    for (reads, supplies) in [
+        ("[if false:[from l String]]", "[in l, [:[1 // n]]]"),
+        ("[if false:[from l]]", "[in l:[:[1 // n]]]"),
+        ("[if from l:G][if false:[from l]]", "[in l:[1 // n]]"),
+        (
+            "[loop from rows [String] |row|:[from style][row]]",
+            "[in style:[1 // n]][in rows, []]",
+        ),
+    ] {
+        let source = format!(
+            "w #String = [:{reads}]\n\
+             f #{{n I32 -> String: return [w:{supplies}]}}\n\
+             x #= f(0)\n\
+             [:result=[x]]\n"
+        );
+        assert_const_slot_failure(&source, "divide_by_zero", "//");
+    }
+}
+
+#[test]
+fn mixed_text_and_number_slots_evaluate_in_authored_order() {
+    let number = "[in r, 2147483647 + n]";
+    for (read, text) in [
+        ("[from l String]", "[in l, [:[1 // (n - 1)]]]"),
+        ("[from l]", "[in l:[1 // (n - 1)]]"),
+    ] {
+        for (first, second, reason, operator) in [
+            (text, number, "divide_by_zero", "//"),
+            (number, text, "integer_overflow", "+"),
+        ] {
+            let source = format!(
+                "w #String = [:[from r I32][if false:{read}]]\n\
+                 f #{{n I32 -> String: return [w:{first}{second}]}}\n\
+                 x #= f(1)\n"
+            );
+            assert_const_slot_failure(&source, reason, operator);
+        }
+    }
+}
+
+#[test]
+fn unselected_collecting_applications_and_operands_do_not_execute() {
+    for (reads, body, expected) in [
+        (
+            "[if true:[from l]]",
+            "[:X[if false:[w:[in l:[1 // n]]]]]",
+            "X",
+        ),
+        (
+            "[from l = \"fallback\"]",
+            "[w:[in l:[if false:[1 // n]]]]",
+            "",
+        ),
+    ] {
+        let source = format!(
+            "w #String = [:{reads}]\n\
+             f #{{n I32 -> String: return {body}}}\n\
+             x #= f(0)\nresult = x\n"
+        );
+        assert_folded_text_result(&source, expected);
+    }
+}
+
+#[test]
+fn text_reads_replay_without_reexecuting_supplies() {
+    let value = "[:x[loop 0 to n:[if false:unused]]]";
+    for (reads, supplies, expected) in [
+        (
+            "[from l String][from l String]",
+            format!("[in l, {value}]"),
+            "xx",
+        ),
+        (
+            "[from l][from l]",
+            format!("[in l:{value}][in l:y]"),
+            "xyxy",
+        ),
+        (
+            "[if from l:G][if false:[from l][from l]]",
+            format!("[in l:{value}]"),
+            "G",
+        ),
+    ] {
+        // The extra iteration emits nothing and costs one step, regardless of how often we read it.
+        let [one_visit, two_visits] = [1, 2].map(|n| {
+            let source = format!(
+                "w #String = [:{reads}]\n\
+                 f #{{n I32 -> String: return [w:{supplies}]}}\n\
+                 x #= f({n})\nresult = x\n"
+            );
+            let (ast, _, strings) = parse_single_file_ast(&source);
+            let ConstValuePayload::String(ConstStringValue::Text(text)) = folded_result(&ast)
+            else {
+                panic!("expected folded text for {source}");
+            };
+            assert_eq!(strings.resolve(*text), expected, "{source}");
+            ast.const_values.execution_meter().borrow().steps
+        });
+        assert_eq!(two_visits, one_visit + 1, "{reads} with {supplies}");
     }
 }
 

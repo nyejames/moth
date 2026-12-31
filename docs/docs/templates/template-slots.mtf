@@ -252,7 +252,10 @@ once in the order written.
 Each untyped slot occurrence owns its own default, even when another occurrence uses the
 same key. A routed contribution, including an explicitly empty one, suppresses
 that occurrence's default. An occurrence with no default and no routed
-contribution renders empty. Repeated named occurrences consume the same routed
+contribution renders empty. If an insert inherits a different receiving type,
+an omitted collecting slot must still be able to replay its completed default.
+An explicit supply, even an empty one, suppresses this replay check.
+Repeated named occurrences consume the same routed
 contributions but may fall back independently:
 
 [codeblock, $code "moth":
@@ -457,6 +460,16 @@ all its elements in order, so an empty collection supplies none.
 `grouped` builds one string before routing it. The single child in `listed`
 supplies two strings. Inline, stored, projected and imported inserts keep the
 same boundaries. See @#slot-loops (Slot loops).
+
+An explicit type on a stored insert fixes the type of its untyped slots.
+For example, in `["i #[I32] = [in value:[from z]]"]`, `z` collects `I32`
+items even when the surrounding wrapper builds text. The wrapper must accept
+each item. An inferred result type doesn't fix the slot in this way.
+
+The receiver checks the insert's body even in a skipped branch or a loop
+that runs zero times. These checks don't run the skipped expressions.
+An exported insert can't require a private type for a later check. A private
+calculation that supplies a public value is fine.
 
 A formatted insert, such as `["[in note, $md:**Draft**]"]`, is finished text.
 It can only fill a text slot.

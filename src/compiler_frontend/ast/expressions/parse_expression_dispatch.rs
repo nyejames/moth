@@ -1383,6 +1383,12 @@ fn dispatch_non_group_expression_token(
             };
             let receiving = TemplateReceivingEvidence {
                 classified_head: Some((&head).into()),
+                annotated_constant_body: head.body_colon.is_some()
+                    && head.closing_position.is_some_and(|close| {
+                        state
+                            .stored_template_use
+                            .is_annotated_initializer_operand(token_stream, close + 1)
+                    }),
                 retain_inferred_output: true,
                 enclosing_output: if receiving_hints.pending_member.is_some() {
                     head_hint

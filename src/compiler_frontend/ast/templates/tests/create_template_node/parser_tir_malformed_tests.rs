@@ -115,19 +115,65 @@ fn non_text_slot_diagnoses_incompatible_use_at_both_sites() {
 #[test]
 fn ordered_guard_only_payloads_validate_against_the_named_declaration() {
     let declaration = "wrap #[I32] = [:[if from ready:[7]]]\n";
-    for application in [
-        "result #= [wrap:[in ready:[true]]]\n",
-        "result #= [wrap:[in ready:[loop 0 to 0:[true]]]]\n",
-        "run {bad Bool -> [I32]: return [wrap:[in ready:[loop 0 to 1:[bad]]]]}\n",
-        "result #= [wrap:[in ready:[[true]]]]\n",
-        "stored #= [in ready:[if false:[true]]]\nresult #= [wrap:[stored]]\n",
-        "run {bad Bool -> [I32]: return [wrap, [in ready:[bad]]:]}\n",
-        "stored #= (fill = [in ready:[true]])\nrun {-> [I32]: return [wrap:[stored.fill]]}\n",
-        "result #= [wrap:[in ready:wrong]]\n",
-        "stored #= [in ready:wrong]\nresult #= [wrap:[stored]]\n",
-        "stored #= (fill = [in ready:wrong])\nresult #= [wrap, stored.fill:]\n",
-        "stored #= [in ready:[$html, if from live:X]]\nresult #= [wrap:[stored]]\n",
-        "stored #= (fill = [in ready:[$raw, if from live:X]])\nresult #= [wrap, stored.fill:]\n",
+    let receiver = LayoutSite::nth("[", 2);
+    let inline = &[receiver][..];
+    let stored = &[receiver, LayoutSite::nth("stored", 1)][..];
+    // A projected body child is applied at its opening `[`, a head operand at its full path.
+    let projected_body = &[receiver, LayoutSite::nth("[", 8)][..];
+    let projected_head = &[receiver, LayoutSite::first("stored.fill")][..];
+    for (application, labels, primary) in [
+        ("result #= [wrap:[in ready:[true]]]\n", inline, None),
+        (
+            "result #= [wrap:[in ready:[loop 0 to 0:[true]]]]\n",
+            inline,
+            None,
+        ),
+        (
+            "run {bad Bool -> [I32]: return [wrap:[in ready:[loop 0 to 1:[bad]]]]}\n",
+            inline,
+            None,
+        ),
+        (
+            "result #= [wrap:[in ready:[[true]]]]\n",
+            inline,
+            Some(LayoutSite::first("true")),
+        ),
+        (
+            "stored #= [in ready:[if false:[true]]]\nresult #= [wrap:[stored]]\n",
+            stored,
+            None,
+        ),
+        (
+            "run {bad Bool -> [I32]: return [wrap, [in ready:[bad]]:]}\n",
+            inline,
+            None,
+        ),
+        (
+            "stored #= (fill = [in ready:[true]])\nrun {-> [I32]: return [wrap:[stored.fill]]}\n",
+            projected_body,
+            None,
+        ),
+        ("result #= [wrap:[in ready:wrong]]\n", inline, None),
+        (
+            "stored #= [in ready:wrong]\nresult #= [wrap:[stored]]\n",
+            stored,
+            None,
+        ),
+        (
+            "stored #= (fill = [in ready:wrong])\nresult #= [wrap, stored.fill:]\n",
+            projected_head,
+            None,
+        ),
+        (
+            "stored #= [in ready:[$html, if from live:X]]\nresult #= [wrap:[stored]]\n",
+            stored,
+            None,
+        ),
+        (
+            "stored #= (fill = [in ready:[$raw, if from live:X]])\nresult #= [wrap, stored.fill:]\n",
+            projected_head,
+            None,
+        ),
     ] {
         let source = format!("{declaration}{application}");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -138,13 +184,16 @@ fn ordered_guard_only_payloads_validate_against_the_named_declaration() {
         );
         assert_eq!(
             ast_error_label_spans(diagnostic),
-            vec![Some(LayoutSite::nth("[", 2).span_in(&source))],
+            labels
+                .iter()
+                .map(|site| Some(site.span_in(&source)))
+                .collect::<Vec<_>>(),
             "{application}"
         );
-        if application.contains("[[true]]") {
+        if let Some(primary) = primary {
             assert_eq!(
                 ast_error_primary_span(diagnostic),
-                Some(LayoutSite::first("true").span_in(&source)),
+                Some(primary.span_in(&source))
             );
         }
     }

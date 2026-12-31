@@ -75,6 +75,12 @@ Re-exports preserve the selected declaration's origin, type and callable error
 contract through any number of hops. The publishing facade owns the binding. A
 route changes where that binding appears, not its origin identity.
 
+A module can publish one helper constant under several names or through both
+`@mod.moth` and `@package.moth`. It cannot publish two different helper
+constants with the same defining name, even under different aliases or routes.
+Rename one constant at its declaration or keep it private. Constants declared
+directly in the two roots still have separate identities.
+
 Every public leaf follows the resolved declaration's naming category, including
 an authored `as` rename. Function and constant leaves use `snake_case`, type
 leaves use `PascalCase` and trait leaves use `UPPER_CASE`. A wrong-case public

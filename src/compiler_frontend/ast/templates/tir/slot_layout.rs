@@ -41,7 +41,6 @@ use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidTemplate
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::folded_template::{SlotReceiverDefault, SlotReceiverValue};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -51,12 +50,40 @@ use crate::compiler_frontend::type_coercion::parse_context::{
     CastTargetContext, ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
 
+/// One ordered authored slot event in a template tree.
+///
+/// WHAT: a presence guard, a value/collecting read, or the end of the nearest
+///       open guard, in authored order.
+/// WHY: selection and composition can remove executable occurrences while the
+///      receiver order, guard ancestry and inherited-versus-fixed lane stay
+///      authored facts. `receiver` is the occurrence contract; `inherited`
+///      records whether that occurrence took the enclosing output lane rather
+///      than an independent fixed lane, even when both lanes are equal.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SlotDeclaration<T = ConstructionOutput> {
+    Guard {
+        key: SlotKey,
+        receiver: TirSlotReceivingType<T>,
+        inherited: bool,
+    },
+    Read {
+        /// The completed fallback keeps its own lane when this read is substituted.
+        fallback: Option<ConstructionOutput>,
+        key: SlotKey,
+        receiver: TirSlotReceivingType<T>,
+        inherited: bool,
+    },
+    EndGuard,
+}
+
 /// Unique slot targets addressable from one template tree.
 #[derive(Debug, Clone)]
 pub(crate) struct TirSlotSchema<T = ConstructionOutput> {
     pub(crate) has_default_slot: bool,
     pub(crate) named_slots: FxHashSet<StringId>,
     pub(crate) positional_slots: Vec<usize>,
+    /// Ordered authored slot events this schema was collected from.
+    pub(crate) declarations: Vec<SlotDeclaration<T>>,
     /// Whether the layout saw an unresolved `if from` guard in this template tree.
     ///
     /// WHAT: set by the same structural walk that records slot targets, including guards
@@ -66,6 +93,7 @@ pub(crate) struct TirSlotSchema<T = ConstructionOutput> {
     ///      walk. The layout the planner already collected owns the fact, so deciding whether
     ///      the walk has work never needs a second scan.
     pub(crate) has_supplied_guards: bool,
+    pub(super) has_collecting_fallback: bool,
     /// Lane loops whose lone predicate implied `Bool?`, with their keys.
     implied_predicates: Vec<(SlotKey, TemplateIrNodeId)>,
     keys: FxHashMap<SlotKey, TirSlotReceivingType<T>>,
@@ -82,7 +110,9 @@ impl<T> Default for TirSlotSchema<T> {
             has_default_slot: false,
             named_slots: FxHashSet::default(),
             positional_slots: Vec::new(),
+            declarations: Vec::new(),
             has_supplied_guards: false,
+            has_collecting_fallback: false,
             implied_predicates: Vec::new(),
             keys: FxHashMap::default(),
             value_conflict: None,
@@ -131,25 +161,6 @@ impl GuardedConsumers {
         }
         keys.reverse();
         keys
-    }
-
-    /// Appends one full guard chain and returns its innermost path index.
-    fn push_chain(&mut self, chain: &[SlotKey]) -> Option<usize> {
-        let mut parent = None;
-        for &key in chain {
-            let index = self.paths.len();
-            self.paths.push(GuardedPath { key, parent });
-            parent = Some(index);
-        }
-        parent
-    }
-
-    fn replace_condition(&mut self, key: SlotKey, chains: &[Vec<SlotKey>]) {
-        let indices = chains
-            .iter()
-            .filter_map(|chain| self.push_chain(chain))
-            .collect();
-        self.by_key.insert(key, indices);
     }
 }
 
@@ -266,27 +277,24 @@ pub(crate) struct SlotValueContract {
     pub(crate) default: Option<SlotValueDefault>,
 }
 
-impl SlotValueContract {
-    pub(crate) fn published(&self) -> SlotReceiverValue<TypeId> {
-        SlotReceiverValue {
-            type_id: self.type_id,
-            body: self.body.map(ConstructionOutput::pattern_output),
-            default: match self.default {
-                None => SlotReceiverDefault::Required,
-                Some(default) if default.implied => SlotReceiverDefault::Implied,
-                Some(_) => SlotReceiverDefault::Authored,
-            },
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SlotValueDefault {
-    /// `None` when the template selected away every read, so nothing can render it.
-    pub(crate) value: Option<ConstValueId>,
-    /// The `none` of an optional type, which any authored default replaces.
+    pub(crate) value: ConstValueId,
     pub(crate) implied: bool,
-    site: TemplateSite,
+    pub(crate) author: Option<super::DefaultAuthor>,
+    pub(crate) site: TemplateSite,
+}
+
+impl SlotValueDefault {
+    fn same_author(self, other: Self) -> bool {
+        match (self.author, other.author) {
+            (Some(a), Some(b)) => a == b,
+            // Only body-local defaults lack a portable owner. The parser gives
+            // each such declaration its own checked lane, shared by its reads.
+            (None, None) => self.value == other.value,
+            _ => false,
+        }
+    }
 }
 
 impl TirSlotReceivingType<ConstructionOutput> {
@@ -659,7 +667,8 @@ impl<T> TirSlotReceivingType<T> {
                 body: parameter.body,
                 implied_type: parameter.implied_type,
                 default: default.map(|value| SlotValueDefault {
-                    value: Some(value),
+                    value,
+                    author: parameter.default_author,
                     implied: parameter.implied_default,
                     site,
                 }),
@@ -678,31 +687,24 @@ impl<T> TirSlotReceivingType<T> {
         }
     }
 
-    /// Restores a published value contract around the default its rebuilt reads carry.
-    pub(super) fn with_published_value(
-        self,
-        published: &SlotReceiverValue<TypeId>,
-        default: Option<ConstValueId>,
-    ) -> Self {
-        let site = self.site();
-        Self {
-            value: Some(SlotValueContract {
-                type_id: published.type_id,
-                body: published
-                    .body
-                    .as_ref()
-                    .map(ConstructionOutput::from_pattern_output),
-                implied_type: false,
-                default: (published.default != SlotReceiverDefault::Required).then_some(
-                    SlotValueDefault {
-                        value: default,
-                        implied: published.default == SlotReceiverDefault::Implied,
-                        site,
-                    },
-                ),
-            }),
-            ..self
+    pub(super) fn restore_default_site(&mut self, site: TemplateSite) {
+        if let Some(default) = self.value.as_mut().and_then(|v| v.default.as_mut()) {
+            default.site = site;
         }
+    }
+
+    /// Agreement must not see a shared authored default before its declaring read.
+    /// Evaluation still uses the completed key's fallback at every occurrence.
+    pub(super) fn at_read(mut self, site: TemplateSite, declares_default: bool) -> Self {
+        self.span = site.span;
+        self.owner = site.owner;
+        if !declares_default
+            && let Some(value) = &mut self.value
+            && value.default.is_some_and(|d| !d.implied)
+        {
+            value.default = None;
+        }
+        self
     }
 
     pub(crate) fn value(&self) -> Option<&SlotValueContract> {
@@ -762,7 +764,7 @@ fn agree<T: Copy + Eq>(
     first_value.implied_type &= later_value.implied_type;
     match (first_value.default, later_value.default) {
         (Some(first), Some(later))
-            if !first.implied && !later.implied && first.value != later.value =>
+            if !first.implied && !later.implied && !first.same_author(later) =>
         {
             return Err(InvalidTemplateSlotReason::DuplicateValueDefault);
         }
@@ -883,7 +885,7 @@ impl<T> TirSlotSchema<T> {
 }
 
 impl<T: Copy + Eq> TirSlotSchema<T> {
-    /// A value consumer defines the contract. Guard outputs only need to agree for guard-only keys.
+    #[cfg(test)]
     pub(crate) fn record_key(
         &mut self,
         key: &SlotKey,
@@ -914,71 +916,25 @@ impl<T: Copy + Eq> TirSlotSchema<T> {
             return;
         };
         let mut earlier = *first;
-        if reason == InvalidTemplateSlotReason::DuplicateValueDefault
-            && let Some(default) = earlier.value.and_then(|value| value.default)
-        {
-            // An earlier read without a default says nothing about this conflict.
-            earlier.span = default.site.span;
-            earlier.owner = default.site.owner;
+        let mut later = occurrence;
+        if reason == InvalidTemplateSlotReason::DuplicateValueDefault {
+            for receiver in [&mut earlier, &mut later] {
+                if let Some(default) = receiver.value.and_then(|value| value.default) {
+                    receiver.span = default.site.span;
+                    receiver.owner = default.site.owner;
+                }
+            }
         }
         let conflict = SlotTypeConflict {
             key: *key,
             reason,
             earlier,
-            later: occurrence,
+            later,
         };
         if occurrence.consumes_value {
             self.value_conflict.get_or_insert(conflict);
         } else {
             self.guard_conflicts.entry(*key).or_insert(conflict);
-        }
-    }
-
-    /// Restores an authored receiver contract into a schema rebuilt from selected pieces.
-    ///
-    /// WHAT: inserts a missing key exactly as [`Self::record_key`] does; otherwise overwrites the
-    ///       existing key's contract and site; then replaces the key's guard
-    ///       ancestry with the authored replay condition, which `None` makes unconditional.
-    /// WHY: selected-away occurrences can leave the rebuilt key guard-only or with another output,
-    ///      and the published declaration decides its contract, diagnostics and replay ancestry.
-    pub(crate) fn restore_receiver(
-        &mut self,
-        key: &SlotKey,
-        receiver: TirSlotReceivingType<T>,
-        replay_condition: Option<&[Vec<SlotKey>]>,
-    ) {
-        if let Some(existing) = self.keys.get_mut(key) {
-            *existing = receiver;
-            self.guard_conflicts.remove(key);
-        } else {
-            self.insert_key(*key, receiver);
-        }
-        self.restore_replay_condition(*key, replay_condition);
-    }
-
-    fn restore_replay_condition(
-        &mut self,
-        key: SlotKey,
-        replay_condition: Option<&[Vec<SlotKey>]>,
-    ) {
-        match replay_condition {
-            None => {
-                let remove = if let Some(guarded) = self.guarded_consumers.as_deref_mut() {
-                    guarded.by_key.remove(&key);
-                    guarded.by_key.is_empty()
-                } else {
-                    false
-                };
-                if remove {
-                    self.guarded_consumers = None;
-                }
-            }
-            Some(chains) => {
-                let guarded = self
-                    .guarded_consumers
-                    .get_or_insert_with(|| Box::new(GuardedConsumers::default()));
-                guarded.replace_condition(key, chains);
-            }
         }
     }
 
@@ -1048,7 +1004,7 @@ impl TirSlotSchema<ConstructionOutput> {
         occurrence: Option<ConstValueId>,
     ) -> Option<ConstValueId> {
         match self.keys.get(key).and_then(|receiving| receiving.value) {
-            Some(value) => value.default.and_then(|default| default.value),
+            Some(value) => value.default.map(|default| default.value),
             None => occurrence,
         }
     }
@@ -1173,7 +1129,7 @@ fn collect_layout(
     collect_layout_from_roots(
         store,
         [IntakeRootEntry {
-            root: IntakeRoot::Node(template.root),
+            root: IntakeRoot::Template(template_id),
             target: template.output,
         }],
         true,
@@ -1235,7 +1191,7 @@ pub(crate) fn collect_tir_slot_schema(
 #[derive(Clone, Copy, Debug)]
 pub(super) enum IntakeRoot {
     Node(TemplateIrNodeId),
-    Insert(TemplateIrId),
+    Template(TemplateIrId),
     /// Opens the guard ancestry of a flattened unresolved guard body. The guard
     /// declaration already has a node, so this marker records no key or span.
     EnterGuard(SlotKey),
@@ -1287,6 +1243,7 @@ where
     let mut visiting_nodes = FxHashSet::default();
     let mut visiting_templates = FxHashSet::default();
     let mut walk = LayoutWalk {
+        covered: false,
         guard: None,
         consumers: GuardedConsumers::default(),
     };
@@ -1299,22 +1256,22 @@ where
                 collect_from_node(
                     store,
                     root_node_id,
-                    target,
+                    (target, true),
                     &mut layout,
                     &mut visiting_nodes,
                     &mut visiting_templates,
                     &mut walk,
                 )?;
             }
-            IntakeRoot::Insert(id) => {
-                let insert = store
+            IntakeRoot::Template(id) => {
+                let template = store
                     .get_template(id)
-                    .ok_or_else(|| layout_error("TIR slot intake: missing insert helper."))?;
+                    .ok_or_else(|| layout_error("TIR slot intake: missing template."))?;
                 collect_from_child_template(
                     store,
                     id,
-                    insert,
-                    target,
+                    template,
+                    (target, true),
                     &mut layout,
                     &mut visiting_templates,
                     &mut walk,
@@ -1334,11 +1291,76 @@ where
 /// Shared guard ancestry for one layout collection.
 /// Paths reference earlier indices so nested guards need no copied chains.
 struct LayoutWalk {
+    /// Inside a template whose authored layout replaced the selected nodes.
+    covered: bool,
     guard: Option<usize>,
     consumers: GuardedConsumers,
 }
 
+impl SlotDeclaration {
+    /// A fixed child never becomes relative again, even if both outputs currently agree.
+    pub(super) fn in_lane<T: Copy + From<ConstructionOutput>>(
+        self,
+        output: T,
+        relative: bool,
+    ) -> SlotDeclaration<T> {
+        let map = |receiver: TirSlotReceivingType, inherited: bool| {
+            receiver.map_output(|fixed| if inherited { output } else { fixed.into() })
+        };
+        match self {
+            Self::Guard {
+                key,
+                receiver,
+                inherited,
+            } => SlotDeclaration::Guard {
+                key,
+                receiver: map(receiver, inherited),
+                inherited: inherited && relative,
+            },
+            Self::Read {
+                fallback,
+                key,
+                receiver,
+                inherited,
+            } => SlotDeclaration::Read {
+                fallback,
+                key,
+                receiver: map(receiver, inherited),
+                inherited: inherited && relative,
+            },
+            Self::EndGuard => SlotDeclaration::EndGuard,
+        }
+    }
+}
+
 impl LayoutWalk {
+    fn record<T: Copy + Eq>(
+        &mut self,
+        schema: &mut TirSlotSchema<T>,
+        event: SlotDeclaration<T>,
+    ) -> Result<(), InfrastructureFailure> {
+        schema.declarations.push(event);
+        match event {
+            SlotDeclaration::Guard { key, receiver, .. } => {
+                schema.has_supplied_guards = true;
+                schema.record_receiver(&key, receiver);
+                self.enter_guard(key);
+            }
+            SlotDeclaration::Read {
+                key,
+                receiver,
+                fallback,
+                ..
+            } => {
+                schema.has_collecting_fallback |= fallback.is_some();
+                self.record_consumer(schema, key);
+                schema.record_receiver(&key, receiver);
+            }
+            SlotDeclaration::EndGuard => self.leave_guard()?,
+        }
+        Ok(())
+    }
+
     fn enter_guard(&mut self, key: SlotKey) {
         let parent = self.guard.replace(self.consumers.paths.len());
         self.consumers.paths.push(GuardedPath { key, parent });
@@ -1376,7 +1398,8 @@ fn control_slot_roots<T: Copy + From<ConstructionOutput>>(
     store: &TemplateIrStore,
     kind: &TemplateIrNodeKind,
     output: T,
-) -> impl Iterator<Item = (TemplateIrNodeId, T)> {
+    inherited: bool,
+) -> impl Iterator<Item = (TemplateIrNodeId, T, bool)> {
     let source = match kind {
         TemplateIrNodeKind::Loop {
             slot_source: Some(slot_source),
@@ -1388,6 +1411,7 @@ fn control_slot_roots<T: Copy + From<ConstructionOutput>>(
                 element_type: slot_source.element_type,
             }
             .into(),
+            false,
         )),
         _ => None,
     };
@@ -1395,10 +1419,13 @@ fn control_slot_roots<T: Copy + From<ConstructionOutput>>(
         kind.control_roots()
             .into_iter()
             .flat_map(move |(body, wrapper)| {
-                let body_output = wrapper
-                    .and_then(|root| store.loop_head(root))
-                    .map_or(output, |head| head.aggregate.into());
-                std::iter::once((body, body_output)).chain(wrapper.map(|root| (root, output)))
+                let (body_output, body_inherited) =
+                    match wrapper.and_then(|root| store.loop_head(root)) {
+                        Some(head) => (head.aggregate.into(), false),
+                        None => (output, inherited),
+                    };
+                std::iter::once((body, body_output, body_inherited))
+                    .chain(wrapper.map(move |root| (root, output, inherited)))
             }),
     )
 }
@@ -1406,7 +1433,7 @@ fn control_slot_roots<T: Copy + From<ConstructionOutput>>(
 fn collect_from_node<T>(
     store: &TemplateIrStore,
     node_id: TemplateIrNodeId,
-    output: T,
+    (output, inherited): (T, bool),
     layout: &mut TirSlotLayout<T>,
     visiting_nodes: &mut FxHashSet<TemplateIrNodeId>,
     visiting_templates: &mut FxHashSet<TemplateIrId>,
@@ -1434,7 +1461,7 @@ where
                 collect_from_node(
                     store,
                     *child_id,
-                    output,
+                    (output, inherited),
                     layout,
                     visiting_nodes,
                     visiting_templates,
@@ -1445,34 +1472,51 @@ where
         }
 
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
-            if layout.collect_schema {
-                layout.schema.has_supplied_guards = true;
-                layout.schema.record_key(key, output, node.span, false);
-                walk.enter_guard(*key);
+            if layout.collect_schema && !walk.covered {
+                let receiver = TirSlotReceivingType::new(
+                    output,
+                    TemplateSite {
+                        span: node.span,
+                        owner: None,
+                    },
+                    false,
+                );
+                walk.record(
+                    &mut layout.schema,
+                    SlotDeclaration::Guard {
+                        key: *key,
+                        receiver,
+                        inherited,
+                    },
+                )?;
             }
             collect_from_node(
                 store,
                 *body,
-                output,
+                (output, inherited),
                 layout,
                 visiting_nodes,
                 visiting_templates,
                 walk,
             )?;
-            if layout.collect_schema {
-                walk.leave_guard()?;
+            if layout.collect_schema && !walk.covered {
+                walk.record(&mut layout.schema, SlotDeclaration::EndGuard)?;
             }
             Ok(())
         }
 
         TemplateIrNodeKind::Slot { placeholder } => {
             if !placeholder.closed {
-                if layout.collect_schema {
-                    walk.record_consumer(&layout.schema, placeholder.key);
-                    layout.schema.record_receiver(
-                        &placeholder.key,
-                        placeholder.receiver(store, output, node.span),
-                    );
+                if layout.collect_schema && !walk.covered {
+                    walk.record(
+                        &mut layout.schema,
+                        SlotDeclaration::Read {
+                            key: placeholder.key,
+                            fallback: placeholder.collecting_fallback,
+                            receiver: placeholder.receiver(output, node.span),
+                            inherited: inherited && placeholder.parameter.is_none(),
+                        },
+                    )?;
                 }
 
                 if layout.collect_placeholders {
@@ -1511,9 +1555,9 @@ where
                 reference.root,
                 child_template,
                 if node.inherits_slot_contract {
-                    output
+                    (output, inherited)
                 } else {
-                    child_template.output.into()
+                    (child_template.output.into(), false)
                 },
                 layout,
                 visiting_templates,
@@ -1533,11 +1577,13 @@ where
             {
                 layout.schema.implied_predicates.push((source.key, node_id));
             }
-            for (root, receiving) in control_slot_roots(store, &node.kind, output) {
+            for (root, receiving, relative) in
+                control_slot_roots(store, &node.kind, output, inherited)
+            {
                 collect_from_node(
                     store,
                     root,
-                    receiving,
+                    (receiving, relative),
                     layout,
                     visiting_nodes,
                     visiting_templates,
@@ -1555,7 +1601,7 @@ where
                 store,
                 *template,
                 child,
-                child.output.into(),
+                (child.output.into(), false),
                 layout,
                 visiting_templates,
                 walk,
@@ -1579,7 +1625,7 @@ fn collect_from_child_template<T>(
     store: &TemplateIrStore,
     child_template_id: TemplateIrId,
     child_template: &TemplateIr,
-    output: T,
+    (output, inherited): (T, bool),
     layout: &mut TirSlotLayout<T>,
     visiting_templates: &mut FxHashSet<TemplateIrId>,
     walk: &mut LayoutWalk,
@@ -1600,17 +1646,37 @@ where
         )));
     }
 
+    // Enter a fixed insert in its declaration lane before projecting authored
+    // events or visiting selected placeholders, including during early intake.
+    let (output, inherited) = if child_template.fixed_insert_lane {
+        (child_template.output.into(), false)
+    } else {
+        (output, inherited)
+    };
+
+    let covered = walk.covered;
+    if layout.collect_schema
+        && !covered
+        && let Some(events) = store.slot_declarations(child_template_id)
+    {
+        for &event in events {
+            walk.record(&mut layout.schema, event.in_lane(output, inherited))?;
+        }
+        // Predicates and placeholder IDs still belong to the selected nodes.
+        walk.covered = true;
+    }
     let child_root = child_template.root;
     let mut child_nodes = FxHashSet::default();
     let result = collect_from_node(
         store,
         child_root,
-        output,
+        (output, inherited),
         layout,
         &mut child_nodes,
         visiting_templates,
         walk,
     );
+    walk.covered = covered;
     visiting_templates.remove(&child_template_id);
     result
 }

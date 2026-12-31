@@ -1,4 +1,5 @@
 @lib se, ss, limit, twice, plain, chosen, words, partly, looped, numbers, texts, text, equal, flags, number, limited, inner, outer, outer_body, yes, outer_yes, maybe, outer_loop, deep, mid, mid_loop, stored_loop, stored_read, stored_predicate, forward, loop_forward, read_forward, predicate_forward, head_n, head_w, headed_loop, headed_range, headed_text, rows, absent_row, present_row
+@lib members, empty_body, empty_child, omitted, edges, partial
 
 se_local #I32? = 5
 ss_local #String = "a"
@@ -111,4 +112,28 @@ $runtime
 ]
 $runtime
 [:local runtime <[loop [rows_local:[absent_row_local]] |m|:{[loop m |q|:[q]]}][loop [rows_local:[present_row_local]] |m|:{[loop m |q|:[q]]}]>
+]
+
+passthrough_local #String = [:[from]]
+members_local #[String] = [:[from r]]
+empty_body_local #= [in r:]
+empty_child_local #= [in r:[:[if false:x]]]
+omitted_local #= [in r:[if false:[:x]][passthrough_local, if false:x]]
+edges_local #= [in r:[:[if false:x]][:A[:[if false:x]]][:[if false:x]]]
+piece_local #= [in r:[:[if false:x]][:A[from tail]][:B]]
+partial_local #[String] = [members_local:[piece_local]]
+
+groups_imported #= [:[texts, empty_body][texts, empty_child][texts, omitted][loop [members:[edges]] |s|:{[s]}]/[loop [partial:[in tail:Z]] |s|:{[s]}]]
+$runtime
+[:imported const [groups_imported]
+]
+$runtime
+[:imported runtime [texts, empty_body][texts, empty_child][texts, omitted][loop [members:[edges]] |s|:{[s]}]/[loop [partial:[in tail:Z]] |s|:{[s]}]
+]
+groups_local #= [:[texts_local, empty_body_local][texts_local, empty_child_local][texts_local, omitted_local][loop [members_local:[edges_local]] |s|:{[s]}]/[loop [partial_local:[in tail:Z]] |s|:{[s]}]]
+$runtime
+[:local const [groups_local]
+]
+$runtime
+[:local runtime [texts_local, empty_body_local][texts_local, empty_child_local][texts_local, omitted_local][loop [members_local:[edges_local]] |s|:{[s]}]/[loop [partial_local:[in tail:Z]] |s|:{[s]}]
 ]

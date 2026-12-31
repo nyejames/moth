@@ -80,3 +80,9 @@ $export
 absent_row #= [in r:[head_n, if false:[1]]]
 $export
 present_row #= [in r:[head_n, if true:[1]]]
+
+$export
+@empty_cases members, empty_body, empty_child, omitted, edges, piece
+
+$export
+partial #[String] = [members:[piece]]

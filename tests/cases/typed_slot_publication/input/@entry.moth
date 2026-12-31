@@ -15,6 +15,8 @@
 @lib w
 @lib ancestry
 @lib ancestry_rev
+@lib hidden_default, same_default
+@lib hidden_presence
 @facade numbers as relayed
 @facade kept_typed as typed_alias
 
@@ -97,6 +99,23 @@ tick {count ~I32 -> I32:
     ~count += 1
     return count
 }
+-- Replaying the author twice contributes twice, but declares one shared default.
+default_reader #= [in right:[from amount I32][from amount I32]]
+default_frame #[I32] = [:[from left][from right]]
+default_relay #[I32] = [default_frame:[hidden_default][same_default][default_reader]]
+default_probe {-> String:
+    count ~= 0
+    fallback = [default_relay:]
+    overridden = [default_relay:[in amount, tick(~count)]]
+    return [:[loop fallback |n|:[n]]/[loop overridden |n|:[n]]/[count]]
+}
+hidden_presence_local #= [in left:[if false:[if from flag:[4]]][3]]
+presence_probe {-> String:
+    count ~= 0
+    imported = [[default_frame:[hidden_presence]]:[in flag, tick(~count)]]
+    local = [[default_frame:[hidden_presence_local]]:[in flag, tick(~count)]]
+    return [:[loop imported |n|:[n]]/[loop local |n|:[n]]/[count]]
+}
 guard_probe {-> String:
     imported_count ~= 0
     local_count ~= 0
@@ -157,3 +176,7 @@ $runtime
 [:[typed_alias_filled.length()][typed_alias_filled.get(1)!]/[typed_alias_filled_local.length()][typed_alias_filled_local.get(1)!]|[typed_alias_default.get(1)!]/[typed_alias_default_local.get(1)!]]
 $runtime
 [:[ancestry_supplied_probe()]]
+$runtime
+[:[default_probe()]]
+$runtime
+[:[presence_probe()]]

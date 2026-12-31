@@ -16568,6 +16568,13 @@ contract = "language.project_structure.paired_root_shared_helper"
 role = "primary"
 
 [[case]]
+id = "paired_root_duplicate_public_constant_origin_rejected"
+path = "paired_root_duplicate_public_constant_origin_rejected"
+tags = ["integration", "modules", "visibility", "root-boundaries", "public-interface", "diagnostics", "negative"]
+contract = "language.project_structure.paired_root_duplicate_public_constant_origin"
+role = "primary"
+
+[[case]]
 id = "module_helper_reexport_preserves_shared_origin"
 path = "module_helper_reexport_preserves_shared_origin"
 tags = ["integration", "dependencies", "visibility", "public-interface", "positive"]

@@ -832,11 +832,11 @@ pub(crate) enum ConstSiteOwner {
     GeneratedFunction(GeneratedFunctionIdentity),
 }
 
-/// Stable semantic location of a required-const literal, not a source offset.
+/// Stable semantic location within one kind of constant site, not a source offset.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ConstSiteOrigin {
     pub(crate) owner: ConstSiteOwner,
-    /// Postorder among literal sites in this owner, independent of source positions.
+    /// Literal postorder for anonymous types; lexical `from` rank for typed defaults.
     pub(crate) ordinal: u32,
 }
 

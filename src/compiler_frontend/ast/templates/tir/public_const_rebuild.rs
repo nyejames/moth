@@ -58,7 +58,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::folded_template::{
     BindingRead, ConstTemplatePattern, LocalBindingField, LocalLeaves, LocalTemplateSites,
-    SlotReceiver, SlotReceiverDefault, TemplatePatternKind, TemplatePiece, TemplateSlot,
+    SlotDefaultKind, SlotReceiver, TemplatePatternKind, TemplatePiece, TemplateSlot,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -76,11 +76,21 @@ struct InertOccurrence {
 }
 
 /// The typed values a pattern's receivers declare, for the reads its pieces rebuild.
-fn slot_parameters(receivers: &[SlotReceiver<LocalLeaves>]) -> Vec<(SlotKey, SlotParameter)> {
+struct RebuiltParameter {
+    key: SlotKey,
+    parameter: SlotParameter,
+    default: Option<ConstValueId>,
+}
+
+fn slot_parameters(
+    store: &mut TemplateIrStore,
+    receivers: &[SlotReceiver<LocalLeaves>],
+) -> Vec<RebuiltParameter> {
     receivers
         .iter()
         .filter_map(|receiver| {
             let value = receiver.value.as_ref()?;
+            let kind = value.default.as_ref().map(|d| &d.kind);
             let parameter = SlotParameter {
                 type_id: value.type_id,
                 lane: ConstructionOutput::from_pattern_output(&receiver.output),
@@ -88,10 +98,20 @@ fn slot_parameters(receivers: &[SlotReceiver<LocalLeaves>]) -> Vec<(SlotKey, Slo
                     .body
                     .as_ref()
                     .map(ConstructionOutput::from_pattern_output),
-                implied_default: value.default == SlotReceiverDefault::Implied,
+                implied_default: matches!(kind, Some(SlotDefaultKind::Implied)),
+                default_author: match kind {
+                    Some(SlotDefaultKind::Authored(origin)) => {
+                        Some(store.intern_default_author(origin.clone()))
+                    }
+                    _ => None,
+                },
                 implied_type: false,
             };
-            Some((receiver.key, parameter))
+            Some(RebuiltParameter {
+                key: receiver.key,
+                parameter,
+                default: value.default.as_ref().map(|d| d.value),
+            })
         })
         .collect()
 }
@@ -335,6 +355,9 @@ pub(crate) fn rebuild_const_template_reference(
         template.span = span.or(template.span);
         store.remember_completed_slot_schema(template.tir_reference, std::rc::Rc::clone(schema));
         store.remember_stored_template_kind(template.tir_reference, kind);
+        if !stored.pattern().checks.is_empty() {
+            store.remember_insert_contract(template.tir_reference.root, value);
+        }
         return Ok(Some(template));
     }
     let root = match store.rebuilt_const_template_root(value) {
@@ -378,6 +401,7 @@ pub(crate) fn rebuild_const_template_reference(
             } else {
                 None
             };
+
             let pattern = pattern.clone();
             let sites = sites.clone();
             let root = Rebuild {
@@ -387,8 +411,7 @@ pub(crate) fn rebuild_const_template_reference(
                 string_table: &mut *string_table,
                 paths: RebuildPaths::Consumer(path_fork),
                 type_environment,
-                published_insert: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
-                    .then_some(value),
+                insert: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_)),
                 authored_body: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
                     && !pattern.formatted_insert,
                 span,
@@ -402,6 +425,9 @@ pub(crate) fn rebuild_const_template_reference(
             .template(&pattern, sites.as_deref())?;
             if let Some(source) = local_source {
                 store.template_mut(root)?.insert_route_source = source;
+            }
+            if !pattern.checks.is_empty() {
+                store.remember_insert_contract(root, value);
             }
             store.remember_rebuilt_const_template_root(value, root);
             root
@@ -468,12 +494,12 @@ struct Rebuild<'a> {
     string_table: &'a mut StringTable,
     paths: RebuildPaths<'a>,
     type_environment: &'a TypeEnvironment,
-    published_insert: Option<ConstValueId>,
+    insert: bool,
     /// Set for an insert whose pieces are its authored body, so their text is body layout.
     authored_body: bool,
     span: Option<SourceSpan>,
     inert_occurrences: Vec<InertOccurrence>,
-    parameters: Vec<(SlotKey, SlotParameter)>,
+    parameters: Vec<RebuiltParameter>,
     guard_path: Vec<SlotKey>,
     pending_local_extras: Vec<TemplateIrNodeId>,
     loop_bindings: Vec<LoopBindingContext>,
@@ -520,6 +546,7 @@ pub(crate) fn rebuild_local_pattern(
     let mut completed = FxHashSet::default();
     let mut published_runs = published_runs.into_iter();
     let inert_occurrences = missing_local_inert_occurrences(store, &pieces, receivers);
+    let parameters = slot_parameters(store, receivers);
     let mut rebuild = Rebuild {
         store,
         expression_builder,
@@ -527,11 +554,11 @@ pub(crate) fn rebuild_local_pattern(
         string_table,
         paths: RebuildPaths::Local(path_fork),
         type_environment,
-        published_insert: None,
+        insert: false,
         authored_body: false,
         span: template.span,
         inert_occurrences,
-        parameters: slot_parameters(receivers),
+        parameters,
         guard_path: Vec::new(),
         pending_local_extras: Vec::new(),
         loop_bindings: Vec::new(),
@@ -872,8 +899,10 @@ impl Rebuild<'_> {
         let previous_inert = std::mem::take(&mut self.inert_occurrences);
         let previous_path = std::mem::take(&mut self.guard_path);
         self.inert_occurrences = missing_inert_occurrences(pattern);
-        let previous_parameters =
-            std::mem::replace(&mut self.parameters, slot_parameters(&pattern.receivers));
+        let previous_parameters = std::mem::replace(
+            &mut self.parameters,
+            slot_parameters(self.store, &pattern.receivers),
+        );
         let root = self.pieces_root(&pattern.pieces, output)?;
         let mut root = self.append_root_inert_occurrences(root, output)?;
         let unmatched = std::mem::replace(&mut self.inert_occurrences, previous_inert);
@@ -885,8 +914,9 @@ impl Rebuild<'_> {
             let guard = self.inert_guarded_chain(&occurrence.chain, occurrence.key, output)?;
             root = self.append_sequence_children(root, vec![guard])?;
         }
+        let template = self.finish_template(root, pattern, sites)?;
         self.parameters = previous_parameters;
-        self.finish_template(root, pattern, sites)
+        Ok(template)
     }
 
     fn append_root_inert_occurrences(
@@ -1050,14 +1080,8 @@ impl Rebuild<'_> {
         Ok(template)
     }
 
-    /// Installs the declared receiving contract over the rebuilt root's schema.
-    ///
-    /// WHAT: collects the rebuilt root's schema, then restores every published receiver's output,
-    ///       value-consumer flag, replay condition and declaration site.
-    /// WHY: a zero-trip body can hold the only occurrence of a declared key, and selected-away
-    ///      pieces can leave a key guard-only, unconditional or with another output. A typed
-    ///      application must still consume, replay and check its argument there, and its
-    ///      diagnostics label the wrapper's slot, not the rebuilt copy at the reference.
+    /// Restore the authored layout before running the normal schema walk. Selected
+    /// nodes still own execution, including inert reads, but not declaration order.
     fn complete_schema(
         &mut self,
         template: TemplateIrId,
@@ -1065,31 +1089,91 @@ impl Rebuild<'_> {
         sites: Option<&LocalTemplateSites>,
     ) -> Result<(), ExpressionParseError> {
         let context = TemplateViewContext::default();
-        let mut schema = collect_tir_slot_schema(self.store, template)?;
+        use super::TirSlotDeclaration as Authored;
+        use crate::compiler_frontend::folded_template::SlotDeclaration;
+        let mut contracts = Vec::with_capacity(pattern.receivers.len());
+        let mut parameters = self.parameters.iter();
         for (index, receiver) in pattern.receivers.iter().enumerate() {
             let site = sites.and_then(|sites| sites.receivers.get(index));
             let owner = site
                 .and_then(|site| site.owner.as_ref())
                 .map(|owner| self.store.site_owners().register(owner));
-            let mut restored = TirSlotReceivingType::new(
-                ConstructionOutput::from_pattern_output(&receiver.output),
-                TemplateSite {
-                    span: site.and_then(|site| site.span),
-                    owner,
-                },
-                receiver.consumes_value,
-            );
-            if let Some(value) = &receiver.value {
-                restored =
-                    restored.with_published_value(value, schema.fallback(&receiver.key, None));
-            }
-            schema.restore_receiver(
-                &receiver.key,
-                restored,
-                receiver.replay_condition.as_deref(),
-            );
+            let declaration = TemplateSite {
+                span: site.and_then(|site| site.span),
+                owner,
+            };
+            let output = ConstructionOutput::from_pattern_output(&receiver.output);
+            let restored = if receiver.value.is_some() {
+                let value = parameters.next().expect("one parameter per typed receiver");
+                debug_assert_eq!(value.key, receiver.key);
+                let mut restored = TirSlotReceivingType::for_value(
+                    output,
+                    value.parameter,
+                    value.default,
+                    declaration,
+                );
+                if let Some(default) = site.and_then(|site| site.default.as_ref()) {
+                    restored.restore_default_site(TemplateSite {
+                        span: default.span,
+                        owner: default
+                            .owner
+                            .as_ref()
+                            .map(|owner| self.store.site_owners().register(owner)),
+                    });
+                }
+                restored
+            } else {
+                TirSlotReceivingType::new(output, declaration, receiver.consumes_value)
+            };
+            contracts.push((receiver.key, restored));
         }
-        if schema.has_any_slots() || !pattern.receivers.is_empty() {
+        if !pattern.declarations.is_empty() {
+            let mut events = Vec::with_capacity(pattern.declarations.len());
+            for (index, event) in pattern.declarations.iter().enumerate() {
+                let location = sites.and_then(|sites| sites.declarations.get(index));
+                let site = TemplateSite {
+                    span: location.and_then(|s| s.span),
+                    owner: location
+                        .and_then(|s| s.owner.as_ref())
+                        .map(|o| self.store.site_owners().register(o)),
+                };
+                events.push(match event {
+                    SlotDeclaration::Guard { receiver, fixed } => {
+                        let (key, _) = contracts[*receiver];
+                        let output = ConstructionOutput::from_pattern_output(
+                            fixed.as_ref().unwrap_or(&pattern.output),
+                        );
+                        Authored::Guard {
+                            key,
+                            receiver: TirSlotReceivingType::new(output, site, false),
+                            inherited: fixed.is_none(),
+                        }
+                    }
+                    SlotDeclaration::Read {
+                        fallback,
+                        receiver,
+                        inherited,
+                        declares_default,
+                    } => {
+                        let (key, contract) = contracts[*receiver];
+                        Authored::Read {
+                            fallback: fallback
+                                .as_ref()
+                                .map(ConstructionOutput::from_pattern_output),
+                            key,
+                            receiver: contract.at_read(site, *declares_default),
+                            inherited: *inherited,
+                        }
+                    }
+                    SlotDeclaration::EndGuard => Authored::EndGuard,
+                });
+            }
+            self.store.set_slot_declarations(template, events);
+        }
+        let schema = collect_tir_slot_schema(self.store, template)?;
+        // Like authored inserts, rebuilt inserts need their completed schema
+        // for re-projection even when the body declares no open key.
+        if schema.has_any_slots() || matches!(pattern.kind, TemplatePatternKind::SlotInsert(_)) {
             self.store.remember_completed_slot_schema(
                 TemplateTirReference {
                     root: template,
@@ -1145,7 +1229,7 @@ impl Rebuild<'_> {
                 // An insert's optional read is still direct: its receiver decides whether to
                 // take the option or its present payload.
                 let mut present_payload_binding = None;
-                if self.published_insert.is_some()
+                if self.insert
                     && placeholder
                         .parameter
                         .is_some_and(|parameter| self.type_environment.is_option(parameter.type_id))
@@ -1715,7 +1799,7 @@ impl Rebuild<'_> {
         output: ConstructionOutput,
         role: Option<OrderedContributionRole>,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
-        let (expression, _) =
+        let (expression, ty) =
             self.binding_value(index, read, self.span, ValueMode::ImmutableOwned)?;
         let mut node = TemplateIrNode::new(
             TemplateIrNodeKind::DynamicExpression {
@@ -1725,6 +1809,9 @@ impl Rebuild<'_> {
             },
             self.span,
         );
+        if self.authored_body && self.type_environment.is_option(ty) {
+            node.present_payload_binding = self.interpolation_path(PRESENT_BINDING)?;
+        }
         // A role only places a value in an ordered output.
         node.ordered_role = output
             .is_ordered()
@@ -1780,11 +1867,10 @@ impl Rebuild<'_> {
             self.store.next_slot_occurrence_id(),
             slot.default.as_ref().map(|default| default.value),
         );
-        placeholder.published_insert = self.published_insert;
-        placeholder.parameter = self
-            .parameters
-            .iter()
-            .find_map(|(key, parameter)| (*key == slot.key).then_some(*parameter));
+        if let Some(value) = self.parameters.iter().find(|v| v.key == slot.key) {
+            placeholder.parameter = Some(value.parameter);
+            placeholder.default = value.default;
+        }
         placeholder
     }
 }

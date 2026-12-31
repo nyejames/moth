@@ -282,6 +282,8 @@ An external source package's stable identity includes its canonical package name
 
 Moving an exported declaration between ordinary files in one module preserves identity. Renaming it or moving it to another module changes identity.
 
+Before AST construction, the module checks the original constant declarations selected by both facades. Each public constant origin must name one declaration. Multiple bindings of the same declaration are legal. Ordinary helpers share a defining role, but constants declared directly in the normal and support roots have distinct roles. Local declaration paths distinguish authors during this check only and do not enter the public origin.
+
 ### Resource origins
 
 A stable resource origin combines the producer's stable owner with a portable owner-relative file path. A module asset keeps its module owner even when a paired resource marker lets another module select it. A pure `ResourceRoot` instead identifies the owner by stable package identity and the marked directory's portable path relative to that boundary. The origin's file path is then relative to the marked directory. This owner is neither a module nor a provider. A provider-generated resource has a distinct provider owner, while reuse of an unchanged module asset may keep that asset's module origin.
@@ -414,6 +416,8 @@ A direct foreign re-export or a foreign reference in a frozen generic body has n
 Validation transitively covers every interface fact above, including signatures, fields, aliases, constants, generic templates, evidence, receivers and all access/effect/lifetime summaries. AST validates resolved source surfaces. Later analysis completes and validates its summaries before interface publication.
 
 Public closure and interface fingerprints include a wrapper's output and slot types, even when the output type doesn't mention a slot type. Importers rebuild any needed structure with consumer-local identities.
+
+Stored templates keep the authored order and nesting of slot reads and presence guards independently of selected output. Each occurrence uses its surrounding receiving type or a fixed one. A typed default belongs to the shared key and retains its defining author through aliases. Application forwards declarations in read order, not argument evaluation order. An absent presence guard suppresses forwarding from its body; ordinary branch selection does not erase declarations.
 
 Keep the name and declaration site of an unselected receiver method as diagnostic provenance only. An exact failed lookup can label that declaration without publishing a callable, listing private candidates or changing interface equality. A disconnected file contributes no declaration.
 

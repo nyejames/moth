@@ -331,6 +331,35 @@ fn projected_groups_pay_once_before_transfer_and_again_on_replay() {
 }
 
 #[test]
+fn captured_text_pays_for_each_replay_but_not_child_transfer() {
+    let mut strings = StringTable::new();
+    let text = strings.intern("ab");
+    let value = ConstStringValue::Text(text);
+    let mut output = output_state(4, 1);
+    output.append_emission_value(&value, &mut strings);
+    output.replay_emission_value(&value, &mut strings).unwrap();
+    let anchored = ConstStringValue::Pieces(vec![
+        ConstStringPiece::Text(text),
+        ConstStringPiece::SiteRoot(0),
+    ]);
+    output
+        .replay_emission_value(&anchored, &mut strings)
+        .unwrap();
+    assert_eq!((retained_bytes(&output), retained_pieces(&output)), (4, 1));
+    assert!(matches!(
+        output.replay_emission_value(&value, &mut strings),
+        Err(TemplateError::Budget(_))
+    ));
+    assert_eq!(
+        output.into_const_string_value(&mut strings),
+        ConstStringValue::Pieces(vec![
+            ConstStringPiece::Text(strings.intern("ababab")),
+            ConstStringPiece::SiteRoot(0),
+        ])
+    );
+}
+
+#[test]
 fn projected_replay_charges_nested_occurrences_before_copying() {
     let mut output = projected_output_state(16, 3);
     let pieces = [FoldedConstTemplatePiece::SuppliedGuard {

@@ -140,12 +140,17 @@ impl RootDestinations {
     }
 
     /// Routes a completed direct root insert to its destination.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "root routing borrows the same disjoint typing owners as a head application"
+    )]
     pub(crate) fn route(
         &mut self,
         store: &mut TemplateIrStore,
         insert: TemplateIrId,
         expressions: &mut AstExpressionBuilder,
         environment: &mut TypeEnvironment,
+        constants: &ConstValueStore,
         scope: &ScopeContext,
         strings: &StringTable,
     ) -> Result<RootSupply, TemplateError> {
@@ -173,6 +178,7 @@ impl RootDestinations {
             &mut self.supplied,
             expressions,
             environment,
+            constants,
             scope,
             strings,
         )?;

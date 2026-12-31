@@ -421,6 +421,20 @@ fn template_output_limit_error(
     )
 }
 
+impl TemplateOutputLimits {
+    pub(crate) fn charge_bytes(&self, bytes: usize) -> Result<(), TemplateError> {
+        if self.meter.charge_bytes(bytes) > self.max_bytes {
+            return Err(template_output_limit_error(
+                self.span,
+                ConstBudgetUnit::Mib,
+                self.byte_limit,
+                Some("const_memory_limit_mb"),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Mutable output state shared by recursive TIR fold walkers.
 ///
 /// WHAT: keeps rendered text, structural emission pieces, output presence and semantic provenance
@@ -743,16 +757,7 @@ impl FoldOutputState {
         let Some(limits) = &self.limits else {
             return Ok(());
         };
-        let retained_bytes = limits.meter.charge_bytes(bytes);
-        if retained_bytes > limits.max_bytes {
-            return Err(template_output_limit_error(
-                limits.span,
-                ConstBudgetUnit::Mib,
-                limits.byte_limit,
-                Some("const_memory_limit_mb"),
-            ));
-        }
-        Ok(())
+        limits.charge_bytes(bytes)
     }
 
     /// Charge one piece this fold level retains, following [`Self::charge_text`]'s rule.
@@ -1007,6 +1012,34 @@ impl FoldOutputState {
                 pieces.push(piece.clone());
             }
         }
+        Ok(())
+    }
+
+    /// A capture stays live across reads. Unlike a child transfer, each
+    /// replay owns new output even when no projection is being built.
+    fn replay_emission_value(
+        &mut self,
+        value: &ConstStringValue,
+        string_table: &mut StringTable,
+    ) -> Result<(), TemplateError> {
+        if self.limits.is_some() {
+            match value {
+                ConstStringValue::Text(text) => {
+                    self.charge_text(string_table.resolve(*text).len())?;
+                }
+                ConstStringValue::Pieces(pieces) => {
+                    for piece in pieces {
+                        match piece {
+                            ConstStringPiece::Text(text) => {
+                                self.charge_text(string_table.resolve(*text).len())?;
+                            }
+                            _ => self.charge_piece()?,
+                        }
+                    }
+                }
+            }
+        }
+        self.append_emission_value(value, string_table);
         Ok(())
     }
 
@@ -2021,7 +2054,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 output_state.emitted_output = true;
             }
             TemplateEmission::Output(text) => {
-                output_state.append_emission_value(text, fold_context.string_table);
+                output_state.replay_emission_value(text, fold_context.string_table)?;
                 output_state.emitted_output = true;
             }
             _ => {}
@@ -2177,14 +2210,18 @@ pub(super) fn fold_tir_node_into_buffer(
             if let Some(role) = ordered_role {
                 return Ok(append_ordered_child(emission, role, output_state, fold_context, node.span, child.is_receiver_application)?);
             }
-            // A text insert still has an unknown receiving wrapper. Its selected
-            // child must not coalesce with an adjacent child or literal text.
+            // An independent text child can be one String member even when its body
+            // emits nothing. A skipped receiver application supplies no member.
+            let keeps_empty_child = fold_input.insert_operands == Some(false)
+                && !node.inherits_slot_contract
+                && !child.is_receiver_application
+                && child.output == ConstructionOutput::Text;
             if (publishes_operands
                 || (fold_input.projection_allowed_slot_insert_root == Some(fold_input.view.root_ref())
                     && matches!(fold_input.view.root_template()?.kind, TemplateType::SlotInsert(_))))
                 && let Some(body) = &mut emission.projection_pieces
                 && emission.refusal.is_none()
-                && (emission.emission.emitted_output() || !body.is_empty())
+                && (keeps_empty_child || emission.emission.emitted_output() || !body.is_empty())
             {
                 output_state.charge_piece()?;
                 let pieces = output_state.projection_pieces.as_mut().ok_or_else(FoldOutputState::missing_projection)?;

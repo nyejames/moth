@@ -1,10 +1,32 @@
 //! Tests the folded publication transaction and its work and memory boundaries.
 
 use super::*;
-use crate::compiler_frontend::ast::const_values::store::ConstValueMetadata;
-use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
+use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content;
+use crate::compiler_frontend::ast::const_values::const_execution::tests::empty_module_scope;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueMetadata, ConstValueStoreError, StoredConstTemplate,
+};
+use crate::compiler_frontend::ast::expressions::expression_store::{MapEntry, OwnedExpr};
+use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::template::{
+    SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
+};
+use crate::compiler_frontend::ast::templates::template_folding::TirFoldContext;
+use crate::compiler_frontend::ast::templates::tir::{
+    TemplateIrBuilder, TemplateIrNodeId, TemplateIrSummary, TemplateTirPhase, TemplateTirReference,
+    TemplateViewContext, TirView, insert_checks,
+};
+use crate::compiler_frontend::compiler_messages::DiagnosticBag;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
+    InvalidTemplateStructureCode, InvalidTemplateStructureView,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::folded_template::{InsertCheck, TemplateOccurrenceSite};
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
+use std::sync::Arc;
 
 #[test]
 fn default_promotions_share_the_attempt_and_do_not_charge_rows_twice()
@@ -646,6 +668,8 @@ fn staged_annotation_charges_template_pieces_but_not_interned_text() {
                         kind: TemplatePatternKind::Wrapper,
                         output: TemplateOutput::Text,
                         receivers: Vec::new(),
+                        declarations: Vec::new(),
+                        checks: Default::default(),
                         // Each piece repeats the interned text. Only the piece list is copied.
                         pieces: vec![TemplatePiece::Text(ConstStringValue::Text(interned)); 1024],
                         formatted_insert: false,
@@ -695,41 +719,411 @@ fn staged_annotation_charges_template_pieces_but_not_interned_text() {
     assert_eq!(meter.borrow().retained_memory_bytes, before.1);
 }
 
+type CheckSite = TemplateOccurrenceSite<Option<FrozenIdentityHandle>>;
+
+fn check_backing_bytes(checks: usize) -> usize {
+    checks * (size_of::<InsertCheck<TypeId>>() + size_of::<CheckSite>())
+        + 2 * size_of::<[usize; 2]>()
+}
+
+fn template_expression(
+    builder: &mut AstExpressionBuilder,
+    tir: &mut TemplateIrBuilder<'_>,
+    node: TemplateIrNodeId,
+    kind: TemplateType,
+) -> OwnedExpr {
+    let root = tir.finish_template(
+        node,
+        Style::default(),
+        kind,
+        TemplateIrSummary::default(),
+        None,
+    );
+    builder
+        .template(
+            Template {
+                tir_reference: TemplateTirReference {
+                    root,
+                    phase: TemplateTirPhase::Composed,
+                    context: TemplateViewContext::default(),
+                },
+                span: None,
+                body_only_directive_span: None,
+            },
+            ValueMode::ImmutableOwned,
+        )
+        .expect("template expression")
+}
+
+fn assert_binding_failure(
+    result: Result<ConstValueId, ConstValueStoreError>,
+    reason: InvalidTemplateStructureCode,
+) {
+    let Err(ConstValueStoreError::Diagnostic(diagnostic)) = result else {
+        panic!("expected {reason:?}, got {result:?}");
+    };
+    let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
+    let facts = compact
+        .first()
+        .expect("one diagnostic")
+        .family_view::<InvalidTemplateStructureView>()
+        .expect("template structure diagnostic");
+    assert_eq!(facts.reason, reason);
+}
+
 #[test]
-fn template_occurrence_allocation_charges_boxed_sites_and_receiver_slice() {
-    use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
+fn insert_check_backing_is_refunded_when_pattern_folding_fails() {
+    use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, RangeEndKind, RangeLoopSpec};
+    use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
+    use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+
+    let scope = empty_module_scope().with_template_const_loop_iteration_limit(1);
+    let mut constants = ConstValueStore::default();
+    let mut expressions = AstExpressionBuilder::new().expect("expression store");
+    let mut strings = StringTable::new();
+    let bounds = [0, 2].map(|value| {
+        expressions
+            .fixed_scalar(
+                &mut constants,
+                FixedScalarValue::signed(FixedScalar::I32, value).expect("short I32 range"),
+                None,
+                ValueMode::ImmutableOwned,
+            )
+            .expect("range bound")
+            .id()
+    });
+    let expression = {
+        let mut store = scope.template_ir_store.borrow_mut();
+        let mut tir = TemplateIrBuilder::new(&mut store);
+        let text = tir.push_text_node(strings.intern("x"), 1, TemplateSegmentOrigin::Body, None);
+        let node = tir.push_loop_node(
+            TemplateLoopHeader::Range {
+                bindings: Box::new(LoopBindings {
+                    item: None,
+                    index: None,
+                }),
+                range: Box::new(RangeLoopSpec {
+                    start: bounds[0],
+                    end: bounds[1],
+                    end_kind: RangeEndKind::Exclusive,
+                    step: None,
+                    domain: NumericScalar::Fixed(FixedScalar::I32),
+                    fast_math: false,
+                }),
+            },
+            text,
+            None,
+            None,
+        );
+        template_expression(
+            &mut expressions,
+            &mut tir,
+            node,
+            TemplateType::SlotInsert(SlotKey::named(strings.intern("value"))),
+        )
+    };
+    let meter = constants.execution_meter();
+    meter.borrow_mut().limits.max_total_memory_bytes = 512;
+    let before = meter.borrow().retained_memory_bytes;
+    let original_rows = constants.value_count();
+    let types = TypeEnvironment::new();
+    let mut bind = |scope: &ScopeContext| {
+        resolve_const_expression_content(
+            expression.id(),
+            &mut expressions,
+            &mut constants,
+            &types,
+            scope,
+            &mut strings,
+        )
+    };
+
+    assert_binding_failure(
+        bind(&scope),
+        InvalidTemplateStructureCode::TemplateConstLoopExpansionLimitExceeded,
+    );
+    assert_eq!(meter.borrow().retained_memory_bytes, before);
+
+    let scope = scope.with_template_const_loop_iteration_limit(2);
+    let value = bind(&scope).expect("the same two-iteration insert now fits");
+    assert_eq!(constants.value_count(), original_rows + 1);
+    assert_eq!(
+        meter.borrow().retained_memory_bytes - before,
+        check_backing_bytes(2)
+    );
+    let Some(ConstValuePayload::Template { template, .. }) = constants.payload(value) else {
+        panic!("the insert must publish as a template");
+    };
+    assert_eq!(
+        &*template.pattern().checks,
+        &[InsertCheck::Control, InsertCheck::Raw]
+    );
+}
+
+#[test]
+fn insert_check_backing_follows_each_published_child_when_binding_fails() {
+    use crate::compiler_frontend::ast::expressions::expression_store::ConstructorField;
+    use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
+    use crate::compiler_frontend::datatypes::ids::NominalTypeId;
+
+    let scope = empty_module_scope();
+    let mut constants = ConstValueStore::default();
+    let mut expressions = AstExpressionBuilder::new().expect("expression store");
+    let mut strings = StringTable::new();
+    let [first, runtime, unconsumed] = {
+        let mut store = scope.template_ir_store.borrow_mut();
+        let mut tir = TemplateIrBuilder::new(&mut store);
+        let key = SlotKey::named(strings.intern("value"));
+        let first = tir.push_text_node(strings.intern("a"), 1, TemplateSegmentOrigin::Body, None);
+        let unconsumed =
+            tir.push_text_node(strings.intern("b"), 1, TemplateSegmentOrigin::Body, None);
+        let call = expressions
+            .function_call_with_typed_arguments(
+                PathId::try_from_index(1).expect("runtime function path"),
+                Vec::new(),
+                vec![builtin_type_ids::STRING],
+                None,
+            )
+            .expect("runtime call");
+        let runtime =
+            tir.push_dynamic_expression_node(call.id(), TemplateSegmentOrigin::Body, None);
+        [
+            template_expression(
+                &mut expressions,
+                &mut tir,
+                first,
+                TemplateType::SlotInsert(key),
+            ),
+            template_expression(&mut expressions, &mut tir, runtime, TemplateType::String),
+            template_expression(
+                &mut expressions,
+                &mut tir,
+                unconsumed,
+                TemplateType::SlotInsert(key),
+            ),
+        ]
+    };
+
+    let mut types = TypeEnvironment::new();
+    let fields: Vec<_> = [first, first, runtime, unconsumed]
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| ConstructorField {
+            name: PathId::try_from_index(index + 3).expect("field path"),
+            slot: index as u32,
+            authored_ordinal: None,
+            value,
+        })
+        .collect();
+    let (_, record) = types.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: PathId::try_from_index(2).expect("record path"),
+        fields: fields
+            .iter()
+            .map(|field| FieldDefinition {
+                name: field.name,
+                type_id: builtin_type_ids::STRING,
+                span: None,
+            })
+            .collect(),
+        generic_parameters: None,
+        variants: Box::new([]),
+    });
+    let record = expressions
+        .struct_instance(fields, record, None, ValueMode::ImmutableOwned)
+        .expect("record initializer");
+    let meter = constants.execution_meter();
+    meter.borrow_mut().limits.max_total_memory_bytes = 512;
+
+    let result = resolve_const_expression_content(
+        record.id(),
+        &mut expressions,
+        &mut constants,
+        &types,
+        &scope,
+        &mut strings,
+    );
+    assert_binding_failure(
+        result,
+        InvalidTemplateStructureCode::NonFoldableConstTemplate,
+    );
+    // Both earlier rows remain in direct intake and share one check backing.
+    // The template after the refused field was projected but never published.
+    assert_eq!(constants.value_count(), 2);
+    assert_eq!(meter.borrow().retained_memory_bytes, check_backing_bytes(1));
+}
+
+#[test]
+fn site_free_insert_alias_admits_only_new_site_backing() {
     use crate::compiler_frontend::folded_template::{
-        ConstTemplatePattern, LocalTemplateSites, TemplateOutput, TemplatePatternKind,
+        ConstTemplatePattern, TemplateOutput, TemplatePatternKind,
+    };
+
+    let scope = empty_module_scope();
+    let mut constants = ConstValueStore::default();
+    let mut expressions = AstExpressionBuilder::new().expect("expression store");
+    let mut strings = StringTable::new();
+    let key = SlotKey::named(strings.intern("value"));
+    let checks: Arc<[InsertCheck<TypeId>]> = vec![InsertCheck::Raw; 4].into();
+    let original = constants
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::Template {
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(ConstTemplatePattern {
+                        kind: TemplatePatternKind::SlotInsert(key),
+                        output: TemplateOutput::Text,
+                        declarations: Vec::new(),
+                        checks: Arc::clone(&checks),
+                        receivers: Vec::new(),
+                        pieces: Vec::new(),
+                        formatted_insert: false,
+                        folded_provenance: Default::default(),
+                    }),
+                    authored_insert: None,
+                    sites: None,
+                },
+                folded: None,
+            },
+            None,
+        )
+        .expect("site-free imported insert");
+    let (expression, reference) = {
+        let mut store = scope.template_ir_store.borrow_mut();
+        let mut tir = TemplateIrBuilder::new(&mut store);
+        let node = tir.push_sequence_node(Vec::new(), None);
+        let expression = template_expression(
+            &mut expressions,
+            &mut tir,
+            node,
+            TemplateType::SlotInsert(key),
+        );
+        let ExpressionOperationView::Template(template) = expressions
+            .view_owned(expression)
+            .expect("initializer")
+            .operation()
+        else {
+            panic!("expected insert");
+        };
+        let reference = template.tir_reference;
+        store.remember_insert_contract(reference.root, original);
+        (expression, reference)
+    };
+    let meter = constants.execution_meter();
+    let scratch = checks.len() * size_of::<CheckSite>();
+    let retained = scratch + size_of::<[usize; 2]>();
+    let peak = scratch + retained;
+    meter.borrow_mut().limits.max_total_memory_bytes = peak - 1;
+    {
+        let store = scope.template_ir_store.borrow();
+        let view = TirView::new(&store, reference.root, reference.phase, reference.context)
+            .expect("insert view");
+        let context = TirFoldContext::new(&mut strings, &mut expressions, &mut constants, None, 8);
+        assert!(matches!(
+            insert_checks::project(&view, &context),
+            Err(TemplateError::Budget(exhaustion)) if exhaustion.category == ConstBudgetCategory::Memory
+        ));
+    }
+    assert_eq!(meter.borrow().retained_memory_bytes, 0);
+
+    meter.borrow_mut().limits.max_total_memory_bytes = peak;
+    let types = TypeEnvironment::new();
+    let mut bind = || {
+        resolve_const_expression_content(
+            expression.id(),
+            &mut expressions,
+            &mut constants,
+            &types,
+            &scope,
+            &mut strings,
+        )
+        .expect("alias with no allowance for another check range")
+    };
+    let first = bind();
+    meter.borrow_mut().limits.max_total_memory_bytes = retained;
+    let second = bind();
+    assert_eq!(meter.borrow().retained_memory_bytes, retained);
+
+    let [first, second] = [first, second].map(|value| {
+        let Some(ConstValuePayload::Template { template, .. }) = constants.payload(value) else {
+            panic!("alias should publish as an insert");
+        };
+        assert!(Arc::ptr_eq(&checks, &template.pattern().checks));
+        &template.sites().expect("parallel check sites").checks
+    });
+    assert!(Arc::ptr_eq(first, second));
+    assert_eq!(first.len(), checks.len());
+    assert!(
+        first
+            .iter()
+            .all(|site| site.span.is_none() && site.owner.is_none())
+    );
+}
+
+#[test]
+fn template_occurrence_copies_boxed_sites_but_shares_immutable_insert_ranges() {
+    use crate::compiler_frontend::ast::const_values::store::StoredConstTemplate;
+    use crate::compiler_frontend::ast::templates::template::SlotKey;
+    use crate::compiler_frontend::datatypes::ids::TypeId;
+    use crate::compiler_frontend::folded_template::{
+        ConstTemplatePattern, InsertCheck, LocalLeaves, LocalTemplateSites, SlotDeclaration,
+        SlotReceiver, TemplateOccurrenceSite, TemplateOutput, TemplatePatternKind,
         TemplateReceiverSite,
     };
     use crate::compiler_frontend::source::FrozenIdentityHandle;
 
     let pattern = Box::new(ConstTemplatePattern {
-        kind: TemplatePatternKind::Wrapper,
+        kind: TemplatePatternKind::SlotInsert(SlotKey::Default),
         output: TemplateOutput::Text,
-        receivers: Vec::new(),
+        receivers: vec![SlotReceiver {
+            key: SlotKey::Default,
+            output: TemplateOutput::Text,
+            consumes_value: false,
+            replay_condition: None,
+            value: None,
+        }],
+        declarations: vec![
+            SlotDeclaration::Guard {
+                receiver: 0,
+                fixed: None,
+            },
+            SlotDeclaration::EndGuard,
+        ],
+        checks: [InsertCheck::Raw].into(),
         pieces: Vec::new(),
         formatted_insert: false,
         folded_provenance: Default::default(),
     });
-    let receivers = vec![
-        TemplateReceiverSite {
-            span: None,
-            owner: None,
-        },
-        TemplateReceiverSite {
-            span: None,
-            owner: None,
-        },
-    ]
+    let receivers = vec![TemplateReceiverSite {
+        default: None,
+        span: None,
+        owner: None,
+    }]
     .into_boxed_slice();
     let sites = Box::new(LocalTemplateSites {
         declaration: None,
+        declarations: vec![
+            TemplateOccurrenceSite {
+                span: None,
+                owner: None,
+            },
+            TemplateOccurrenceSite {
+                span: None,
+                owner: None,
+            },
+        ]
+        .into_boxed_slice(),
+        checks: [TemplateOccurrenceSite {
+            span: None,
+            owner: None,
+        }]
+        .into(),
         receivers,
         owner: None,
     });
     let sites_bytes = std::mem::size_of::<LocalTemplateSites>()
-        + 2 * std::mem::size_of::<TemplateReceiverSite<Option<FrozenIdentityHandle>>>();
+        + std::mem::size_of::<TemplateReceiverSite<Option<FrozenIdentityHandle>>>()
+        + 2 * std::mem::size_of::<TemplateOccurrenceSite<Option<FrozenIdentityHandle>>>();
     let with_sites = ConstValuePayload::Template {
         template: StoredConstTemplate::Portable {
             pattern: pattern.clone(),
@@ -746,7 +1140,20 @@ fn template_occurrence_allocation_charges_boxed_sites_and_receiver_slice() {
         },
         folded: None,
     };
-    let pattern_bytes = std::mem::size_of_val(pattern.as_ref()) + pattern.cloned_allocation_bytes();
+    let pattern_bytes = std::mem::size_of::<ConstTemplatePattern<LocalLeaves>>()
+        + std::mem::size_of::<SlotReceiver<LocalLeaves>>()
+        + 2 * std::mem::size_of::<SlotDeclaration<TypeId>>();
+    let copy = with_sites.clone();
+    let ranges = |payload: &ConstValuePayload| {
+        let ConstValuePayload::Template { template, .. } = payload else {
+            unreachable!()
+        };
+        (
+            template.pattern().checks.as_ptr(),
+            template.sites().unwrap().checks.as_ptr(),
+        )
+    };
+    assert_eq!(ranges(&copy), ranges(&with_sites));
     assert_eq!(
         occurrence_payload_allocation(&with_sites),
         (pattern_bytes + sites_bytes, 0)

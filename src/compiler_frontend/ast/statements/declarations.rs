@@ -882,7 +882,11 @@ pub fn resolve_declaration_syntax(
             )
             .with_mismatch_context(TypeMismatchContext::Declaration);
             if declaration_syntax.binding_mode.is_compile_time() && config_contract.is_none() {
-                input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
+                input.stored_template_use = if declared_type_id.is_some() {
+                    StoredTemplateUse::ANNOTATED_CONSTANT_INITIALIZER
+                } else {
+                    StoredTemplateUse::CONSTANT_COMPOSITION
+                };
             }
             let required_initializer =
                 constant_header || declaration_syntax.binding_mode.is_compile_time();

@@ -14,8 +14,8 @@ use crate::compiler_frontend::ast::const_values::const_execution::{
     standalone_template_budget,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId, ConstValueMetadata,
-    ConstValuePayload, ConstValueStore, ConstValueStoreError,
+    ConstMemoryCharge, ConstStringPiece, ConstStringValue, ConstTemplateValue, ConstValueId,
+    ConstValueMetadata, ConstValuePayload, ConstValueStore, ConstValueStoreError,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionConstructionFailure, ExpressionOperationView,
@@ -23,12 +23,13 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotKey, Template, TemplateConstValueKind, TemplateType,
+    Template, TemplateConstValueKind, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateFoldBinding;
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission, TirFoldContext,
 };
+use crate::compiler_frontend::ast::templates::tir::insert_checks::{self, InsertChecks};
 use crate::compiler_frontend::ast::templates::tir::{
     CapacityProofMode, ConstructionOutput, FoldedConstTemplatePiece, SlotValueContract,
     TemplateIrNodeKind, TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome,
@@ -46,11 +47,12 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver, SlotValue,
-    TemplateLoopBindings, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
-    TemplateSlot,
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotDefaultKind, SlotReceiver,
+    SlotReceiverDefault, SlotReceiverValue, SlotValue, TemplateLoopBindings,
+    TemplateOccurrenceSite, TemplatePatternKind, TemplatePiece, TemplateReceiverSite,
+    TemplateSites, TemplateSlot,
 };
-use crate::compiler_frontend::folded_value::resolve_const_value;
+use crate::compiler_frontend::folded_value::{resolve_const_value, resolve_const_value_charged};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -62,17 +64,34 @@ use rustc_hash::{FxHashMap, FxHashSet};
 ///       scalar/provenance result needed by the compact constant store.
 /// WHY: store construction must consume this result instead of preparing and folding the same
 ///       TIR view a second time.
-#[derive(Clone)]
 pub(crate) struct ProjectedConstTemplateValue {
     pub(crate) kind: TemplateConstValueKind,
     pub(crate) pattern: Option<ConstTemplatePattern<LocalLeaves>>,
     /// Present with `pattern`.
     pub(crate) sites: Option<Box<LocalTemplateSites>>,
+    check_charge: Option<ConstMemoryCharge>,
     pub(crate) local: Option<(ConstructionOutput, std::rc::Rc<TirSlotSchema>)>,
     pub(crate) folded: Option<ConstStringValue>,
     /// Occurrence-only emission fact, never part of the stored value.
     skipped_inline: bool,
     pub(crate) provenance: SyntheticInterfaceProvenance,
+}
+
+impl ProjectedConstTemplateValue {
+    fn take_ingestion_occurrence(&mut self) -> Self {
+        // Repeated occurrences share immutable ranges. Only the first row can
+        // take responsibility for their new backing.
+        Self {
+            kind: self.kind,
+            pattern: self.pattern.clone(),
+            sites: self.sites.clone(),
+            check_charge: self.check_charge.take(),
+            local: self.local.clone(),
+            folded: self.folded.clone(),
+            skipped_inline: self.skipped_inline,
+            provenance: self.provenance.clone(),
+        }
+    }
 }
 
 /// Collect templates in authored order and return the first authored operation that content
@@ -184,21 +203,44 @@ pub(crate) fn resolve_const_expression_content(
         )?;
         projections.insert(identity, projected);
     }
-    constants.ingest_view(
-        builder.view(root)?,
-        type_environment,
-        strings,
-        &mut |template| {
+    let initializer = builder.view(root)?;
+    let direct = matches!(
+        initializer.operation(),
+        ExpressionOperationView::Template(_)
+    );
+
+    let content =
+        constants.ingest_view(initializer, type_environment, strings, &mut |template| {
             let identity = const_template_view(template, &store)?.identity();
-            let projected = projections.get(&identity).ok_or_else(|| {
+            let projected = if direct {
+                projections.remove(&identity)
+            } else {
+                projections
+                    .get_mut(&identity)
+                    .map(ProjectedConstTemplateValue::take_ingestion_occurrence)
+            }
+            .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::ConstantEvaluation,
                     "Constant ingestion has no exact-view template projection.",
                 )
             })?;
-            const_template_value_from_projection(projected.clone(), template)
-        },
-    )
+            const_template_value_from_projection(projected, template)
+        })?;
+
+    drop(store);
+    // A local name may keep its authored initializer instead of rebuilding a
+    // reference. Both forms consult the same committed contract at routing.
+    if let Some(ConstValuePayload::Template { template, .. }) = constants.payload(content)
+        && !template.pattern().checks.is_empty()
+        && let ExpressionOperationView::Template(local) = builder.view(root)?.operation()
+    {
+        scope
+            .template_ir_store
+            .borrow_mut()
+            .remember_insert_contract(local.tir_reference.root, content);
+    }
+    Ok(content)
 }
 
 /// Named completed values read the folded binding. Structural templates retain authored TIR
@@ -258,6 +300,7 @@ pub(crate) fn const_template_value_from_projection(
             },
             pattern: Box::new(pattern),
             sites,
+            check_charge: projected.check_charge,
             provenance: projected.provenance,
         });
     }
@@ -300,6 +343,7 @@ pub(crate) fn const_template_value_from_projection(
             Ok(ConstTemplateValue::Portable {
                 template: Box::new(pattern),
                 sites,
+                check_charge: projected.check_charge,
                 kind: ConstValueKind::TemplateWrapper,
                 folded: Some(folded),
                 provenance: projected.provenance,
@@ -311,6 +355,7 @@ pub(crate) fn const_template_value_from_projection(
         TemplateConstValueKind::SlotInsertHelper => Ok(ConstTemplateValue::Portable {
             template: Box::new(pattern),
             sites,
+            check_charge: projected.check_charge,
             kind: ConstValueKind::SlotInsertTemplate,
             folded: None,
             provenance: projected.provenance,
@@ -428,6 +473,7 @@ pub(crate) fn complete_initializer_template(
         context.bindings.extend_from_slice(captures);
         context.template_output_limits = Some(limits);
         context.template_work = Some(work);
+        let (checks, check_charge) = insert_checks::project(&view, &context)?;
         let mut pattern =
             fold_prepared_const_template_pattern(preparation, view.clone(), &mut context)?;
         // Publication records each selected ordered run's constant in authored order.
@@ -436,8 +482,10 @@ pub(crate) fn complete_initializer_template(
         let mut published_runs = Vec::new();
         let (published, sites) = assemble_const_template_pattern(
             &view,
+            checks,
             &mut pattern.pieces,
             &mut context,
+            &mut pattern.provenance,
             None,
             Some(&mut published_runs),
         )?;
@@ -460,6 +508,10 @@ pub(crate) fn complete_initializer_template(
         )?;
         // The rebuilt root keeps the authored receiving contract, including guard ancestry
         // whose only occurrence the fold selected away.
+        if !schema.declarations.is_empty() {
+            store
+                .set_slot_declarations(template.tir_reference.root, schema.declarations.as_slice());
+        }
         store.remember_completed_slot_schema(template.tir_reference, std::rc::Rc::clone(&schema));
         // The selected pattern, including its defaults, owns the declaration
         // proof. Applications prove their own routed output after composition.
@@ -496,6 +548,7 @@ pub(crate) fn complete_initializer_template(
                 kind: ConstValueKind::TemplateWrapper,
                 pattern: Box::new(published),
                 sites,
+                check_charge,
                 // The completed expression already carries the pattern's dependencies.
                 provenance: SyntheticInterfaceProvenance::empty(),
             },
@@ -628,6 +681,7 @@ fn project_prepared_const_template_with_types(
             kind,
             pattern: None,
             sites: None,
+            check_charge: None,
             local: None,
             folded: None,
             skipped_inline: false,
@@ -659,6 +713,7 @@ fn project_prepared_const_template_with_types(
             kind,
             sites: Some(projected.sites),
             pattern: Some(projected.template),
+            check_charge: projected.check_charge,
             local: Some(local),
             folded: None,
             skipped_inline: false,
@@ -696,6 +751,7 @@ fn project_prepared_const_template_with_types(
             kind,
             pattern: None,
             sites: None,
+            check_charge: None,
             local: None,
             folded: Some(folded),
             skipped_inline,
@@ -727,6 +783,7 @@ fn project_prepared_const_template_with_types(
         kind,
         pattern: Some(projected.template),
         sites: Some(projected.sites),
+        check_charge: projected.check_charge,
         local: None,
         folded,
         skipped_inline: false,
@@ -740,12 +797,15 @@ fn project_const_template_view(
     fold_context: &mut TirFoldContext<'_>,
     keeps_folded_string: bool,
 ) -> Result<ProjectedTemplateView, ConstValueStoreError> {
+    let (checks, check_charge) = insert_checks::project(&view, fold_context)?;
     let mut pattern = fold_prepared_const_template_pattern(prepared, view.clone(), fold_context)?;
     let mut folded_provenance = SyntheticInterfaceProvenance::empty();
     let (template, sites) = assemble_const_template_pattern(
         &view,
+        checks,
         &mut pattern.pieces,
         fold_context,
+        &mut pattern.provenance,
         keeps_folded_string.then_some(&mut folded_provenance),
         None,
     )?;
@@ -756,6 +816,7 @@ fn project_const_template_view(
             ..template
         },
         sites,
+        check_charge,
         emission: pattern.emission,
         provenance: pattern.provenance,
     })
@@ -772,8 +833,10 @@ fn project_const_template_view(
 ///      so its local TIR rebuild can reuse the id instead of publishing the run again.
 fn assemble_const_template_pattern(
     view: &TirView<'_>,
+    checks: InsertChecks,
     pieces: &mut [FoldedConstTemplatePiece],
     fold_context: &mut TirFoldContext<'_>,
+    provenance: &mut SyntheticInterfaceProvenance,
     folded_provenance: Option<&mut SyntheticInterfaceProvenance>,
     published_runs: Option<&mut Vec<ConstValueId>>,
 ) -> Result<(ConstTemplatePattern<LocalLeaves>, Box<LocalTemplateSites>), ConstValueStoreError> {
@@ -812,13 +875,75 @@ fn assemble_const_template_pattern(
     let site_owners = view.store().site_owners();
     // Each receiver keeps its own owner, so composing a local declaration with an imported
     // wrapper still labels the imported slot in downstream diagnostics.
+    use crate::compiler_frontend::ast::templates::tir::TirSlotDeclaration as Authored;
+    use crate::compiler_frontend::folded_template::SlotDeclaration;
+    let indices: FxHashMap<_, _> = receivers
+        .iter()
+        .enumerate()
+        .map(|(i, (key, _))| (*key, i))
+        .collect();
+    let mut declarations = Vec::with_capacity(schema.declarations.len());
+    let mut locations = Vec::with_capacity(schema.declarations.len());
+    for &event in &schema.declarations {
+        let (declaration, site) = match event {
+            Authored::Guard {
+                key,
+                receiver,
+                inherited,
+            } => (
+                SlotDeclaration::Guard {
+                    receiver: indices[&key],
+                    fixed: (!inherited).then(|| receiver.output.pattern_output()),
+                },
+                receiver.site(),
+            ),
+            Authored::Read {
+                fallback,
+                key,
+                receiver,
+                inherited,
+            } => (
+                SlotDeclaration::Read {
+                    fallback: fallback.map(ConstructionOutput::pattern_output),
+                    receiver: indices[&key],
+                    inherited,
+                    declares_default: receiver
+                        .value()
+                        .is_some_and(|value| value.default.is_some_and(|d| !d.implied)),
+                },
+                receiver.site(),
+            ),
+            Authored::EndGuard => (
+                SlotDeclaration::EndGuard,
+                TemplateSite {
+                    span: None,
+                    owner: None,
+                },
+            ),
+        };
+        declarations.push(declaration);
+        locations.push(TemplateOccurrenceSite {
+            span: site.span,
+            owner: site.owner.map(|owner| site_owners.handle(owner)),
+        });
+    }
     let sites = Box::new(TemplateSites {
         declaration: declaration.span,
+        checks: checks.sites,
+        declarations: locations.into_boxed_slice(),
         receivers: receivers
             .iter()
             .map(|(_, receiving)| {
                 let site = receiving.site();
                 TemplateReceiverSite {
+                    default: receiving
+                        .value()
+                        .and_then(|v| v.default)
+                        .filter(|d| !d.implied)
+                        .map(|d| TemplateOccurrenceSite {
+                            span: d.site.span,
+                            owner: d.site.owner.map(|owner| site_owners.handle(owner)),
+                        }),
                     span: site.span,
                     owner: site.owner.map(|owner| site_owners.handle(owner)),
                 }
@@ -830,25 +955,30 @@ fn assemble_const_template_pattern(
         view,
         fold_context,
         published_runs,
-        schema: &schema,
-        published_defaults: FxHashSet::default(),
     };
     let pieces = projection.pieces(pieces, output, folded_provenance)?;
     let formatted_insert =
         matches!(kind, TemplatePatternKind::SlotInsert(_)) && template.supplies_formatted_text();
     let pattern = ConstTemplatePattern {
         kind,
+        checks: checks.checks,
         output: output.pattern_output(),
+        declarations,
         receivers: receivers
             .into_iter()
-            .map(|(key, receiving)| SlotReceiver {
-                replay_condition: schema.receiver_replay_condition(&key),
-                key,
-                output: receiving.output.pattern_output(),
-                consumes_value: receiving.consumes_value(),
-                value: receiving.value().map(SlotValueContract::published),
+            .map(|(key, receiving)| {
+                Ok(SlotReceiver {
+                    replay_condition: schema.receiver_replay_condition(&key),
+                    key,
+                    output: receiving.output.pattern_output(),
+                    consumes_value: receiving.consumes_value(),
+                    value: receiving
+                        .value()
+                        .map(|value| projection.receiver_value(value, provenance))
+                        .transpose()?,
+                })
             })
-            .collect(),
+            .collect::<Result<_, ConstValueStoreError>>()?,
         pieces,
         formatted_insert,
         folded_provenance: SyntheticInterfaceProvenance::empty(),
@@ -865,6 +995,7 @@ fn assemble_const_template_pattern(
 struct ProjectedTemplateView {
     template: ConstTemplatePattern<LocalLeaves>,
     sites: Box<LocalTemplateSites>,
+    check_charge: Option<ConstMemoryCharge>,
     emission: TemplateEmission,
     provenance: SyntheticInterfaceProvenance,
 }
@@ -881,9 +1012,6 @@ struct PatternProjection<'p, 'v, 'f, 'c> {
     fold_context: &'f mut TirFoldContext<'c>,
     /// Ordered run ids recorded in traversal order for local TIR rebuild.
     published_runs: Option<&'p mut Vec<ConstValueId>>,
-    schema: &'p TirSlotSchema,
-    /// Value keys whose shared default an earlier read already carries.
-    published_defaults: FxHashSet<SlotKey>,
 }
 
 impl PatternProjection<'_, '_, '_, '_> {
@@ -934,19 +1062,25 @@ impl PatternProjection<'_, '_, '_, '_> {
                         )
                         .into());
                     };
-                    let fallback = self.schema.fallback(&placeholder.key, placeholder.default);
-                    let mut default = self.slot_default(fallback)?;
+                    // Only collecting slots own an occurrence default. The folded
+                    // companion depends on what actually rendered, not hidden reads.
+                    let default = if placeholder.parameter.is_none()
+                        || *selected_default && folded_provenance.is_some()
+                    {
+                        placeholder
+                            .default
+                            .map(|id| self.slot_default(id))
+                            .transpose()?
+                    } else {
+                        None
+                    };
                     if *selected_default
                         && let Some(folded_provenance) = folded_provenance.as_deref_mut()
                         && let Some(default) = &default
                     {
                         folded_provenance.merge(&default.provenance);
                     }
-                    if placeholder.parameter.is_some()
-                        && !self.published_defaults.insert(placeholder.key)
-                    {
-                        default = None;
-                    }
+                    let default = default.filter(|_| placeholder.parameter.is_none());
                     projected.push(TemplatePiece::Slot(TemplateSlot {
                         key: placeholder.key,
                         default,
@@ -1139,32 +1273,66 @@ impl PatternProjection<'_, '_, '_, '_> {
     }
 
     /// Projects one stored default with its structural provenance.
+    fn receiver_value(
+        &self,
+        contract: &SlotValueContract,
+        provenance: &mut SyntheticInterfaceProvenance,
+    ) -> Result<SlotReceiverValue<LocalLeaves>, ConstValueStoreError> {
+        let default = if let Some(default) = contract.default {
+            let limits = self.fold_context.template_output_limits.as_ref();
+            let charge = |bytes| -> Result<(), ConstValueStoreError> {
+                if let Some(limits) = limits {
+                    limits.charge_bytes(bytes)?;
+                }
+                Ok(())
+            };
+            let (_, _, facts) =
+                resolve_const_value_charged(self.fold_context.const_values, default.value, charge)?;
+            if !facts.is_subset_of(provenance) {
+                charge(provenance.union_allocation_bytes(&facts))?;
+                provenance.merge(&facts);
+            }
+            charge(std::mem::size_of::<SlotReceiverDefault<LocalLeaves>>())?;
+            let kind = match default.author {
+                Some(author) => SlotDefaultKind::Authored(self.view.store().default_origin(author)),
+                None if default.implied => SlotDefaultKind::Implied,
+                None => SlotDefaultKind::Local,
+            };
+            Some(Box::new(SlotReceiverDefault {
+                value: default.value,
+                provenance: facts,
+                kind,
+            }))
+        } else {
+            None
+        };
+        Ok(SlotReceiverValue {
+            type_id: contract.type_id,
+            body: contract.body.map(ConstructionOutput::pattern_output),
+            default,
+        })
+    }
+
     fn slot_default(
         &self,
-        default: Option<ConstValueId>,
-    ) -> Result<Option<SlotValue<LocalLeaves>>, ConstValueStoreError> {
-        Ok(match default {
-            Some(value) => {
-                let (_, _, provenance) =
-                    resolve_const_value(&*self.fold_context.const_values, value)?;
-                let type_id = self
-                    .fold_context
-                    .const_values
-                    .metadata(value)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::ConstantEvaluation,
-                            "A slot fallback lost its constant metadata.",
-                        )
-                    })?
-                    .type_id;
-                Some(SlotValue {
-                    type_id,
-                    value,
-                    provenance,
-                })
-            }
-            None => None,
+        value: ConstValueId,
+    ) -> Result<SlotValue<LocalLeaves>, ConstValueStoreError> {
+        let (_, _, provenance) = resolve_const_value(&*self.fold_context.const_values, value)?;
+        let type_id = self
+            .fold_context
+            .const_values
+            .metadata(value)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "A slot fallback lost its constant metadata.",
+                )
+            })?
+            .type_id;
+        Ok(SlotValue {
+            type_id,
+            value,
+            provenance,
         })
     }
 }

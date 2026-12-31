@@ -449,7 +449,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         const_values: &const_values,
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("declaration-centric draft builds for all categories")
     .draft;
 
@@ -631,7 +631,7 @@ fn builder_attaches_const_receiver_without_a_runtime_origin() {
         const_values: &ConstValueStore::default(),
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("draft with receiver method builds");
     assert!(built.function_origin_seeds.is_empty());
     let draft = built.draft;
@@ -744,7 +744,7 @@ fn projects_never_function_and_receiver_method_contracts() {
         const_values: &ConstValueStore::default(),
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("draft with Never function and method builds")
     .draft;
 
@@ -968,7 +968,7 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         const_values: &ConstValueStore::default(),
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("generic receiver path should build");
 
     assert!(
@@ -1050,7 +1050,7 @@ fn module_origin_survives_empty_public_surface() {
         const_values: &ConstValueStore::default(),
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("empty-surface draft builds")
     .draft;
 
@@ -1256,7 +1256,7 @@ fn free_function_retains_folded_parameter_defaults_in_authored_order() {
         const_values: &fixtures.constants,
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("draft with function defaults should build")
     .draft;
 
@@ -1406,7 +1406,7 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
         const_values: &fixtures.constants,
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("draft with struct field defaults should build")
     .draft;
 
@@ -1568,7 +1568,7 @@ fn custom_common_and_payload_defaults_are_published() {
         const_values: &fixtures.constants,
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("draft with choice should build")
     .draft;
 
@@ -1716,7 +1716,7 @@ fn receiver_method_retains_folded_parameter_defaults() {
         const_values: &fixtures.constants,
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("draft with receiver method defaults should build")
     .draft;
 

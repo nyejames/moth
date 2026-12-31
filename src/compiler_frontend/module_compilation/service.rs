@@ -74,7 +74,7 @@ use crate::compiler_frontend::public_interface::{
     PublicInterfaceDraftBuildFailure, PublicInterfaceDraftBuilder,
     PublicInterfaceDraftBuilderInput, PublicSemanticInterface, SourceProviderDependencySet,
     build_direct_export_seed, build_public_source_nominal_origin_index,
-    build_public_source_trait_origin_index,
+    build_public_source_trait_origin_index, validate_public_constant_origins,
 };
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, OriginFunctionId, OriginTypeId, StableModuleOriginIdentity,
@@ -509,6 +509,18 @@ fn run_semantic_stages(
         }
         facade_seeds.push((role, surface_root_file_id, seed));
     }
+    if let Err(diagnostic) = validate_public_constant_origins(
+        facade_seeds.iter().map(|(_, _, seed)| seed),
+        &sorted.headers,
+        &compiler.path_fork,
+    ) {
+        return Err(PreparedFailure::capture_diagnosed(
+            diagnostic.into(),
+            compiler.string_table.take_for_handoff(),
+            None,
+            None,
+        ));
+    }
 
     // Build the transient expanded public source-nominal origin index before `sorted`
     // moves into AST construction. Each origin is derived from the header's retained
@@ -703,6 +715,8 @@ fn run_semantic_stages(
     }
 
     let mut surface_builds = Vec::with_capacity(surface_specs.len());
+    // Both facades publish from one immutable store with the same nominal origins.
+    let mut template_ranges = Default::default();
     for (surface_role, seed, projection_input) in surface_specs {
         let build_result = timed_stage_attributed!(
             crate::timing::TimingMetric::FrontendPublicInterfaceProject,
@@ -722,7 +736,7 @@ fn run_semantic_stages(
                 const_values: &module_ast.const_values,
                 module_resources: Some(&module_resource_table),
             })
-            .build(),
+            .build(&mut template_ranges),
         );
         let build = match build_result {
             Ok(result) => result,
@@ -745,6 +759,7 @@ fn run_semantic_stages(
         };
         surface_builds.push((surface_role, build));
     }
+    drop(template_ranges);
     let public_origins_by_path = {
         let mut origins = FxHashMap::default();
         for (_, build) in &surface_builds {

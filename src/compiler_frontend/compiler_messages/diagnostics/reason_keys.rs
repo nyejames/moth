@@ -813,6 +813,7 @@ define_stable_reason_keys! {
         &InvalidDeclarationCode::ConstFunctionUnsupportedParameter => "invalid_declaration.const_function_unsupported_parameter",
         &InvalidDeclarationCode::ConstFunctionCannotReturnError => "invalid_declaration.const_function_cannot_return_error",
         &InvalidDeclarationCode::ConstFunctionCannotReturnNever => "invalid_declaration.const_function_cannot_return_never",
+        &InvalidDeclarationCode::DuplicatePublicConstantOrigin => "invalid_declaration.duplicate_public_constant_origin",
     },
 
 

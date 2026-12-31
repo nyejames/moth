@@ -1533,6 +1533,7 @@ pub enum InvalidDeclarationReason {
     ConstFunctionUnsupportedParameter { parameter_name: StringId },
     ConstFunctionCannotReturnError,
     ConstFunctionCannotReturnNever,
+    DuplicatePublicConstantOrigin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

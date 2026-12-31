@@ -8,6 +8,8 @@
 @parts framed
 @parts applied
 @parts gated
+@parts passthrough
+@parts optional_insert
 
 own_wrap #= [:<[from side][from value][from side]>]
 own_digits #[I32] = [:[0][from value][9]]
@@ -20,12 +22,25 @@ own_frame #[I32] = [:[1][from][2]]
 own_framed #[I32] = [in value:[own_frame, loop 0 to 2:[from number I32?]]]
 own_applied #[I32] = [in value:[own_frame:[from number I32?]]]
 own_gated #[I32] = [in value:[own_frame:[if from number:[7]]]]
+own_passthrough #[I32] = [:[from value]]
+own_optional_insert #[I32] = [in value:[if from number I32? is |present|:[present]]]
 
 -- Each pair of lines renders the local declarations, then the same imported declarations.
 [:local=[[own_wrap:[own_whole]]:[in number, 5]]|[[own_wrap:[own_mixed]]:[in number, 5]]|[[own_wrap:[own_direct]]:[in number, 5]]|[[own_wrap:[own_word]]:[in text, "W"]]|[[own_wrap:[own_joined]]:[in number, 5]]|[[own_wrap:[own_whole]]:]|[[own_wrap:[own_direct]]:]|[loop [[own_digits:[own_mixed]]:[in number, 5]] |n|:([n])]|[loop [[own_digits:[own_framed]]:[in number, 5]] |n|:([n])].]
 [:imported=[[wrap:[whole]]:[in number, 5]]|[[wrap:[mixed]]:[in number, 5]]|[[wrap:[direct]]:[in number, 5]]|[[wrap:[word]]:[in text, "W"]]|[[wrap:[joined]]:[in number, 5]]|[[wrap:[whole]]:]|[[wrap:[direct]]:]|[loop [[digits:[mixed]]:[in number, 5]] |n|:([n])]|[loop [[digits:[framed]]:[in number, 5]] |n|:([n])].]
 [:local=[loop [[own_digits:[own_applied]]:[in number, 5]] |n|:([n])]|[loop [[own_digits:[own_applied]]:] |n|:([n])]|[loop [[own_digits:[own_gated]]:[in number, 5]] |n|:([n])]|[loop [[own_digits:[own_gated]]:] |n|:([n])].]
 [:imported=[loop [[digits:[applied]]:[in number, 5]] |n|:([n])]|[loop [[digits:[applied]]:] |n|:([n])]|[loop [[digits:[gated]]:[in number, 5]] |n|:([n])]|[loop [[digits:[gated]]:] |n|:([n])].]
+
+-- Forward the conditional insert's result through a second collecting application.
+own_present #[I32] = [own_passthrough:[in value:[[own_passthrough:[own_optional_insert]]:[in number, 4]]]]
+own_omitted #[I32] = [own_passthrough:[in value:[[own_passthrough:[own_optional_insert]]:]]]
+own_absent #[I32] = [own_passthrough:[in value:[[own_passthrough:[own_optional_insert]]:[in number, none]]]]
+imported_present #[I32] = [passthrough:[in value:[[passthrough:[optional_insert]]:[in number, 4]]]]
+imported_omitted #[I32] = [passthrough:[in value:[[passthrough:[optional_insert]]:]]]
+imported_absent #[I32] = [passthrough:[in value:[[passthrough:[optional_insert]]:[in number, none]]]]
+
+[:nested-local-const=([loop own_present |n|:{[n]}]|[loop own_omitted |n|:{[n]}]|[loop own_absent |n|:{[n]}])]
+[:nested-imported-const=([loop imported_present |n|:{[n]}]|[loop imported_omitted |n|:{[n]}]|[loop imported_absent |n|:{[n]}])]
 
 note {seen ~I32, text String -> String:
     ~seen += 1
@@ -54,7 +69,25 @@ imported_effects {value I32? -> String:
     return [:[text]/[seen]]
 }
 
+local_nested {
+    value I32? -> String
+:
+    result [I32] = [own_passthrough:[in value:[[own_passthrough:[own_optional_insert]]:[in number, value]]]]
+    return [:[loop result |n|:{[n]}]]
+}
+
+imported_nested {
+    value I32? -> String
+:
+    result [I32] = [passthrough:[in value:[[passthrough:[optional_insert]]:[in number, value]]]]
+    return [:[loop result |n|:{[n]}]]
+}
+
 $runtime
 [:local=[local_reads(5, "W")]|[local_reads(none, none)]|[local_effects(5)]|[local_effects(none)].]
 $runtime
 [:imported=[imported_reads(5, "W")]|[imported_reads(none, none)]|[imported_effects(5)]|[imported_effects(none)].]
+$runtime
+[:nested-local-runtime=([local_nested(4)]|[local_nested(none)])]
+$runtime
+[:nested-imported-runtime=([imported_nested(4)]|[imported_nested(none)])]

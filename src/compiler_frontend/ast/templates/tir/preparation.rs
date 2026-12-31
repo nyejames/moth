@@ -546,6 +546,16 @@ impl PreparationWalk<'_> {
                 self.prepared_sources.insert(source, source_facts);
             }
             facts.merge(self.walk_node(root, view, loop_binding_paths, &node_role)?);
+            // An authored guard may have no executable node after publication.
+            // It still keeps the result open until its receiving application.
+            if node_role.active_slot_plan.is_none()
+                && let Some(events) = store.slot_declarations(template_id)
+            {
+                facts.has_unresolved_slots = true;
+                facts.has_unfilled_slots |= events
+                    .iter()
+                    .any(|event| matches!(event, super::TirSlotDeclaration::Guard { .. }));
+            }
             for source in sources {
                 self.prepared_sources.remove(source);
             }

@@ -3,6 +3,7 @@
 //! The argument owner completes the values first. Only then can the site publish a closed
 //! nominal definition, shared by constant folding, projection and runtime materialisation.
 
+use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueField, ConstValueMetadata, ConstValuePayload, ConstValueStore,
@@ -17,7 +18,6 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
-use crate::compiler_frontend::ast::{LiteralDomain, ScopeContext};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticToken;
@@ -25,9 +25,7 @@ use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
-use crate::compiler_frontend::semantic_identity::{
-    ConstSiteOrigin, ConstSiteOwner, OriginConstantId, OriginDeclarationId, OriginTypeId,
-};
+use crate::compiler_frontend::semantic_identity::{ConstSiteOrigin, OriginTypeId};
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
 };
@@ -186,40 +184,9 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
             },
             record_span,
         );
-        let owner = match context
-            .file_value_resolution
-            .as_ref()
-            .and_then(|services| services.literal_domain.as_ref())
+        if let Some(owner) =
+            context.const_site_owner(record_span, constant_owner, path_fork, string_table)?
         {
-            Some(LiteralDomain::Source {
-                origins,
-                public_paths,
-            }) => {
-                let module = origins.origin_for(record_span.source())?;
-                let source = origins.owned_source_for(record_span.source())?;
-                constant_owner
-                    .and_then(|owner| path_fork.component(owner).map(|name| (owner, name)))
-                    .zip(module)
-                    .map(|((path, name), module)| {
-                        let name = string_table.resolve(name).to_owned();
-                        if let Some(source) = source.filter(|_| !public_paths.contains(&path)) {
-                            ConstSiteOwner::PrivateConstant {
-                                source: source.clone(),
-                                name,
-                            }
-                        } else {
-                            ConstSiteOwner::Declaration(OriginDeclarationId::Constant(
-                                OriginConstantId::new(module.clone(), name),
-                            ))
-                        }
-                    })
-            }
-            Some(LiteralDomain::Generated(identity)) => {
-                Some(ConstSiteOwner::GeneratedFunction(identity.as_ref().clone()))
-            }
-            None => None,
-        };
-        if let Some(owner) = owner {
             let origin = OriginTypeId::from_const_site(ConstSiteOrigin { owner, ordinal });
             types.register_canonical_identity(CanonicalTypeIdentity::SourceNominal(origin), id)?;
         }

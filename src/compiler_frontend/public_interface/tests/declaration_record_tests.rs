@@ -509,7 +509,7 @@ fn build_draft_with_constants(
         const_values: module_constants,
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .map(|result| result.draft.declarations)
 }
 
@@ -2048,7 +2048,7 @@ fn project_struct_with_receiver_method(
         const_values: &ConstValueStore::default(),
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .map(|result| result.draft.declarations)
     .expect("receiver-method projection should succeed");
 

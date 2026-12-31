@@ -6,7 +6,7 @@ gaps before the package expansion starts.
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Phase 2 in progress | `.mtf` outer-body Markdown cutover | Combined documentation qualification and remaining template correctness | Complete remaining Phase 2 template and publication controls before package qualification |
+| Phase 2 in progress | Application entry and nested optional captures | Remaining qualification and combined documentation checks | Check the remaining queue, representative page costs and target coverage before package activation |
 
 This is a compiler and builder prerequisite, not a package implementation
 plan. The [package inventory](packages/html.md) supplies the intended
@@ -130,21 +130,22 @@ fixed it. Root-cause fixes belong to the corresponding compiler owner.
 
 | Known issue | Required resolution before activation |
 | --- | --- |
-| [Imported body inserts skip checks on selected-away content](../../bug-reports.md#imported-body-inserts-skip-checks-on-content-that-control-flow-selected-away) | Local/imported parity for type checking, guard keys, nested slot loops and selected-away content without evaluating it. |
-| [An untyped slot in an annotated insert changes type once imported](../../bug-reports.md#an-untyped-slot-in-an-annotated-insert-changes-type-once-imported) | Agree the receiving type contract and preserve it through publication. Assert matching output and diagnostics. |
-| [Selected-away text supplies skip compile-time evaluation](../../bug-reports.md#selected-away-text-supplies-skip-compile-time-evaluation) | Resolve evaluation of unused text supplies against the once-per-supply and guard-only rules. Qualify consistent runtime and const behaviour, including mandatory validation. |
-| [An inline empty list supplies one empty item to an ordered String slot](../../bug-reports.md#an-inline-empty-list-supplies-one-empty-item-to-an-ordered-string-slot) | Fix silent wrong output. Empty list supplies no cell or row, explicit empty text supplies one. Cover head, body, named, local, imported and runtime forms. |
-| [A constant slot loop nested in an open application crashes in a function](../../bug-reports.md#a-constant-slot-loop-nested-in-an-open-application-crashes-in-a-function) | Remove the compiler bug and prove the expected nested output. |
-| [A constant refuses a nested slot loop which a function accepts](../../bug-reports.md#a-constant-refuses-a-nested-slot-loop-which-a-function-accepts) | Restore constant/runtime parity for nested captures and inserts. |
-| [An untyped const template refuses a loop over untyped numbers](../../bug-reports.md#an-untyped-const-template-refuses-a-loop-over-untyped-numbers) | Fix or qualify the receiver/inference contract and diagnostic. Exercise ordinary const template loops used for data-driven markup. |
+| [Stored insert checks](../../docs/templates/template-slots.mtf) | Preserve local/imported parity for skipped operands, guard keys and nested slot loops without evaluating skipped bodies. Export only contracts whose required types are public. |
+| [Annotated insert slots](../../docs/templates/template-slots.mtf) | Keep the declared inner slot type across imports. Check each emitted item against the immediate receiver and each omitted collecting fallback against its own receiving lane. |
+| [Text supplies](../../docs/templates/template-slots.mtf) | A selected application evaluates each consuming contribution once in caller order, even with no surviving read. Validate guard-only payloads without evaluating them. |
+| Empty lists and empty text | `template_whole_insert_argument` distinguishes zero items from one empty item across head, body, named, stored and imported arguments. |
+| Nested constant slot loops in functions | `slot_loop_local` checks the nested output rather than just successful compilation. |
+| Nested optional captures | `template_insert_forwards_optional_read` compares local and imported inserts in constants and functions, including omission and explicit `none`. |
+| Inferred numeric loops | Check folded members and numeric inference in `ordered_construction/inference.rs` alongside the literal table output. |
 
-Also reproduce the reported cross-import wrapper/insert failure (an imported
-wrapper rejects an immediate `[in style, flex]` contribution that works
-with the same declaration in its own file). The user's original
-`tmp/slots_bug` repro was not accessible at the inspected published
-revision. Obtain it when available or reconstruct the small
-local/imported comparison. Treat disagreement as a blocker even when other
-facade cases pass.
+The original `tmp/slots_bug` example uses a sibling file in the same module.
+Its `[from String]` declares a named slot, so the loose `Hello` has no
+receiver. The diagnostic points to `Hello` and the declaration, not to the
+style insert. Removing `Hello` or using `[from, String]` gives matching
+output across local, sibling and imported wrappers. Keep
+`template_type_named_slot_loose_rejected` and
+`template_wrapper_application_locations` as separate controls for the
+diagnostic and whole-value style routing.
 
 Check the following related bug reports for applicability to the accepted
 surface. If a case intersects it, fix it before activation and add a
@@ -152,16 +153,15 @@ regression at its owning layer. Otherwise record concrete evidence and the
 reason it is outside this scope. Do not move unrelated generic, map,
 fixed-capacity or memory research work into this plan:
 
-- [Receiver-dependent template operands need an operand draft](../../bug-reports.md#receiver-dependent-template-operands-need-an-operand-draft)
-  and [generic constructor arguments ignore a wrapper slot's receiving type](../../bug-reports.md#generic-constructor-arguments-ignore-a-wrapper-slots-receiving-type).
+- [Receiver-dependent template operands](../../bug-reports.md#receiver-dependent-template-operands-need-an-operand-draft).
   Check contextual typing of whole values, empty lists and ordinary
   numeric literals. No generic constructor API is required by Core HTML.
 - [Captured open wrappers keep no declaration sites](../../bug-reports.md#captured-open-wrappers-keep-no-declaration-sites).
   Check donor labels in re-export, projection and relevant frozen contexts.
-- [A const function skips the bound of a value slot nothing reads](../../bug-reports.md#a-const-function-skips-the-bound-of-a-value-slot-nothing-reads)
-  and [a splice inside a collection literal hides a loop's length](../../bug-reports.md#a-splice-inside-a-collection-literal-hides-a-loops-length).
-  Fixed-capacity slots are not part of the package inventory but must not
-  leak incorrect typing or bounds into its growable text inputs.
+- Keep the unread value bound and spliced loop length checks in
+  `ordered_construction/capacity.rs`. Fixed-capacity slots aren't part
+  of the package inventory but must not leak incorrect typing or bounds
+  into its growable text inputs.
 - [Runtime borrow validation slows sharply with nested ordered constructions](../../bug-reports.md#runtime-borrow-validation-slows-sharply-with-nested-ordered-constructions)
   and [repeated reads of a wide runtime template take longer during AST emission](../../bug-reports.md#repeated-reads-of-a-wide-runtime-template-take-longer-during-ast-emission).
   Measure representative increasingly wide and nested pages, including

@@ -11,9 +11,9 @@ diagnostic_codes = ["MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-
 code = "MOTH-RULE-0052"
 occurrence = 1
 reason = "invalid_template_slot.argument_type_mismatch"
-path = "input/@entry.moth"
-line = 9
-column = 20
+path = "input/lib/@mod.moth"
+line = 2
+column = 17
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0052"
@@ -27,9 +27,9 @@ column = 23
 code = "MOTH-RULE-0052"
 occurrence = 3
 reason = "invalid_template_slot.controlled_value"
-path = "input/@entry.moth"
-line = 15
-column = 22
+path = "input/lib/@mod.moth"
+line = 6
+column = 19
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0052"

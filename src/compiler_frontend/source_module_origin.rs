@@ -148,9 +148,18 @@ impl SourceModuleOriginTable {
                 continue;
             };
             let module_root = module_roots.module_root_for_file(path);
-            if let Some(module_root) = module_root.as_deref()
+            if module_root.as_deref() == Some(root) {
+                // A standalone facade exports its own constants and can also re-export
+                // same-directory helpers. Only the facade owns its selected root role.
+                if matches!(
+                    origin.role(),
+                    ModuleRootRole::Normal | ModuleRootRole::Support
+                ) && module_roots.root_role_for_file(path).is_none()
+                {
+                    *origin = origin.with_role(ModuleRootRole::Shared);
+                }
+            } else if let Some(module_root) = module_root.as_deref()
                 && let Ok(logical_module_path) = module_root.strip_prefix(root)
-                && !logical_module_path.as_os_str().is_empty()
             {
                 let role = [ModuleRootRole::Normal, ModuleRootRole::Support]
                     .into_iter()

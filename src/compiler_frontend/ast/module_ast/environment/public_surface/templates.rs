@@ -4,6 +4,7 @@ use super::{AstModuleEnvironmentBuilder, PublicSurfaceWalk, PublicTypeLeak};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValuePayload, StoredConstTemplate, try_visit_payload_children,
 };
+use crate::compiler_frontend::folded_template::TemplateContractSite;
 
 impl AstModuleEnvironmentBuilder<'_, '_> {
     /// Only folded values with a structural contract need to participate in the surface walk.
@@ -63,17 +64,28 @@ impl AstModuleEnvironmentBuilder<'_, '_> {
         template: &'a StoredConstTemplate,
         walk: &mut PublicSurfaceWalk<'_>,
     ) -> Option<PublicTypeLeak<'a>> {
-        let (type_id, receiver) = template.pattern().find_contract_type(|&type_id| {
+        let (type_id, contract_site) = template.pattern().find_contract_type(|&type_id| {
             self.public_type_leak_at(type_id, None, None, walk)
                 .map(|leak| leak.type_id)
         })?;
         let sites = template.sites();
-        let receiver_site = receiver.and_then(|index| sites?.receivers.get(index));
-        // Bound sources and insert operands have no remaining receiver site. Keep the
-        // declaration and slot sites paired with the source domains that originally issued them.
-        let (span, owner) = match receiver_site.and_then(|site| Some((site.span?, &site.owner))) {
-            Some((span, owner)) => (Some(span), owner.as_ref()),
-            None => (
+        let occurrence = sites.and_then(|sites| match contract_site {
+            TemplateContractSite::Template => None,
+            TemplateContractSite::Receiver(index) => sites
+                .receivers
+                .get(index)
+                .map(|site| (site.span, &site.owner)),
+            TemplateContractSite::Declaration(index) => sites
+                .declarations
+                .get(index)
+                .map(|site| (site.span, &site.owner)),
+            TemplateContractSite::Check(index) => {
+                sites.checks.get(index).map(|site| (site.span, &site.owner))
+            }
+        });
+        let (span, owner) = match occurrence {
+            Some((Some(span), owner)) => (Some(span), owner.as_ref()),
+            _ => (
                 sites.and_then(|site| site.declaration),
                 sites.and_then(|site| site.owner.as_ref()),
             ),

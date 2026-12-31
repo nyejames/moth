@@ -418,6 +418,11 @@ pub(crate) fn invalid_declaration_message(
                 "Const function {name_text} cannot declare a Never return. Const calls must produce a compile-time value."
             )
         }
+        InvalidDeclarationReason::DuplicatePublicConstantOrigin => {
+            format!(
+                "This module exports two different helper constants named {name_text}. Rename one at its declaration or keep it private. An export alias or route does not change the defining name."
+            )
+        }
     }
 }
 

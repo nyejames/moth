@@ -1979,6 +1979,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             template.tir_reference.root,
             &mut self.context.expression_builder,
             &mut self.environment.type_environment,
+            &self.context.const_values,
             context,
             string_table,
         ) {

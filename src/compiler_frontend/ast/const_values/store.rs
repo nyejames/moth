@@ -36,7 +36,8 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, TemplatePatternKind, TemplatePiece,
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver, TemplatePatternKind,
+    TemplatePiece,
 };
 use crate::compiler_frontend::folded_value::FoldedSite;
 use crate::compiler_frontend::module_compilation::ConstExecutionLimits;
@@ -114,12 +115,14 @@ pub(crate) enum ConstTemplateValue {
         kind: ConstValueKind,
         pattern: Box<ConstTemplatePattern<LocalLeaves>>,
         sites: Box<LocalTemplateSites>,
+        check_charge: Option<ConstMemoryCharge>,
         /// What the published pattern depends on, which its authored expression may not.
         provenance: SyntheticInterfaceProvenance,
     },
     Portable {
         template: Box<ConstTemplatePattern<LocalLeaves>>,
         sites: Box<LocalTemplateSites>,
+        check_charge: Option<ConstMemoryCharge>,
         kind: ConstValueKind,
         /// The template's folded string when finalization produced one; structural pieces
         /// stay intact until a consumer can represent them.
@@ -1209,9 +1212,27 @@ fn const_payload_graph_height(
         return Ok(height);
     };
 
-    let mut lists = Vec::new();
-    budget.push(&mut lists, (template.pattern().pieces.as_slice(), 1usize))?;
+    let pattern = template.pattern();
     let mut height = 0usize;
+    // Typed defaults live on their receivers rather than a surviving read. Each is counted at
+    // the former top-level Slot depth and visited before the pattern pieces.
+    let slot_depth = 1usize;
+    for receiver in &pattern.receivers {
+        budget.step()?;
+        if let Some(default) = receiver
+            .value
+            .as_ref()
+            .and_then(|value| value.default.as_deref())
+        {
+            height = height.max(
+                slot_depth
+                    .saturating_add(1)
+                    .saturating_add(child_height(default.value)),
+            );
+        }
+    }
+    let mut lists = Vec::new();
+    budget.push(&mut lists, (pattern.pieces.as_slice(), 1usize))?;
     while let Some((pieces, depth)) = lists.pop() {
         height = height.max(depth);
         for piece in pieces {
@@ -1326,7 +1347,9 @@ pub(crate) fn try_visit_payload_children<E>(
             visitor(*value)?
         }
         ConstValuePayload::Template { template, .. } => {
-            try_visit_template_values(&template.pattern().pieces, &mut visitor)?;
+            let pattern = template.pattern();
+            try_visit_template_receiver_defaults(&pattern.receivers, &mut visitor)?;
+            try_visit_template_values(&pattern.pieces, &mut visitor)?;
         }
         _ => {}
     }
@@ -1355,6 +1378,22 @@ fn validate_payload_children(
                     "Duplicate folded record field.",
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+fn try_visit_template_receiver_defaults<E>(
+    receivers: &[SlotReceiver<LocalLeaves>],
+    visitor: &mut impl FnMut(ConstValueId) -> Result<(), E>,
+) -> Result<(), E> {
+    for receiver in receivers {
+        if let Some(default) = receiver
+            .value
+            .as_ref()
+            .and_then(|value| value.default.as_deref())
+        {
+            visitor(default.value)?;
         }
     }
     Ok(())
@@ -1401,6 +1440,21 @@ fn try_visit_template_values<E>(
         }
     }
     Ok(())
+}
+
+fn remap_template_receiver_defaults(
+    receivers: &mut [SlotReceiver<LocalLeaves>],
+    remap: &mut impl FnMut(&mut ConstValueId),
+) {
+    for receiver in receivers {
+        if let Some(default) = receiver
+            .value
+            .as_mut()
+            .and_then(|value| value.default.as_deref_mut())
+        {
+            remap(&mut default.value);
+        }
+    }
 }
 
 fn remap_template_values(
@@ -1476,6 +1530,7 @@ pub(crate) fn remap_payload_children(
                 StoredConstTemplate::Portable { pattern, .. }
                 | StoredConstTemplate::Local { pattern, .. } => pattern,
             };
+            remap_template_receiver_defaults(&mut pattern.receivers, &mut remap);
             remap_template_values(&mut pattern.pieces, &mut remap);
         }
         _ => {}
@@ -2603,24 +2658,38 @@ impl ConstValueStore {
         expression: ExpressionView<'_>,
         result: ConstTemplateValue,
     ) -> Result<ConstValueId, ConstValueStoreError> {
-        let (metadata, payload) = const_template_content(expression, result)?;
-        self.insert_value(metadata, payload)
+        let (metadata, payload, check_charge) = const_template_content(expression, result)?;
+        let value = self.insert_value(metadata, payload)?;
+        if let Some(mut charge) = check_charge {
+            // Only the inserted row can make the charge non-refundable.
+            charge.set_bytes(0);
+        }
+        Ok(value)
     }
 }
 
 fn const_template_content(
     expression: ExpressionView<'_>,
     result: ConstTemplateValue,
-) -> Result<(ConstValueMetadata, ConstValuePayload), ConstValueStoreError> {
-    let (payload, kind, provenance) = match result {
+) -> Result<
+    (
+        ConstValueMetadata,
+        ConstValuePayload,
+        Option<ConstMemoryCharge>,
+    ),
+    ConstValueStoreError,
+> {
+    let (payload, kind, provenance, check_charge) = match result {
         ConstTemplateValue::Folded { value, provenance } => (
             ConstValuePayload::String(value),
             ConstValueKind::RenderableTemplate,
             provenance,
+            None,
         ),
         ConstTemplateValue::Portable {
             template,
             sites,
+            check_charge,
             kind,
             folded,
             provenance,
@@ -2636,6 +2705,7 @@ fn const_template_content(
             },
             kind,
             provenance,
+            check_charge,
         ),
         ConstTemplateValue::Local {
             output,
@@ -2643,6 +2713,7 @@ fn const_template_content(
             kind,
             pattern,
             sites,
+            check_charge,
             provenance,
         } => (
             ConstValuePayload::Template {
@@ -2657,12 +2728,13 @@ fn const_template_content(
             },
             kind,
             provenance,
+            check_charge,
         ),
     };
     let mut metadata = ConstValueStore::metadata_from_view(expression, kind)?;
     metadata.synthetic_interface_provenance =
         metadata.synthetic_interface_provenance.union(&provenance);
-    Ok((metadata, payload))
+    Ok((metadata, payload, check_charge))
 }
 
 impl IngestDestination<'_, '_> {
@@ -2865,11 +2937,18 @@ impl IngestDestination<'_, '_> {
                         return self.occurrence(expression, id).map(Some);
                     }
                 };
+                if let Self::Direct(store) = self {
+                    return Ok(Some(store.insert_template_value(expression, result)?));
+                }
                 let bytes = expression
                     .occurrence_facts()
                     .map_or(0, |facts| facts.provenance.owned_allocation_bytes());
                 self.charge(bytes)?;
-                let (metadata, payload) = const_template_content(expression, result)?;
+                let (metadata, payload, check_charge) = const_template_content(expression, result)?;
+                debug_assert!(
+                    check_charge.is_none(),
+                    "staged insertion only receives folded text"
+                );
                 self.insert(metadata, payload).map(Some)
             }
             _ => Err(self.unfolded(
@@ -3293,10 +3372,14 @@ impl ConstValueStore {
                         .as_ref()
                         .ok_or_else(|| fold_value_missing_error::<InfrastructureFailure>(id))?
                 };
-                try_visit_payload_children(payload, |child| {
-                    pending.push(child);
-                    Ok::<_, InfrastructureFailure>(())
-                })?;
+                // Template pieces and receiver defaults are independent fold roots, so their
+                // allocations must not count towards the enclosing graph.
+                if !matches!(payload, ConstValuePayload::Template { .. }) {
+                    try_visit_payload_children(payload, |child| {
+                        pending.push(child);
+                        Ok::<_, InfrastructureFailure>(())
+                    })?;
+                }
             }
         }
         Ok(())

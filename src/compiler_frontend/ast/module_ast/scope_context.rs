@@ -95,7 +95,9 @@ use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::value_mode::ValueMode;
 
-use crate::compiler_frontend::semantic_identity::StableModuleOriginIdentity;
+use crate::compiler_frontend::semantic_identity::{
+    ConstSiteOwner, OriginConstantId, OriginDeclarationId, StableModuleOriginIdentity,
+};
 use crate::compiler_frontend::source::{
     FrozenIdentityHandle, SourceDatabase, SourceId, SourceSpan,
 };
@@ -1362,6 +1364,52 @@ impl ScopeContext {
 
     pub(in crate::compiler_frontend::ast) fn is_retained_const_body(&self) -> bool {
         matches!(self.shared.const_body, Some(ConstBody::Retained(_)))
+    }
+
+    /// Stable owner shared by constant literal and typed default sites. A private
+    /// name is unique only within its owned source, not across the whole module.
+    pub(crate) fn const_site_owner(
+        &self,
+        span: SourceSpan,
+        constant: Option<PathId>,
+        paths: &PathInternerFork,
+        strings: &StringTable,
+    ) -> Result<Option<ConstSiteOwner>, InfrastructureFailure> {
+        Ok(
+            match self
+                .file_value_resolution
+                .as_ref()
+                .and_then(|s| s.literal_domain.as_ref())
+            {
+                Some(LiteralDomain::Source {
+                    origins,
+                    public_paths,
+                }) => {
+                    let module = origins.origin_for(span.source())?;
+                    let source = origins.owned_source_for(span.source())?;
+                    constant
+                        .and_then(|path| paths.component(path).map(|name| (path, name)))
+                        .zip(module)
+                        .map(|((path, name), module)| {
+                            let name = strings.resolve(name).to_owned();
+                            if let Some(source) = source.filter(|_| !public_paths.contains(&path)) {
+                                ConstSiteOwner::PrivateConstant {
+                                    source: source.clone(),
+                                    name,
+                                }
+                            } else {
+                                ConstSiteOwner::Declaration(OriginDeclarationId::Constant(
+                                    OriginConstantId::new(module.clone(), name),
+                                ))
+                            }
+                        })
+                }
+                Some(LiteralDomain::Generated(identity)) => {
+                    Some(ConstSiteOwner::GeneratedFunction(identity.as_ref().clone()))
+                }
+                None => None,
+            },
+        )
     }
 
     /// Whether expression parsing is currently validating a const function body.

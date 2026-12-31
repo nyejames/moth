@@ -290,7 +290,7 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
         const_values: &const_values,
         module_resources: Some(&producer_resources),
     })
-    .build()
+    .build(&mut Default::default())
     .expect("producer public projection should build")
     .draft;
 
@@ -572,7 +572,7 @@ fn anonymous_const_record_round_trips_through_public_projection_and_import_mater
         const_values: &const_values,
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .expect("producer public projection should build")
     .draft;
 
@@ -1359,6 +1359,75 @@ fn imported_choice_payload_default_rejects_scalar_and_width_mismatches() {
 }
 
 #[test]
+fn imported_guards_and_checks_charge_each_occurrence_without_rendered_pieces() {
+    use crate::compiler_frontend::folded_template::{
+        InsertCheck, SlotDeclaration, SlotReceiver, TemplateOutput, TemplatePatternKind,
+    };
+    use crate::compiler_frontend::folded_value::{PublicConstTemplate, PublicTemplateSlotKey};
+    let cost = |guards, raw_checks| {
+        let mut constants = ConstValueStore::default();
+        let template = PublicConstTemplate {
+            kind: TemplatePatternKind::SlotInsert(PublicTemplateSlotKey::Default),
+            output: TemplateOutput::Text,
+            receivers: vec![SlotReceiver {
+                key: PublicTemplateSlotKey::Default,
+                output: TemplateOutput::Text,
+                consumes_value: false,
+                replay_condition: None,
+                value: None,
+            }],
+            declarations: (0..guards)
+                .flat_map(|_| {
+                    [
+                        SlotDeclaration::Guard {
+                            receiver: 0,
+                            fixed: None,
+                        },
+                        SlotDeclaration::EndGuard,
+                    ]
+                })
+                .collect(),
+            checks: vec![InsertCheck::Raw; raw_checks].into(),
+            pieces: Vec::new(),
+            formatted_insert: false,
+            folded_provenance: Default::default(),
+        };
+        materialize_folded_value(
+            &mut ConsumerFoldedValueMaterialiser::new(),
+            &PublicFoldedValue::ConstTemplate {
+                template: Box::new(template),
+                folded: None,
+            },
+            builtin_type_ids::STRING,
+            &mut constants,
+            &mut StringTable::new(),
+            None,
+        )
+        .unwrap();
+        let meter = constants.execution_meter();
+        let meter = meter.borrow();
+        (meter.steps, meter.retained_memory_bytes)
+    };
+    let (steps, bytes) = cost(1, 0);
+    assert_eq!(
+        cost(2, 0),
+        (
+            steps + 2,
+            bytes + 2 * std::mem::size_of::<SlotDeclaration<TypeId>>()
+        )
+    );
+    assert_eq!(
+        cost(1, 2),
+        (
+            steps + 2,
+            bytes
+                + 2 * std::mem::size_of::<InsertCheck<TypeId>>()
+                + std::mem::size_of::<[usize; 2]>()
+        )
+    );
+}
+
+#[test]
 fn imported_graph_respects_consumer_work_limit_and_preserves_committed_roots() {
     use super::materialize_folded_value;
     use crate::compiler_frontend::module_compilation::ConstExecutionLimits;
@@ -1477,6 +1546,8 @@ fn imported_payload_memory_limit_refunds_failed_candidates() {
             kind: TemplatePatternKind::Wrapper,
             output: TemplateOutput::Text,
             receivers,
+            declarations: Vec::new(),
+            checks: Default::default(),
             pieces,
             formatted_insert: false,
             folded_provenance,
@@ -1752,6 +1823,8 @@ fn imported_template_default_and_splice_keep_independent_producer_sites() {
                             replay_condition: None,
                             value: None,
                         }],
+                        declarations: Vec::new(),
+                        checks: Default::default(),
                         pieces: vec![
                             TemplatePiece::Slot(TemplateSlot {
                                 key: SlotKey::Default,
@@ -1865,6 +1938,8 @@ fn imported_graph_counts_template_fallbacks_and_options_in_one_depth_limit() {
             kind: TemplatePatternKind::Wrapper,
             output: TemplateOutput::Text,
             receivers: Vec::new(),
+            declarations: Vec::new(),
+            checks: Default::default(),
             pieces,
             formatted_insert: false,
             folded_provenance: SyntheticInterfaceProvenance::empty(),

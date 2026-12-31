@@ -29,6 +29,8 @@ use crate::compiler_frontend::instrumentation::frontend_counters::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenRange};
+use crate::compiler_frontend::utilities::token_scan::typed_default_sites;
 use std::sync::Arc;
 
 /// Stable ID for a scope frame inside a `ScopeArena`.
@@ -56,6 +58,9 @@ pub(crate) struct ScopeArena {
     pub(super) constant_owner: Option<PathId>,
     // The span only recognises repeat visits in this parse. Only the ordinal leaves the arena.
     literal_sites: FxHashMap<SourceSpan, u32>,
+    /// Only actual constant headers can publish new default authors.
+    pub(crate) default_owner: Option<TokenRange>,
+    default_sites: Vec<TokenIndex>,
     /// Contracts of the callback parameters in scope, by their unique binding path.
     ///
     /// WHY: a binding row carries only the function type, while a call through the slot needs its
@@ -77,6 +82,8 @@ impl ScopeArena {
             frames: Vec::new(),
             constant_owner: None,
             literal_sites: FxHashMap::default(),
+            default_owner: None,
+            default_sites: Vec::new(),
             callbacks: FxHashMap::default(),
             completed_numerics: FxHashMap::default(),
         }
@@ -100,6 +107,8 @@ impl ScopeArena {
             frames,
             constant_owner: None,
             literal_sites: FxHashMap::default(),
+            default_owner: None,
+            default_sites: Vec::new(),
             callbacks: FxHashMap::default(),
             completed_numerics: FxHashMap::default(),
         }
@@ -128,6 +137,32 @@ impl ScopeArena {
         contract: Arc<CallbackContract>,
     ) {
         self.callbacks.insert(binding, (type_id, contract));
+    }
+
+    /// Lexical rank among typed defaults in this initializer. Retained operands
+    /// can finish out of order, so neither completion order nor offsets are stable.
+    pub(crate) fn default_site(
+        &mut self,
+        tokens: &SourceTokens,
+        index: TokenIndex,
+    ) -> Result<Option<(PathId, u32)>, InfrastructureFailure> {
+        let (Some(owner), Some(range)) = (self.constant_owner, self.default_owner) else {
+            return Ok(None);
+        };
+        let missing = || {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Typed default outside its defining initializer",
+            )
+        };
+        if self.default_sites.is_empty() {
+            self.default_sites = typed_default_sites(tokens.cursor(range).map_err(|_| missing())?);
+        }
+        let ordinal = self
+            .default_sites
+            .binary_search(&index)
+            .map_err(|_| missing())?;
+        Ok(Some((owner, ordinal as u32)))
     }
 
     pub(crate) fn literal_site(&mut self, span: SourceSpan) -> (Option<PathId>, u32) {

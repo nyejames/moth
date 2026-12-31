@@ -205,9 +205,12 @@ fn detaching_donor_sites_checks_aggregate_growth_before_rebinding_rows() {
 
 #[test]
 fn staged_template_defaults_remain_reachable_and_remap_after_dead_rows() {
-    use crate::compiler_frontend::folded_template::{SlotValue, TemplateSlot};
+    use crate::compiler_frontend::folded_template::{
+        SlotDefaultKind, SlotReceiverDefault, SlotReceiverValue, SlotValue, TemplateSlot,
+    };
 
     let mut store = ConstValueStore::default();
+    let text = StringTable::new().intern("hidden");
     let root = store
         .stage_values(|candidate| {
             let metadata = || {
@@ -219,10 +222,34 @@ fn staged_template_defaults_remain_reachable_and_remap_after_dead_rows() {
             };
             candidate.insert_value(metadata(), ConstValuePayload::Bool(false))?;
             let default = candidate.insert_value(metadata(), ConstValuePayload::Bool(true))?;
+            let hidden = candidate.insert_value(
+                ConstValueMetadata::resolved(
+                    builtin_type_ids::STRING,
+                    None,
+                    ValueMode::ImmutableReference,
+                ),
+                ConstValuePayload::String(ConstStringValue::Text(text)),
+            )?;
             let pattern = ConstTemplatePattern {
                 kind: TemplatePatternKind::Wrapper,
                 output: TemplateOutput::Text,
-                receivers: Vec::new(),
+                receivers: vec![SlotReceiver {
+                    key: SlotKey::Positional(1),
+                    output: TemplateOutput::Text,
+                    consumes_value: true,
+                    replay_condition: None,
+                    value: Some(SlotReceiverValue {
+                        type_id: builtin_type_ids::STRING,
+                        body: Some(TemplateOutput::Text),
+                        default: Some(Box::new(SlotReceiverDefault {
+                            kind: SlotDefaultKind::Local,
+                            value: hidden,
+                            provenance: SyntheticInterfaceProvenance::empty(),
+                        })),
+                    }),
+                }],
+                declarations: Vec::new(),
+                checks: Default::default(),
                 pieces: vec![TemplatePiece::Slot(TemplateSlot {
                     key: SlotKey::Default,
                     default: Some(SlotValue {
@@ -251,10 +278,15 @@ fn staged_template_defaults_remain_reachable_and_remap_after_dead_rows() {
         .unwrap()
         .unwrap();
 
-    assert_eq!(store.value_count(), 2);
+    assert_eq!(store.value_count(), 3);
     let Some(ConstValuePayload::Template { template, .. }) = store.payload(root) else {
         panic!("staged template must survive");
     };
+    let shared = template.pattern().receivers[0].value.as_ref().unwrap();
+    assert_eq!(
+        store.string_value(shared.default.as_ref().unwrap().value),
+        Some(text)
+    );
     let [TemplatePiece::Slot(slot)] = template.pattern().pieces.as_slice() else {
         panic!("template default must survive");
     };
@@ -353,6 +385,8 @@ fn folded_string_read_retains_coercion_provenance_and_excludes_open_guards() {
                         replay_condition: None,
                         value: None,
                     }],
+                    declarations: Vec::new(),
+                    checks: Default::default(),
                     pieces: vec![TemplatePiece::SuppliedGuard {
                         key: SlotKey::Default,
                         body: vec![TemplatePiece::Provenance(guard.clone())],
@@ -670,6 +704,8 @@ fn template_defaults_check_splice_depth_and_isolate_children() {
                             kind: TemplatePatternKind::Wrapper,
                             output: TemplateOutput::Text,
                             receivers: vec![],
+                            declarations: Vec::new(),
+                            checks: Default::default(),
                             pieces: vec![TemplatePiece::Splice(child)],
                             formatted_insert: false,
                             folded_provenance: SyntheticInterfaceProvenance::empty(),
@@ -760,6 +796,8 @@ fn template_default_height_counts_nested_lists_fallbacks_and_coercions() {
                             kind: TemplatePatternKind::Wrapper,
                             output: TemplateOutput::Text,
                             receivers: vec![],
+                            declarations: Vec::new(),
+                            checks: Default::default(),
                             pieces,
                             formatted_insert: false,
                             folded_provenance: SyntheticInterfaceProvenance::empty(),
@@ -807,6 +845,8 @@ fn default_graph_charges_template_pieces_without_value_children() {
                         kind: TemplatePatternKind::Wrapper,
                         output: TemplateOutput::Text,
                         receivers: vec![],
+                        declarations: Vec::new(),
+                        checks: Default::default(),
                         pieces: vec![TemplatePiece::InsertChild { body: Vec::new() }; 64],
                         formatted_insert: false,
                         folded_provenance: SyntheticInterfaceProvenance::empty(),
@@ -868,6 +908,8 @@ fn derived_default_counts_empty_nested_template_lists_and_rolls_back() {
                             kind: TemplatePatternKind::Wrapper,
                             output: TemplateOutput::Text,
                             receivers: vec![],
+                            declarations: Vec::new(),
+                            checks: Default::default(),
                             pieces,
                             formatted_insert: false,
                             folded_provenance: SyntheticInterfaceProvenance::empty(),

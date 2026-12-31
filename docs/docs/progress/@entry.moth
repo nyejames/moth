@@ -120,6 +120,18 @@ listed = sync_navigation(sidebar_id)!
       (`@page.mtf::Content` values that name nothing, must fully fold, flat
       `@core/html` and `@core/css` facade-root prelude only with nested routes,
       local packages, runtime values, types and root-locals excluded).
+      Imported inserts keep shared typed defaults even when folding removes
+      the declaring read. Reusing one author does not declare a second default.
+      Stored inserts retain `if from` keys and their receiving types even in
+      skipped branches. A selected application evaluates typed values and
+      collecting text contributions once in written order, even if it skips
+      every read. A guard-only argument is checked but never evaluated.
+      Local and imported inserts forward optional captures through nested
+      applications. Without a default, omission and explicit `none` both
+      skip the capture body.
+      An explicitly typed insert keeps its inner slot types across imports.
+      The immediate receiver checks even skipped body contributions without
+      running them. An exported insert can't require a private type for that check.
       Implicit `$md` is limited to the synthetic outer body. Authored children
       use ordinary template rules. See @../templates/ (Templates),
       @../template-directives/ (Template directives) and @../moth-templates/
@@ -134,6 +146,7 @@ listed = sync_navigation(sidebar_id)!
       with unnamed compiler entry and builtin `Error!`, `start` ordinary),
       per-item `$export` facades and single `@route` re-exports (legacy
       `export:` removed, wildcard and automatic method re-exports rejected),
+      one defining declaration per public constant origin across both facades,
       shallow source namespaces and nested external paths, `@path symbol`
       qualified expression references, file values with URL, `::Content`,
       `::Utf8`, `::Bytes` and `::File(...)` views (`MOTH-SYNTAX-0043`, builtin

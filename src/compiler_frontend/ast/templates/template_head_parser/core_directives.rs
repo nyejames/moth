@@ -108,6 +108,7 @@ pub(crate) fn parse_slot_declaration(
     path_fork: &mut PathInternerFork,
     receiving: (Option<ConstructionOutput>, Option<usize>),
 ) -> CoreDirectiveResult<(SlotDeclaration, Option<RetainedTemplateOperand>)> {
+    let keyword = token_stream.current().expect("from directive");
     advance_past_slot_keyword(directive_name, token_stream)?;
 
     let key = parse_slot_key(
@@ -170,10 +171,32 @@ pub(crate) fn parse_slot_declaration(
 
     let mut declaration = SlotDeclaration::new(key, default);
     declaration.parameter = parameter;
-    if let Some(parameter) = &mut declaration.parameter
-        && default.is_none()
-    {
-        declaration.default = imply_absent_default(parameter, type_interner, const_values)?;
+    if parameter.is_none() && default.is_some() {
+        declaration.collecting_fallback = receiving.0;
+    }
+    if let Some(parameter) = &mut declaration.parameter {
+        if default.is_none() {
+            declaration.default = imply_absent_default(parameter, type_interner, const_values)?;
+        } else if let Some((constant, ordinal)) = context
+            .arena
+            .borrow_mut()
+            .default_site(token_stream.source_tokens(), keyword.index())?
+            && let Some(owner) = context.const_site_owner(
+                keyword.source_span(),
+                Some(constant),
+                path_fork,
+                string_table,
+            )?
+        {
+            let origin =
+                crate::compiler_frontend::semantic_identity::ConstSiteOrigin { owner, ordinal };
+            parameter.default_author = Some(
+                context
+                    .template_ir_store
+                    .borrow_mut()
+                    .intern_default_author(origin.into()),
+            );
+        }
     }
     Ok((declaration, retained))
 }
@@ -189,6 +212,7 @@ pub(in crate::compiler_frontend::ast::templates) fn value_slot_parameter(
         lane: ConstructionOutput::for_parameter(type_id, environment),
         body: collection_receiver_output(ExpectedType::Known(type_id), environment),
         implied_default: false,
+        default_author: None,
         implied_type: false,
     }
 }
@@ -836,8 +860,8 @@ impl SlotDefaultReceiver {
 
 /// Stores a parameter's default in its lane under an ID of its own.
 ///
-/// WHY: reads of one key share a default, so a key with two declarations of the same
-///      constant must still show two IDs. The copy keeps the value's provenance and site.
+/// WHY: a scalar needs a one-member lane. Even an already lane-shaped value
+///      keeps the declaration's own provenance and site, separate from other uses.
 fn parameter_default(
     lane: ConstructionOutput,
     value: ConstValueId,

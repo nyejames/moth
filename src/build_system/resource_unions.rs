@@ -12,6 +12,7 @@
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::folded_template::{PublicLeaves, SlotReceiver};
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplatePiece, PublicConstTemplateSlot,
     PublicFoldedField, PublicFoldedValue,
@@ -318,7 +319,8 @@ fn for_each_value_piece<'a>(
     match value {
         PublicFoldedValue::String(string) => for_each_piece(string, visit),
         PublicFoldedValue::ConstTemplate { template, .. } => {
-            for_each_template_piece(&template.pieces, visit)
+            for_each_receiver_default_pieces(&template.receivers, visit);
+            for_each_template_piece(&template.pieces, visit);
         }
         PublicFoldedValue::Collection(values) => {
             for value in values {
@@ -380,6 +382,22 @@ fn for_each_piece(string: &OwnedFoldedString, visit: &mut dyn FnMut(&OwnedFolded
 /// Visit a value which owns its own graph, such as each value held by a template.
 fn for_each_root_piece(value: &PublicFoldedValue, visit: &mut dyn FnMut(&OwnedFoldedStringPiece)) {
     for_each_value_piece(value, &mut SharedValues::default(), visit);
+}
+
+/// Visit typed receiver defaults in receiver order before the pattern's pieces.
+fn for_each_receiver_default_pieces(
+    receivers: &[SlotReceiver<PublicLeaves>],
+    visit: &mut dyn FnMut(&OwnedFoldedStringPiece),
+) {
+    for receiver in receivers {
+        if let Some(default) = receiver
+            .value
+            .as_ref()
+            .and_then(|value| value.default.as_deref())
+        {
+            for_each_root_piece(&default.value, visit);
+        }
+    }
 }
 
 fn for_each_template_piece(

@@ -83,6 +83,8 @@ fn public_constant_equality_ignores_template_diagnostic_sites() {
         folded_value: PublicFoldedValue::Bool(true),
         template_sites: vec![TemplateSites {
             declaration: Some(span),
+            declarations: Box::new([]),
+            checks: Default::default(),
             receivers: Box::new([]),
             owner: None,
         }],
@@ -241,7 +243,7 @@ fn build_constant_records(
         const_values: constants,
         module_resources: None,
     })
-    .build()
+    .build(&mut Default::default())
     .map(|result| result.draft.declarations)
 }
 

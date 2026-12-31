@@ -20,3 +20,7 @@ $export
 applied #[I32] = [in value:[frame:[from number I32?]]]
 $export
 gated #[I32] = [in value:[frame:[if from number:[7]]]]
+$export
+passthrough #[I32] = [:[from value]]
+$export
+optional_insert #[I32] = [in value:[if from number I32? is |present|:[present]]]

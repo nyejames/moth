@@ -64,6 +64,7 @@ impl SlotKey {
 pub struct SlotDeclaration {
     pub(crate) key: SlotKey,
     pub(crate) default: Option<ConstValueId>,
+    pub(crate) collecting_fallback: Option<ConstructionOutput>,
     /// Present when the declaration names a type, so the key takes one value.
     pub(crate) parameter: Option<SlotParameter>,
 }
@@ -73,6 +74,7 @@ impl SlotDeclaration {
         Self {
             key,
             default,
+            collecting_fallback: None,
             parameter: None,
         }
     }
@@ -92,6 +94,8 @@ pub(crate) struct SlotParameter {
     pub(crate) body: Option<ConstructionOutput>,
     /// The `none` an optional type falls back to when its author gave no default.
     pub(crate) implied_default: bool,
+    /// Interned original author of a publishable typed default, independent of its value.
+    pub(crate) default_author: Option<super::tir::DefaultAuthor>,
     /// The `Bool?` of a lone `is true` or `is false`, which an explicit `Bool` replaces.
     pub(crate) implied_type: bool,
 }

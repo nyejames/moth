@@ -62,8 +62,9 @@ use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_ty
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, SlotReceiver, SlotValue, TemplateOutput,
-    TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
+    ConstTemplatePattern, LocalLeaves, SlotDeclaration, SlotReceiver, SlotValue,
+    TemplateOccurrenceSite, TemplateOutput, TemplatePatternKind, TemplatePiece,
+    TemplateReceiverSite, TemplateSites,
 };
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, OwnedFoldedString,
@@ -108,6 +109,13 @@ fn public_slot_default_with_provenance(
             replay_condition: None,
             value: None,
         }],
+        declarations: vec![SlotDeclaration::Read {
+            receiver: 0,
+            inherited: true,
+            declares_default: false,
+            fallback: None,
+        }],
+        checks: Default::default(),
         pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
             key: PublicTemplateSlotKey::Default,
             default: default.map(|text| SlotValue {
@@ -272,13 +280,36 @@ fn rebuilt_supplied_guard_body_inherits_the_receiving_output() {
     let template = PublicConstTemplate {
         kind: PublicConstTemplateKind::Wrapper,
         output: output.clone(),
-        receivers: vec![SlotReceiver {
-            key: PublicTemplateSlotKey::Positional(1),
-            output: output.clone(),
-            consumes_value: true,
-            replay_condition: Some(vec![vec![PublicTemplateSlotKey::Named("show".to_owned())]]),
-            value: None,
-        }],
+        receivers: vec![
+            SlotReceiver {
+                key: PublicTemplateSlotKey::Positional(1),
+                output: output.clone(),
+                consumes_value: true,
+                replay_condition: Some(vec![vec![PublicTemplateSlotKey::Named("show".to_owned())]]),
+                value: None,
+            },
+            SlotReceiver {
+                key: PublicTemplateSlotKey::Named("show".to_owned()),
+                output: output.clone(),
+                consumes_value: false,
+                replay_condition: None,
+                value: None,
+            },
+        ],
+        declarations: vec![
+            SlotDeclaration::Guard {
+                receiver: 1,
+                fixed: None,
+            },
+            SlotDeclaration::Read {
+                receiver: 0,
+                declares_default: false,
+                fallback: None,
+                inherited: true,
+            },
+            SlotDeclaration::EndGuard,
+        ],
+        checks: Default::default(),
         pieces: vec![PublicConstTemplatePiece::SuppliedGuard {
             key: PublicTemplateSlotKey::Named("show".to_owned()),
             body: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
@@ -380,6 +411,20 @@ fn rebuilt_schema_restores_a_selected_away_value_consumer() {
             replay_condition: None,
             value: None,
         }],
+        declarations: vec![
+            SlotDeclaration::Read {
+                receiver: 0,
+                declares_default: false,
+                fallback: None,
+                inherited: false,
+            },
+            SlotDeclaration::Guard {
+                receiver: 0,
+                fixed: None,
+            },
+            SlotDeclaration::EndGuard,
+        ],
+        checks: Default::default(),
         pieces: vec![TemplatePiece::SuppliedGuard {
             key: flag,
             body: vec![TemplatePiece::Text(body)],
@@ -390,10 +435,27 @@ fn rebuilt_schema_restores_a_selected_away_value_consumer() {
     let sites = TemplateSites {
         declaration: Some(declaration_span),
         receivers: vec![TemplateReceiverSite {
+            default: None,
             span: Some(receiver_span),
             owner: Some(owner_handle.clone()),
         }]
         .into_boxed_slice(),
+        declarations: vec![
+            TemplateOccurrenceSite {
+                span: Some(receiver_span),
+                owner: Some(owner_handle.clone()),
+            },
+            TemplateOccurrenceSite {
+                span: None,
+                owner: None,
+            },
+            TemplateOccurrenceSite {
+                span: None,
+                owner: None,
+            },
+        ]
+        .into_boxed_slice(),
+        checks: Default::default(),
         owner: Some(owner_handle.clone()),
     };
     let value = const_values
@@ -466,6 +528,13 @@ fn rebuilt_receiver_sites_keep_their_own_donor_owner() {
             replay_condition: None,
             value: None,
         }],
+        declarations: vec![SlotDeclaration::Read {
+            receiver: 0,
+            inherited: true,
+            declares_default: false,
+            fallback: None,
+        }],
+        checks: Default::default(),
         pieces: Vec::new(),
         formatted_insert: false,
         folded_provenance: Default::default(),
@@ -473,10 +542,17 @@ fn rebuilt_receiver_sites_keep_their_own_donor_owner() {
     let sites = TemplateSites {
         declaration: Some(declaration_span),
         receivers: vec![TemplateReceiverSite {
+            default: None,
             span: Some(receiver_span),
             owner: Some(provider_handle.clone()),
         }]
         .into_boxed_slice(),
+        declarations: vec![TemplateOccurrenceSite {
+            span: Some(receiver_span),
+            owner: Some(provider_handle.clone()),
+        }]
+        .into_boxed_slice(),
+        checks: Default::default(),
         owner: None,
     };
     let value = const_values
@@ -713,6 +789,14 @@ fn rebuilt_supplied_guard_resolves_on_application() {
             replay_condition: None,
             value: None,
         }],
+        declarations: vec![
+            SlotDeclaration::Guard {
+                receiver: 0,
+                fixed: None,
+            },
+            SlotDeclaration::EndGuard,
+        ],
+        checks: Default::default(),
         pieces: vec![
             PublicConstTemplatePiece::Text(OwnedFoldedString::Text("before".to_owned())),
             PublicConstTemplatePiece::SuppliedGuard {
@@ -1416,13 +1500,36 @@ fn published_guard_ancestry_round_trips_through_export_and_import() {
     let pattern = ConstTemplatePattern::<LocalLeaves> {
         kind: TemplatePatternKind::Wrapper,
         output: TemplateOutput::Text,
-        receivers: vec![SlotReceiver {
-            key: flag,
-            output: TemplateOutput::Text,
-            consumes_value: true,
-            replay_condition: Some(vec![vec![show]]),
-            value: None,
-        }],
+        receivers: vec![
+            SlotReceiver {
+                key: flag,
+                output: TemplateOutput::Text,
+                consumes_value: true,
+                replay_condition: Some(vec![vec![show]]),
+                value: None,
+            },
+            SlotReceiver {
+                key: show,
+                output: TemplateOutput::Text,
+                consumes_value: false,
+                replay_condition: None,
+                value: None,
+            },
+        ],
+        declarations: vec![
+            SlotDeclaration::Guard {
+                receiver: 1,
+                fixed: None,
+            },
+            SlotDeclaration::Read {
+                receiver: 0,
+                declares_default: false,
+                fallback: None,
+                inherited: true,
+            },
+            SlotDeclaration::EndGuard,
+        ],
+        checks: Default::default(),
         pieces: vec![TemplatePiece::SuppliedGuard {
             key: show,
             body: Vec::new(),
@@ -1460,9 +1567,13 @@ fn published_guard_ancestry_round_trips_through_export_and_import() {
         resources: None,
         path_fork: &fixture.paths,
     };
-    let (public_value, _, _, _) =
-        convert_const_value_to_folded_value_with_sites(&donor_values, donor_value, &export_context)
-            .expect("donor template exports");
+    let (public_value, _, _, _) = convert_const_value_to_folded_value_with_sites(
+        &donor_values,
+        donor_value,
+        &export_context,
+        &mut Default::default(),
+    )
+    .expect("donor template exports");
     let PublicFoldedValue::ConstTemplate {
         template: public_template,
         folded,
@@ -1514,13 +1625,36 @@ fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_replay() {
     let pattern = ConstTemplatePattern::<LocalLeaves> {
         kind: TemplatePatternKind::Wrapper,
         output: TemplateOutput::Text,
-        receivers: vec![SlotReceiver {
-            key: flag,
-            output: TemplateOutput::Text,
-            consumes_value: true,
-            replay_condition: Some(vec![vec![show]]),
-            value: None,
-        }],
+        receivers: vec![
+            SlotReceiver {
+                key: flag,
+                output: TemplateOutput::Text,
+                consumes_value: true,
+                replay_condition: Some(vec![vec![show]]),
+                value: None,
+            },
+            SlotReceiver {
+                key: show,
+                output: TemplateOutput::Text,
+                consumes_value: false,
+                replay_condition: None,
+                value: None,
+            },
+        ],
+        declarations: vec![
+            SlotDeclaration::Guard {
+                receiver: 1,
+                fixed: None,
+            },
+            SlotDeclaration::Read {
+                receiver: 0,
+                declares_default: false,
+                fallback: None,
+                inherited: true,
+            },
+            SlotDeclaration::EndGuard,
+        ],
+        checks: Default::default(),
         pieces: vec![TemplatePiece::SuppliedGuard {
             key: show,
             body: Vec::new(),

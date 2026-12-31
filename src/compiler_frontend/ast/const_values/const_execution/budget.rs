@@ -155,6 +155,12 @@ impl EagerOrderedPublication {
         Ok(value)
     }
 
+    /// Carry the live backing's charge into a later publication boundary.
+    pub(crate) fn into_memory_charge(mut self) -> Option<ConstMemoryCharge> {
+        let bytes = std::mem::take(&mut self.scratch);
+        (bytes != 0).then(|| self.execution.memory_charge(bytes))
+    }
+
     pub(crate) fn commit(mut self) -> usize {
         // The staging walk has released its row backing and traversal scratch.
         // The remaining charges belong to the promoted payloads.
@@ -970,10 +976,11 @@ pub(super) fn value_payload_allocation(
     }
 }
 
-/// Heap a cloned template's boxed sites own: the site record and its boxed receiver records,
-/// including each receiver's owner.
+/// Heap a cloned template's boxed sites own, including the per-occurrence owner handles.
 fn template_sites_allocation(sites: &LocalTemplateSites) -> usize {
-    std::mem::size_of_val(sites).saturating_add(std::mem::size_of_val(sites.receivers.as_ref()))
+    std::mem::size_of_val(sites)
+        .saturating_add(std::mem::size_of_val(sites.declarations.as_ref()))
+        .saturating_add(std::mem::size_of_val(sites.receivers.as_ref()))
 }
 
 /// Cloning an occurrence reuses interned text and inline child links but retains structural slots.

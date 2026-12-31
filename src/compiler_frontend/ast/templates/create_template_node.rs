@@ -713,6 +713,7 @@ impl Template {
             construction_context.inherited_slot_output = receiving.inherited_slot_output;
 
             construction_context.classified_head = receiving.classified_head;
+            construction_context.annotated_constant_body = receiving.annotated_constant_body;
             construction_context.ordered_spread_receiver = receiving.ordered_spread_receiver;
 
             let specialised_inferred_element = match (&context.generic_construction, opening_span) {

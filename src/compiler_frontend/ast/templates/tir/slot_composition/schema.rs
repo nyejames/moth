@@ -295,11 +295,15 @@ fn expand_slot_node_inner<'a>(
 
             let expanded_child_root =
                 expand_tir_slot_placeholders_from_node(store, child_root, capture_remaps, scope)?;
-            if expanded_child_root == child_root {
+            // Selection can erase all the nodes of an open declaration. Applying
+            // that child must still consume it, even when its node IDs didn't change.
+            if expanded_child_root == child_root
+                && store.slot_declarations(child_template_id).is_none()
+            {
                 return Ok(Node(node_id));
             }
             let expanded_child_template_id =
-                store.push_structurally_derived_template(child_template_id, expanded_child_root)?;
+                store.push_applied_template(child_template_id, expanded_child_root)?;
             store.remap_ordered_slot_fold_sources(expanded_child_template_id, capture_remaps);
 
             // The derived template is a structural version of this same occurrence, so it

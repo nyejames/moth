@@ -28,19 +28,22 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::folded_template::{
-    BindingRead, ConstTemplatePattern, LocalBindingField, LocalLeaves, PublicLeaves,
-    PublicTemplateSites, SlotReceiver, SlotValue, TemplatePatternKind, TemplatePiece,
-    TemplateReceiverSite, TemplateSites, TemplateSlot,
+    BindingRead, ConstTemplatePattern, InsertCheck, LocalBindingField, LocalLeaves, PublicLeaves,
+    PublicTemplateSites, SlotDefaultKind, SlotReceiver, SlotReceiverDefault, SlotReceiverValue,
+    SlotValue, TemplateOccurrenceSite, TemplatePatternKind, TemplatePiece, TemplateReceiverSite,
+    TemplateSites, TemplateSlot,
 };
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
+use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// The donor is relative to the enclosing declaration until it crosses a package
@@ -557,6 +560,21 @@ pub(crate) fn resolve_const_value(
     ),
     InfrastructureFailure,
 > {
+    resolve_const_value_charged(const_values, value_id, |_| Ok(()))
+}
+
+pub(crate) fn resolve_const_value_charged<E: From<InfrastructureFailure>>(
+    const_values: &ConstValueStore,
+    value_id: ConstValueId,
+    mut charge: impl FnMut(usize) -> Result<(), E>,
+) -> Result<
+    (
+        ConstValueId,
+        &ConstValuePayload,
+        SyntheticInterfaceProvenance,
+    ),
+    E,
+> {
     let mut provenance = SyntheticInterfaceProvenance::empty();
     let mut current = value_id;
 
@@ -567,7 +585,11 @@ pub(crate) fn resolve_const_value(
                 "constant resolution reached a value outside its content owner.",
             )
         })?;
-        provenance.merge(&metadata.synthetic_interface_provenance);
+        let next = &metadata.synthetic_interface_provenance;
+        if !next.is_subset_of(&provenance) {
+            charge(provenance.union_allocation_bytes(next))?;
+            provenance.merge(next);
+        }
 
         match const_values.payload(current) {
             Some(ConstValuePayload::Coerced(inner)) => current = *inner,
@@ -576,7 +598,8 @@ pub(crate) fn resolve_const_value(
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::ConstantEvaluation,
                     "completed constant resolution found no stored payload.",
-                ));
+                )
+                .into());
             }
         }
     }
@@ -670,6 +693,7 @@ pub(crate) fn convert_const_value_to_folded_value_with_sites(
     const_values: &ConstValueStore,
     value_id: ConstValueId,
     context: &FoldedValueProjectionContext<'_>,
+    template_ranges: &mut PublicTemplateRangeProjection,
 ) -> Result<
     (
         PublicFoldedValue,
@@ -687,7 +711,7 @@ pub(crate) fn convert_const_value_to_folded_value_with_sites(
         context,
         true,
         Some(SiteProjection {
-            declarations: Some(&mut sites),
+            declarations: Some((&mut sites, template_ranges)),
             occurrences: &mut occurrences,
             embedded: false,
         }),
@@ -704,8 +728,29 @@ pub(crate) fn convert_const_value_to_folded_tree(
     project_folded_value(const_values, value_id, context, false, None).map(|(value, _)| value)
 }
 
+/// Shares projected ranges during a module's direct publication. The unchanged source store
+/// keeps both allocations alive, so their addresses can identify them until projection ends.
+#[derive(Default)]
+pub(crate) struct PublicTemplateRangeProjection {
+    checks: FxHashMap<*const InsertCheck<TypeId>, PublicInsertChecks>,
+    check_sites: FxHashMap<CheckSiteSource, PublicInsertCheckSites>,
+}
+
+type PublicInsertChecks = Arc<[InsertCheck<CanonicalTypeIdentity>]>;
+type PublicInsertCheckSites = Arc<[TemplateOccurrenceSite<Option<StablePackageIdentity>>]>;
+
+/// Sites have independent backing and may differ even when their semantic checks are shared.
+#[derive(PartialEq, Eq, Hash)]
+enum CheckSiteSource {
+    Authored(*const TemplateOccurrenceSite<Option<FrozenIdentityHandle>>),
+    Missing(usize),
+}
+
 struct SiteProjection<'a> {
-    declarations: Option<&'a mut Vec<PublicTemplateSites>>,
+    declarations: Option<(
+        &'a mut Vec<PublicTemplateSites>,
+        &'a mut PublicTemplateRangeProjection,
+    )>,
     occurrences: &'a mut FoldedSites,
     embedded: bool,
 }
@@ -860,11 +905,10 @@ fn project_folded_value(
             }
             ConstValueVisit::OptionNone => Ok(PublicFoldedValue::OptionNone),
             ConstValueVisit::Template { template, folded } => {
-                if let Some(declarations) = sites
-                    .as_mut()
-                    .and_then(|sites| sites.declarations.as_deref_mut())
+                if let Some((declarations, ranges)) =
+                    sites.as_mut().and_then(|sites| sites.declarations.as_mut())
                 {
-                    declarations.push(public_template_sites(template));
+                    declarations.push(public_template_sites(template, ranges));
                 }
                 Ok(PublicFoldedValue::ConstTemplate {
                     template: Box::new(export_template_pattern(
@@ -935,33 +979,73 @@ fn project_folded_value(
 
 /// Publish a template's sites under the package that owns each one. A template without sites
 /// keeps its place with empty ones.
-fn public_template_sites(template: &StoredConstTemplate) -> PublicTemplateSites {
-    match template.sites() {
+fn public_template_sites(
+    template: &StoredConstTemplate,
+    ranges: &mut PublicTemplateRangeProjection,
+) -> PublicTemplateSites {
+    let package = |owner: &Option<FrozenIdentityHandle>| {
+        owner.as_ref().and_then(|owner| owner.domain().cloned())
+    };
+    let empty_occurrence = || TemplateOccurrenceSite {
+        span: None,
+        owner: None,
+    };
+    let sites = template.sites();
+    let checks = match sites {
+        Some(sites) if !sites.checks.is_empty() => {
+            let source = CheckSiteSource::Authored(sites.checks.as_ptr());
+            let projected = ranges.check_sites.entry(source).or_insert_with(|| {
+                sites
+                    .checks
+                    .iter()
+                    .map(|site| site.map_owner(package))
+                    .collect()
+            });
+            Arc::clone(projected)
+        }
+        None if !template.pattern().checks.is_empty() => {
+            let count = template.pattern().checks.len();
+            Arc::clone(
+                ranges
+                    .check_sites
+                    .entry(CheckSiteSource::Missing(count))
+                    .or_insert_with(|| (0..count).map(|_| empty_occurrence()).collect()),
+            )
+        }
+        _ => Arc::default(),
+    };
+    match sites {
         Some(sites) => TemplateSites {
             declaration: sites.declaration,
+            declarations: sites
+                .declarations
+                .iter()
+                .map(|site| site.map_owner(package))
+                .collect(),
+            checks,
             receivers: sites
                 .receivers
                 .iter()
                 .map(|site| TemplateReceiverSite {
+                    default: site.default.as_ref().map(|site| site.map_owner(package)),
                     span: site.span,
-                    owner: site
-                        .owner
-                        .as_ref()
-                        .and_then(|owner| owner.domain().cloned()),
+                    owner: package(&site.owner),
                 })
                 .collect(),
-            owner: sites
-                .owner
-                .as_ref()
-                .and_then(|owner| owner.domain().cloned()),
+            owner: package(&sites.owner),
         },
         None => TemplateSites {
             declaration: None,
+            declarations: (0..template.pattern().declarations.len())
+                .map(|_| empty_occurrence())
+                .collect(),
+            checks,
             receivers: template
                 .pattern()
                 .receivers
                 .iter()
                 .map(|_| TemplateReceiverSite {
+                    default: None,
                     span: None,
                     owner: None,
                 })
@@ -973,10 +1057,10 @@ fn public_template_sites(template: &StoredConstTemplate) -> PublicTemplateSites 
 
 /// Map one stored template pattern to the owned public domain.
 ///
-/// WHAT: projects outputs and default types to canonical identities, fallbacks and splices to
-///       folded values, text to owned strings and keys to owned names.
+/// WHAT: projects outputs, operand checks and default types to canonical identities, fallbacks
+///       and splices to folded values, text to owned strings and keys to owned names.
 /// WHY: canonical projection needs the public surface's origin resolvers, which exist only at
-///      export, so the donor stores the local form and maps it here once per published root.
+///      export. Direct exports share the projection of immutable check ranges.
 ///      Contribution provenance is already part of `folded_provenance` and each fallback keeps
 ///      its own, so nested conversions do not widen the declaration's aggregate.
 fn export_template_pattern(
@@ -1014,6 +1098,11 @@ impl TemplateExport<'_, '_, '_> {
             output: pattern
                 .output
                 .try_map(|type_id| self.type_identity(*type_id))?,
+            declarations: pattern
+                .declarations
+                .iter()
+                .map(|event| event.try_map(|output| output.try_map(|ty| self.type_identity(*ty))))
+                .collect::<Result<_, _>>()?,
             receivers: pattern
                 .receivers
                 .iter()
@@ -1027,7 +1116,7 @@ impl TemplateExport<'_, '_, '_> {
                         value: receiver
                             .value
                             .as_ref()
-                            .map(|value| value.try_map(|type_id| self.type_identity(*type_id)))
+                            .map(|value| self.receiver_value(value))
                             .transpose()?,
                         replay_condition: receiver.replay_condition.as_ref().map(|chains| {
                             chains
@@ -1038,10 +1127,46 @@ impl TemplateExport<'_, '_, '_> {
                     })
                 })
                 .collect::<Result<_, InfrastructureFailure>>()?,
+            checks: self.checks(&pattern.checks)?,
             pieces: self.pieces(&pattern.pieces)?,
             formatted_insert: pattern.formatted_insert,
             folded_provenance: pattern.folded_provenance.clone(),
         })
+    }
+
+    fn checks(
+        &mut self,
+        checks: &[InsertCheck<TypeId>],
+    ) -> Result<PublicInsertChecks, InfrastructureFailure> {
+        let context = self.context;
+        let project = || {
+            checks
+                .iter()
+                .map(|check| {
+                    check.try_map(|type_id| {
+                        project_type_id_to_canonical_identity(
+                            *type_id,
+                            context.type_environment,
+                            context.projection_context,
+                        )
+                    })
+                })
+                .collect()
+        };
+        let Some((_, ranges)) = self
+            .sites
+            .as_mut()
+            .and_then(|sites| sites.declarations.as_mut())
+        else {
+            return project();
+        };
+        if checks.is_empty() {
+            return Ok(Arc::default());
+        }
+        match ranges.checks.entry(checks.as_ptr()) {
+            Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
+            Entry::Vacant(entry) => Ok(Arc::clone(entry.insert(project()?))),
+        }
     }
 
     fn pieces(
@@ -1191,6 +1316,36 @@ impl TemplateExport<'_, '_, '_> {
         })
     }
 
+    fn receiver_value(
+        &mut self,
+        value: &SlotReceiverValue<LocalLeaves>,
+    ) -> Result<SlotReceiverValue<PublicLeaves>, InfrastructureFailure> {
+        let default = if let Some(default) = &value.default {
+            if default.kind == SlotDefaultKind::Local {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "A published typed default lacks its defining constant",
+                ));
+            }
+            Some(Box::new(SlotReceiverDefault {
+                kind: default.kind.clone(),
+                value: self.value(default.value)?,
+                provenance: default.provenance.clone(),
+            }))
+        } else {
+            None
+        };
+        Ok(SlotReceiverValue {
+            type_id: self.type_identity(value.type_id)?,
+            body: value
+                .body
+                .as_ref()
+                .map(|body| body.try_map(|ty| self.type_identity(*ty)))
+                .transpose()?,
+            default,
+        })
+    }
+
     fn slot_value(
         &mut self,
         value: &SlotValue<LocalLeaves>,
@@ -1204,7 +1359,10 @@ impl TemplateExport<'_, '_, '_> {
 
     fn value(&mut self, value: ConstValueId) -> Result<PublicFoldedValue, InfrastructureFailure> {
         let sites = self.sites.as_deref_mut().map(|sites| SiteProjection {
-            declarations: sites.declarations.as_deref_mut(),
+            declarations: sites
+                .declarations
+                .as_mut()
+                .map(|(declarations, ranges)| (&mut **declarations, &mut **ranges)),
             occurrences: &mut *sites.occurrences,
             embedded: true,
         });

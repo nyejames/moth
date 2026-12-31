@@ -43,7 +43,11 @@
 use super::SourceProviderDependencySet;
 use super::model::{PublicBindingExport, PublicExportDiagnosticProvenance};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, DiagnosticDraft, InvalidDeclarationReason,
+};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::module_symbols::{
     ModuleSymbols, PublicExportEntry, PublicExportTarget,
@@ -135,6 +139,45 @@ impl DirectExportSeed {
             binding_exports,
         }
     }
+}
+
+/// Check the defining declarations before either facade publishes a constant by stable origin.
+///
+/// Normal and support may both select the same helper. Only the local declaration path
+/// distinguishes that case from two helpers defining the same name. Walk headers in stable
+/// order within each facade rather than choosing a diagnostic from hash iteration order.
+pub(in crate::compiler_frontend) fn validate_public_constant_origins<'a>(
+    facades: impl Iterator<Item = &'a DirectExportSeed>,
+    headers: &[Header],
+    paths: &PathInternerFork,
+) -> Result<(), DiagnosticDraft> {
+    let mut declarations = FxHashMap::default();
+    for facade in facades {
+        if facade.local_origins.is_empty() {
+            continue;
+        }
+        for header in headers {
+            if !matches!(header.kind, HeaderKind::Constant { .. }) {
+                continue;
+            }
+            let path = header.declaration_path;
+            let Some(OriginDeclarationId::Constant(origin)) = facade.local_origins.get(&path)
+            else {
+                continue;
+            };
+            if let Some((previous, site)) = declarations.insert(origin, (path, header.name_span))
+                && previous != path
+            {
+                return Err(names_declarations::invalid_declaration(
+                    InvalidDeclarationReason::DuplicatePublicConstantOrigin,
+                    paths.component(path),
+                    header.name_span,
+                )
+                .with_label(site, Some(LabelDraftMessage::PreviousDeclaration)));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Build the pre-AST seed of the directly-defined public export identity facts.

@@ -1277,6 +1277,8 @@ fn stored_title_insert(constants: &mut ConstValueStore, strings: &mut StringTabl
                         kind: TemplatePatternKind::SlotInsert(SlotKey::Named(title)),
                         output: TemplateOutput::Text,
                         receivers: Vec::new(),
+                        declarations: Vec::new(),
+                        checks: Default::default(),
                         pieces: Vec::new(),
                         formatted_insert: false,
                         folded_provenance: SyntheticInterfaceProvenance::empty(),

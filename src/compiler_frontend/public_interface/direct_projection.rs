@@ -51,7 +51,7 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_template::PublicTemplateSites;
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
-    convert_const_value_to_folded_value_with_sites,
+    PublicTemplateRangeProjection, convert_const_value_to_folded_value_with_sites,
 };
 use crate::compiler_frontend::hir::functions::FunctionOriginSeed;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -143,8 +143,8 @@ pub(in crate::compiler_frontend) struct PublicInterfaceDraftBuilder<'a> {
 impl<'a> PublicInterfaceDraftBuilder<'a> {
     /// Construct the builder from one named input value.
     ///
-    /// Compiler-internal: the frontend orchestration constructs this once per module
-    /// compilation, after AST construction succeeds and before HIR lowering consumes the AST.
+    /// The frontend constructs one builder per facade after AST construction succeeds
+    /// and before HIR lowering consumes the module's AST.
     pub(crate) fn new(input: PublicInterfaceDraftBuilderInput<'a>) -> Self {
         Self { input }
     }
@@ -169,6 +169,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
     /// The transient projection indexes and the seed are consumed before the draft boundary.
     pub(crate) fn build(
         self,
+        template_ranges: &mut PublicTemplateRangeProjection,
     ) -> Result<PublicInterfaceDraftBuildResult, PublicInterfaceDraftBuildFailure> {
         let PublicInterfaceDraftBuilderInput {
             export_seed,
@@ -305,8 +306,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
                 .push(seed);
         }
 
-        // Track consumption by store ID so each public constant joins one owned value row
-        // exactly once. The store remains the sole folded-value owner.
+        // Track defining paths, since distinct constants may share a store value.
         let mut consumed_const_values = FxHashSet::default();
 
         // The trait projection joins direct bindings and projects their contracts in the
@@ -337,6 +337,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             consumed_const_values: &mut consumed_const_values,
             trait_projection: &mut trait_projection,
             folded_value_context: &folded_value_context,
+            template_ranges,
         };
         let declarations = project_declaration_records(
             export_seed.export_bindings(),
@@ -410,11 +411,10 @@ struct DeclarationTypeProjectionContext<'a> {
 
 /// Mutable per-binding join state consumed while projecting declaration records.
 ///
-/// WHAT: bundles the receiver-method seed index and signatures, the module-constant value IDs
-/// index, the trait projection and the folded-value context so the per-binding projection
-/// uses one named state value for these related inputs. The
-/// `'a` lifetime is the shared data lifetime for borrowed callable seeds, declarations and the
-/// trait projection internals; the second lifetime covers the state’s borrowed inputs.
+/// WHAT: tracks receiver methods, trait projection and constant consumption across bindings.
+/// Every direct constant uses the same template range projection while the module store is live.
+/// The `'a` lifetime covers callable seeds, declarations and trait projection internals;
+/// the second lifetime covers the state's borrowed inputs.
 struct DeclarationRecordProjectionState<'a, 'b> {
     receiver_seeds_by_receiver: &'b mut FxHashMap<OriginTypeId, Vec<&'a CallableSeed>>,
     receiver_method_signatures:
@@ -422,6 +422,7 @@ struct DeclarationRecordProjectionState<'a, 'b> {
     consumed_const_values: &'b mut FxHashSet<PathId>,
     trait_projection: &'b mut DirectTraitProjection<'a>,
     folded_value_context: &'b FoldedValueJoinContext<'a>,
+    template_ranges: &'b mut PublicTemplateRangeProjection,
 }
 
 /// Project one [`PublicDeclarationRecord`] per stable origin in deterministic export-binding
@@ -568,11 +569,7 @@ fn project_declaration_records<'a>(
                     type_context.type_projection_context,
                 )?;
                 let (folded_value, synthetic_interface_provenance, template_sites, sites) =
-                    fold_constant_value(
-                        root.path,
-                        state.consumed_const_values,
-                        state.folded_value_context,
-                    )?;
+                    fold_constant_value(root.path, state)?;
                 declarations.push(PublicDeclarationRecord {
                     origin: binding.origin().clone(),
                     synthetic_interface_provenance,
@@ -881,8 +878,7 @@ fn project_literal_types(
 /// may alias one immutable store value, and each must still publish its own declaration record.
 fn fold_constant_value(
     defining_path: PathId,
-    consumed_const_values: &mut FxHashSet<PathId>,
-    context: &FoldedValueJoinContext,
+    state: &mut DeclarationRecordProjectionState<'_, '_>,
 ) -> Result<
     (
         PublicFoldedValue,
@@ -892,6 +888,7 @@ fn fold_constant_value(
     ),
     InfrastructureFailure,
 > {
+    let context = state.folded_value_context;
     let Some(value_id) = context.const_values.value_for_path(&defining_path) else {
         let mut scratch = Vec::new();
         let defining_path = context.path_fork.render_portable(
@@ -922,7 +919,7 @@ fn fold_constant_value(
         ));
     };
 
-    if !consumed_const_values.insert(defining_path) {
+    if !state.consumed_const_values.insert(defining_path) {
         let mut scratch = Vec::new();
         let defining_path = context.path_fork.render_portable(
             defining_path,
@@ -941,5 +938,6 @@ fn fold_constant_value(
         context.const_values,
         value_id,
         context.folded_value_projection_context,
+        state.template_ranges,
     )
 }

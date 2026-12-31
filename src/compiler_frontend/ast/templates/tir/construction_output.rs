@@ -438,6 +438,8 @@ pub(crate) struct TemplateReceivingEvidence {
     pub(crate) expected: ExpectedType,
     pub(crate) text_receiver: bool,
     pub(crate) classified_head: Option<TemplateHeadForm>,
+    /// The whole colon initializer of an explicitly annotated constant, not a borrowed target.
+    pub(crate) annotated_constant_body: bool,
     pub(crate) ordered_spread_receiver: Option<OrderedLiteralContext>,
     pub(crate) retain_inferred_output: bool,
     pub(crate) pending_member: Option<ConstructionOutput>,
@@ -455,6 +457,7 @@ impl TemplateReceivingEvidence {
             expected: ExpectedType::Infer,
             text_receiver: false,
             classified_head: None,
+            annotated_constant_body: false,
             ordered_spread_receiver: None,
             retain_inferred_output: false,
             pending_member: None,

@@ -82,7 +82,7 @@ pub(in crate::compiler_frontend) use direct_projection::{
 pub(crate) use export_projection::DirectExportSeed;
 pub(in crate::compiler_frontend) use export_projection::{
     build_direct_export_seed, build_public_source_nominal_origin_index,
-    build_public_source_trait_origin_index,
+    build_public_source_trait_origin_index, validate_public_constant_origins,
 };
 pub(in crate::compiler_frontend) use interface_closure::reachable_receiver_summary_origins;
 #[cfg(test)]

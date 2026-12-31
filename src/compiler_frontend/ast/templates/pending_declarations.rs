@@ -102,12 +102,13 @@ impl PendingDeclaration {
                 target,
                 source,
             } => {
-                if let Some(value) = source.complete_slot_default(target.or(output), services)? {
+                let lane = target.or(output);
+                if let Some(value) = source.complete_slot_default(lane, services)? {
                     services
                         .context
                         .template_ir_store
                         .borrow_mut()
-                        .install_slot_default(*slot, value)?;
+                        .install_slot_default(*slot, value, lane)?;
                 }
             }
         }

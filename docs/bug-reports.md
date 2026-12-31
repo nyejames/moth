@@ -6,6 +6,30 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### A choice guard may read a copied field after the right-hand call
+
+Unconfirmed HTML-JS trace at `9252abab5`. Given `Packet = (: Data = (id I32, count I32), Idle)` and `n ~= 0`, match `Packet::Data(7, 0)` with `case Data |id as key| if Packet::Data(id = copy key, count = copy n) is reset(~n): then 1` and `else: then 2`. Let `reset` set `n` to 1 and return `Packet::Data(7, 0)`. The [constructor arguments](./docs/custom-types/construction-and-fields.mtf#constructor-arguments) must [take their copies](./docs/functions/calls-and-access.mtf#evaluation-order) before the call.
+
+`src/compiler_frontend/hir/hir_expression.rs:652–670,998–1032` stages `copy n` for reversed fields but can leave it inside the variant in declaration order. `hir_expression/expression_walk.rs:188–226,332–372` retains the expression ID. The guard can emit the call first (`hir_statement/control_flow.rs:612–631`) and JS can read the copy at use (`src/backends/js/value_use.rs:148–162`). This predicts 2 in declaration order and 1 in reverse. Check both orders and a precomputed left operand in `runtime_named_constructor_operand_order`. All three must select 1. A propagated call failure should bypass the fallback.
+
+### Choice equality's once-only test does not count calls
+
+Test gap at `9252abab5`. Both operands in `tests/cases/choice_payload_equality_side_effects_evaluated_once` print `call`. The HTML expectation only checks that `call` and `equal` occur, so it cannot distinguish one call from two or three. Use distinct operand markers and require exact output in order before `equal`.
+
+### Wasm active literal data can exceed the initial memory minimum
+
+Static LIR trace at `9252abab5`, not a source or browser reproduction. `build_emit_plan` in `src/backends/wasm/emit/sections.rs:163–183` raises the minimum for active data only when `StringFromFloat` needs Ryu tables. A default module with `StringPushLiteral` and `StringFromI64` but no float formatting gets one 65,536-byte page. After 32,765 bytes, eight-byte alignment puts the second segment at 32,768. A further 32,769 bytes give an exclusive end of 65,537.
+
+`emit/module.rs` writes the minimum and `emit/data.rs` emits active segments. These load before any helper can grow memory. Check the exact-fit and one-byte-over layouts in `static_data_plan_aligns_all_offsets` against the declared minimum. Module validation alone does not establish successful instantiation.
+
+### The Wasm fast trap reference omits native conversion traps
+
+Documentation discrepancy at `9252abab5`. The [trap contract](./developer-docs/numeric-backend-contract/numeric-backend-contract.mtf#trap-boundary-and-host-instances) says Wasm uses `unreachable`. For fast `/=` on the `I32` minimum divided by `-1`, `src/backends/wasm/emit/instructions.rs:593–621` emits `i32.trunc_f64_s` before the store. `fast_compound_write_back_wasm_trap` expects the conversion trap, unlike `fast_compound_write_back_f32_overflow_trap`. Check whether the wording should apply only to explicit guards. Both stop before the store. No wrong Moth result established.
+
+### Manual host registration accepts reserved Moth function names
+
+Static trace at `9252abab5`, not run. `src/builder/host_conversion.rs:119` checks the shape and case of a manual host function name but not `is_reserved_user_name`. The package exposes the name unchanged. [Reserved-name rules](./docs/language-overview/comments-and-naming.mtf#identifier-validity-and-reserved-names) apply to [names exposed by foreign bindings](./docs/language-overview/comments-and-naming.mtf#required-naming). A direct selection of `if` encounters `IF` where `src/compiler_frontend/headers/dependency_clause_syntax.rs:344` requires `SYMBOL`, before any alias. Extend `finish_rejects_host_signatures_outside_the_v1_profile` to expect `InvalidDefinition` on `if` and `dec01` and acceptance of `select`.
+
 ### Optional JS proofs can leave transitive provider calls in emitted private functions
 
 Confirmed on `ed4df2387` and the file-backed binding branch. Put a private wrapper around an imported JS call that uses `@moth/runtime`, and call that wrapper only in a catch handler for a provably safe `I32` addition. The JS emitter omits the handler but still emits the wrapper, so its provider and runtime remain required. This is separate from handlers removed during frontend failure-summary convergence.
@@ -323,6 +347,18 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: route publication, package-cycle and module-cycle reporting now capture through `PreparedFailure::capture_diagnosed`, so a pairing failure stays in the infrastructure lane. No production caller supplies a path table to `capture_from_bag`. Seventeen test call sites and one forwarding test helper still do, and the parameter isn't test-gated.
 - Investigate: migrate those tests to `capture_with_required_paths` and remove the parameter.
 
+### Remapping a frozen path table changes its root placeholder
+
+Static invariant discrepancy at `9252abab5`. The [dense path table](./compiler-data-layout-design.md#dense-path-table) leaves the root component uninterpreted. `src/compiler_frontend/symbols/path_interner/frozen.rs:188–195,241–269` remaps it and compares it in `PathTable::eq`. The full merge in `src/compiler_frontend/compiler_messages/diagnostics/boundary_accumulator.rs:438–447` takes a donor with one child and only the string `leaf` into a table containing only `pad`. Both the root placeholder and child move from 0 to 1. Building the same path directly leaves the root at 0 and the child at 1. The tables compare unequal solely on the placeholder. Check equality separately from visible paths: `try_component(ROOT)` hides the difference. No incorrect lookup is established.
+
+### Reversed preparation chunks do not test declaration path numbering
+
+Test gap at `9252abab5`. `src/build_system/tests/module_preparation_tests.rs:1687,2188` checks file order and leaf membership. Output slots restore file order independently of the chunk sort in `create_project_modules/module_preparation.rs:860`. Compare each numbered constant's `PathId`, parent and leaf across normal and reversed merges from identical bases. The current merge sorts the chunks.
+
+### The path component remap test keeps the worker's string ID unchanged
+
+Test gap at `9252abab5`. In `src/compiler_frontend/symbols/path_interner/tests.rs:576`, `string_ids_remap_during_path_merge` assigns `base` index 0 and the new component index 1 in both tables. Add a destination-only string after the fork without adding a path. Check that the component ID changes while the path number and resolved spelling stay the same.
+
 ### Some diagnostic family facts have no production reader
 
 - Found: 2026-12 audit sweep (AUD-0047 lead).
@@ -353,41 +389,11 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 
 - Found: 2026-12 audit sweep (leads from several Redundancy and Style runs and their verifiers). Each was observed against current code unless marked.
 - Where and observed:
+  - `src/builder/tests/host_requirements_tests.rs:24` calls `project_name` mandatory. [Project settings](./build-system-design.md#project-settings) make it optional. Setting it explicitly avoids deriving a name from the temporary directory.
   - `src/backends/wasm/hir_to_lir/function.rs:248-249` justifies scanning for blocks by non-compacted ids (unverified).
   - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
-
-### Selected-away text supplies skip compile-time evaluation
-
-- Found: 2026-12 value slots slice 2. The behaviour predates value slots, because untyped text slots do the same.
-- Where: AST const template application, supplies whose every read was selected away.
-- Observed: with `w #String = [:[if false:[from l String]]]`, `f #{n I32 -> String: return [w:[in l, [:[1 // n]]]]}` and `x #= f(0)` fold cleanly. An untyped `[from l]` with `[in l:[1 // n]]` does too. The same application with `[from l I32]` and `[in l, 1 // n]` reports division by zero (`MOTH-RULE-0053`).
-- Investigate: whether const folding should evaluate a supply independently of the slot's type when no read of it is selected.
-
-### Imported body inserts skip checks on content that control flow selected away
-
-- Found: 2026-12 value slots slice 3.
-- Where: stored insert publication, `FoldTraversalInput::insert_operands` in `src/compiler_frontend/ast/templates/tir/fold/reducer.rs`.
-- Observed: `i #= [in r:[if false:["bad"]]]` or a zero-trip `[loop 0 to 0 |i|:["bad"]]` body is rejected for an `[I32]` slot in its own module. Imported, it's accepted and contributes nothing. A published insert carries only the operands that folding selected, so the importer has no type for the others.
-- Extent: output never differs, only which programs compile.
-  - Accepted only when imported: a wrong item or slot type, raw text, a formatter with no text and the head of a nested slot loop.
-  - Refused only when imported: a guard in unselected content loses its key. With `w #[I32] = [:[from r]]` and `i #= [in r:[if false:[if from zz:[4]]][3]]`, `[[w:[i]]:[in zz, 1]]` holds `3` at home. Imported, `zz` has no slot, so it reports `MOTH-SYNTAX-0022`.
-- Investigate: a contract for content which is never evaluated. Publishing item types alone leaves most of these cases, so an insert must also record guard keys, raw text, formatter limits and nested slot-loop reads, and the importer must check them without folding them. Decide first whether a type used only in unselected content joins the public interface.
-
-### A constant refuses a nested slot loop which a function accepts
-
-- Found: 2026-12 template publication hardening review. It predates that work.
-- Where: `fold_slot_loop_source` in `src/compiler_frontend/ast/templates/tir/fold/reducer.rs`. The cause isn't located.
-- Observed: with `d #[I32] = [:[from value]]` and `i #[I32] = [in value:[if from x I32? is |k|:[k]]]`, `[d:[in value:[[d:[i]]:[in x, 4]]]]` holds `4` in a function. As a constant it reports `MOTH-SYNTAX-0022`, "its collection-loop source must fold to a collection". Local and imported forms agree.
-- Investigate: whether this shares a cause with the crash above.
-
-### An untyped slot in an annotated insert changes type once imported
-
-- Found: 2026-12 template publication hardening review. It predates that work.
-- Where: `TemplatePiece::Slot` in `src/compiler_frontend/ast/templates/tir/public_const_rebuild.rs`.
-- Observed: with `w #= [:<[from value]>]` and `i #[I32] = [in value:[from z]]`, `[[w:[i]]:[in z:abc]]` renders `<abc>` at home and is refused with `MOTH-RULE-0052` when `i` is imported. An `[I32]` constant for `z` is refused at home and renders its items when imported.
-- Investigate: decide whether the receiving slot or the insert's annotation types the inner slot, then use that in both forms.
 
 ### A trait requirement accepts a mistyped default on a callback's input
 

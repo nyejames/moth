@@ -3,6 +3,7 @@ use super::*;
 use crate::build_system::create_project_modules::ProjectFrontendCompilation;
 use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
+use crate::compiler_frontend::semantic_identity::ModuleRootRole;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 #[test]
 fn single_file_remaps_module_type_environment_nominal_fields() {
@@ -573,16 +574,16 @@ fn check_single_file_selected_root_keeps_its_authored_role_in_a_triple_root_dire
     let dir = _temp.path().to_path_buf();
     fs::write(
         dir.join("@mod.moth"),
-        "$export\nnormal_label #= \"normal\"\n",
+        "$export\nvalue #= \"normal\"\n$export\n@helper value as shared_value\n",
     )
     .expect("should write normal facade");
     fs::write(
         dir.join("@package.moth"),
-        "$export\nsupport_label #= \"support\"\n",
+        "$export\nvalue #= \"support\"\n$export\n@helper value as shared_value\n",
     )
     .expect("should write support facade");
     fs::write(dir.join("@entry.moth"), "[:triple]\n").expect("should write entry root");
-    fs::write(dir.join("helper.moth"), "helper #= 1\n").expect("should write shared helper");
+    fs::write(dir.join("helper.moth"), "value #= 1\n").expect("should write shared helper");
 
     // Selecting one root in a triple-root directory compiles exactly that authored role as the
     // synthetic unit. Sibling roots stay bounded Stage 0 facts and must not leak a second surface
@@ -615,6 +616,29 @@ fn check_single_file_selected_root_keeps_its_authored_role_in_a_triple_root_dire
             entry,
             "{selected}: only the entry root owns executable entry metadata"
         );
+        if let Some(facade) = artifact
+            .normal_interface
+            .as_ref()
+            .or(artifact.support_interface.as_ref())
+        {
+            let role = if normal {
+                ModuleRootRole::Normal
+            } else {
+                ModuleRootRole::Support
+            };
+            for (name, expected) in [("value", role), ("shared_value", ModuleRootRole::Shared)] {
+                let binding = facade
+                    .export_bindings
+                    .iter()
+                    .find(|binding| binding.public_name() == name)
+                    .unwrap();
+                assert_eq!(
+                    binding.origin().module_origin().role(),
+                    expected,
+                    "{selected}: {name}"
+                );
+            }
+        }
         if entry {
             let metadata = artifact
                 .module

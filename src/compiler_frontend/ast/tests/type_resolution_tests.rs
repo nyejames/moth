@@ -1064,6 +1064,8 @@ fn slot_field_default_template() -> StoredConstTemplate {
                 replay_condition: None,
                 value: None,
             }],
+            declarations: Vec::new(),
+            checks: Default::default(),
             pieces: vec![TemplatePiece::Slot(TemplateSlot {
                 key: SlotKey::Default,
                 default: None,

@@ -1,7 +1,8 @@
 //! The one const-template pattern shape, generic over its leaf domain.
 //!
 //! WHAT: an open const template keeps its stable output, one receiving contract per slot key,
-//! completed occurrence defaults, typed contributions and guard structure. [`LocalLeaves`]
+//! shared typed defaults, collecting occurrence defaults, contributions and the ordered guard/read
+//! declarations. [`LocalLeaves`]
 //! names leaves by the owning module's type, constant, string and slot identities.
 //! [`PublicLeaves`] owns canonical types, folded values, owned strings and owned keys.
 //! WHY: the donor stores the local form while its constant store is live. Export and import map
@@ -12,6 +13,7 @@
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroI64;
+use std::sync::Arc;
 
 use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
@@ -19,11 +21,12 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributi
 use crate::compiler_frontend::ast::templates::template::SlotKey;
 use crate::compiler_frontend::ast::templates::template_control_flow::{BindingTest, ChoiceTag};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
+use crate::compiler_frontend::compiler_messages::OrderedConstructionRestriction;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, PublicFoldedValue, PublicTemplateSlotKey,
 };
-use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::semantic_identity::{ConstSiteOrigin, StablePackageIdentity};
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -120,6 +123,125 @@ impl<T> TemplateOutput<T> {
     }
 }
 
+/// One authored declaration event in a template's ordered slot stream.
+///
+/// WHAT: a guard occurrence, a value read, or the end of the innermost guard body. `receiver`
+///       indexes [`ConstTemplatePattern::receivers`] in its checked order.
+/// WHY: selection can drop pieces, but the declaration order still owns which occurrence first
+///      declares a key, its fixed or inherited receiving output, and where conflicts and
+///      diagnostics point. Source positions stay in [`TemplateSites`], outside this contract.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SlotDeclaration<T> {
+    /// An `if from` guard occurrence. `fixed` is its own receiving output; `None` inherits
+    /// the output in force where the guard is applied.
+    Guard {
+        receiver: usize,
+        fixed: Option<TemplateOutput<T>>,
+    },
+    /// A value read of the key. A fixed read uses the checked receiver's output; a typed
+    /// read is always fixed. `inherited` marks a read whose output was inherited.
+    Read {
+        receiver: usize,
+        inherited: bool,
+        /// Only this position introduces the key's checked default during agreement.
+        declares_default: bool,
+        /// A collecting default is checked only on omission, never shared by key.
+        fallback: Option<TemplateOutput<T>>,
+    },
+    /// Closes the innermost open guard.
+    EndGuard,
+}
+
+impl<T> SlotDeclaration<T> {
+    pub(crate) fn try_map<U, E>(
+        &self,
+        output: impl FnOnce(&TemplateOutput<T>) -> Result<TemplateOutput<U>, E>,
+    ) -> Result<SlotDeclaration<U>, E> {
+        Ok(match *self {
+            Self::Guard {
+                receiver,
+                ref fixed,
+            } => SlotDeclaration::Guard {
+                receiver,
+                fixed: fixed.as_ref().map(output).transpose()?,
+            },
+            Self::Read {
+                receiver,
+                inherited,
+                declares_default,
+                ref fallback,
+            } => SlotDeclaration::Read {
+                fallback: fallback.as_ref().map(output).transpose()?,
+                receiver,
+                inherited,
+                declares_default,
+            },
+            Self::EndGuard => SlotDeclaration::EndGuard,
+        })
+    }
+}
+
+/// Receiver compatibility that a stored colon insert leaves for its immediate supply.
+/// This stream retains authored order independently of whether any operand produced output.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum InsertCheck<T> {
+    Control,
+    Raw,
+    Restricted {
+        restriction: OrderedConstructionRestriction,
+        guard_body: bool,
+    },
+    Member {
+        ty: T,
+        read: bool,
+        present: bool,
+    },
+    Collecting,
+    Stream(TemplateOutput<T>),
+}
+
+impl<T> InsertCheck<T> {
+    pub(crate) fn try_map<U, E>(
+        &self,
+        mut map: impl FnMut(&T) -> Result<U, E>,
+    ) -> Result<InsertCheck<U>, E> {
+        Ok(match self {
+            Self::Control => InsertCheck::Control,
+            Self::Raw => InsertCheck::Raw,
+            Self::Restricted {
+                restriction,
+                guard_body,
+            } => InsertCheck::Restricted {
+                restriction: *restriction,
+                guard_body: *guard_body,
+            },
+            Self::Member { ty, read, present } => InsertCheck::Member {
+                ty: map(ty)?,
+                read: *read,
+                present: *present,
+            },
+            Self::Collecting => InsertCheck::Collecting,
+            Self::Stream(output) => InsertCheck::Stream(output.try_map(map)?),
+        })
+    }
+
+    fn contract_type(&self) -> Option<&T> {
+        match self {
+            Self::Member { ty, .. } => Some(ty),
+            Self::Stream(output) => output.contract_type(),
+            Self::Control | Self::Raw | Self::Restricted { .. } | Self::Collecting => None,
+        }
+    }
+
+    fn visit_types(&self, visit: &mut impl FnMut(&T)) {
+        match self {
+            Self::Member { ty, .. } => visit(ty),
+            Self::Stream(output) => output.visit(visit),
+            Self::Control | Self::Raw | Self::Restricted { .. } | Self::Collecting => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TemplatePatternKind<K> {
     Wrapper,
@@ -134,6 +256,10 @@ pub(crate) struct ConstTemplatePattern<L: TemplateLeaves> {
     /// One receiving contract per key, including a key whose only occurrence sat in a body the
     /// declaration selected away.
     pub(crate) receivers: Vec<SlotReceiver<L>>,
+    /// Authored guard and read events in source order, independent of the selected pieces.
+    pub(crate) declarations: Vec<SlotDeclaration<L::Type>>,
+    /// Immutable: aliases and rebuilt occurrences share the original backing.
+    pub(crate) checks: Arc<[InsertCheck<L::Type>]>,
     pub(crate) pieces: Vec<TemplatePiece<L>>,
     /// A formatted insert body: `pieces` hold its formatter's text rather than its authored
     /// operands, so only a text receiver can take them.
@@ -142,10 +268,10 @@ pub(crate) struct ConstTemplatePattern<L: TemplateLeaves> {
     pub(crate) folded_provenance: SyntheticInterfaceProvenance,
 }
 
-/// Where one pattern and its receivers were declared, for diagnostics only.
+/// Where a pattern, its operand checks and its receivers were authored, for diagnostics only.
 ///
-/// WHAT: the declaration site and one site per receiver in the pattern's receiver order. Each
-///       site carries the source domain that owns it. A local owner is a frozen identity handle,
+/// WHAT: the pattern site and parallel sites for declaration events, operand checks and receivers.
+///       Each site carries the source domain that owns it. A local owner is a frozen identity handle,
 ///       `None` for the holding module. A public owner is the donor package, `None` for the
 ///       exporting one.
 /// WHY: an imported wrapper's diagnostics label its donor declaration and slots exactly as a
@@ -154,6 +280,10 @@ pub(crate) struct ConstTemplatePattern<L: TemplateLeaves> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TemplateSites<O> {
     pub(crate) declaration: Option<SourceSpan>,
+    /// One site per declaration event in the pattern, in the same order. An `EndGuard` event
+    /// has an empty site.
+    pub(crate) declarations: Box<[TemplateOccurrenceSite<O>]>,
+    pub(crate) checks: Arc<[TemplateOccurrenceSite<O>]>,
     pub(crate) receivers: Box<[TemplateReceiverSite<O>]>,
     pub(crate) owner: O,
 }
@@ -161,8 +291,25 @@ pub(crate) struct TemplateSites<O> {
 /// One receiver's declaration site and the source domain that owns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TemplateReceiverSite<O> {
+    /// The author can be a later read, even one composed from another package.
+    pub(crate) default: Option<TemplateOccurrenceSite<O>>,
     pub(crate) span: Option<SourceSpan>,
     pub(crate) owner: O,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TemplateOccurrenceSite<O> {
+    pub(crate) span: Option<SourceSpan>,
+    pub(crate) owner: O,
+}
+
+impl<O> TemplateOccurrenceSite<O> {
+    pub(crate) fn map_owner<P>(&self, map: impl FnOnce(&O) -> P) -> TemplateOccurrenceSite<P> {
+        TemplateOccurrenceSite {
+            span: self.span,
+            owner: map(&self.owner),
+        }
+    }
 }
 
 /// Sites as the holding module's constant store keeps them.
@@ -181,46 +328,31 @@ pub(crate) struct SlotReceiver<L: TemplateLeaves> {
     /// `None` means an unconditional occurrence consumes the value.
     pub(crate) replay_condition: Option<Vec<Vec<L::Key>>>,
     /// Present when the key takes one typed value. `output` is then the lane its reads replay.
-    pub(crate) value: Option<SlotReceiverValue<L::Type>>,
+    pub(crate) value: Option<SlotReceiverValue<L>>,
 }
 
-/// The contract shared by every read of one typed value.
-///
-/// WHY: the default's value stays in the pieces, on the first remaining read of the key. A
-///      template can select away every read, and its applications must still know whether they
-///      may omit the value.
+/// One checked lane value per typed key, independent of which reads survived selection.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SlotReceiverValue<T> {
-    pub(crate) type_id: T,
-    /// What an insert body builds. Without one, its single expression is the value.
-    pub(crate) body: Option<TemplateOutput<T>>,
-    pub(crate) default: SlotReceiverDefault,
+pub(crate) struct SlotReceiverValue<L: TemplateLeaves> {
+    pub(crate) type_id: L::Type,
+    pub(crate) body: Option<TemplateOutput<L::Type>>,
+    pub(crate) default: Option<Box<SlotReceiverDefault<L>>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum SlotReceiverDefault {
-    /// Every application supplies the value.
-    Required,
-    /// An optional type without an authored default falls back to `none`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SlotReceiverDefault<L: TemplateLeaves> {
+    /// The checked value already has the receiver output's result type.
+    pub(crate) value: L::Value,
+    pub(crate) provenance: SyntheticInterfaceProvenance,
+    pub(crate) kind: SlotDefaultKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SlotDefaultKind {
     Implied,
-    Authored,
-}
-
-impl<T> SlotReceiverValue<T> {
-    pub(crate) fn try_map<U, E>(
-        &self,
-        mut map: impl FnMut(&T) -> Result<U, E>,
-    ) -> Result<SlotReceiverValue<U>, E> {
-        Ok(SlotReceiverValue {
-            type_id: map(&self.type_id)?,
-            body: self
-                .body
-                .as_ref()
-                .map(|body| body.try_map(&mut map))
-                .transpose()?,
-            default: self.default,
-        })
-    }
+    Authored(Arc<ConstSiteOrigin>),
+    /// A body-local declaration outside a publishable constant domain.
+    Local,
 }
 
 /// Which lexical bindings a published slot loop introduces.
@@ -359,11 +491,11 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TemplateSlot<L: TemplateLeaves> {
     pub(crate) key: L::Key,
-    /// `None` is an occurrence with no fallback. An empty value is an authored empty fallback.
+    /// Only a collecting occurrence carries a fallback here. Typed reads use their receiver.
     pub(crate) default: Option<SlotValue<L>>,
 }
 
-/// One completed typed value: an occurrence's own fallback or an insert's whole operand.
+/// One completed value: a shared or occurrence default, predicate operand or whole insert.
 ///
 /// WHAT: the value with its type and the provenance of every constant its donor resolved through.
 /// WHY: a rebuilt value in another module is a fresh constant, so it must keep the donor's
@@ -390,10 +522,15 @@ impl ConstTemplatePattern<LocalLeaves> {
     /// Heap copied when an occurrence retains an independent copy of this pattern.
     pub(crate) fn cloned_allocation_bytes(&self) -> usize {
         cloned_slice_bytes(&self.receivers, |receiver| {
-            receiver.replay_condition.as_ref().map_or(0, |chains| {
+            let default = receiver.value.as_ref().and_then(|v| v.default.as_deref());
+            let bytes = default.map_or(0, |d| {
+                std::mem::size_of_val(d).saturating_add(d.provenance.cloned_allocation_bytes())
+            });
+            bytes.saturating_add(receiver.replay_condition.as_ref().map_or(0, |chains| {
                 cloned_slice_bytes(chains, |chain| std::mem::size_of_val(chain.as_slice()))
-            })
+            }))
         })
+        .saturating_add(std::mem::size_of_val(self.declarations.as_slice()))
         .saturating_add(cloned_slice_bytes(&self.pieces, local_piece_bytes))
         .saturating_add(self.folded_provenance.cloned_allocation_bytes())
     }
@@ -447,8 +584,7 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
 }
 
 impl ConstTemplatePattern<PublicLeaves> {
-    /// Visit every canonical type reachable through outputs, receivers, contributions and
-    /// defaults, so a private type that only a slot mentions still enters interface closure.
+    /// Visit canonical type dependencies of outputs, receivers, contributions, checks and defaults.
     pub(crate) fn visit_type_identities(&self, visitor: &mut impl FnMut(&CanonicalTypeIdentity)) {
         self.visit_dependencies(&mut |leaf| match leaf {
             TemplateDependency::Type(ty) => ty.visit(visitor),
@@ -464,13 +600,21 @@ pub(crate) enum TemplateDependency<'a, L: TemplateLeaves> {
     Value(&'a L::Value),
 }
 
+/// Which site owns a visible type used by the template contract.
+pub(crate) enum TemplateContractSite {
+    Template,
+    Receiver(usize),
+    Declaration(usize),
+    Check(usize),
+}
+
 impl<L: TemplateLeaves> ConstTemplatePattern<L> {
-    /// Inspect source contracts in diagnostic order. The receiver index identifies the
-    /// issuing slot, if any. Completed defaults and predicate operands are not inputs.
+    /// Inspect source contracts in diagnostic order. Completed defaults and predicate operands
+    /// are not inputs.
     pub(crate) fn find_contract_type<R>(
         &self,
         mut check: impl FnMut(&L::Type) -> Option<R>,
-    ) -> Option<(R, Option<usize>)> {
+    ) -> Option<(R, TemplateContractSite)> {
         for (index, receiver) in self.receivers.iter().enumerate() {
             let value_match = receiver.value.as_ref().and_then(|value| {
                 check(&value.type_id)
@@ -479,27 +623,66 @@ impl<L: TemplateLeaves> ConstTemplatePattern<L> {
             if let Some(found) =
                 value_match.or_else(|| receiver.output.contract_type().and_then(&mut check))
             {
-                return Some((found, Some(index)));
+                return Some((found, TemplateContractSite::Receiver(index)));
             }
         }
-        self.output
-            .contract_type()
-            .and_then(&mut check)
-            .or_else(|| find_piece_contract(&self.pieces, &mut check))
-            .map(|found| (found, None))
+        for (index, declaration) in self.declarations.iter().enumerate() {
+            if let SlotDeclaration::Guard {
+                fixed: Some(output),
+                ..
+            }
+            | SlotDeclaration::Read {
+                fallback: Some(output),
+                ..
+            } = declaration
+                && let Some(found) = output.contract_type().and_then(&mut check)
+            {
+                // A consuming read of this key can own the merged receiver site instead.
+                return Some((found, TemplateContractSite::Declaration(index)));
+            }
+        }
+        if let Some(found) = self.output.contract_type().and_then(&mut check) {
+            return Some((found, TemplateContractSite::Template));
+        }
+        for (index, operand) in self.checks.iter().enumerate() {
+            if let Some(found) = operand.contract_type().and_then(&mut check) {
+                return Some((found, TemplateContractSite::Check(index)));
+            }
+        }
+        find_piece_contract(&self.pieces, &mut check)
+            .map(|found| (found, TemplateContractSite::Template))
     }
 
     pub(crate) fn visit_dependencies(&self, visitor: &mut impl FnMut(TemplateDependency<'_, L>)) {
-        let mut visit_type = |identity: &L::Type| visitor(TemplateDependency::Type(identity));
-        self.output.visit(&mut visit_type);
+        use TemplateDependency::{Type, Value};
+        self.output.visit(&mut |ty| visitor(Type(ty)));
         for receiver in &self.receivers {
-            receiver.output.visit(&mut visit_type);
+            receiver.output.visit(&mut |ty| visitor(Type(ty)));
             if let Some(value) = &receiver.value {
-                visit_type(&value.type_id);
+                visitor(Type(&value.type_id));
                 if let Some(body) = &value.body {
-                    body.visit(&mut visit_type);
+                    body.visit(&mut |ty| visitor(Type(ty)));
+                }
+                if let Some(default) = &value.default {
+                    visitor(Value(&default.value));
                 }
             }
+        }
+        for declaration in &self.declarations {
+            if let SlotDeclaration::Guard {
+                fixed: Some(output),
+                ..
+            }
+            | SlotDeclaration::Read {
+                fallback: Some(output),
+                ..
+            } = declaration
+            {
+                output.visit(&mut |ty| visitor(Type(ty)));
+            }
+        }
+        for check in self.checks.iter() {
+            check.visit_types(&mut |ty| visitor(Type(ty)));
         }
         visit_piece_types(&self.pieces, visitor);
     }

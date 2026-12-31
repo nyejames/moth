@@ -66,6 +66,7 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::semantic_identity::ConstSiteOrigin;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -73,6 +74,7 @@ use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterface
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub(crate) use control_flow::ControlFlowBodyKind;
 #[cfg(test)]
@@ -109,6 +111,16 @@ struct InlineTemplateOccurrence {
 //  Template IR Store
 // -------------------------
 
+/// Compact reference for Copy receiving contracts. Only the semantic origin crosses modules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct DefaultAuthor(std::num::NonZeroU32);
+
+#[derive(Debug, Default)]
+struct DefaultAuthors {
+    by_origin: FxHashMap<Arc<ConstSiteOrigin>, DefaultAuthor>,
+    origins: Vec<Arc<ConstSiteOrigin>>,
+}
+
 /// Central owned storage for all TIR data within one module's template subsystem.
 ///
 /// Invariants that checked APIs maintain:
@@ -121,6 +133,7 @@ struct InlineTemplateOccurrence {
 #[derive(Debug)]
 pub(crate) struct TemplateIrStore {
     next_slot_occurrence: u32,
+    default_authors: DefaultAuthors,
     next_expression_site: u32,
     next_numeric_template_intake: u32,
     next_wrapper: u32,
@@ -128,6 +141,11 @@ pub(crate) struct TemplateIrStore {
     declared_slot_types: FxHashMap<(u32, SlotKey), TypeId>,
 
     templates: Vec<TemplateIr>,
+    /// Only roots whose rendered nodes no longer describe their authored layout.
+    slot_declarations: FxHashMap<TemplateIrId, Rc<[super::TirSlotDeclaration]>>,
+    /// Rebuilt colon inserts borrow their ordered checks and donor sites from
+    /// the committed pattern. Selection cannot reconstruct those from nodes.
+    insert_contracts: FxHashMap<TemplateIrId, ConstValueId>,
     completed_slot_schemas: FxHashMap<
         (TemplateIrId, super::overlays::TemplateViewContext),
         Rc<super::slot_layout::TirSlotSchema>,
@@ -221,11 +239,14 @@ impl TemplateIrStore {
     pub(crate) fn new() -> Self {
         Self {
             next_slot_occurrence: 0,
+            default_authors: DefaultAuthors::default(),
             next_expression_site: 0,
             next_numeric_template_intake: 0,
             next_wrapper: 0,
             declared_slot_types: FxHashMap::default(),
             templates: Vec::new(),
+            slot_declarations: FxHashMap::default(),
+            insert_contracts: FxHashMap::default(),
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::new(),
             slot_plans: Vec::new(),
@@ -259,11 +280,14 @@ impl TemplateIrStore {
 
         Self {
             next_slot_occurrence: 0,
+            default_authors: DefaultAuthors::default(),
             next_expression_site: 0,
             next_numeric_template_intake: 0,
             next_wrapper: 0,
             declared_slot_types: FxHashMap::default(),
             templates: Vec::with_capacity(template_capacity),
+            slot_declarations: FxHashMap::default(),
+            insert_contracts: FxHashMap::default(),
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::with_capacity(node_capacity),
             slot_plans: Vec::with_capacity(side_capacity),
@@ -399,6 +423,23 @@ impl TemplateIrStore {
         self.declared_slot_types.get(&(wrapper, key)).copied()
     }
 
+    pub(crate) fn intern_default_author(&mut self, origin: Arc<ConstSiteOrigin>) -> DefaultAuthor {
+        let authors = &mut self.default_authors;
+        *authors.by_origin.entry(origin).or_insert_with_key(|key| {
+            authors.origins.push(Arc::clone(key));
+            DefaultAuthor(
+                u32::try_from(authors.origins.len())
+                    .ok()
+                    .and_then(std::num::NonZeroU32::new)
+                    .expect("one author per TIR slot"),
+            )
+        })
+    }
+
+    pub(crate) fn default_origin(&self, author: DefaultAuthor) -> Arc<ConstSiteOrigin> {
+        Arc::clone(&self.default_authors.origins[author.0.get() as usize - 1])
+    }
+
     pub(crate) fn next_slot_occurrence_id(&mut self) -> SlotOccurrenceId {
         let id = SlotOccurrenceId::new(self.next_slot_occurrence as usize);
         self.next_slot_occurrence = self
@@ -480,11 +521,57 @@ impl TemplateIrStore {
         id
     }
 
+    pub(super) fn insert_contract(&self, root: TemplateIrId) -> Option<ConstValueId> {
+        self.insert_contracts.get(&root).copied()
+    }
+
+    pub(crate) fn remember_insert_contract(&mut self, root: TemplateIrId, value: ConstValueId) {
+        self.insert_contracts.insert(root, value);
+    }
+
+    pub(super) fn slot_declarations(
+        &self,
+        id: TemplateIrId,
+    ) -> Option<&[super::TirSlotDeclaration]> {
+        self.slot_declarations.get(&id).map(AsRef::as_ref)
+    }
+
+    /// Declare an open root even if none of its authored occurrences rendered.
+    pub(crate) fn set_slot_declarations(
+        &mut self,
+        id: TemplateIrId,
+        declarations: impl Into<Rc<[super::TirSlotDeclaration]>>,
+    ) {
+        let declarations = declarations.into();
+        debug_assert!(!declarations.is_empty());
+        self.templates[id.index()]
+            .summary
+            .has_nested_slots_or_guards = true;
+        self.slot_declarations.insert(id, declarations);
+    }
+
     /// Versions an existing store-owned template around a new structural root.
     ///
     /// Recomputes structural summary facts from `new_root`. Style, kind,
     /// source span, head counts and committed runtime-plan identity stay with the source.
     pub(crate) fn push_structurally_derived_template(
+        &mut self,
+        source: TemplateIrId,
+        new_root: TemplateIrNodeId,
+    ) -> Result<TemplateIrId, InfrastructureFailure> {
+        let id = self.push_applied_template(source, new_root)?;
+        if let Some(declarations) = self.slot_declarations.get(&source) {
+            self.set_slot_declarations(id, Rc::clone(declarations));
+        }
+        if let Some(value) = self.insert_contract(source) {
+            self.remember_insert_contract(id, value);
+        }
+        Ok(id)
+    }
+
+    /// Unlike formatting or retyping, application consumes the source contract.
+    /// Its caller installs only the declarations forwarded by the routed reads.
+    pub(super) fn push_applied_template(
         &mut self,
         source: TemplateIrId,
         new_root: TemplateIrNodeId,
@@ -578,6 +665,7 @@ impl TemplateIrStore {
             style: source_template.style.clone(),
             kind: source_template.kind.clone(),
             insert_route_source: source_template.insert_route_source,
+            fixed_insert_lane: source_template.fixed_insert_lane,
             summary,
             span: source_template.span,
             declaration_site: source_template.declaration_site,
@@ -964,6 +1052,7 @@ impl TemplateIrStore {
         &mut self,
         node: TemplateIrNodeId,
         value: ConstValueId,
+        lane: Option<ConstructionOutput>,
     ) -> Result<(), InfrastructureFailure> {
         let TemplateIrNodeKind::Slot { placeholder } = &mut self.node_mut(node)?.kind else {
             return Err(InfrastructureFailure::internal(
@@ -972,6 +1061,7 @@ impl TemplateIrStore {
             ));
         };
         placeholder.default = Some(value);
+        placeholder.collecting_fallback = lane;
         Ok(())
     }
 
@@ -1211,6 +1301,16 @@ impl TemplateIrStore {
         let occurrence_id = self.next_slot_occurrence_id();
         let mut placeholder = TirSlotPlaceholder::new(key, occurrence_id, default);
         placeholder.parameter = parameter;
+        self.push_lane_placeholder(placeholder, output, slot_span, span)
+    }
+
+    fn push_lane_placeholder(
+        &mut self,
+        placeholder: TirSlotPlaceholder,
+        output: ConstructionOutput,
+        slot_span: Option<SourceSpan>,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
         let slot_node = self.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Slot { placeholder },
             slot_span,
@@ -1283,14 +1383,9 @@ impl TemplateIrStore {
                 else {
                     return Err(not_direct().into());
                 };
-                let source = self.push_slot_lane_source(
-                    key,
-                    Some(parameter),
-                    placeholder.default,
-                    parameter.lane,
-                    span,
-                    span,
-                )?;
+                // A new occurrence of the same read retains the original donor contract.
+                placeholder.occurrence_id = self.next_slot_occurrence_id();
+                let source = self.push_lane_placeholder(placeholder, parameter.lane, span, span)?;
                 let item = expressions.reference_with_type_id(
                     item_path,
                     parameter.type_id,

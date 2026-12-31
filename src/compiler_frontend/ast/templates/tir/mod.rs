@@ -86,6 +86,7 @@ mod construction_output;
 mod fold;
 mod formatter_view;
 mod handoff_materialization;
+pub(crate) mod insert_checks;
 mod node;
 mod overlays;
 mod preparation;
@@ -134,7 +135,7 @@ pub(crate) use node::{
     FORWARD_SLOT_STEP, RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIr,
     TemplateIrNode, TemplateIrNodeKind, TirSlotLoopSource,
 };
-pub(crate) use store::{ControlFlowBodyKind, TemplateIrStore};
+pub(crate) use store::{ControlFlowBodyKind, DefaultAuthor, TemplateIrStore};
 #[cfg(test)]
 pub(crate) use summary::TemplateIrSummary;
 
@@ -154,8 +155,9 @@ pub(crate) use node::TirSlotPlaceholder;
 #[cfg(test)]
 pub(crate) use slot_layout::collect_tir_slot_layout;
 pub(crate) use slot_layout::{
-    RoutedSlotArgument, SiteLabel, SlotValueContract, TemplateSite, TemplateSiteOwners,
-    TirSlotPlaceholderRef, TirSlotSchema, collect_tir_slot_placeholders, collect_tir_slot_schema,
+    RoutedSlotArgument, SiteLabel, SlotDeclaration as TirSlotDeclaration, SlotValueContract,
+    TemplateSite, TemplateSiteOwners, TirSlotPlaceholderRef, TirSlotSchema,
+    collect_tir_slot_placeholders, collect_tir_slot_schema,
 };
 
 pub(super) use slot_composition::{

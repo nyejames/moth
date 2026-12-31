@@ -10,7 +10,7 @@ use super::super::node::{TemplateIr, TemplateIrNode, TemplateIrNodeKind};
 use super::super::overlays::TemplateViewContext;
 use super::super::refs::TemplateTirChildReference;
 use super::super::slot_layout::{
-    IntakeRoot, IntakeRootEntry, TemplateSite, TirSlotSchema, collect_intake_schema,
+    IntakeRoot, IntakeRootEntry, SlotDeclaration, TemplateSite, collect_intake_schema,
     collect_tir_slot_layout, collect_tir_slot_layout_from_root,
 };
 use super::super::slot_plan::{TemplateSlotPlan, TemplateSlotSitePlan};
@@ -601,7 +601,7 @@ fn layout_test_span(source: usize, start: u32, length: u32) -> SourceSpan {
 }
 
 #[test]
-fn restore_receiver_keeps_guard_ancestry_and_drops_guard_conflicts() {
+fn authored_layout_replaces_selected_schema_but_keeps_executable_placeholders() {
     let mut string_table = StringTable::new();
     let tone = SlotKey::Named(string_table.intern("tone"));
     let outer = SlotKey::Named(string_table.intern("outer"));
@@ -622,20 +622,36 @@ fn restore_receiver_keeps_guard_ancestry_and_drops_guard_conflicts() {
         let root = builder.push_sequence_node(vec![guard], None);
         finish_string_template(&mut builder, root)
     };
-    let mut schema = collect_tir_slot_layout(&store, template).unwrap().schema;
-    assert!(schema.has_guarded_consumers());
-    assert!(schema.replays_slot(tone, |key| key == outer));
-    assert!(
-        !schema.replays_slot(tone, |_| false),
-        "a guarded receiver must not replay when its guard is absent"
+    let guard = |key, output| SlotDeclaration::Guard {
+        key,
+        receiver: TirSlotReceivingType::new(output, site, false),
+        inherited: false,
+    };
+    let read = |key| SlotDeclaration::Read {
+        fallback: None,
+        key,
+        receiver: TirSlotReceivingType::new(restored, site, true),
+        inherited: false,
+    };
+    store.set_slot_declarations(
+        template,
+        vec![
+            guard(tone, ConstructionOutput::Text),
+            SlotDeclaration::EndGuard,
+            guard(tone, restored),
+            SlotDeclaration::EndGuard,
+            guard(outer, ConstructionOutput::Text),
+            read(tone),
+            SlotDeclaration::EndGuard,
+            read(fresh),
+        ],
     );
-
-    let authored_condition = schema.receiver_replay_condition(&tone);
-    schema.restore_receiver(
-        &tone,
-        TirSlotReceivingType::new(restored, site, true),
-        authored_condition.as_deref(),
-    );
+    let layout = collect_tir_slot_layout(&store, template).unwrap();
+    assert_eq!(layout.placeholders.len(), 1);
+    assert_eq!(layout.placeholders[0].key, tone);
+    let schema = layout.schema;
+    assert_eq!(schema.declarations.len(), 8);
+    assert!(schema.conflict().is_none());
     let receiving = schema.receiving_type(&tone).unwrap();
     assert_eq!(receiving.output, restored);
     assert_eq!(receiving.site().span, Some(new_span));
@@ -651,54 +667,6 @@ fn restore_receiver_keeps_guard_ancestry_and_drops_guard_conflicts() {
     );
     assert!(schema.has_guarded_consumers());
 
-    schema.restore_receiver(
-        &fresh,
-        TirSlotReceivingType::new(
-            ConstructionOutput::Text,
-            TemplateSite {
-                span: None,
-                owner: None,
-            },
-            true,
-        ),
-        None,
-    );
-    assert!(schema.has_any_slots());
     assert!(schema.has_value_consumer(&fresh));
-    assert!(schema.receiving_type(&fresh).is_some());
-
-    let mut conflicted = TirSlotSchema::<ConstructionOutput>::default();
-    conflicted.record_receiver(
-        &tone,
-        TirSlotReceivingType::new(
-            ConstructionOutput::Text,
-            TemplateSite {
-                span: Some(layout_test_span(1, 0, 4)),
-                owner: None,
-            },
-            false,
-        ),
-    );
-    conflicted.record_receiver(
-        &tone,
-        TirSlotReceivingType::new(
-            restored,
-            TemplateSite {
-                span: Some(layout_test_span(1, 10, 4)),
-                owner: None,
-            },
-            false,
-        ),
-    );
-    assert!(conflicted.conflict().is_some());
-    conflicted.restore_receiver(&tone, TirSlotReceivingType::new(restored, site, true), None);
-    assert!(
-        conflicted.conflict().is_none(),
-        "restoring a value consumer drops the guard conflict recorded for its key"
-    );
-    assert!(conflicted.has_value_consumer(&tone));
-    let receiving = conflicted.receiving_type(&tone).unwrap();
-    assert_eq!(receiving.output, restored);
-    assert_eq!(receiving.site().span, Some(new_span));
-    assert_eq!(receiving.site().owner, Some(owner));
+    assert!(schema.replays_slot(fresh, |_| false));
 }

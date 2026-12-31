@@ -1,0 +1,7 @@
+passthrough #String = [:[from]]
+members #[String] = [:[from r]]
+empty_body #= [in r:]
+empty_child #= [in r:[:[if false:x]]]
+omitted #= [in r:[if false:[:x]][passthrough, if false:x]]
+edges #= [in r:[:[if false:x]][:A[:[if false:x]]][:[if false:x]]]
+piece #= [in r:[:[if false:x]][:A[from tail]][:B]]

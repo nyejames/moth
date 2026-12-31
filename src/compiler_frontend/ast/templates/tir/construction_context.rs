@@ -112,6 +112,8 @@ pub(crate) struct TemplateConstructionContext {
     /// `finish` stamps the whole-operand role on the TIR root once, including
     /// for constructions replayed after a numeric deferral.
     pub(in crate::compiler_frontend::ast::templates) insert_whole_operand: bool,
+    /// Retained with the construction until its authored kind and output are sealed.
+    pub(in crate::compiler_frontend::ast::templates) annotated_constant_body: bool,
     pub(in crate::compiler_frontend::ast::templates) single_expression_child: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
     /// The wrapper whose earlier slot declarations this construction can see.
@@ -175,6 +177,7 @@ impl TemplateConstructionContext {
             children: Vec::new(),
             is_slot_insert_head: false,
             insert_whole_operand: false,
+            annotated_constant_body: false,
             head_node_count: 0,
             head_receiver: None,
             pending_declarations: None,
@@ -1248,6 +1251,7 @@ impl TemplateConstructionContext {
             let mut placeholder =
                 TirSlotPlaceholder::new(slot.key, store.next_slot_occurrence_id(), slot.default);
             placeholder.parameter = slot.parameter;
+            placeholder.collecting_fallback = slot.collecting_fallback;
             let read = store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::Slot { placeholder },
                 span,
@@ -1391,7 +1395,7 @@ impl TemplateConstructionContext {
                 (key, source, argument)
             };
             if let Some(id) = source {
-                self.expose_source(IntakeRoot::Insert(id), argument);
+                self.expose_source(IntakeRoot::Template(id), argument);
             }
             self.record_insert_key(key);
         }
@@ -1941,6 +1945,7 @@ impl TemplateConstructionContext {
             output,
             head_receiver,
             insert_whole_operand,
+            annotated_constant_body,
             ..
         } = self;
         let output = output.ok_or_else(|| {
@@ -2004,6 +2009,8 @@ impl TemplateConstructionContext {
         template.output = output;
         if insert_whole_operand {
             template.insert_route_source = InsertRouteSource::WholeOperand;
+        } else if annotated_constant_body && matches!(template.kind, TemplateType::SlotInsert(_)) {
+            template.fixed_insert_lane = true;
         }
         let template_id = store.push_template(template);
 

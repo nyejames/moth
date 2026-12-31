@@ -51,25 +51,33 @@ use crate::compiler_frontend::hir::terminators::HirTerminator;
 pub(super) use crate::compiler_frontend::tests::hir_fixture_support::{
     bool_expression, expression, fixed_scalar_expression, string_expression,
 };
+use crate::compiler_tests::integration_test_runner::assertions::{
+    run_node_script, with_harness_workspace,
+};
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 /// Runs one JavaScript source string in Node and returns its standard output.
 ///
-/// WHAT: one shared Node invocation for every JS runtime test; a non-zero exit or non-UTF-8
-///       output is a test failure.
-/// WHY: the backend tests execute emitted preludes and drivers through the same host contract, so
-///      the process invocation and its failure message must not be restated per test module.
+/// WHY: emitted preludes can exceed the Windows command-line limit. Use a CommonJS file
+///      so drivers can `require` Node builtins regardless of the surrounding package type.
 pub(super) fn run_javascript(source: &str) -> String {
-    let output = std::process::Command::new("node")
-        .args(["--eval", source])
-        .output()
-        .expect("Node.js is required for JavaScript runtime behavior tests");
-    assert!(
-        output.status.success(),
-        "Node.js runtime failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+    with_harness_workspace(|workspace| {
+        let script = workspace.write("program.cjs", source)?;
+        let run = run_node_script(&script, workspace.path())?;
+        Ok(run.stdout)
+    })
+    .expect("JavaScript runtime test failed in the Node harness")
+}
+
+#[test]
+fn run_javascript_executes_large_commonjs_entry_with_exact_stdout() {
+    let source = format!(
+        r#"const payload = "{}";
+require("node:assert/strict").equal(require.main, module);
+process.stdout.write(String(payload.length));"#,
+        "x".repeat(32_768)
     );
-    String::from_utf8(output.stdout).expect("Node.js output is UTF-8")
+    assert_eq!(run_javascript(&source), "32768");
 }
 
 pub(super) fn statement(id: u32, kind: HirStatementKind) -> HirStatement {

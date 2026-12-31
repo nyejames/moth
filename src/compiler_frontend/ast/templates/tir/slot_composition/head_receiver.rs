@@ -490,6 +490,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
         store,
         inputs.expressions,
         environment,
+        inputs.const_values,
         scope,
         inputs.string_table,
         loop_body.filter(|_| typed_aggregate.is_none()),

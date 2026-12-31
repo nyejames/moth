@@ -209,6 +209,7 @@ enum StoredTemplateRole {
     TemplateHead,
     BodyInterpolation,
     ConstantComposition,
+    AnnotatedConstantInitializer,
     Spread,
 }
 
@@ -226,6 +227,8 @@ impl StoredTemplateUse {
     pub(crate) const BODY_INTERPOLATION: Self = Self::new(StoredTemplateRole::BodyInterpolation);
     pub(crate) const CONSTANT_COMPOSITION: Self =
         Self::new(StoredTemplateRole::ConstantComposition);
+    pub(crate) const ANNOTATED_CONSTANT_INITIALIZER: Self =
+        Self::new(StoredTemplateRole::AnnotatedConstantInitializer);
     pub(crate) const SPREAD: Self = Self::new(StoredTemplateRole::Spread);
 
     const fn new(role: StoredTemplateRole) -> Self {
@@ -270,6 +273,17 @@ impl StoredTemplateUse {
         self.at_operand_boundary(token_stream, token_stream.position())
     }
 
+    /// Annotation evidence belongs only to a freshly parsed whole operand.
+    /// Reference and field lookup normalise this role to ordinary constant composition.
+    pub(crate) fn is_annotated_initializer_operand(
+        self,
+        token_stream: &AstCursor<'_>,
+        end: usize,
+    ) -> bool {
+        self.role == StoredTemplateRole::AnnotatedConstantInitializer
+            && self.at_operand_boundary(token_stream, end) == Self::CONSTANT_COMPOSITION
+    }
+
     pub(crate) fn at_operand_boundary(self, token_stream: &AstCursor<'_>, position: usize) -> Self {
         let (boundary, complete) = token_stream.after_transparent_groups(position, self.groups);
         let tag_at = |position| token_stream.token_ref_at(position).map(|token| token.tag());
@@ -293,6 +307,7 @@ impl StoredTemplateUse {
                 Self::BODY_INTERPOLATION
             }
             StoredTemplateRole::ConstantComposition
+            | StoredTemplateRole::AnnotatedConstantInitializer
                 if match next {
                     None | Some(TokenTag::EOF | TokenTag::COMMA | TokenTag::CLOSE_PARENTHESIS) => {
                         true

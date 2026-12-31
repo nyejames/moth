@@ -5,6 +5,11 @@ use super::*;
 use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::compiler_frontend::ast::generic_functions::reuse_probe;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::InvalidTemplateSlotView;
+use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
+use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
+use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
@@ -21,7 +26,9 @@ use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, PublicDeclarationSemantics, PublicSemanticInterface,
     PublicTraitRequirementKind,
 };
-use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, OriginFunctionId};
+use crate::compiler_frontend::semantic_identity::{
+    ModuleRootRole, OriginDeclarationId, OriginFunctionId,
+};
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -385,6 +392,53 @@ fn reexported_custom_type_default_edits_change_interfaces_and_consumer_output() 
     }
 }
 
+/// One helper keeps its origin through both facades and a downstream re-export, even after
+/// the defining file moves. Only the selection paths change.
+#[test]
+fn shared_constant_aliases_keep_one_origin_across_facades_and_relocation() {
+    let compile = |file: &str| {
+        let compiled = compile_fixture(&[
+            (
+                "src/@entry.moth",
+                "@facade published_value\n[:[published_value]]\n",
+            ),
+            (
+                "src/facade/@mod.moth",
+                "$export\n@provider normal_value as published_value\n",
+            ),
+            (
+                "src/facade/provider/@mod.moth",
+                &format!("$export\n@{file} shared_value as normal_value\n"),
+            ),
+            (
+                "src/facade/provider/@package.moth",
+                &format!("$export @mirror\n@{file} shared_value as support_value\n"),
+            ),
+            (
+                &format!("src/facade/provider/{file}.moth"),
+                "shared_value #= \"shared\"\n",
+            ),
+        ]);
+        assert_entry_folded_output(&compiled, "shared");
+        let normal = normal_interface_for(&compiled, "provider");
+        let support = compiled
+            .project
+            .successful_artefacts_in_module_id_order()
+            .find_map(|artifact| artifact.support_interface.as_ref())
+            .expect("the provider publishes a support facade");
+        let relay = normal_interface_for(&compiled, "facade");
+        let origin = normal.export_bindings[0].origin();
+        assert_eq!(origin.module_origin().role(), ModuleRootRole::Shared);
+        assert_eq!(origin.defining_name(), "shared_value");
+        for interface in [support, relay] {
+            assert_eq!(interface.export_bindings[0].origin(), origin);
+            assert_eq!(&interface.declarations[0].origin, origin);
+        }
+        [normal, support, relay].map(interface_fingerprint_content)
+    };
+    assert_eq!(compile("source"), compile("relocated"));
+}
+
 /// WHAT: changing only a published typed wrapper's slot type or slot default changes the provider
 ///       interface and the consumer's folded output follows the new default.
 /// WHY:  consumers rebuild only when the provider public-interface fingerprint changes. Both the
@@ -419,6 +473,1264 @@ fn typed_wrapper_slot_type_and_default_edits_change_the_provider_interface() {
         interface_fingerprint_content(normal_interface_for(&redefaulted, "child")),
         "a published slot default is part of the published template"
     );
+}
+
+#[test]
+fn shared_typed_default_moves_with_its_exported_declaration() {
+    let compile = |file: &str| {
+        let compiled = compile_template_fixture(&[
+            ("src/@entry.moth", "@lib first\n[:ok]\n"),
+            ("src/lib/@mod.moth", "$export\n@provider first\n"),
+            (
+                "src/lib/provider/@mod.moth",
+                &format!("$export\n@{file} first\n"),
+            ),
+            (
+                &format!("src/lib/provider/{file}.moth"),
+                "first #= [in a:[if false:[from zz I32 = 7]][3]]\n",
+            ),
+        ]);
+        ["provider", "lib"]
+            .map(|module| interface_fingerprint_content(normal_interface_for(&compiled, module)))
+    };
+    assert_eq!(compile("before"), compile("after"));
+}
+
+#[test]
+fn hidden_shared_default_does_not_execute_the_skipped_body() {
+    let first = "fail #{ -> String:\n    assert(false, \"inactive body ran\")\n    return \"bad\"\n}\n\
+                 $export\nfirst #= [in a:[if false:[fail()][from zz String = \"seven\"]]A]\n";
+    let compiled = compile_template_fixture(&[
+        ("src/lib/@mod.moth", first),
+        (
+            "src/@entry.moth",
+            "@lib first\n\
+            second #= [in b:[from zz String]B]\n\
+            wrap #String = [:[from a][from b]]\n\
+            result #String = [[wrap:[first][second]]:]\n\
+            [:[result]]\n",
+        ),
+    ]);
+    assert_entry_folded_output(&compiled, "AsevenB");
+}
+
+#[test]
+fn generic_slot_default_author_survives_direct_and_deferred_reads() {
+    let compiled = compile_template_fixture(&[(
+        "src/@entry.moth",
+        "L = {}\nR = {}\n\
+         Pair of L, R = (number L, label R)\n\
+         pair #Pair of U8, String = Pair(7, \"seven\")\n\
+         direct #[Pair of U8, String] = [:[from item Pair of U8, String = pair]]\n\
+         nested #= [in a:[if false:[from item Pair of U8, String = pair]][pair]]\n\
+         sibling #= [in b:[from item Pair of U8, String]]\n\
+         wrap #[Pair of U8, String] = [:[from a][from b]]\n\
+         one #[Pair of U8, String] = [direct:]\n\
+         two #[Pair of U8, String] = [[wrap:[nested][sibling]]:]\n\
+         [:[loop one |p|:[p.label]]/[loop two |p|:[p.label]]]\n",
+    )]);
+    assert_entry_folded_output(&compiled, "seven/sevenseven");
+}
+
+/// The skipped body never runs, but its checked default still serves a live sibling.
+#[test]
+fn shared_typed_default_publication_tracks_hidden_value_not_source_moves() {
+    let compile = |pad: &str, body: &str, supply: &str, expected: &str| {
+        let first = format!("first #= [in a:{body}[3]]\n");
+        let application = format!(
+            "second #= [in b:[from zz I32][5]]\n\
+             wrap #[I32] = [:[from a][from b]]\n\
+             result #[I32] = [[wrap:[first][second]]:{supply}]\n\
+             [:[loop result |n|:{{[n]}}]]\n"
+        );
+        let local =
+            compile_template_fixture(&[("src/@entry.moth", &format!("{first}{application}"))]);
+        assert_entry_folded_output(&local, expected);
+        let imported = compile_template_fixture(&[
+            ("src/@entry.moth", &format!("@lib first\n{application}")),
+            (
+                "src/lib/@mod.moth",
+                "@provider first as original\n$export\nfirst #= original\n",
+            ),
+            (
+                "src/lib/provider/@mod.moth",
+                &format!("{pad}$export\n{first}"),
+            ),
+        ]);
+        assert_entry_folded_output(&imported, expected);
+        ["provider", "lib"]
+            .map(|module| interface_fingerprint_content(normal_interface_for(&imported, module)))
+    };
+    let hidden = "[if false:[4][if from g:[from zz I32 = 7]]]";
+    let base = compile("", hidden, "", "{3}{7}{5}");
+    assert_eq!(base, compile("\n\n", hidden, "", "{3}{7}{5}"));
+    let changed = compile("", &hidden.replace('7', "8"), "", "{3}{8}{5}");
+    for (before, after) in base.iter().zip(changed) {
+        assert_ne!(before, &after);
+    }
+    for (default, expected) in [(7, "{3}{7}{5}"), (8, "{3}{8}{5}")] {
+        let provider = format!(
+            "$export\nfirst #= [in a:[if false:[if from g:[from zz I32 = {default}]]][3]]\n"
+        );
+        let partial = compile_template_fixture(&[
+            ("src/lib/provider/@mod.moth", &provider),
+            (
+                "src/lib/@mod.moth",
+                "@provider first\n\
+                second #= [in b:[from zz I32][5]]\n\
+                wrap #[I32] = [:[from a][from b]]\n\
+                $export\nrelay #[I32] = [wrap:[first][second]]\n",
+            ),
+            (
+                "src/@entry.moth",
+                "@lib relay\nresult #[I32] = [relay:]\n[:[loop result |n|:{[n]}]]\n",
+            ),
+        ]);
+        assert_entry_folded_output(&partial, expected);
+    }
+    compile("", hidden, "[in zz, 9]", "{3}{9}{5}");
+    compile("", "[from zz I32 = 7]", "", "{7}{3}{7}{5}");
+}
+
+#[test]
+fn shared_typed_default_reexport_aliases_keep_the_original_author() {
+    let entry = "@lib first, twin\n\
+                 other #= [in b:[from zz I32][5]]\n\
+                 wrap #[I32] = [:[from a][from b]]\n\
+                 result #[I32] = [[wrap:[first][twin][other]]:]\n\
+                 [:[loop result |n|:{[n]}]]\n";
+    for (read, expected) in [
+        ("[if false:[from zz I32 = 7]]", "{3}{3}{7}{5}"),
+        (
+            "[from zz I32][if from g:[from zz I32 = 7]]",
+            "{7}{3}{7}{3}{7}{5}",
+        ),
+        ("[from zz I32][from zz I32 = 7]", "{7}{7}{3}{7}{7}{3}{7}{5}"),
+    ] {
+        let body = format!("[in a:{read}[3]]");
+        let provider = format!("$export\nfirst #= {body}\n");
+        let alias = "$export\n@provider first\n$export\ntwin #= first\n";
+        let compiled = compile_template_fixture(&[
+            ("src/@entry.moth", entry),
+            ("src/lib/@mod.moth", alias),
+            ("src/lib/provider/@mod.moth", &provider),
+        ]);
+        assert_entry_folded_output(&compiled, expected);
+
+        let distinct = format!("$export\n@provider first\n$export\ntwin #= {body}\n");
+        let files = [
+            ("src/lib/@mod.moth", distinct.as_str()),
+            ("src/lib/provider/@mod.moth", provider.as_str()),
+        ];
+        let independent = compile_template_fixture(&[
+            ("src/@entry.moth", "@lib first, twin\n[:ok]\n"),
+            files[0],
+            files[1],
+        ]);
+        assert_ne!(
+            interface_fingerprint_content(normal_interface_for(&compiled, "lib")),
+            interface_fingerprint_content(normal_interface_for(&independent, "lib")),
+        );
+        let reports =
+            compile_template_fixture_reports(&[("src/@entry.moth", entry), files[0], files[1]]);
+        assert_eq!(reports.counts().errors, 1);
+        let (report, error) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .unwrap();
+        assert_eq!(error.descriptor().code, "MOTH-RULE-0052");
+        assert_eq!(
+            error.reason_key(),
+            Some("invalid_template_slot.duplicate_value_default")
+        );
+        let render = DiagnosticRenderContext::for_report(report);
+        let previous = error.durable_labels().next().unwrap();
+        for (site, name, path) in [
+            (previous.site, "first", "lib/provider/@mod.moth"),
+            (error.primary_site(), "twin", "lib/@mod.moth"),
+        ] {
+            let position = render.site_position(site).unwrap();
+            assert!(position.path.ends_with(path));
+            let line = format!("{name} #= {body}");
+            assert_eq!(position.line, line);
+            assert_eq!(
+                position.start.column as usize,
+                line.find("from zz I32 =").unwrap() - 1
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_default_agreement_happens_at_the_declaring_read() {
+    let first = "first #= [in a:[from zz I32 = 1][from yy I32]]";
+    let second = "second #= [in b:[from zz I32][from yy][if false:[from zz I32 = 2]]]";
+    let tail = "wrap #[I32] = [:[from a][from b]]\nresult #[I32] = [wrap:[first][second]]\n";
+    for (reports, path) in [
+        (
+            compile_template_fixture_reports(&[(
+                "src/@entry.moth",
+                &format!("{first}\n{second}\n{tail}"),
+            )]),
+            "@entry.moth",
+        ),
+        (
+            compile_template_fixture_reports(&[
+                ("src/@entry.moth", &format!("@lib second\n{first}\n{tail}")),
+                ("src/lib/@mod.moth", &format!("$export\n{second}\n")),
+            ]),
+            "lib/@mod.moth",
+        ),
+    ] {
+        let (report, error) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .unwrap();
+        assert_eq!(
+            error.reason_key(),
+            Some("invalid_template_slot.conflicting_slot_modes")
+        );
+        let render = DiagnosticRenderContext::for_report(report);
+        for (site, line, file) in [
+            (error.primary_site(), second, path),
+            (
+                error.durable_labels().next().unwrap().site,
+                first,
+                "@entry.moth",
+            ),
+        ] {
+            let position = render.site_position(site).unwrap();
+            assert!(position.path.ends_with(file));
+            assert_eq!(position.line, line);
+            assert_eq!(
+                position.start.column as usize,
+                line.find("[from yy").unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn builder_destination_rejects_an_unfilled_erased_guard() {
+    let piece = "piece #= [in r:[if false:[if from gate:x]]y]";
+    let tail = "wrap #String = [:[from r]]\n[in title:[wrap:[piece]]]\n";
+    for reports in [
+        compile_template_fixture_reports(&[("src/@entry.moth", &format!("{piece}\n{tail}"))]),
+        compile_template_fixture_reports(&[
+            ("src/@entry.moth", &format!("@lib piece\n{tail}")),
+            ("src/lib/@mod.moth", &format!("$export\n{piece}\n")),
+        ]),
+    ] {
+        let (_, error) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .unwrap();
+        assert_eq!(
+            error.reason_key(),
+            Some("invalid_template_structure.non_foldable_const_template")
+        );
+    }
+}
+
+#[test]
+fn late_loop_body_declarations_are_not_replayed_with_the_aggregate() {
+    let source = format!(
+        "pending_loop_forward {{-> [I32]:\n\
+         value ~= 1\n\
+         output [I32] = [[[:[value]{}], loop 0 to 2 |i|:[i]{}]:[in x:[2]]]\n\
+         return output\n}}\n",
+        "[from]".repeat(8),
+        "[from x]".repeat(8),
+    );
+    successful_compilation_value(compile_with_ordered_limits(
+        &[("src/@entry.moth", &source)],
+        |limits| {
+            // Allow ordinary module setup, but not 8 × 8 spurious declaration
+            // copies. The wrapper repeats the result, not the authored body.
+            limits.max_attempt_steps = 48;
+        },
+    ));
+}
+
+#[test]
+fn selected_away_receiver_reads_bound_forwarded_declaration_storage() {
+    let compile = |reads| {
+        let source = format!(
+            "piece #= [in r:[if false:[if from gate:[4]]]]\n\
+             wrap #[I32] = [:[if false:{}]]\n\
+             relay #[I32] = [wrap:[piece]]\n",
+            "[from r]".repeat(reads),
+        );
+        compile_with_ordered_limits(&[("src/@entry.moth", &source)], |limits| {
+            limits.max_attempt_memory_bytes = 4096;
+        })
+    };
+    successful_compilation_value(compile(1));
+    assert_ordered_const_memory_exhaustion(compile(24), "0 MiB");
+}
+
+#[test]
+fn authored_guard_results_match_between_local_and_import() {
+    let assert_parity = |piece: &str, wrapper: &str, tail: &str, expected: &str| {
+        let local = compile_template_fixture(&[(
+            "src/@entry.moth",
+            &format!("{piece}\n{wrapper}\n{tail}\n"),
+        )]);
+        assert_entry_folded_output(&local, expected);
+
+        let imported = compile_template_fixture(&[
+            (
+                "src/@entry.moth",
+                &format!("@lib piece\n{wrapper}\n{tail}\n"),
+            ),
+            ("src/lib/@mod.moth", &format!("$export\n{piece}\n")),
+        ]);
+        assert_entry_folded_output(&imported, expected);
+    };
+
+    let text_wrapper = "wrap #String = [:[from r]]";
+    let text_tail = "result #String = [[wrap:[piece]]:[in zz:Q]]\n[:[result]]";
+    assert_parity(
+        "piece #= [in r:[if false:[if from zz:x]]Y]",
+        text_wrapper,
+        text_tail,
+        "Y",
+    );
+    assert_parity(
+        "piece #= [in r:[if from zz:x]Y]",
+        text_wrapper,
+        text_tail,
+        "xY",
+    );
+
+    let ordered_wrapper = "wrap #[I32] = [:[from r]]";
+    let ordered_tail =
+        "result #[I32] = [[wrap:[piece]]:[in zz, 1]]\n[:[loop result |item|:{[item]}]]";
+    assert_parity(
+        "piece #= [in r:[if false:[if from zz:[4]]][3]]",
+        ordered_wrapper,
+        ordered_tail,
+        "{3}",
+    );
+    assert_parity(
+        "piece #= [in r:[if from zz:[4]][3]]",
+        ordered_wrapper,
+        ordered_tail,
+        "{4}{3}",
+    );
+}
+
+#[test]
+fn authored_guard_alias_partial_relay_and_reexport_preserve_results() {
+    let provider = "$export\nfirst #= [in a:[if false:[if from g:[7]]][3]]\n";
+    let alias_and_relay = "\
+@provider first as original
+$export
+first #= original
+second #= [in b:[5]]
+wrap #[I32] = [:[from a][from b]]
+$export
+relay #[I32] = [wrap:[first][second]]
+";
+    let facade = "$export\n@lib relay as reexported\n";
+    let imported = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@facade reexported\n\
+             result #[I32] = [reexported:[in g, 1]]\n\
+             absent #[I32] = [reexported:]\n\
+             [:[loop result |n|:{[n]}]/[loop absent |n|:{[n]}]]\n",
+        ),
+        ("src/facade/@mod.moth", facade),
+        ("src/facade/lib/@mod.moth", alias_and_relay),
+        ("src/facade/lib/provider/@mod.moth", provider),
+    ]);
+    assert_entry_folded_output(&imported, "{3}{5}/{3}{5}");
+
+    let local = compile_template_fixture(&[(
+        "src/@entry.moth",
+        "first #= [in a:[if false:[if from g:[7]]][3]]\n\
+         second #= [in b:[5]]\n\
+         wrap #[I32] = [:[from a][from b]]\n\
+         relay #[I32] = [wrap:[first][second]]\n\
+         result #[I32] = [relay:[in g, 1]]\n\
+         absent #[I32] = [relay:]\n\
+         [:[loop result |n|:{[n]}]/[loop absent |n|:{[n]}]]\n",
+    )]);
+    assert_entry_folded_output(&local, "{3}{5}/{3}{5}");
+}
+
+#[test]
+fn optional_insert_body_cannot_hide_an_open_guard_on_import() {
+    let piece = "piece #= [in list:[if false:[if from gate:[4]]][3]]";
+    let application = "wrap #[[I32]?] = [:[from list [I32]?]]\nresult #[[I32]?] = [wrap:[piece]]\n";
+    for reports in [
+        compile_template_fixture_reports(&[(
+            "src/@entry.moth",
+            &format!("{piece}\n{application}"),
+        )]),
+        compile_template_fixture_reports(&[
+            ("src/@entry.moth", &format!("@lib piece\n{application}")),
+            ("src/lib/@mod.moth", &format!("$export\n{piece}\n")),
+        ]),
+    ] {
+        let (_, error) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .unwrap();
+        assert_eq!(
+            error.reason_key(),
+            Some("invalid_template_slot.optional_body_reads_slot")
+        );
+    }
+}
+
+#[test]
+fn authored_guard_conflicts_keep_receiver_order_and_donor_sites() {
+    let assert_conflict = |reports: &DiagnosticReportSet,
+                           path_suffix: &str,
+                           primary: (&str, u32, usize),
+                           previous: (&str, u32, usize)| {
+        assert_eq!(
+            reports.counts().errors,
+            1,
+            "expected one conflict diagnostic"
+        );
+        let (report, error) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .expect("expected one conflict diagnostic");
+        assert_eq!(error.descriptor().code, "MOTH-RULE-0052");
+        assert_eq!(
+            error.reason_key(),
+            Some("invalid_template_slot.conflicting_receiving_types")
+        );
+        let render = DiagnosticRenderContext::for_report(report);
+        let previous_label = error
+            .durable_labels()
+            .next()
+            .expect("a conflict labels its previous declaration");
+        for (site, (line, line_number, column)) in [
+            (error.primary_site(), primary),
+            (previous_label.site, previous),
+        ] {
+            let position = render
+                .site_position(site)
+                .expect("a conflict site resolves to source position");
+            assert!(position.path.ends_with(path_suffix), "{:?}", position.path);
+            assert_eq!(position.start.line + 1, line_number);
+            assert_eq!(position.line, line);
+            assert_eq!(position.start.column as usize, column);
+        }
+    };
+
+    let first = "first #= [in a:[if false:[if from zz:[:x]]][:A]]";
+    let second = "second #= [in b:[:[if false:[if from zz:x]]B]]";
+    let tail = "result #[String] = [[wrap:[first][second]]:[in zz, \"q\"]]\n\
+                [:result=[loop result |item|:{[item]}]]\n";
+    for (wrapper_reads, primary_is_first) in [
+        ("[if false:[from b]][from a]", true),
+        ("[if false:[from a]][from b]", false),
+    ] {
+        let wrapper = format!("wrap #[String] = [:{wrapper_reads}]");
+        let (primary_line, primary_line_number, previous_line, previous_line_number) =
+            if primary_is_first {
+                (first, 1, second, 2)
+            } else {
+                (second, 2, first, 1)
+            };
+        let primary_column = primary_line.find("if from zz").unwrap() - 1;
+        let previous_column = previous_line.find("if from zz").unwrap() - 1;
+
+        let local_entry = format!("{first}\n{second}\n{wrapper}\n{tail}");
+        let local = compile_template_fixture_reports(&[("src/@entry.moth", &local_entry)]);
+        assert_conflict(
+            &local,
+            "@entry.moth",
+            (primary_line, primary_line_number, primary_column),
+            (previous_line, previous_line_number, previous_column),
+        );
+
+        let imported_entry = format!("@lib wrap\n{first}\n{second}\n{tail}");
+        let lib = format!("$export\n{wrapper}");
+        let imported = compile_template_fixture_reports(&[
+            ("src/@entry.moth", &imported_entry),
+            ("src/lib/@mod.moth", &lib),
+        ]);
+        assert_conflict(
+            &imported,
+            "@entry.moth",
+            (primary_line, primary_line_number + 1, primary_column),
+            (previous_line, previous_line_number + 1, previous_column),
+        );
+    }
+
+    let lanes_tail = "wrapper #[String] = [:[from r]]\n\
+                      result #[String] = [[wrapper:[piece]]:[in zz, \"q\"]]\n\
+                      [:result=[loop result |item|:{[item]}]]\n";
+    for piece in [
+        "piece #= [in r:[if false:[if from zz:[:x]]][:[if false:[if from zz:x]]A][:B]]",
+        "piece #= [in r:[if false:[if from zz:[:x]]][:[if from zz:x]A][:B]]",
+    ] {
+        let columns = piece
+            .match_indices("if from zz")
+            .map(|(index, _)| index - 1)
+            .collect::<Vec<_>>();
+        assert_eq!(columns.len(), 2);
+
+        let local_entry = format!("{piece}\n\n{lanes_tail}");
+        let local = compile_template_fixture_reports(&[("src/@entry.moth", &local_entry)]);
+        assert_conflict(
+            &local,
+            "@entry.moth",
+            (piece, 1, columns[1]),
+            (piece, 1, columns[0]),
+        );
+
+        let imported_entry = format!("@lib piece\n\n{lanes_tail}");
+        let lib = format!("$export\n{piece}\n");
+        let imported = compile_template_fixture_reports(&[
+            ("src/@entry.moth", &imported_entry),
+            ("src/lib/@mod.moth", &lib),
+        ]);
+        assert_conflict(
+            &imported,
+            "lib/@mod.moth",
+            (piece, 2, columns[1]),
+            (piece, 2, columns[0]),
+        );
+    }
+}
+
+#[test]
+fn authored_guard_fingerprints_ignore_relocation_but_track_hidden_occurrences() {
+    let compile = |padding: &str, hidden: &str| {
+        let provider =
+            format!("{padding}$export\nwrap #String = [:base{hidden}tail[from tag = \"x\"]]\n");
+        let compiled = compile_template_fixture(&[
+            ("src/@entry.moth", "@lib wrap\n[:ok]\n"),
+            (
+                "src/lib/@mod.moth",
+                "@provider wrap as original\n$export\nwrap #= original\n",
+            ),
+            ("src/lib/provider/@mod.moth", &provider),
+        ]);
+        assert_entry_folded_output(&compiled, "ok");
+        ["provider", "lib"]
+            .map(|module| interface_fingerprint_content(normal_interface_for(&compiled, module)))
+    };
+
+    let base_hidden = "[if false:[if from gate:[:x]]]";
+    let changed_hidden = "[if false:[if from gate:[:x]][if from gate:[:x]]]";
+    let base = compile("", base_hidden);
+    assert_eq!(
+        base,
+        compile("\n\n", base_hidden),
+        "moving the provider source must not change the published guard contract"
+    );
+    let changed = compile("", changed_hidden);
+    for (before, after) in base.iter().zip(changed.iter()) {
+        assert_ne!(
+            before, after,
+            "a hidden authored guard occurrence is part of the published template"
+        );
+    }
+}
+
+const ORDERED_INSERT_ENTRY: &str = "\
+@lib i
+w #[I32] = [:[from value]]
+xs #[I32] = [1, 2]
+result #[I32] = [[w:[i]]:[in z, xs]]
+[:result=[loop result |n|:{[n]}]]
+";
+
+#[track_caller]
+fn assert_stored_insert_mismatch<'a>(
+    reports: &'a DiagnosticReportSet,
+    expected: &str,
+    found: &str,
+) -> (DiagnosticRenderContext<'a>, DiagnosticView<'a>) {
+    assert_eq!(reports.counts().errors, 1);
+    let (report, error) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .expect("the application should report a slot mismatch");
+    assert_eq!(error.descriptor().code, "MOTH-RULE-0052");
+    assert_eq!(
+        error.reason_key(),
+        Some("invalid_template_slot.argument_type_mismatch")
+    );
+    let facts = error
+        .family_view::<InvalidTemplateSlotView>()
+        .expect("the mismatch should retain both receiving and contributed types");
+    let render = DiagnosticRenderContext::for_report(report);
+    for (type_id, name) in [(facts.expected_type, expected), (facts.actual_type, found)] {
+        let actual = error.types().display_for_render(
+            type_id.expect("the mismatch should name both types"),
+            render.string_table,
+            render.path_table(),
+        );
+        assert_eq!(actual, name);
+    }
+    (render, error)
+}
+
+#[track_caller]
+fn assert_insert_site<'a>(
+    render: DiagnosticRenderContext<'a>,
+    site: SiteRef<'a>,
+    path: &str,
+    line: &str,
+) {
+    let position = render
+        .site_position(site)
+        .expect("the insert diagnostic site should resolve through its original source owner");
+    assert!(position.path.ends_with(path), "{:?}", position.path);
+    assert_eq!(position.line, line);
+}
+
+#[test]
+fn inactive_insert_operands_change_the_interface_and_keep_their_donor_site() {
+    let compile = |entry: &str, file: &str, declaration: &str| {
+        compile_fixture_result(
+            &[
+                ("src/@entry.moth", entry),
+                ("src/lib/@mod.moth", &format!("$export\n@{file} i\n")),
+                (&format!("src/lib/{file}.moth"), declaration),
+            ],
+            true,
+        )
+    };
+    let unused_interface = |file, declaration: &str| {
+        let compiled = successful_compilation_value(compile("@lib i\n[:ok]\n", file, declaration));
+        interface_fingerprint_content(normal_interface_for(&compiled, "lib"))
+    };
+
+    for control in ["if false", "loop 0 to 0"] {
+        for (empty, operand, token) in [("   ", "bad", "bad"), ("", "[\"x\"]", "\"x\"")] {
+            let compatible = format!("i #= [in value:[{control}:{empty}][from z]]\n");
+            let incompatible = format!("i #= [in value:[{control}:{operand}][from z]]\n");
+            let compiled =
+                successful_compilation_value(compile(ORDERED_INSERT_ENTRY, "before", &compatible));
+            assert_entry_folded_output(&compiled, "result={1}{2}");
+            assert_ne!(
+                interface_fingerprint_content(normal_interface_for(&compiled, "lib")),
+                unused_interface("before", &incompatible),
+                "the hidden {operand:?} under {control} is not layout or an absent operand"
+            );
+
+            let rejection = compile(
+                ORDERED_INSERT_ENTRY,
+                "after",
+                &format!("\n\n{incompatible}"),
+            );
+            let reports = super::super::create_project_modules_tests::diagnosed_reports(&rejection);
+            let (render, error) = assert_stored_insert_mismatch(reports, "[I32]", "String");
+            let primary = render.site_position(error.primary_site()).unwrap();
+            assert!(primary.path.ends_with("lib/after.moth"), "{primary:?}");
+            assert_eq!(primary.start.line, 2);
+            assert_eq!(primary.line, incompatible.trim_end());
+            assert_eq!(
+                primary.start.column as usize,
+                primary.line.find(token).unwrap()
+            );
+
+            let receiver = error
+                .durable_labels()
+                .find(|label| matches!(label.message, DurableLabelMessage::PreviousDeclaration))
+                .expect("the mismatch should label the immediate receiver");
+            assert_insert_site(
+                render,
+                receiver.site,
+                "@entry.moth",
+                "w #[I32] = [:[from value]]",
+            );
+            let application = error
+                .durable_labels()
+                .find(|label| {
+                    matches!(
+                        label.message,
+                        DurableLabelMessage::TemplateInsertApplication
+                    )
+                })
+                .expect("the application should be distinct from the donor operand");
+            assert_insert_site(
+                render,
+                application.site,
+                "@entry.moth",
+                "result #[I32] = [[w:[i]]:[in z, xs]]",
+            );
+        }
+    }
+
+    let donor = "i #= [in value:[if false:bad][from z]]\n";
+    assert_eq!(
+        unused_interface("before", donor),
+        unused_interface("after", &format!("\n\n{donor}")),
+        "moving the hidden operand changes its diagnostic site, not its public contract"
+    );
+}
+
+#[test]
+fn collecting_fallback_fingerprints_track_hidden_defaults_not_donor_relocation() {
+    let interfaces = |file: &str, padding: &str, fallback: &str| {
+        let provider = format!("$export\n@{file} i\n");
+        let donor = format!("{padding}i #= [in value:[from z][if false:[from z{fallback}]]]\n");
+        let compiled = compile_template_fixture(&[
+            ("src/@entry.moth", "@facade partial\n[:ok]\n"),
+            (
+                "src/facade/@mod.moth",
+                "@provider i\nw #[I32] = [:[from value]]\n$export\npartial #[I32] = [w:[i]]\n",
+            ),
+            ("src/facade/provider/@mod.moth", &provider),
+            (&format!("src/facade/provider/{file}.moth"), &donor),
+        ]);
+        ["provider", "facade"]
+            .map(|module| interface_fingerprint_content(normal_interface_for(&compiled, module)))
+    };
+
+    let hidden_default = interfaces("before", "", " = \"bad\"");
+    assert_eq!(
+        hidden_default,
+        interfaces("after", "\n\n", " = \"bad\""),
+        "moving the fallback's declaration changes provenance, not its public contract"
+    );
+
+    let plain_read = interfaces("before", "", "");
+    for (module, (default, plain)) in ["provider", "facade"]
+        .into_iter()
+        .zip(hidden_default.iter().zip(&plain_read))
+    {
+        assert_ne!(
+            default, plain,
+            "{module} must distinguish a hidden collecting fallback from a plain read"
+        );
+    }
+}
+
+#[test]
+fn collecting_fallback_omission_labels_the_second_donor_read_through_a_facade() {
+    let donor = "i #= [in value:[from z][if false:[from z = \"bad\"]]]";
+    let reports = compile_template_fixture_reports(&[
+        (
+            "src/@entry.moth",
+            "@facade partial\nresult #[I32] = [partial:]\n[:result=[loop result |n|:{[n]}]]\n",
+        ),
+        (
+            "src/facade/@mod.moth",
+            "@provider i\nw #[I32] = [:[from value]]\n$export\npartial #[I32] = [w:[i]]\n",
+        ),
+        (
+            "src/facade/provider/@mod.moth",
+            &format!("$export\n{donor}\n"),
+        ),
+    ]);
+
+    let (render, error) = assert_stored_insert_mismatch(&reports, "[I32]", "String");
+    let declaration = error
+        .durable_labels()
+        .find(|label| matches!(label.message, DurableLabelMessage::PreviousDeclaration))
+        .expect("the rejected fallback should label its own donor read");
+    let position = render
+        .site_position(declaration.site)
+        .expect("the donor site should survive partial publication");
+    assert!(
+        position.path.ends_with("facade/provider/@mod.moth"),
+        "{position:?}"
+    );
+    assert_eq!(position.start.line, 1);
+    assert_eq!(position.line, donor);
+    assert_eq!(
+        position.start.column as usize,
+        donor.find("[from z =").unwrap()
+    );
+}
+
+#[test]
+fn ordered_insert_without_open_keys_survives_facade_and_record_projection() {
+    for alias in [
+        "$export\nalias #= i",
+        "parts #= (item = i)\n$export\nalias #= parts.item",
+    ] {
+        for (condition, expected) in [("false", "result="), ("true", "result={3}")] {
+            let compiled = compile_template_fixture(&[
+                (
+                    "src/@entry.moth",
+                    "@facade alias\nw #[I32] = [:[from value]]\nresult #[I32] = [w:[alias]]\n\
+                     [:result=[loop result |n|:{[n]}]]\n",
+                ),
+                ("src/facade/@mod.moth", &format!("@provider i\n{alias}\n")),
+                (
+                    "src/facade/provider/@mod.moth",
+                    &format!("$export\ni #= [in value:[if {condition}:[3]]]\n"),
+                ),
+            ]);
+            assert_entry_folded_output(&compiled, expected);
+        }
+    }
+}
+
+#[test]
+fn collecting_fallback_replays_members_into_a_bounded_receiver() {
+    let donor = "$export\ni #= [in value:[1][from z = [7]]]\n";
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@lib i\nw #[4 I32] = [:[from value]]\nresult #[4 I32] = [[w:[i]]:]\n\
+             [:result=[loop result |n|:{[n]}]]\n",
+        ),
+        ("src/lib/@mod.moth", donor),
+    ]);
+    assert_entry_folded_output(&compiled, "result={1}{7}");
+}
+
+#[test]
+fn collecting_fallback_explicit_supplies_keep_direct_and_partial_output() {
+    let donor = "$export\ni #= [in value:[from z][if false:[from z = \"bad\"]]]\n";
+    let facade = "@provider i\nw #[I32] = [:[from value]]\n$export\npartial #[I32] = [w:[i]]\n";
+
+    for (supply, expected) in [("[in z:]", "result="), ("[in z, xs]", "result={1}{2}")] {
+        let direct_entry = ORDERED_INSERT_ENTRY.replace("[in z, xs]", supply);
+        let direct = compile_template_fixture(&[
+            ("src/@entry.moth", &direct_entry),
+            ("src/lib/@mod.moth", donor),
+        ]);
+        assert_entry_folded_output(&direct, expected);
+
+        let partial_entry = format!(
+            "@facade partial\nxs #[I32] = [1, 2]\nresult #[I32] = [partial:{supply}]\n\
+             [:result=[loop result |n|:{{[n]}}]]\n"
+        );
+        let partial = compile_template_fixture(&[
+            ("src/@entry.moth", &partial_entry),
+            ("src/facade/@mod.moth", facade),
+            ("src/facade/provider/@mod.moth", donor),
+        ]);
+        assert_entry_folded_output(&partial, expected);
+    }
+}
+
+#[test]
+fn inactive_insert_checks_keep_the_first_authored_mismatch() {
+    let entry = "@lib piece\nwrapper #[I32] = [:[from r]]\nresult #[I32] = [wrapper:[piece]]\n";
+    for (body, found, token) in [
+        ("[if false:[\"first\"]][true]", "String", "\"first\""),
+        ("[true][if false:[\"late\"]]", "Bool", "true"),
+        ("[if true:[\"first\"]]", "String", "\"first\""),
+        ("[loop 0 to 1 |i|:[\"first\"]]", "String", "\"first\""),
+        (
+            "[loop 0 to 2 |n|:[n][if false:[\"miss\"]]]",
+            "String",
+            "\"miss\"",
+        ),
+        (
+            "[if false:[loop from cells [String] |cell|:[cell]]][3]",
+            "String",
+            "cell]",
+        ),
+        ("[if false:[from extra String]][3]", "String", "[from extra"),
+    ] {
+        // An inferred heterogeneous body fails before receiver settlement.
+        let donor = format!("$export\npiece #String = [in r:{body}]\n");
+        let reports = compile_template_fixture_reports(&[
+            ("src/@entry.moth", entry),
+            ("src/lib/@mod.moth", &donor),
+        ]);
+        let (render, error) = assert_stored_insert_mismatch(&reports, "[I32]", found);
+        let primary = render.site_position(error.primary_site()).unwrap();
+        assert!(primary.path.ends_with("lib/@mod.moth"), "{primary:?}");
+        assert_eq!(
+            primary.start.column as usize,
+            primary.line.find(token).unwrap()
+        );
+    }
+}
+
+#[test]
+fn fixed_insert_reads_keep_their_lane_and_check_the_immediate_receiver() {
+    let inferred = "$export\ni #= [in value:[from z]]\n";
+    let fixed_text = "$export\ni #String = [in value:[from z]]\n";
+    let fixed_ordered = "$export\ni #[I32] = [in value:[from z]]\n";
+
+    let inferred_project = compile_template_fixture(&[
+        ("src/@entry.moth", ORDERED_INSERT_ENTRY),
+        ("src/lib/@mod.moth", inferred),
+    ]);
+    let fixed_text_project = compile_template_fixture(&[
+        ("src/@entry.moth", "@lib i\n[:ok]\n"),
+        ("src/lib/@mod.moth", fixed_text),
+    ]);
+    assert_ne!(
+        interface_fingerprint_content(normal_interface_for(&inferred_project, "lib")),
+        interface_fingerprint_content(normal_interface_for(&fixed_text_project, "lib")),
+        "the same stand-alone text shape can have different collecting-read roles"
+    );
+    assert_entry_folded_output(&inferred_project, "result={1}{2}");
+    let fixed_project = compile_template_fixture(&[
+        ("src/@entry.moth", ORDERED_INSERT_ENTRY),
+        ("src/lib/@mod.moth", fixed_ordered),
+    ]);
+    assert_entry_folded_output(&fixed_project, "result={1}{2}");
+
+    // Both callers supply a valid `z` for the donor, but the immediate receiver is wrong.
+    let text_supply = ORDERED_INSERT_ENTRY.replace("[in z, xs]", "[in z:abc]");
+    let string_members = ORDERED_INSERT_ENTRY
+        .replace("w #[I32]", "w #[String]")
+        .replace("result #[I32]", "result #[String]");
+    for (entry, donor, expected, found) in [
+        (&text_supply, fixed_text, "[I32]", "String"),
+        (&string_members, fixed_ordered, "[String]", "I32"),
+    ] {
+        let reports = compile_template_fixture_reports(&[
+            ("src/@entry.moth", entry),
+            ("src/lib/@mod.moth", donor),
+        ]);
+        let (render, error) = assert_stored_insert_mismatch(&reports, expected, found);
+        assert_insert_site(
+            render,
+            error.primary_site(),
+            "lib/@mod.moth",
+            donor.lines().nth(1).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn fixed_text_is_not_one_ordered_string_but_presence_needs_no_stream() {
+    let donor = "$export\ni #String = [in value:[from z]]\n";
+    for imported in [false, true] {
+        let head = if imported {
+            "@lib i\n"
+        } else {
+            "i #String = [in value:[from z]]\n"
+        };
+        let consumer = format!(
+            "{head}w #[String] = [:[from value]]\nresult #[String] = [[w:[i]]:[in z, \"abc\"]]\n"
+        );
+        let reports = compile_template_fixture_reports(&[
+            ("src/@entry.moth", &consumer),
+            ("src/lib/@mod.moth", donor),
+        ]);
+        let (report, error) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .unwrap();
+        assert_eq!(error.descriptor().code, "MOTH-SYNTAX-0022");
+        assert_insert_site(
+            DiagnosticRenderContext::for_report(report),
+            error.primary_site(),
+            if imported {
+                "lib/@mod.moth"
+            } else {
+                "@entry.moth"
+            },
+            "i #String = [in value:[from z]]",
+        );
+        let guard = format!(
+            "{head}w #[I32] = [:[if from value:[7]]]\nresult #[I32] = [w:[i]]\n[:[loop result |n|:{{[n]}}]]\n"
+        );
+        let compiled =
+            compile_template_fixture(&[("src/@entry.moth", &guard), ("src/lib/@mod.moth", donor)]);
+        assert_entry_folded_output(&compiled, "{7}");
+    }
+}
+
+#[test]
+fn inherited_insert_cannot_drop_a_completed_text_default_in_an_ordered_receiver() {
+    for head in ["@lib i\n", "i #= [in value:[from z = \"fallback\"]]\n"] {
+        let entry = format!("{head}w #[I32] = [:[from value]]\nresult #[I32] = [[w:[i]]:]\n");
+        let reports = compile_template_fixture_reports(&[
+            ("src/@entry.moth", &entry),
+            (
+                "src/lib/@mod.moth",
+                "$export\ni #= [in value:[from z = \"fallback\"]]\n",
+            ),
+        ]);
+        assert_stored_insert_mismatch(&reports, "[I32]", "String");
+        for (supply, expected) in [("[in z, xs]", "result={1}{2}"), ("[in z:]", "result=")] {
+            let entry = format!(
+                "{head}w #[I32] = [:[from value]]\nxs #[I32] = [1, 2]\nresult #[I32] = [[w:[i]]:{supply}]\n[:result=[loop result |n|:{{[n]}}]]\n"
+            );
+            let compiled = compile_template_fixture(&[
+                ("src/@entry.moth", &entry),
+                (
+                    "src/lib/@mod.moth",
+                    "$export\ni #= [in value:[from z = \"fallback\"]]\n",
+                ),
+            ]);
+            assert_entry_folded_output(&compiled, expected);
+        }
+    }
+}
+
+#[test]
+fn slot_loop_insert_checks_the_present_member_without_replaying_absence() {
+    for (body, expected) in [
+        ("[loop from z [I32?] |item|:[item]]", "{1}{2}"),
+        ("[if false:[loop from z [I32?] |item|:[item]]]", ""),
+    ] {
+        let compiled = compile_template_fixture(&[
+            (
+                "src/@entry.moth",
+                "@lib i\nw #[I32] = [:[from value]]\nxs #[I32?] = [1, none, 2]\nresult #[I32] = [[w:[i]]:[in z, xs]]\n[:result=[loop result |n|:{[n]}]]\n",
+            ),
+            (
+                "src/lib/@mod.moth",
+                &format!("$export\ni #= [in value:{body}]\n"),
+            ),
+        ]);
+        assert_entry_folded_output(&compiled, &format!("result={expected}"));
+    }
+}
+
+#[test]
+fn skipped_insert_check_neither_runs_a_call_nor_exposes_its_private_computation() {
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@lib piece\nwrapper #[I32] = [:[from r]]\nresult #[I32] = [wrapper:[piece]]\n[:result=[loop result |item|:{[item]}]]\n",
+        ),
+        (
+            "src/lib/@mod.moth",
+            "Row = (value I32)\nnumber #{ -> I32:\n    assert(false, \"inactive body ran\")\n    return Row(7).value\n}\n$export\npiece #String = [in r:[if false:[number()]][3]]\n",
+        ),
+    ]);
+    assert_entry_folded_output(&compiled, "result={3}");
+}
+
+#[test]
+fn partial_reexport_replays_fixed_members_and_keeps_the_original_read_site() {
+    let facade = "@provider i\nw #= [:<[from value]>]\n$export\npartial #String = [w:[i]]\n";
+    let donor = "$export\ni #[I32] = [in value:[from z]]\n";
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@facade partial\nxs #[I32] = [1, 2]\n[:result={[partial:[in z, xs]]}]\n",
+        ),
+        ("src/facade/@mod.moth", facade),
+        ("src/facade/provider/@mod.moth", donor),
+    ]);
+    assert_entry_folded_output(&compiled, "result={<12>}");
+
+    let reports = compile_template_fixture_reports(&[
+        (
+            "src/@entry.moth",
+            "@facade partial\n[:result={[partial:[in z:abc]]}]\n",
+        ),
+        ("src/facade/@mod.moth", facade),
+        ("src/facade/provider/@mod.moth", donor),
+    ]);
+    let (render, error) = assert_stored_insert_mismatch(&reports, "[I32]", "String");
+    let declaration = error
+        .durable_labels()
+        .find(|label| matches!(label.message, DurableLabelMessage::PreviousDeclaration))
+        .expect("partial composition must carry the original slot declaration");
+    assert_insert_site(
+        render,
+        declaration.site,
+        "facade/provider/@mod.moth",
+        "i #[I32] = [in value:[from z]]",
+    );
+}
+
+#[test]
+fn stored_insert_checks_follow_authored_members_not_loop_trips() {
+    use crate::compiler_frontend::ast::templates::tir::insert_checks::TEST_MEMBERS;
+    use crate::compiler_frontend::folded_template::InsertCheck;
+    use std::sync::atomic::Ordering;
+
+    for (trips, hidden, expected) in [(1, 1, "{0}"), (2, 1, "{0}{1}"), (2, 2, "{0}{1}")] {
+        let skipped = "[4]".repeat(hidden);
+        let donor = format!(
+            "$export\npiece #= [in joint_settlement_probe:[loop 0 to {trips} |n|:[n][if false:{skipped}]]]\n"
+        );
+        TEST_MEMBERS.store(0, Ordering::Relaxed);
+        let compiled = compile_template_fixture(&[
+            (
+                "src/@entry.moth",
+                "@lib piece\nwrapper #[I32] = [:[from joint_settlement_probe]]\nresult #[I32] = [wrapper:[piece]]\n[:[loop result |item|:{[item]}]]\n",
+            ),
+            ("src/lib/@mod.moth", &donor),
+        ]);
+        assert_entry_folded_output(&compiled, expected);
+        let interface = normal_interface_for(&compiled, "lib");
+        let PublicDeclarationSemantics::Constant(constant) = &interface.declarations[0].semantics
+        else {
+            panic!("expected exported piece")
+        };
+        let PublicFoldedValue::ConstTemplate { template, .. } = &constant.folded_value else {
+            panic!("expected a stored insert")
+        };
+        // The loop item and each missed operand are distinct authored members.
+        assert_eq!(
+            template
+                .checks
+                .iter()
+                .filter(|c| matches!(c, InsertCheck::Member { .. }))
+                .count(),
+            1 + hidden
+        );
+        assert_eq!(TEST_MEMBERS.load(Ordering::Relaxed), 1 + hidden);
+    }
+
+    // Lowering a present read introduces a conditional with a captured
+    // expression. It is still the one checked read, not another operand.
+    for (supply, expected) in [
+        ("[in number, 4]", "result={4}"),
+        ("[in number, none]", "result="),
+    ] {
+        TEST_MEMBERS.store(0, Ordering::Relaxed);
+        let compiled = compile_template_fixture(&[
+            (
+                "src/@entry.moth",
+                &format!(
+                    "@lib piece\nwrapper #[I32] = [:[from joint_settlement_probe]]\n\
+                    result #[I32] = [[wrapper:[piece]]:{supply}]\n\
+                    [:result=[loop result |item|:{{[item]}}]]\n"
+                ),
+            ),
+            (
+                "src/lib/@mod.moth",
+                "$export\npiece #= [in joint_settlement_probe:[from number I32?]]\n",
+            ),
+        ]);
+        assert_entry_folded_output(&compiled, expected);
+        assert_eq!(TEST_MEMBERS.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[test]
+fn exported_aliases_share_the_canonical_insert_checks_and_sites() {
+    use std::sync::Arc;
+
+    let compiled = successful_compilation_value(compile_with_ordered_limits(
+        &[
+            ("src/@entry.moth", "@lib first, second\n[:ok]\n"),
+            (
+                "src/lib/@mod.moth",
+                "$export\n@source piece as first\n$export\n@source alias as second\n",
+            ),
+            (
+                "src/lib/@package.moth",
+                "$export @mirror\n@source piece as support_value\n",
+            ),
+            (
+                "src/lib/source.moth",
+                "piece #= [in value:[if false:[1][2][3]]]\nalias #= piece\n",
+            ),
+        ],
+        |limits| limits.max_total_memory_bytes = 4096,
+    ));
+    let interface = normal_interface_for(&compiled, "lib");
+    let [first, second] = interface.declarations.as_slice() else {
+        panic!("expected two exported aliases");
+    };
+    let support = compiled
+        .project
+        .successful_artefacts_in_module_id_order()
+        .find_map(|artifact| artifact.support_interface.as_ref())
+        .expect("support facade");
+    let [first, second, shared] = [first, second, &support.declarations[0]].map(|declaration| {
+        let PublicDeclarationSemantics::Constant(constant) = &declaration.semantics else {
+            panic!("expected an exported constant");
+        };
+        let PublicFoldedValue::ConstTemplate { template, .. } = &constant.folded_value else {
+            panic!("expected a stored insert");
+        };
+        (&template.checks, &constant.template_sites[0].checks)
+    });
+    assert_eq!(first.0.len(), 4);
+    assert_eq!(first.1.len(), first.0.len());
+    for alias in [second, shared] {
+        assert!(Arc::ptr_eq(first.0, alias.0));
+        assert!(Arc::ptr_eq(first.1, alias.1));
+    }
+}
+
+#[test]
+fn inactive_imported_insert_supplies_presence_without_contributing_members() {
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@lib piece\n\
+             wrapper #[I32] = [:[if from r:[9]][from r = [7]]]\n\
+             absent #[I32] = [wrapper:]\n\
+             supplied #[I32] = [wrapper:[piece]]\n\
+             [:[loop absent |item|:{[item]}]|[loop supplied |item|:{[item]}]]\n",
+        ),
+        (
+            "src/lib/@mod.moth",
+            "$export\npiece #= [in r:[if false:[2]]]\n",
+        ),
+    ]);
+    assert_entry_folded_output(&compiled, "{7}|{9}");
+}
+
+#[test]
+fn deferred_insert_types_must_be_public_but_closed_donor_work_can_stay_private() {
+    for declaration in [
+        "piece #= [in r:[if false:[Row(7)]]]",
+        "piece #= [in r:[loop 0 to 0:[Row(7)]]]",
+        "helpers #= (item = [in r:[if false:[Row(7)]]])",
+    ] {
+        let reports = compile_template_fixture_reports(&[
+            ("src/@entry.moth", "@lib\n[:ok]\n"),
+            (
+                "src/lib/@mod.moth",
+                &format!("Row = (value I32)\n$export\n{declaration}\n"),
+            ),
+        ]);
+        assert_eq!(reports.counts().errors, 1);
+        let (report, error) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .unwrap();
+        assert_eq!(error.descriptor().code, "MOTH-RULE-0082");
+        assert_insert_site(
+            DiagnosticRenderContext::for_report(report),
+            error.primary_site(),
+            "lib/@mod.moth",
+            declaration,
+        );
+    }
+
+    let row_application = "\
+wrapper #[Row] = [:[from r]]
+result #[Row] = [wrapper:[piece]]
+[:result=[loop result |row|:{[row.value]}]]
+";
+    for (selected, expected) in [("false", "result="), ("true", "result={7}")] {
+        let donor = format!(
+            "$export\nRow = (value I32)\n$export\npiece #= [in r:[if {selected}:[Row(7)]]]\n"
+        );
+        let compiled = compile_template_fixture(&[
+            (
+                "src/@entry.moth",
+                &format!("@lib Row, piece\n{row_application}"),
+            ),
+            ("src/lib/@mod.moth", &donor),
+        ]);
+        assert_entry_folded_output(&compiled, expected);
+    }
+
+    let compiled = compile_template_fixture(&[
+        (
+            "src/@entry.moth",
+            "@lib amount, piece\n\
+             wrapper #[I32] = [:[from r]]\n\
+             result #[I32] = [wrapper:[piece]]\n\
+             [:result={[amount]}/[loop result |item|:{[item]}]]\n",
+        ),
+        (
+            "src/lib/@mod.moth",
+            "Row = (value I32)\n\
+             number #{-> I32: return Row(7).value}\n\
+             $export\namount #I32 = number()\n\
+             $export\npiece #= [in r:[if false:[amount]][amount]]\n",
+        ),
+    ]);
+    assert_entry_folded_output(&compiled, "result={7}/{7}");
 }
 
 /// WHAT: a private helper inside an exported slot-loop body is part of the published pattern,
@@ -818,6 +2130,56 @@ fn imported_generic_inferred_text_local_uses_donor_token_spellings() {
         ),
     ]);
     assert_eq!(entry_runtime_fragment_pushes(entry_artifact(&compiled)), 1);
+}
+
+#[test]
+fn imported_insert_operand_locations_do_not_change_generic_spread_roles() {
+    const ENTRY: &str = "\
+@lib piece
+
+T = {}
+wrapper #[1 I32] = [:[from value]]
+
+collect {
+    xs [2 I32], unused T -> String
+:
+    prefix [1 I32] = [wrapper:[piece]]
+    result [3 I32] = [..prefix, ..xs]
+    return [:result=[loop result |item|:{[item]}]]
+}
+
+shown = collect([22, 33], true)
+$runtime
+[:[shown]]
+";
+    const DONOR: &str = "$export\npiece #[I32] = [in value:[11]]\n";
+
+    // The donor's scalar token and the consumer's spread marker both occupy two bytes.
+    // Align the local spans first, then move only the donor to break the collision.
+    let spread_start = ENTRY.find("..xs").expect("the generic has a spread marker");
+    let operand_start = DONOR.find("11").expect("the donor has a scalar operand");
+    let padding_comment = "-".repeat(spread_start - operand_start - 1);
+    for relocation in ["", "\n"] {
+        let donor = format!("{relocation}{padding_comment}\n{DONOR}");
+        let compiled =
+            compile_template_fixture(&[("src/@entry.moth", ENTRY), ("src/lib/@mod.moth", &donor)]);
+        let module = &entry_artifact(&compiled).module;
+        let start = module
+            .executable
+            .hir
+            .start_function
+            .expect("entry function");
+        let reachable =
+            collect_reachability_from_function_link_facts(&module.link_facts.functions, &[start])
+                .expect("entry must have complete link facts");
+        assert!(
+            reachable
+                .reachable_generated_functions
+                .iter()
+                .any(|identity| identity.declaration().defining_name() == "collect"),
+            "the ordinary call must instantiate the generic"
+        );
+    }
 }
 
 #[test]
@@ -1435,6 +2797,8 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
                 )),
                 output: TemplateOutput::Text,
                 receivers: Vec::new(),
+                declarations: Vec::new(),
+                checks: Default::default(),
                 pieces: vec![
                     text("<p>"),
                     PublicConstTemplatePiece::InsertChild {

@@ -34,3 +34,9 @@ $export
 ancestry #[I32] = [:[if from flag:[9]][if from show:[if false:[from flag]]]]
 $export
 ancestry_rev #[I32] = [:[if from show:[if false:[from flag]]][if from flag:[9]]]
+$export
+hidden_default #= [in left:[if false:[from amount I32 = 7]][3]]
+$export
+same_default #= hidden_default
+$export
+hidden_presence #= [in left:[if false:[if from flag:[4]]][3]]

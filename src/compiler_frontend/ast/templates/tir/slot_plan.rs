@@ -222,9 +222,11 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
             let child_converted =
                 convert_tir_tree_to_active_slot_plan(child_root, slot_plan_id, slot_sites, store)?;
 
-            if child_converted {
+            // The plan consumes the child's declaration range even when selection
+            // left no executable occurrence for a site.
+            if child_converted || store.slot_declarations(child_template_id).is_some() {
                 let derived_child_template_id =
-                    store.push_structurally_derived_template(child_template_id, child_root)?;
+                    store.push_applied_template(child_template_id, child_root)?;
                 store.replace_child_template_reference(root_node_id, derived_child_template_id)?;
             }
 

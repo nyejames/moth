@@ -76,6 +76,9 @@ pub(crate) struct TemplateIr {
 
     pub(crate) insert_route_source: InsertRouteSource,
 
+    /// This authored colon insert keeps its declaration's output for relative slot reads and guards.
+    pub(crate) fixed_insert_lane: bool,
+
     /// Summary metadata for capacity planning and quick shape queries.
     pub(crate) summary: TemplateIrSummary,
 
@@ -168,6 +171,7 @@ impl TemplateIr {
             kind,
             summary,
             insert_route_source: InsertRouteSource::Authored,
+            fixed_insert_lane: false,
             span,
             declaration_site: None,
             runtime_slot_plan: None,
@@ -676,10 +680,6 @@ pub(crate) struct TirSlotPlaceholder {
     /// Stable occurrence ID for this slot placeholder.
     pub(crate) occurrence_id: SlotOccurrenceId,
 
-    /// Routing splices an insert's children into another tree. Keep the published
-    /// receiver and donor site reachable after the insert root is no longer an ancestor.
-    pub(super) published_insert: Option<ConstValueId>,
-
     /// Compile-time fallback authored on this exact occurrence and checked against its receiver.
     ///
     /// Composition and folding use this constant only if no routed contribution
@@ -689,6 +689,9 @@ pub(crate) struct TirSlotPlaceholder {
     /// key may carry different fallbacks, so the value cannot live on `TirSlotSchema`.
     /// Reads of one typed value share a default instead, which the schema collects.
     pub(crate) default: Option<ConstValueId>,
+
+    /// Original checked lane, independent of any later receiver substitution.
+    pub(crate) collecting_fallback: Option<ConstructionOutput>,
 
     /// The typed value this occurrence reads. A collecting occurrence has none.
     pub(crate) parameter: Option<SlotParameter>,
@@ -709,17 +712,12 @@ pub(crate) struct TirSlotPlaceholder {
 impl TirSlotPlaceholder {
     /// The contract this occurrence records for its key.
     ///
-    /// `output` is what surrounds the occurrence. A published insert keeps its donor's
-    /// contract, and a typed read declares its own.
+    /// An untyped occurrence receives its surrounding output; a typed read declares its own.
     pub(super) fn receiver<T: From<ConstructionOutput>>(
         &self,
-        store: &super::TemplateIrStore,
         output: T,
         span: Option<SourceSpan>,
     ) -> TirSlotReceivingType<T> {
-        if let Some(receiver) = self.published_receiver(store) {
-            return receiver.map_output(T::from);
-        }
         let site = TemplateSite { span, owner: None };
         match self.parameter {
             None => TirSlotReceivingType::new(output, site, true),
@@ -732,16 +730,6 @@ impl TirSlotPlaceholder {
         }
     }
 
-    pub(super) fn published_receiver(
-        &self,
-        store: &super::TemplateIrStore,
-    ) -> Option<TirSlotReceivingType> {
-        let root = store.rebuilt_const_template_root(self.published_insert?)?;
-        store
-            .completed_slot_schema(root, Default::default())?
-            .receiving_type(&self.key)
-    }
-
     /// Creates an open slot placeholder for one authored occurrence.
     pub(crate) fn new(
         key: SlotKey,
@@ -751,9 +739,9 @@ impl TirSlotPlaceholder {
         Self {
             key,
             occurrence_id,
-            published_insert: None,
             read_item: None,
             default,
+            collecting_fallback: None,
             parameter: None,
             closed: false,
         }
