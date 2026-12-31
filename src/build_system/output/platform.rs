@@ -1281,7 +1281,13 @@ mod windows {
                 "the output's Windows access policy differs from staging",
             ));
         }
-        apply_security(&staged, original_security, &staged_security)
+        apply_security(
+            &staged,
+            original_security,
+            &staged_security,
+            #[cfg(test)]
+            Some(&original_file),
+        )
     }
 
     pub(super) fn prepare_new_file(parent: &Path, staged: &Path) -> io::Result<()> {
@@ -1369,7 +1375,13 @@ mod windows {
                 "the staged file has a Windows access policy not inherited from the destination",
             ));
         }
-        apply_security(&staged, expected, &actual)
+        apply_security(
+            &staged,
+            expected,
+            &actual,
+            #[cfg(test)]
+            None,
+        )
     }
 
     fn check_unnamed_data_stream(file: &File) -> io::Result<()> {
@@ -1438,7 +1450,16 @@ mod windows {
         Ok(())
     }
 
-    fn apply_security(staged: &File, original: Descriptor, current: &Descriptor) -> io::Result<()> {
+    fn apply_security(
+        staged: &File,
+        original: Descriptor,
+        current: &Descriptor,
+        #[cfg(test)] original_file: Option<&File>,
+    ) -> io::Result<()> {
+        #[cfg(test)]
+        let original_d = original_file.and_then(|file| {
+            dacl_trace::views("original", file, &original, DISCRETIONARY_SECURITY, None)
+        });
         let mut changes = 0;
         let owner = original.owner()?;
         if !same_sid(owner, current.owner()?) {
@@ -1473,6 +1494,13 @@ mod windows {
         }
         #[cfg(test)]
         let submitted_flags = TestDaclFlags::read(&original);
+        #[cfg(test)]
+        {
+            dacl_trace::log(format_args!(
+                "DACL expected={expected_flags:?} submitted={submitted_flags:?} changes={changes:#x}"
+            ));
+            let _ = dacl_trace::views("before", staged, current, DISCRETIONARY_SECURITY, None);
+        }
         // Set the leaf descriptor as-is rather than asking SetSecurityInfo to recompute inheritance
         // against the private staging parent. The selected fields exclude the SACL.
         // SAFETY: the staged handle and source descriptor are live.
@@ -1480,6 +1508,19 @@ mod windows {
             NtSetSecurityObject(staged.as_raw_handle(), changes, original.raw())
         })?;
         let actual = Descriptor::get(staged, DISCRETIONARY_SECURITY)?;
+        #[cfg(test)]
+        {
+            let _ = dacl_trace::views(
+                "after",
+                staged,
+                &actual,
+                DISCRETIONARY_SECURITY | ACCESS_POLICY,
+                Some(&original),
+            );
+            if let Some(source) = original_d {
+                dacl_trace::difference("original D vs after D", &source, &actual);
+            }
+        }
         if !same_sid(owner, actual.owner()?) {
             return Err(unsupported(
                 "the staged file did not retain the Windows owner",
@@ -1491,6 +1532,8 @@ mod windows {
             ));
         }
         if entries != actual.dacl()?.entries()? {
+            #[cfg(test)]
+            dacl_trace::difference("submitted vs after", &original, &actual);
             return Err(unsupported(
                 "the staged file did not retain the Windows DACL entries",
             ));
@@ -1898,6 +1941,168 @@ mod windows {
         }
     }
 
+    #[cfg(test)]
+    mod dacl_trace {
+        use super::*;
+        use windows_sys::Win32::Security::GetKernelObjectSecurity;
+
+        pub(super) fn log(message: std::fmt::Arguments<'_>) {
+            use std::io::Write;
+            let _ = writeln!(io::stderr().lock(), "{message}");
+        }
+
+        // Use the same LocalFree ownership as Descriptor::get without enabling another crate feature.
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LocalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        }
+
+        fn kernel(file: &File) -> io::Result<Descriptor> {
+            let handle = file.as_raw_handle();
+            let mut needed = 0;
+            // SAFETY: a zero-length query takes no buffer and writes the required byte count.
+            unsafe {
+                GetKernelObjectSecurity(
+                    handle,
+                    DISCRETIONARY_SECURITY,
+                    ptr::null_mut(),
+                    0,
+                    &mut needed,
+                )
+            };
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+                return Err(error);
+            }
+            // SAFETY: LMEM_FIXED returns a pointer, owned by the descriptor even on query failure.
+            let allocation = unsafe { LocalAlloc(0, needed as usize) };
+            if allocation.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let buffer = Descriptor::local(allocation)?;
+            // SAFETY: the live allocation covers the requested self-relative descriptor.
+            check(unsafe {
+                GetKernelObjectSecurity(
+                    handle,
+                    DISCRETIONARY_SECURITY,
+                    buffer.raw(),
+                    needed,
+                    &mut needed,
+                )
+            })?;
+            Ok(buffer)
+        }
+
+        // Each comparison uses the caller's existing handle. Diagnostic errors never select a view.
+        pub(super) fn views(
+            point: &str,
+            file: &File,
+            base: &Descriptor,
+            other_mask: u32,
+            submitted: Option<&Descriptor>,
+        ) -> Option<Descriptor> {
+            let (base_name, other) = if other_mask == DISCRETIONARY_SECURITY {
+                ("D+policy", "D")
+            } else {
+                ("D", "D+policy")
+            };
+            log(format_args!(
+                "DACL {point} {base_name}={:?}",
+                TestDaclFlags::read(base)
+            ));
+            let compare_view = |name: &str, result: io::Result<Descriptor>| match result {
+                Ok(view) => {
+                    log(format_args!(
+                        "DACL {point} {name}={:?}",
+                        TestDaclFlags::read(&view)
+                    ));
+                    difference(&format!("{point} {base_name} vs {name}"), base, &view);
+                    if let Some(expected) = submitted {
+                        difference(&format!("submitted vs {point} {name}"), expected, &view);
+                    }
+                    Some(view)
+                }
+                Err(error) => {
+                    log(format_args!("DACL {point} {name} query failed: {error}"));
+                    None
+                }
+            };
+            let alternate = compare_view(other, Descriptor::get(file, other_mask));
+            let _ = compare_view("kernel-D", kernel(file));
+            alternate
+        }
+
+        pub(super) fn difference(label: &str, left: &Descriptor, right: &Descriptor) {
+            if let Err(error) = compare(label, left, right) {
+                log(format_args!("DACL {label} comparison failed: {error}"));
+            }
+        }
+
+        fn compare(label: &str, left: &Descriptor, right: &Descriptor) -> io::Result<()> {
+            let a = left.dacl()?;
+            let b = right.dacl()?;
+            if a.entries()? == b.entries()? {
+                log(format_args!("DACL {label} entries equal"));
+                return Ok(());
+            }
+            let counts = [a.info()?.map(|v| v.AceCount), b.info()?.map(|v| v.AceCount)];
+            log(format_args!(
+                "DACL {label} entries differ: counts={counts:?}"
+            ));
+            for i in 0..counts.into_iter().flatten().max().unwrap_or_default() {
+                let x = ace(&a, counts[0], i)?;
+                let y = ace(&b, counts[1], i)?;
+                if x != y {
+                    let shape = |ace: &[u8]| (ace[0], ace[1], ace.len());
+                    log(format_args!(
+                        "DACL {label} first={i} (type,flags,size)={:?}/{:?}",
+                        x.map(shape),
+                        y.map(shape)
+                    ));
+                    if x.is_some() {
+                        for j in i + 1..counts[1].unwrap_or_default() {
+                            if ace(&b, counts[1], j)? == x {
+                                log(format_args!(
+                                    "DACL {label} same left ACE at right index {j}"
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                    // Decode only ordinary allow/deny ACEs: header, access mask, SID.
+                    if let (Some(x), Some(y)) = (x, y)
+                        && matches!(x[0], 0 | 1)
+                        && matches!(y[0], 0 | 1)
+                        && x.len() >= 8
+                        && y.len() >= 8
+                    {
+                        log(format_args!(
+                            "DACL {label} mask_equal={} sid_equal={}",
+                            x[4..8] == y[4..8],
+                            x[8..] == y[8..]
+                        ));
+                    }
+                    break;
+                }
+            }
+            Ok(())
+        }
+
+        fn ace<'a>(acl: &Acl<'a>, count: Option<u32>, index: u32) -> io::Result<Option<&'a [u8]>> {
+            if index >= count.unwrap_or_default() {
+                return Ok(None);
+            }
+            let mut entry = ptr::null_mut();
+            // SAFETY: the count came from this live ACL. GetAce returns a descriptor-owned ACE
+            // whose header size includes the header itself. No SID bytes are printed.
+            unsafe {
+                check(GetAce(acl.0, index, &mut entry))?;
+                let len = (*entry.cast::<ACE_HEADER>()).AceSize as usize;
+                Ok(Some(slice::from_raw_parts(entry.cast(), len)))
+            }
+        }
+    }
+
     // Compare all SDDL fields, but never print the account identifiers in assertion failures.
     #[cfg(test)]
     #[derive(PartialEq)]
@@ -1921,11 +2126,35 @@ mod windows {
     }
 
     #[cfg(test)]
+    pub(super) struct TestDacl(Descriptor);
+
+    #[cfg(test)]
+    impl TestDacl {
+        pub(super) fn compare_staged(&self, staged: &Self) {
+            dacl_trace::difference("direct D vs staged D", &self.0, &staged.0);
+        }
+    }
+
+    #[cfg(test)]
+    #[track_caller]
     pub(super) fn test_discretionary_sddl(path: &Path) -> io::Result<TestSddl> {
+        test_discretionary_snapshot(path).map(|(sddl, _)| sddl)
+    }
+
+    #[cfg(test)]
+    #[track_caller]
+    pub(super) fn test_discretionary_snapshot(path: &Path) -> io::Result<(TestSddl, TestDacl)> {
         use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
 
         let file = directory_or_file(path, READ_CONTROL)?;
         let descriptor = Descriptor::get(&file, DISCRETIONARY_SECURITY)?;
+        let _ = dacl_trace::views(
+            &format!("fixture:{}", std::panic::Location::caller().line()),
+            &file,
+            &descriptor,
+            DISCRETIONARY_SECURITY | ACCESS_POLICY,
+            None,
+        );
         let mut text = ptr::null_mut();
         let mut length = 0;
         // SAFETY: the API borrows the live descriptor and writes the allocated text and its length.
@@ -1945,10 +2174,11 @@ mod windows {
             LocalFree(text.cast());
             result
         };
-        Ok(TestSddl {
+        let sddl = TestSddl {
             text: result,
             flags: TestDaclFlags::read(&descriptor)?,
-        })
+        };
+        Ok((sddl, TestDacl(descriptor)))
     }
 
     #[cfg(test)]

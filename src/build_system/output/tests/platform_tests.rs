@@ -707,7 +707,8 @@ fn windows_installs_from_private_staging_with_destination_acl() {
     windows::create_test_directory(&destination, "D:P(A;OICI;FA;;;OW)(A;OICI;FR;;;WD)").unwrap();
     let reference = destination.join("reference");
     fs::write(&reference, b"written directly").unwrap();
-    let destination_acl = windows::test_discretionary_sddl(&reference).unwrap();
+    let (destination_acl, direct_entries) =
+        windows::test_discretionary_snapshot(&reference).unwrap();
     assert!(
         destination_acl.contains(";ID;") && destination_acl.contains(";;;WD)"),
         "direct sibling lacks inherited/Everyone ACEs: {destination_acl:?}"
@@ -735,7 +736,8 @@ fn windows_installs_from_private_staging_with_destination_acl() {
     let prepared = prepare_new_file(&destination, &initial);
     windows::TRACE_DACL_READBACK.set(false);
     prepared.unwrap();
-    let staged = windows::test_discretionary_sddl(&initial).unwrap();
+    let (staged, staged_entries) = windows::test_discretionary_snapshot(&initial).unwrap();
+    direct_entries.compare_staged(&staged_entries);
     fs::rename(&initial, &output).unwrap();
     assert_eq!(fs::read(&output).unwrap(), b"first publication");
     let installed = windows::test_discretionary_sddl(&output).unwrap();
