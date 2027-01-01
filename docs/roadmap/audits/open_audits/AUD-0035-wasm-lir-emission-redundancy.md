@@ -225,7 +225,7 @@ AUD-0033 (producer side, `hir_to_lir`).
 
 - State: `candidate`
 - Kind: `Redundancy`
-- Verification: confirmed (2026-12, independent verifier) - `RetainHandle`, `ConstStaticPtr`, `ConstLength`, `WasmLocalRole::StaticPtr` and `Length` have no production producer (only a hand-built emit test constructs the two `Const*` variants) and no plan or doc names them.
+- Verification: confirmed (2026-12, independent verifier) - `RetainHandle`, `ConstStaticPtr`, `ConstLength`, `WasmLocalRole::StaticPtr` and `Length` have no production producer (only a hand-built emit test constructs the two `Const*` variants). The memory implementation plan removes `RetainHandle` with its first plan-driven Wasm slice. No plan or doc names the others.
 
 #### Evidence
 

@@ -2,8 +2,8 @@
 
 - **Status** Queued, accepted V1 semantics and subjectless `if` with `when` arms
 - **Current slice** None
-- **Blockers** Delivered post-retirement grammar, unified Custom Type construction/pattern places and constrained-closure foundations, final memory compatibility brief, production memory safety foundations and shared repeated statement predicate loops with option capture.
-- **Next action** Verify the activation evidence below, then review the Phase 0 decisions.
+- **Blockers** Production memory safety foundations and retained callbacks.
+- **Next action** Wait for the foundation gate. Then verify the activation evidence below and review the Phase 0 decisions.
 
 Deliver function-owned cooperative tasks and host-integrated Channels on HTML-JS.
 The [Channels reference](../../docs/async/channels.mtf) owns source semantics.
@@ -37,8 +37,9 @@ Use the [Channels reference](../../docs/async/channels.mtf) for the grammar.
   dense HIR, ordered native result slots, concrete generic
   targets and stable external binding classifications on the activation tree.
   Consume the ordinary Custom Type message representation, including common and payload fields. Exercise recursive messages only if separately delivered type support already permits them. This plan does not infer new recursion support from unified types.
-- [ ] The memory brief identifies the bounded owners of child arguments, queue
-  entries, pending operations, returns and host registrations. Require delivered
+- [ ] Nye accepted the memory compatibility brief. It names the bounded owners of
+  child arguments, queue entries, pending operations, returns and host
+  registrations. Verify them against the delivered facts. Require delivered
   production last-use, provenance, retained-edge, outlives and local/link
   topology checks on ordinary programs, real builder roots and a validated
   HostGC handoff. Rerun the live production provenance controls, including
@@ -58,14 +59,14 @@ Use the [Channels reference](../../docs/async/channels.mtf) for the grammar.
 
 Child dispatch keeps the accepted prefix form, `>> produce(writer)`. Record
 each remaining decision at its permanent owner with its distinguishing example.
-Existing canonical rules stay fixed. The unresolved endpoint, dispatch-loan,
-host and continuation choices below remain proposals until the language,
-memory and runtime owners accept them.
+Existing canonical rules stay fixed. Nye approved the starting endpoint and
+transfer boundaries. The host, scheduling and continuation choices below remain
+proposals until the language, memory and runtime owners accept them.
 
 | Owner | Decision and acceptance evidence |
 | --- | --- |
-| Language and memory | Apply the settled non-negative compile-time `I32` capacity rule. Cover zero, omitted, positive, negative, out-of-range, runtime-dependent and already-typed unsigned arguments under the ordinary numeric receiving rules. Set exact endpoint type positions, whether local aliasing is allowed and whether supplying the same endpoint to two formals acquires one or two obligations or is rejected. Start with constructor locals and scoped parameters only. Write expected results for forwarding, early close, partial argument evaluation and attempted escape through results, aggregates, messages or retained callback captures. |
-| Memory | Start dispatch arguments with scalars, independent graphs and proven transfers. Admit a scoped immutable loan only with a demonstrated use case and a production lifetime proof that covers joins, cancellation and retained children. Ordinary cross-task mutable loans and independent transfers from declared regions are excluded. Record allowed message types, including nominal wrappers for optional payloads and the rejection of top-level optional payloads. |
+| Language and memory | Apply the settled non-negative compile-time `I32` capacity rule. Cover zero, omitted, positive, negative, out-of-range, runtime-dependent and already-typed unsigned arguments under the ordinary numeric receiving rules. Endpoints start as constructor locals and scoped parameters only. Reject local endpoint aliases and supplying one endpoint to two formals. Write expected results for forwarding, early close, partial argument evaluation and attempted escape through results, aggregates, messages or retained callback captures. |
+| Memory | Start dispatch arguments with scalars, independent graphs and proven transfers. Defer scoped immutable loans to a child until a demonstrated use case has a production lifetime proof that covers joins, cancellation and retained children. Ordinary cross-task mutable loans and independent transfers from declared regions are excluded. Record allowed message types, including nominal wrappers for optional payloads and the rejection of top-level optional payloads. |
 | Language and compiler | Verify the shared `if` parser recognises line-initial `when` offers and an optional final `else:`. Preserve fair atomic commitment of at most one offer. Ordered `case` predicates still require a fallback. Apply the other canonical Channels operator rules for receive arguments and eligible runtime template expressions, postfix `?` on the received optional value and `catch` on a send. Reject chained sends and Never dispatch. Pin the guard-then-enabled-operands order with effects, a preparation error and non-suspending proof. Check direct receiver calls and ordinary mutable argument access. |
 | Runtime and host | Write one turn-by-turn trace for immediate success, a waiting operation, child failure during join, cancellation racing commit and two simultaneously ready arms. Specify which operations yield, fairness between continuously ready arms/tasks and how a yielding guest gives the host a turn. For timer, browser event and asynchronous request completion, fix public names, exact types, host capability, registration lifetime, bounded ingress and overflow behaviour. |
 | Compiler, memory and backend | Compare explicit resumable frames with scheduler-driven JS generators on nested calls, deep recursion, synchronous cost, retained bytes and cancellation. Validate a portable suspend/return/resume mechanism with authored Wasm. Optional stack switching can be compared where available. Record the chosen continuation and versioned host handoff, supported target edges and measurements. |
@@ -169,17 +170,22 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   declared-region escape prevents transfer. A projection cannot detach part
   of a family. Transfer of the whole family needs a proven final use and
   a legal lifetime owner.
-  `FunctionReturnAliasSummary::Fresh` only excludes parameter roots. Reuse
-  ordinary `copy`. Use `copy_preserves_shared_children_runtime` as the
+  A return summary without parameter roots doesn't prove an independent graph.
+  Reuse ordinary `copy`. Use `copy_preserves_shared_children_runtime` as the
   synchronous control. Send a copy with a repeated child in the compiled
   channel case and verify independence from the original. Preserve valid
   task-local borrows across suspension when no conflicting observer exists.
-- [ ] Extend `PublicCallParameterSummary` and its transition validator with
-  mandatory send commitment per parameter **on each reachable callable exit**.
-  Existing `MayConsume` models optional transfer. A caller regains access
+- [ ] Extend the exit lanes of `TypedCallAllocationFacts` and their transition
+  validator with mandatory commitment per input path **on each reachable
+  callable exit**. Record sends and graphs moved into a child at dispatch.
+  Optional transfer stays local borrow advice
+  (`OptionalTransferStatus`) and is a separate fact. A caller regains access
   only when every path to its exit is uncommitted. Test a direct precommit
   failure, a helper that sends then fails, a helper that catches a failed send
   and returns success, a conditional send and a later child failure at join.
+  Test a graph dispatched before a join failure and one whose later argument
+  fails first. Send a whole graph removed from a collection parameter, then
+  reject reuse of that graph while the rest of the collection stays usable.
   Carry these facts through forwarded aliases and imported/generic wrappers.
   Widen mixed histories conservatively. Extend the existing summary and
   publication/invalidation paths once.
@@ -202,14 +208,12 @@ Paths below `src/compiler_frontend/` are relative to that directory.
   registrations. Use the memory planner's validated JS handoff. GC timing,
   non-lexical last use and advisory drop sites cannot move observable close.
   Production Stage 6 consumes validated HIR and writes side tables.
-- [ ] Extend `analysis/borrow_checker/problem/` and Boracle's reference,
-  operational, differential and reduction paths. Separate static sites from
-  dynamic task, channel and wait occurrences. Run the same source through
-  production and the normalized problem. Record the production verdict,
-  reference verdict and bounded execution or counterexample separately.
-  The differential runner compares Boracle implementations. Retain known
-  disagreements, unsupported cases and exhausted bounds as such. Require
-  evidence for both accepted and rejected cases before runtime activation.
+- [ ] Review independent accepted and rejected source cases before runtime
+  activation. Separate static sites from dynamic task, channel and wait
+  occurrences. Extending Boracle needs a separate commission and isn't a
+  prerequisite. If it is used, record the production verdict, reference
+  verdict and bounded execution separately. Retain disagreements, unsupported
+  cases and exhausted bounds as such.
 
 ## Phase 4. Run structured tasks through a single completion protocol
 
@@ -355,7 +359,7 @@ and profile comparisons. Run the focused check with the owning slice.
 | Checkpoint | Command and required evidence |
 | --- | --- |
 | Surface and summaries | `cargo test -p moth-lexical`, `cargo test -p moth --lib constraint_summary` and `moth tests --case core_io_namespace_binding_success --terse` as an existing namespace control. Check source spans, selected edges, bounded witnesses and changed versus unchanged interface reuse. |
-| Memory safety | Run production source cases alongside `just boracle`. Run `just boracle-campaign` for changed generated differential coverage. Record verdicts, bounds and reduced failures. Run `just validate` before enabling runtime execution. |
+| Memory safety | Run production source cases. If Boracle work is separately commissioned, add `just boracle` and `just boracle-campaign` and record verdicts, bounds and reduced failures. Run `just validate` before enabling runtime execution. |
 | Runtime and host | Once registered, run `moth tests --case channels_worker_pool --terse`, harness self-tests, the real-browser lane and `cargo test -p lappet --features runtime` for the native fixtures. State browser, target, profile and exact commands. Verify synchronous runtime erasure in the artefact. |
 | Performance | Compare like-for-like workloads for ordinary call/compile cost, output size, summary convergence, live frame bytes, allocations, queue/waiter peaks, transfer throughput, selection withdrawal, host wake latency and cancellation. Include worker pools and event bursts. Use non-recording measurements and keep raw data local. |
 | Documentation and integration | Run `moth check docs --terse` and `moth build docs --release`, inspect changed pages and run `just validate` at the integration boundary. Run `just validate-full` on the final integrated tree before landing on main. |

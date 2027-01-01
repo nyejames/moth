@@ -349,7 +349,7 @@ listed = sync_navigation(sidebar_id)!
             [: Result provenance and retention summaries]
             [:[status_partial]]
             [: HIR / Borrow (local subset)]
-            [$md: Complete per-result, detached-storage, retained-parameter, outlives, cardinality, whole-domain kill and outcome-sensitive retention summaries remain unfinished. Tracked in @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the production borrow checker tracker).]
+            [$md: Complete per-result, detached-storage, retained-parameter, outlives, cardinality, whole-domain kill and outcome-sensitive retention summaries remain unfinished. Tracked in @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/final-memory-management-redesign-and-implementation-plan.md (the memory implementation plan).]
         ]
 
         [matrix_data:
@@ -413,7 +413,7 @@ listed = sync_navigation(sidebar_id)!
             [: Affine Ownership ABI]
             [:[status_experimental]]
             [: Wasm (experimental scaffolding)]
-            [$md: Migration debt, not final architecture. Borrow-checker advisory drops emit `DropIfOwned` directly and LIR keeps a reserved retain instruction. Replace once memory-plan-driven full-control lowering lands.]
+            [$md: Migration debt, not final architecture. Borrow-checker advisory drops emit `DropIfOwned` directly and LIR keeps a reserved retain instruction. Remove both when the memory foundations add the first plan-driven Wasm slice. General affine lowering follows later.]
         ]
     ]
 ]

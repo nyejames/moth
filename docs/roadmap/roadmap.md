@@ -35,21 +35,19 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - **Core foundation delivered. Native vendor integration blocked.** Structural trait conformance and reusable Core bindings can use the delivered registration and public evidence. Only the vendor check waits for an approved Rust implementation and native package ABI installation. Resume it when both are available, without bringing native embedding forward.
 
-- [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Use the delivered structural field evidence, reusable limits and second builder to test [immutable compositions](../trait-composition-design.md). Runtime selection of a whole composition is the proposed behaviour. Direct specialisation is optional. Later work can proceed if this waits.
-
-- [Final memory design and Channels compatibility brief](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Reconcile the canonical memory model with accepted Channels V1, consolidate the memory work items and freeze the production semantic/physical handoff before implementation.
-
-- [Memory safety foundations](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Deliver production borrow/last-use, provenance, retention and mandatory local/link lifetime topology proof plus the conservative validated JS memory handoff. Review and validate before Channels activation. Boracle research informs this work; no alternate channel checker. Then deliver callback fields and retained closure handlers on that proof.
+- [Memory safety foundations](./plans/final-memory-management-redesign-and-implementation-plan.md#sequence-and-review-focus) (slices A-E) - **Approved.** Nye accepted the consolidated plan, the [Channels compatibility brief](./plans/final-memory-management-redesign-and-implementation-plan.md#channels-compatibility-brief) and a temporary limit on experimental HTML-Wasm memory reuse. Slice A starts when native validation is available. Later slices keep their gates. Deliver production borrow/last-use, provenance, retention and mandatory local/link lifetime topology proof plus the conservative validated JS memory handoff and a limited experimental Wasm slice. Review and validate before Channels activation. Boracle research informs this work. Do not add an alternative Channels checker. Then deliver callback fields and retained closure handlers on that proof.
 
 - [Channels V1](./plans/channels-v1-implementation-plan.md) - Queued. Prefix `>>` is the accepted child dispatch syntax. Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, shared arm grammar and memory safety foundations. Consume the parsed `when` arms of a subjectless `if` statement for fair atomic offers with an optional nonblocking fallback. Ordered `case` predicates keep their required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Extend the shared `NOT_SUSPEND` proof to these delivered effects. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
 
-- [Memory management implementation](../developer-docs/memory-management) - Review the delivered Channels runtime and its lifetime/cleanup facts, then complete physical memory planning, declared-region and REC lowering, precision and collector-free verification before full Wasm backend implementation. Reuse the completed memory safety foundations. Declared regions consume the syntax coordinator's `$region name` attachment and retained body structure. Memory phases 7-8 own placement, per-body lifetime metadata and exit requirements. Phases 9-10 validate physical plans and deliver runtime activation and cleanup, while plain scopes retain their ordinary lexical meaning.
+- [Memory management implementation](./plans/final-memory-management-redesign-and-implementation-plan.md) (slices G-K) - Review the delivered Channels runtime and its lifetime/cleanup facts, then complete physical memory planning, declared-region and REC lowering, precision and collector-free verification before full Wasm backend implementation. Reuse the completed memory safety foundations. Declared regions consume the syntax coordinator's `$region name` attachment and retained body structure. Slice G owns placement, per-body lifetime metadata and exit requirements. Slices H-I extend the validated plan and deliver runtime cleanup, while plain scopes retain their ordinary lexical meaning.
 
 - Progress matrix checkpoint, triage everything that should be implemented ahead of Wasm backend hardening.
 
 - Large review and tidy up of the core documentation. Reduction of bloat, repetition and redundant or verbose terminology to tighten them up. This is sequenced here due to a large number of features having been implemented that are close to the final feature set for Moth, and its worth trimming the compiler design and build system design docs down particularly around that hardened design state. The Cheatsheet and advanced user facing language docs also need attention.
 
 - [HTML mixed JavaScript and Wasm backend](./plans/html_project_backend_wasm_final_implementation_plan.md) **Plan needs major review before activation** - it is very stale and old compared to current compiler state and a full review of the wasm backend implementation and final direction needs to be done before this activates. 
+
+- Windows Tier 2 publication hardening: reopen the [Windows ACL publication bug](../bug-reports.md#windows-recoverable-output-publication-can-refuse-valid-acls) after the full Wasm backend milestone, before beta. Preserve recoverable publication and permission guarantees; no change to Tier 1 macOS/Linux validation.
 
 - [Native Wasm embedding](./plans/native-wasm-embedding-plan.md) - Queued compiler work. Reuse structured Wasm lowering and validated memory plans for selected facade exports, native imports and a matching host manifest. Lappet owns real game and server execution under its separate [application integration gate](../../crates/lappet/roadmap.md#7-connect-real-moth-applications).
 
@@ -215,12 +213,7 @@ validation before unreachable executable work disappears. Consume the same
 
 Canonical memory design lives under [the memory management design docs](../developer-docs/memory-management).
 
-Two temporary memory implementation plans remain in the tree. The pre-Channels design closure consolidates their remaining work and divides semantic safety foundations from later physical memory planning. They are work items, not design authorities:
-
-- [Final memory-management redesign](./plans/final-memory-management-redesign-and-implementation-plan.md) - temporary implementation plan covering analysis, region and planning sequencing
-- [Retained Edge Counting](./plans/retained-edge-counting-design-and-implementation-plan.md) - temporary implementation plan covering REC analysis, the two-bit handle ABI, counters and lowering sequencing
-
-Where a temporary plan and a permanent authority disagree, the permanent authority wins.
+The [final memory implementation plan](./plans/final-memory-management-redesign-and-implementation-plan.md) is the only temporary memory plan. It covers the foundations before Channels and the physical work after it, including Retained Edge Counting. Where it disagrees with a permanent authority, the permanent authority wins.
 
 ## Code-block highlighting follow-ups
 
@@ -298,10 +291,37 @@ Separately deferred:
 
 ## Trait ecosystem follow-ups
 
+[Trait composition](../trait-composition-design.md) is deferred, as Nye approved. The game and
+request-handler consumers both fit an engine-owned generic type over an
+application-owned variant, with no engine edit. No case found so far needs a
+new runtime type or syntax. Reopen it after retained callbacks land, with a
+game and a non-game consumer. Show the failing source where independently
+published values can't be stored together, or where a required common field
+can't be supplied, without defeating the package API. Include the same example
+as a concrete descriptor with a callback field.
+
+The review was a source comparison. Nothing below has been tested, delivered
+or measured, so a reopened design must supply it:
+
+- Access, provenance, retention and suspension facts for every possible target
+  before a call is accepted. These come from the memory safety foundations.
+- A published dependency from folded data in a selected entry to a method
+  reachable only through it. Entry method reachability follows calls and
+  closure formation today.
+- Accepted and rejected cases for both receivers, covering wrappers, stored
+  helpers, re-exports, generated sequences, empty loops, inactive children,
+  missing conformance, wrong access, runtime input and ambiguous grouping.
+- A separate trace for contributions which hold only data and link no method.
+- Rebuild checks after changing a method body, conformance, a default or a
+  resource. Removing a contribution must drop only the executable code it alone
+  needs, without changing source discovery.
+- An expansion bound and prototype measurements of generated instances, static
+  bytes and call cost for zero, one, twenty and many repeated contributions.
+  Keep configuration cost separate from live actor count.
+
 Keep [standalone trait values](./standalone-trait-values.md) outside the sequence.
 Reopen Level 1 only for a demonstrated package need. Indexed selection and
-first-class storage remain research. None blocks the SDK, composition study
-or native embedding.
+first-class storage remain research. None blocks the SDK or native embedding.
 
 After the structural migration, review these extensions separately:
 

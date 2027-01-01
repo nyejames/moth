@@ -6,6 +6,31 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Zed character-literal highlighting breaks after an escaped backslash
+
+User-reported in Zed on 1 January 2027; not independently reproduced. In Moth code such as:
+
+```moth
+tok = if {
+    case ch is '\\':
+        then ~lexer.lex_escape(start_offset)!
+    case ch is '[':
+        then ~lexer.lex_char_class(start_offset)!
+    case ch is '{':
+        then ~lexer.lex_repeat(start_offset)!
+    case ch is '.':
+```
+
+The escaped backslash character literal (`'\\'`) appears to cause highlighting to break at the next apostrophe. The closing apostrophe should terminate the literal, so subsequent clauses and character literals should highlight normally. Suspected cause (unverified): the editor grammar treats the second backslash as escaping the closing apostrophe instead of recognising the two backslashes as a single escaped backslash.
+
+Investigate the shared Moth Tree-sitter character-literal and escape rules and Zed highlight queries/installed grammar. Add a regression covering an escaped backslash directly before its closing quote, followed by ordinary character literals and code; compare native parser/query spans and the actual Zed host. Check VS Code parity if the shared grammar is affected. No compiler defect established. Non-blocking editor-support follow-up.
+
+### Windows recoverable output publication can refuse valid ACLs
+
+Confirmed on native Windows in [Validate 53006494079](https://github.com/nyejames/moth/actions/runs/53006494079) and [Validate 53016413494](https://github.com/nyejames/moth/actions/runs/53016413494) (diagnostic branch `diagnostics/windows-acl-readback-20261231`, second commit `5ff7c1dc6`). The second run passed all 5,108 integration tests but failed 14 unit tests, primarily around recoverable publication and permissions. The isolated hard-link witness confirmed the same NTFS file identity and stable ordered discretionary ACL differences between names with different parent inheritance policies on D-only readback. DACL+policy and independent kernel-D readback agreed in that witness; this does not establish which read is authoritative generally. A separate direct-leaf inheritance/control-flag discrepancy remains unresolved.
+
+Reopen after the full Wasm backend milestone, before beta, as Tier 2 Windows hardening. Investigate the Windows descriptor read/write and inheritance model in `src/build_system/output/platform.rs` and the publication/rollback fixtures in `src/build_system/output/tests/platform_tests.rs`; repeat the exact diagnostic witnesses natively. Preserve ordered access entries, ownership, inheritance/protection, access policy, refused-write and rollback behaviour. Do not select whichever descriptor passes, hide the difference, weaken tests or bypass permission checks. macOS and Linux Tier 1 validation remain required.
+
 ### A choice guard may read a copied field after the right-hand call
 
 Unconfirmed HTML-JS trace at `9252abab5`. Given `Packet = (: Data = (id I32, count I32), Idle)` and `n ~= 0`, match `Packet::Data(7, 0)` with `case Data |id as key| if Packet::Data(id = copy key, count = copy n) is reset(~n): then 1` and `else: then 2`. Let `reset` set `n` to 1 and return `Packet::Data(7, 0)`. The [constructor arguments](./docs/custom-types/construction-and-fields.mtf#constructor-arguments) must [take their copies](./docs/functions/calls-and-access.mtf#evaluation-order) before the call.
