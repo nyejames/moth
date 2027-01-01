@@ -38,9 +38,18 @@ a file, leave a blank line after it to document the file.
     independent ~= copy items   -- independent contents
 ]
 
-Shared access lasts through its last use. A write requires exclusive
-access. `copy` duplicates a copyable binding or field, preserving sharing
-inside the copy. A spread builds new membership and can still share elements.
+Shared access lasts through its last use. Writes need exclusive access.
+`copy` duplicates a copyable binding or field, preserving internal sharing.
+A mutable record can replace a field holding a read-only value.
+
+[codeblock, $code "moth":
+    Box = (items [I32])
+    values = [1]
+    box ~= Box(values)          -- shares values read-only
+    ~box.items = []             -- fresh collection, now writable
+    ~box.items.push(2)
+]
+
 See @../bindings (Bindings) and @../memory (Memory and lifetimes).
 
 ## Functions and calls @#functions
@@ -172,11 +181,12 @@ See @../custom-types (Custom Types).
 
 ## Branches and loops @#control
 
-`if` tests a condition. A subject followed by `case` arms matches a value.
-With no subject, `case` tests predicates in order and requires a final
-`else:`. Use `when` for @#channels (channel readiness). Start the first arm
-on the next logical line. `then` supplies a result to the enclosing
-expression. `return` leaves the function.
+`is` tests equality and `is not` tests inequality. Combine conditions with
+`and`, `or` and `not`.
+
+`if` tests a condition. With a subject, `case` matches values. Without
+one, it tests predicates in order and needs a final `else:`. Start the
+first arm on a new line. `then` supplies a result. `return` exits the function.
 
 [codeblock, $code "moth":
     label = if ready then "ready" else "waiting"
@@ -200,8 +210,6 @@ expression. `return` leaves the function.
     }
 ]
 
-A loop uses the same pipes to name values that enter its body.
-
 [codeblock, $code "moth":
     loop names |name, index| { io.line([:[index]. [name]]) }
     loop 0 to 6 by 2 |i| { visit(i) }       -- 0, 2, 4
@@ -212,17 +220,16 @@ A loop uses the same pipes to name values that enter its body.
 ]
 
 `to` excludes the end and `through` includes it. `continue` starts the next
-iteration. A plain brace pair limits local names. `$region scratch` on
-a scope, loop or statement `if` gives each entered body a lifetime.
-Use `into scratch` on a fresh allocation to place it there.
+iteration. Braces alone limit local names. Declared lifetimes with
+`$region scratch` and `into scratch` are deferred in Alpha.
 See @../branching (Branching), @../loops (Loops) and
 @../memory/#declared-regions (Declared regions).
 
 ## Absence and failure @#failure
 
-`T?` can hold a `T` or `none`. A final `E!` result declares a possible
-error. Postfix `?` propagates absence to an optional result. Postfix `!`
-propagates a compatible error.
+`T?` holds a `T` or `none`. Postfix `?` propagates absence to an optional
+result. A final `E!` declares a possible error. Postfix `!` propagates
+a compatible error. The built-in constructor is `Error(message String, code U32 = 0)`.
 
 [codeblock, $code "moth":
     maybe_name String? = "Priya"
@@ -243,16 +250,28 @@ propagates a compatible error.
     }
 ]
 
-`catch` protects the whole expression. Work stops at the first failure and
-earlier effects stand. Checked arithmetic and fallible casts can fail
-implicitly. Private calls can pass those failures on. A public boundary
-must recover, expose `Error!` or map the failure explicitly. `assert` marks
-an invariant whose failure stops execution. See @../errors (Errors and options).
+`catch` protects the whole expression. The first failure stops evaluation
+but leaves earlier effects intact. `then` must match the success type,
+even if the destination is optional. Use `catch then none` for a call
+returning `T?`. For a plain `T`, the handler can exit the function instead.
+
+[codeblock, $code "moth":
+    first_or_none {
+        items [I32] -> I32?
+    :
+        return items.get(0) catch { return none }
+    }
+]
+
+Checked arithmetic and fallible casts can fail implicitly. Private calls
+can pass those failures on. A public boundary must recover, expose `Error!`
+or map the failure explicitly. A failed `assert` stops execution.
+See @../errors (Errors and options).
 
 ## Collections and text @#collections
 
-An ordinary head item contributes one element. Prefix a collection with
-`..` to contribute its members in order. Each spread opens one level.
+Each item adds one element. Spread (`..`) adds a collection's elements
+in order. It opens one level and can still share the elements.
 
 [codeblock, $code "moth":
     left = [1, 2]
@@ -261,25 +280,31 @@ An ordinary head item contributes one element. Prefix a collection with
     flat = [..left, ..right]      -- [I32], four integers
     fixed [4 I32] = [1, 2]       -- at most four integers
 
-    first String = "Moth"
-    second = "docs"
-    parts [String] = [first, second]    -- two strings
-    joined String = [..first, ..second] -- "Mothdocs"
-    letters [Char] = first              -- same type, no conversion
+    letter Char = 'a'
+    text String = "a"                 -- one Char in a String
+    newline #Char = cast "\n"
+    joined String = [..text, .."bc"]  -- "abc"
 ]
 
-`String` is a transparent alias for `["[Char]"]`. Each `Char` is one
-Unicode scalar. Strings compare by content. A fixed buffer such as
-`["[32 Char]"]` has a different type and needs a proven bound. Use
-`["[]"]` with a known element type or `""` for empty text.
+`String` is `["[Char]"]` and compares by content. Single quotes hold one
+Unicode scalar. Use double quotes for escapes (`\\`, `\"`, `\n`, `\r` and `\t`).
+A fixed `["[32 Char]"]` buffer needs a proven bound. Use `["[]"]` with a
+known element type or `""` for empty text.
+
+Sequence indices are zero-based `I32` values. `get` borrows an element.
+`set` replaces an existing element. On a map, `set` can also insert a key.
 
 [codeblock, $code "moth":
+    items ~= [1, 2]
+    ~items.set(0, 3)!
+    first = items.get(0)!         -- 3
+    count = items.length()        -- 2
+
     scores ~[String -> I32] = ["Rob" -> 12]
     empty_scores [String -> I32] = [->]
     ~scores.set("Priya", 10)!
-    score = scores.get("Priya") catch then 0
-    entries = scores.length()      -- map method
-    length = first.length()        -- collection method
+    found = scores.contains("Priya")  -- membership, no error
+    score = scores.get("Priya")!      -- retrieve the value
 ]
 
 Maps keep insertion order. Keys can be text, `Char`, `Bool`, `Byte` or
@@ -404,7 +429,7 @@ links the types. Different names needn't match.
     -- Rejected without an applied receiver: untyped = Pair(title, count)
 ]
 
-The `of` list fixes argument order. A generic constructor needs an
+`of` fixes type order. Omit it on function calls. Generic constructors need an
 applied receiving type even if every argument already has a type or the
 variant takes no arguments. `as` gives a concrete type another name without
 changing its identity. It cannot alias a reusable generic.
@@ -436,51 +461,25 @@ when the sum overflows. The raw literal `1` fits every `NUMERIC` type.
 parameter is invalid because the limit includes unsigned types.
 See @../generics/#generic-limits (Numeric limits) for all eight families.
 
-@../packages/core/math/ (Core math) takes one exact numeric type per call
-for `min`, `max`, `clamp` and `abs`. A result annotation can type the
-literals at a call site. A generic wrapper still needs to propagate or
-catch the `Error!` from `abs`.
+@../packages/core/math/ (Core math) uses one exact type per call to
+`min`, `max`, `clamp` and `abs`. Handle or propagate the error from `abs`.
 
 [codeblock, $code "moth":
     @core/math abs, min
 
-    Reading = NUMERIC
-
-    magnitude {
-        value Reading -> Reading, Error!
-    :
-        return abs(value)!
-    }
-
     low U8 = min(240, 200)
-    distance I16 = magnitude(-80) catch then 0
+    distance I16 = abs(-80) catch then 0
 ]
+
+A sibling argument or result type can fix a nested call's type. Suppose
+`empty()` returns `["[Item]"]` and `pick` returns the first of two values
+of the same type. Arguments run once in source order.
 
 [codeblock, $code "moth":
-    Item = {}
-
-    empty {
-        -> [Item]
-    :
-        return []
-    }
-
-    pick {
-        left Item, right Item -> Item
-    :
-        return left
-    }
-
     known [I32] = [1, 2]
-    first = pick(empty(), known)
-    second = pick(known, empty())
-    resolved [I32] = pick(empty(), empty())
-    -- Rejected without independent type evidence: unknown = pick(empty(), empty())
+    first = pick(empty(), known)            -- known supplies the type
+    resolved [I32] = pick(empty(), empty()) -- needs the annotation
 ]
-
-A typed sibling argument or immediate receiver can supply the expected
-result of a nested call. Arguments still run once in source order.
-Call syntax doesn't take explicit type arguments such as `pick of I32(...)`.
 
 [codeblock, $code "moth":
     SIZED = {
@@ -538,10 +537,10 @@ and @../closures (Closures).
 
 ## Channels and tasks @#channels
 
-Prefix `>>` starts a child call. Infix `>>` sends a value. Prefix `<<`
-receives an optional value. The invocation that starts a child joins it
-before returning. A successful send transfers an independent graph. Send
-an eligible `copy` to keep using the original. Scalars pass by value.
+Channels are deferred in @../progress (Alpha).
+In the @../async (Channels design), `>> produce(writer)` starts a child,
+`value >> writer` sends and `<< reader` receives an optional value.
+The caller joins its children before returning.
 
 [codeblock, $code "moth":
     reader, writer Channel of String = Channel()
@@ -550,40 +549,40 @@ an eligible `copy` to keep using the original. Scalars pass by value.
     loop << reader is |name| { io.line(name) }
 ]
 
-Use `when` arms in a subjectless `if` to offer channel operations.
-This form is statement-only. To repeat it, put the `if` inside a loop.
-
-[codeblock, $code "moth":
-    if {
-        when incoming = << input if listening:
-            if incoming is |name| { io.line(name) }
-        when pending >> output:
-            io.line("Sent")
-        else:
-            io.line("Nothing ready")
-    }
-]
-
-Moth checks each guard before preparing that offer. Only the winning
-receive can bind `incoming`. Selection is fair and commits at most one
-ready operation. If none are ready, `else:` runs immediately. Omit it to
-wait. Keep `when` and `case` in separate blocks. A receive in a `case`
-predicate runs when reached and may wait. See @../async (Channels and tasks).
+A subjectless `if` with `when` arms selects one ready operation fairly.
+Add `else:` to avoid waiting. Keep `when` and `case` in separate blocks.
 
 ## Files and projects @#projects
 
+Create these files and run `moth check my_site`. The directory name
+must be a valid project identifier unless you override it. For example,
+in `my-site/@config.moth` write `["[in project_name:my_site]"]`.
+
 [codeblock, $code "moth":
-    @core/math pi, sin
-    @core/text as text
-    @components render as render_component
+    -- my_site/lib/@mod.moth
+    $export
+    greet {
+        name String -> String
+    :
+        return [:Hello, [name]!]
+    }
 ]
 
-`@mod.moth` publishes a module API. `@package.moth` publishes a package
-API. In either facade, put `$export` above a declaration or direct selection
-to publish it. Export methods separately with a bare `$export` above a
-list such as `Person.birthday`. Callers use them directly on the value.
-`@config.moth` holds project settings and exact external
-package dependencies. `$config` marks a typed constant as a build input.
+[codeblock, $code "moth":
+    -- my_site/@entry.moth
+    @lib greet
+
+    io.line(greet("Priya"))
+]
+
+`@mod.moth` publishes a module API and `@package.moth` a package API.
+Put `$export` above a declaration or direct selection in either file.
+Export methods separately with `$export` above a list such as
+`Person.birthday`. Alias a selection with `@lib greet as welcome` or a
+namespace with `@core/text as text`.
+
+`@config.moth` holds project settings and exact package dependencies.
+`$config` marks a typed constant as a build input.
 
 `@entry.moth` owns top-level work. An HTML page combines static and
 runtime fragments in source order. A direct `in` supplies static metadata.

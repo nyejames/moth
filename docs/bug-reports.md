@@ -466,3 +466,54 @@ Test gap at `9252abab5`. In `src/compiler_frontend/symbols/path_interner/tests.r
 
 - Found while fixing the dev server watches, by source trace. A change to `scratch.tmp/note.txt` rebuilds under notify, because `WatchScope::path_interest` in `src/projects/dev_server/watch.rs` checks only the final name. Polling stays quiet, because its scan passes the directory's suffix down. Both behaved this way before.
 - Neither side is clearly right. A source module below such a directory needs a rebuild, and polling misses it unless a file path selects it. Decide whether an editor suffix on a directory should count at all, then share one rule and extend `unselected_editor_directory_does_not_disturb_polling` to notify.
+
+### A nested receiver call can block a second append to a sibling collection
+
+Reproduced on `d8169e482` with `moth check --terse`. The second `~buffer.append()` reports `MOTH-BORROW-0007` on `buffer`, without identifying the read-only child. Reduced from a CSV reader's nested snapshots. No loop or spread is needed.
+
+```moth
+Buffer = (fields [I32] = [], rows [[I32]] = [])
+
+add {
+    this ~Buffer
+:
+    ~this.fields.push(1)
+}
+
+append {
+    this ~Buffer
+:
+    ~this.add()
+    row = [2]
+    ~this.rows.push(row)
+}
+
+buffer ~= Buffer()
+~buffer.append()
+~buffer.append()
+```
+
+Either inlining `~this.fields.push(1)` in place of `~this.add()` or passing `[2]` directly to `push` makes both calls pass. Calling `add` instead of `append` the second time also passes. Storing a named row can retain it read-only, but neither push edits an existing row.
+
+Suspected loss of precision. Compare the permission requirements for the two versions of `append` in `src/compiler_frontend/analysis/borrow_checker/transfer/access/call_match.rs`. Trace `account_permissions` and `visit_permission_restrictions` against the receiver after the first call. Check whether composing `add` widens a write to collection structure into a write to existing elements. Preserve rejection of actual read-only child edits. If conservative rejection is necessary, identify the field and required write in the diagnostic.
+
+### Symbolic comparisons after calls can suggest assignment or propagation
+
+Confirmed diagnostic defects on `d8169e482` with `moth check --terse`.
+
+- With `items [I32] = [1]`, `if items.length() == 0 { io.line("empty") }` reports `MOTH-RULE-0044` at `length` and suggests a mutable binding. With `items = [1]` the same condition correctly suggests `is`.
+- For an infallible function returning `I32`, `if get_count() != 0 { io.line("ok") }` reports `MOTH-RULE-0051` about postfix propagation. Comparing a local with `!=` correctly suggests `is not`.
+
+Check the temporary assignment guard in `src/compiler_frontend/ast/field_access/parse_chain.rs` and the infallible call path in `ast/expressions/function_calls.rs::finish_function_call_expression`. Give the existing adjacent-operator check in `syntax_errors/expression_position.rs` priority. Extend `diagnostic_expression_double_equal` and `diagnostic_expression_bang_equal` to require `MOTH-SYNTAX-0031` at the complete operator. Preserve genuine assignment, propagation and separated tokens.
+
+### A non-optional catch fallback can obscure the expected type
+
+Diagnostic gap on `d8169e482`. In a function taking `values [I32]` and returning `I32?`, `received I32? = values.get(0) catch then none` reports `MOTH-RULE-0053` asking for optional context despite the annotation. Substituting a local `missing I32? = none` for the fallback gives the useful `MOTH-TYPE-0001` with expected `I32` and found `I32?`. Both rejections are correct. With `values = [1]` at entry the literal already gets the type mismatch.
+
+Compare the known-type `NONE_LITERAL` path in `src/compiler_frontend/ast/expressions/parse_expression_literals.rs` with deferred catch checking. Explain that recovery needs the lookup's success type. Preserve `catch then none` for optional successes and `return values.get(0) catch { return none }` for the optional function.
+
+### Character escape attempts get a generic closing-quote diagnostic
+
+On `d8169e482`, `line_break #Char = '\n'` reports `MOTH-SYNTAX-0009` at `n` even with a closing quote. The rejection matches the current single-scalar grammar. `line_break #Char = cast "\n"` passes. This is separate from Zed highlighting.
+
+In `src/compiler_frontend/tokenizer/lexer.rs`, `tokenize_char_literal` reads the backslash as the scalar and reports `UnexpectedScalar` for the next character. If this grammar remains, suggest the quoted cast for recognised text escapes. Check the character-literal work before changing diagnostics. Preserve ordinary extra-scalar and missing-quote coverage.
