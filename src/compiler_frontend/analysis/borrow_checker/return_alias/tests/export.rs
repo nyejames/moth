@@ -791,7 +791,7 @@ $runtime
             }],
         ));
 
-        let argument = checker
+        let (call, argument) = checker
             .module
             .blocks
             .iter()
@@ -801,7 +801,9 @@ $runtime
                     target: CallTarget::Local(id),
                     args,
                     ..
-                } if *id == unwrap_link => Some(checker.module.expressions.values(*args)[0]),
+                } if *id == unwrap_link => {
+                    Some((statement.id, checker.module.expressions.values(*args)[0]))
+                }
                 _ => None,
             })
             .expect("probe calls unwrap_link");
@@ -812,7 +814,8 @@ $runtime
         assert_eq!(
             report
                 .analysis
-                .value_fact(argument)
+                .statement_fact(call)
+                .and_then(|fact| fact.values.get(argument))
                 .unwrap()
                 .optional_transfer,
             OptionalTransferStatus::Borrow

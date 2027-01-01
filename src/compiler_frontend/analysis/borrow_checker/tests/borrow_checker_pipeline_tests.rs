@@ -343,7 +343,7 @@ fn successful_borrow_report_can_be_stored_on_module() {
     // Exact value-fact identity is owned by the borrow-checker unit tests that construct
     // values directly.
     assert!(
-        !analysis.value_facts.is_empty(),
+        analysis.value_facts().next().is_some(),
         "a declaration and an assignment should both produce value facts"
     );
 }

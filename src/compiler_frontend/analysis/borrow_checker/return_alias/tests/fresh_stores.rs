@@ -47,6 +47,7 @@ fn assert_semantic_report_parity(before: &BorrowCheckReport, after: &BorrowCheck
         assert_eq!(before.shared_roots, after.shared_roots, "{site:?}");
         assert_eq!(before.mutable_roots, after.mutable_roots, "{site:?}");
         assert_eq!(before.written_roots, after.written_roots, "{site:?}");
+        assert_eq!(before.values, after.values, "{site:?}");
         assert!(
             after.conflicts_checked <= before.conflicts_checked,
             "{site:?}"
@@ -58,12 +59,12 @@ fn assert_semantic_report_parity(before: &BorrowCheckReport, after: &BorrowCheck
         let after = &new[block];
         assert_eq!(before.shared_roots, after.shared_roots, "{block:?}");
         assert_eq!(before.mutable_roots, after.mutable_roots, "{block:?}");
+        assert_eq!(before.values, after.values, "{block:?}");
         assert!(
             after.conflicts_checked <= before.conflicts_checked,
             "{block:?}"
         );
     }
-    assert_eq!(before.analysis.value_facts, after.analysis.value_facts);
 }
 
 #[derive(Clone, Copy)]
@@ -545,7 +546,6 @@ probe {  -> I32:
         before.analysis.terminator_facts,
         after.analysis.terminator_facts
     );
-    assert_eq!(before.analysis.value_facts, after.analysis.value_facts);
 }
 
 #[test]

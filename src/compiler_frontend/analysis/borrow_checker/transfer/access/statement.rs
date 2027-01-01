@@ -167,6 +167,7 @@ pub(crate) fn transfer_statement(
         mutable_roots: roots_to_local_ids(layout, &tracker.mutable_roots),
         written_roots: roots_to_local_ids(layout, &tracker.written_roots),
         conflicts_checked: stats.conflicts_checked - conflicts_before,
+        values: value_fact_buffer.finish_use(layout),
     };
     stats.statement_facts.push((statement.id, statement_fact));
     Ok(())

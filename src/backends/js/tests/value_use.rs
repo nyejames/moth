@@ -6,6 +6,8 @@
 
 use super::support::*;
 use crate::backends::js::JsEmitter;
+use crate::compiler_frontend::analysis::borrow_checker::BorrowFacts;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::ids::FunctionTypeKey;
 use crate::compiler_frontend::hir::blocks::HirBlock;
@@ -24,6 +26,10 @@ use crate::compiler_frontend::hir::statements::{
 use crate::compiler_frontend::hir::structs::{HirField, HirStruct};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::tests::borrow_fixture_support::run_prepared_borrow_checker;
+use crate::compiler_frontend::tests::hir_fixture_support::{
+    PreparedHirFixture, insert_leading_comparison,
+};
 
 // Plain expression contexts [value_use]
 // ---------------------------------------------------------------------------
@@ -564,6 +570,89 @@ fn closure_capture_storage_keeps_shared_text_and_leaves_copies_compact() {
         "__moth_binding",
         "an independent copy captured alongside its source must stay compact"
     );
+}
+
+/// `return left, right` after a comparison that reads both returned values.
+fn compared_two_slot_return() -> (PreparedHirFixture, HirFunction) {
+    let (mut fixture, pair) = two_slot_return("return left, right");
+    let HirTerminator::Return(slots) = fixture.hir.blocks[pair.entry.0 as usize].terminator else {
+        panic!("pair returns from its entry block");
+    };
+    let second = fixture.hir.expressions.values(slots)[1];
+    insert_leading_comparison(&mut fixture.hir, pair.entry, pair.params[0], second);
+    (fixture, pair)
+}
+
+fn two_slot_return(body: &str) -> (PreparedHirFixture, HirFunction) {
+    let fixture = PreparedHirFixture::new(&format!(
+        "identity {{text String  -> String:\n    return text\n}}\n\
+         pair {{left String, right String  -> String, String:\n    {body}\n}}\n"
+    ));
+    let pair = fixture
+        .hir
+        .functions
+        .iter()
+        .find(|function| function.params.len() == 2)
+        .expect("pair has two parameters")
+        .clone();
+    (fixture, pair)
+}
+
+/// How `pair` binds its first parameter under these borrow facts.
+fn first_parameter_binding(
+    fixture: &PreparedHirFixture,
+    pair: &HirFunction,
+    facts: &BorrowFacts,
+) -> Result<&'static str, InfrastructureFailure> {
+    let numeric_proofs = NumericProofs::default();
+    let path_table = fixture.paths.snapshot_table();
+    let mut emitter = JsEmitter::new(
+        &fixture.hir,
+        &numeric_proofs,
+        &fixture.strings,
+        &path_table,
+        default_config().with_borrow_facts(facts),
+        &fixture.hir.type_environment,
+    );
+    emitter.text_storage = emitter.collect_text_storage(pair, &[pair.entry], &[pair.entry])?;
+    Ok(emitter.text_parameter_binding(pair.params[0]))
+}
+
+#[test]
+fn a_two_slot_return_shares_text_only_when_its_own_slots_do() {
+    let (fixture, pair) = compared_two_slot_return();
+    let report = run_prepared_borrow_checker(&fixture).expect("the returns are legal");
+    assert_eq!(
+        first_parameter_binding(&fixture, &pair, &report.analysis).unwrap(),
+        "__moth_param_binding",
+        "the comparison reads both slots, but the return shares nothing"
+    );
+
+    // Only the return's own facts show that `other` is still `left`.
+    let (fixture, pair) = two_slot_return("other = identity(left)\n    return left, other");
+    let mut report = run_prepared_borrow_checker(&fixture).expect("the returns are legal");
+    assert_eq!(
+        first_parameter_binding(&fixture, &pair, &report.analysis).unwrap(),
+        "__moth_retain_text_parameter"
+    );
+    report.analysis.terminator_facts.remove(&pair.entry);
+    assert_eq!(
+        first_parameter_binding(&fixture, &pair, &report.analysis).unwrap(),
+        "__moth_param_binding"
+    );
+}
+
+#[test]
+fn a_checked_return_without_slot_facts_is_an_internal_error() {
+    let (fixture, pair) = compared_two_slot_return();
+    let mut report = run_prepared_borrow_checker(&fixture).expect("the returns are legal");
+    report
+        .analysis
+        .terminator_facts
+        .get_mut(&pair.entry)
+        .expect("the return was checked")
+        .values = Default::default();
+    assert!(first_parameter_binding(&fixture, &pair, &report.analysis).is_err());
 }
 
 // Host call arguments [value_use]

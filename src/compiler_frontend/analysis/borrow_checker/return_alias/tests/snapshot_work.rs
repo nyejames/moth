@@ -134,7 +134,6 @@ fn assert_snapshot_family_work(family: &str, is_map: bool, width: usize) {
         actual.analysis.terminator_facts,
         reference.analysis.terminator_facts
     );
-    assert_eq!(actual.analysis.value_facts, reference.analysis.value_facts);
 }
 
 fn archived_source(width: usize, is_map: bool) -> String {
@@ -274,10 +273,6 @@ fn ordered_scalar_archive_work() {
             baseline.analysis.terminator_facts,
             candidate.analysis.terminator_facts
         );
-        assert_eq!(
-            baseline.analysis.value_facts,
-            candidate.analysis.value_facts
-        );
     }
 }
 
@@ -387,10 +382,6 @@ fn ordered_scalar_forwarding_work() {
         assert_eq!(
             baseline.analysis.terminator_facts,
             candidate.analysis.terminator_facts
-        );
-        assert_eq!(
-            baseline.analysis.value_facts,
-            candidate.analysis.value_facts
         );
         let checker = fixture.checker();
         for ((name, observer), ((old_row, old), (new_row, new))) in owners

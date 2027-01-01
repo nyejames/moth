@@ -33,8 +33,7 @@ use super::transfer::{
 };
 use super::types::{
     BorrowAnalysis, BorrowCheckReport, BorrowCheckStats, BorrowDropSite, BorrowDropSiteKind,
-    FunctionBorrowSummary, LocalMode, OptionalTransferStatus, StatementBorrowFact,
-    TerminatorBorrowFact, ValueBorrowFact,
+    FunctionBorrowSummary, LocalMode, StatementBorrowFact, TerminatorBorrowFact,
 };
 use crate::borrow_log;
 use crate::compiler_frontend::canonical_type_identity::{
@@ -51,7 +50,7 @@ use crate::compiler_frontend::hir::hir_datatypes::{
     HirTypeClass, classify_hir_type, reachable_types,
 };
 use crate::compiler_frontend::hir::hir_side_table::CallOperandSchedule;
-use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirValueId, LocalId, RegionId};
+use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, LocalId, RegionId};
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::statements::CallOperandSiteId;
 use crate::compiler_frontend::hir::terminators::HirTerminator;
@@ -483,7 +482,7 @@ impl<'a> BorrowChecker<'a> {
             report.analysis.total_state_snapshots(),
             report.analysis.statement_facts.len(),
             report.analysis.terminator_facts.len(),
-            report.analysis.value_facts.len()
+            report.analysis.value_facts().count()
         ));
 
         Ok(report)
@@ -809,7 +808,6 @@ impl<'a> BorrowChecker<'a> {
                 .analysis
                 .advisory_drop_sites
                 .extend(facts.advisory_drop_sites);
-            merge_value_facts(&mut report.analysis.value_facts, facts.value_facts);
             #[cfg(any(test, feature = "show_borrow_checker"))]
             {
                 report
@@ -877,11 +875,6 @@ impl<'a> BorrowChecker<'a> {
         let mut out_states: FxHashMap<BlockId, BorrowState> = FxHashMap::default();
         let mut invoke_by_block = FxHashMap::<BlockId, InvokeTransfer>::default();
         let mut observations = FunctionObservations::default();
-        // HIR expression rows are immutable and may be shared across blocks. Keep only the
-        // latest facts for each block during fixed-point iteration, then merge those surviving
-        // snapshots after the state has stabilized.
-        let mut final_value_facts_by_block: FxHashMap<BlockId, Vec<(HirValueId, ValueBorrowFact)>> =
-            FxHashMap::default();
         let mut value_fact_buffer = ValueFactBuffer::new(layout.local_count());
 
         // Entry state starts as UNINIT, with parameters immediately initialized.
@@ -1027,6 +1020,10 @@ impl<'a> BorrowChecker<'a> {
             for (statement_id, fact) in block_stats.statement_facts {
                 report.analysis.statement_facts.insert(statement_id, fact);
             }
+            // This visit can stop before statements that an earlier visit checked.
+            for statement in &block.statements[block_stats.statements_analyzed..] {
+                report.analysis.statement_facts.remove(&statement.id);
+            }
             let executes_terminator = block_stats.terminator_fact.is_some();
             if let Some((terminator_block, fact)) = block_stats.terminator_fact {
                 report
@@ -1036,12 +1033,6 @@ impl<'a> BorrowChecker<'a> {
             } else {
                 report.analysis.terminator_facts.remove(&block_id);
                 report.analysis.advisory_drop_sites.remove(&block_id);
-            }
-            let value_facts = value_fact_buffer.drain_serialized(layout);
-            if consume_states {
-                merge_value_facts(&mut report.analysis.value_facts, value_facts);
-            } else {
-                final_value_facts_by_block.insert(block_id, value_facts.collect());
             }
             #[cfg(any(test, feature = "show_borrow_checker"))]
             if consume_states && seed.publish_snapshots {
@@ -1273,16 +1264,6 @@ impl<'a> BorrowChecker<'a> {
             ));
         }
 
-        if !final_value_facts_by_block.is_empty() {
-            // Only merge the last visit to each block. Joins across final contexts are
-            // order-independent (classification, sorted root union and transfer status).
-            for block_id in reachable_blocks {
-                if let Some(value_facts) = final_value_facts_by_block.remove(block_id) {
-                    merge_value_facts(&mut report.analysis.value_facts, value_facts);
-                }
-            }
-        }
-
         // Borrow-state snapshots support developer presentation only; downstream analyses use
         // the immutable semantic facts and fixed-point states above.
         #[cfg(any(test, feature = "show_borrow_checker"))]
@@ -1309,7 +1290,7 @@ impl<'a> BorrowChecker<'a> {
     fn merge_entry_facts(base: &mut BorrowAnalysis, alt: BorrowAnalysis) {
         for (id, fact) in alt.statement_facts {
             match base.statement_facts.entry(id) {
-                Entry::Occupied(mut entry) => union_statement_fact(entry.get_mut(), &fact),
+                Entry::Occupied(mut entry) => union_statement_fact(entry.get_mut(), fact),
                 Entry::Vacant(entry) => {
                     entry.insert(fact);
                 }
@@ -1321,7 +1302,7 @@ impl<'a> BorrowChecker<'a> {
             // drop site. Only executed terminators vote, even when they have no candidates.
             match base.terminator_facts.entry(block) {
                 Entry::Occupied(mut entry) => {
-                    union_terminator_fact(entry.get_mut(), &fact);
+                    union_terminator_fact(entry.get_mut(), fact);
                     Self::intersect_drop_sites(
                         base,
                         block,
@@ -1335,25 +1316,6 @@ impl<'a> BorrowChecker<'a> {
                     }
                 }
             }
-        }
-
-        let mut alt_values = alt.value_facts;
-        let veto_missing_proof = |fact: &mut ValueBorrowFact| {
-            // Value rows don't carry a complete execution certificate for absent facts.
-            fact.optional_transfer = fact
-                .optional_transfer
-                .merge_completed_use(OptionalTransferStatus::NotAttempted);
-        };
-        for (id, fact) in &mut base.value_facts {
-            if let Some(other) = alt_values.remove(id) {
-                fact.merge(other);
-            } else {
-                veto_missing_proof(fact);
-            }
-        }
-        for (id, mut fact) in alt_values {
-            veto_missing_proof(&mut fact);
-            base.value_facts.insert(id, fact);
         }
     }
 
@@ -2244,31 +2206,19 @@ fn union_ids(left: &mut Vec<LocalId>, right: &[LocalId]) {
     left.dedup_by_key(|local| local.0);
 }
 
-fn union_statement_fact(left: &mut StatementBorrowFact, right: &StatementBorrowFact) {
+fn union_statement_fact(left: &mut StatementBorrowFact, right: StatementBorrowFact) {
     union_ids(&mut left.shared_roots, &right.shared_roots);
     union_ids(&mut left.mutable_roots, &right.mutable_roots);
     union_ids(&mut left.written_roots, &right.written_roots);
     left.conflicts_checked += right.conflicts_checked;
+    left.values.merge_alternative(right.values);
 }
 
-fn union_terminator_fact(left: &mut TerminatorBorrowFact, right: &TerminatorBorrowFact) {
+fn union_terminator_fact(left: &mut TerminatorBorrowFact, right: TerminatorBorrowFact) {
     union_ids(&mut left.shared_roots, &right.shared_roots);
     union_ids(&mut left.mutable_roots, &right.mutable_roots);
     left.conflicts_checked += right.conflicts_checked;
-}
-
-fn merge_value_facts(
-    published: &mut FxHashMap<HirValueId, ValueBorrowFact>,
-    facts: impl IntoIterator<Item = (HirValueId, ValueBorrowFact)>,
-) {
-    for (value_id, fact) in facts {
-        match published.entry(value_id) {
-            Entry::Occupied(mut existing) => existing.get_mut().merge(fact),
-            Entry::Vacant(vacant) => {
-                vacant.insert(fact);
-            }
-        }
-    }
+    left.values.merge_alternative(right.values);
 }
 
 #[cfg(test)]

@@ -270,7 +270,7 @@ impl JsEmitter<'_> {
                     plan.call(self, target, *args, |_| None, None)
                 }
                 HirTerminator::Return(values) => {
-                    plan.return_slots(self, self.hir.expressions.values(*values))
+                    plan.return_slots(self, block.id, self.hir.expressions.values(*values))?
                 }
                 HirTerminator::ReturnError(value) => plan.aggregate_edges(self, *value),
                 HirTerminator::If { condition, .. } => plan.aggregate_edges(self, *condition),
@@ -517,37 +517,55 @@ impl TextStoragePlan {
         }
     }
 
-    fn return_slots(&mut self, emitter: &JsEmitter<'_>, values: &[HirValueId]) {
+    fn return_slots(
+        &mut self,
+        emitter: &JsEmitter<'_>,
+        block: BlockId,
+        values: &[HirValueId],
+    ) -> Result<(), InfrastructureFailure> {
         for &value in values {
             self.aggregate_edges(emitter, value);
         }
         if values.len() < 2 {
-            return;
+            return Ok(());
         }
+        // Borrow checking can stop at a call that never returns, but JavaScript still emits the
+        // return after it. Only a return that was checked must have a fact for each value.
+        let site = emitter
+            .config
+            .borrow_facts
+            .and_then(|facts| facts.terminator_facts.get(&block));
         let expressions = &emitter.hir.expressions;
         let mut first_slot = FxHashMap::default();
         for (slot, &value) in values.iter().enumerate() {
-            let _: Result<(), std::convert::Infallible> =
-                expressions.try_visit_retained_places(value, &mut |place, value| {
-                    if Self::text_load(emitter, value).is_some() && place.projections.is_empty() {
-                        let roots = emitter
-                            .config
-                            .borrow_facts
-                            .and_then(|facts| facts.value_facts.get(&value))
-                            .into_iter()
-                            .flat_map(|fact| fact.roots.iter().copied());
-                        for root in std::iter::once(place.root)
-                            .chain(roots)
-                            .filter(|root| self.text.contains(root))
-                        {
-                            if *first_slot.entry(root).or_insert(slot) != slot {
-                                self.cells.insert(root);
-                            }
+            expressions.try_visit_retained_places::<InfrastructureFailure>(value, &mut |place, value| {
+                if Self::text_load(emitter, value).is_none() || !place.projections.is_empty() {
+                    return Ok(());
+                }
+                let roots: &[LocalId] = match site {
+                    None => &[],
+                    Some(site) => match site.values.get(value) {
+                        Some(fact) => &fact.roots,
+                        None => {
+                            return Err(InfrastructureFailure::internal(
+                                CompilerStage::BackendLowering,
+                                "JavaScript backend is missing the borrow fact of a returned value",
+                            ));
                         }
+                    },
+                };
+                for root in std::iter::once(place.root)
+                    .chain(roots.iter().copied())
+                    .filter(|root| self.text.contains(root))
+                {
+                    if *first_slot.entry(root).or_insert(slot) != slot {
+                        self.cells.insert(root);
                     }
-                    Ok(())
-                });
+                }
+                Ok(())
+            })?;
         }
+        Ok(())
     }
 
     fn finish(mut self) -> TextStorage {

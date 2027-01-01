@@ -12,8 +12,9 @@ use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
-use crate::compiler_frontend::hir::ids::LocalId;
-use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
+use crate::compiler_frontend::hir::ids::{HirNodeId, LocalId};
+use crate::compiler_frontend::hir::places::HirPlace;
+use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::validate_hir_module;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -303,7 +304,7 @@ return [: [output]</section>]
     let report = run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
         .expect("an independent output accumulator should not conflict with the iterable");
 
-    let item_argument = hir
+    let (call, item_argument) = hir
         .blocks
         .iter()
         .flat_map(|block| block.statements.iter())
@@ -333,16 +334,12 @@ return [: [output]</section>]
             (hir.side_table
                 .resolve_local_name(local, &path_fork, &string_table)
                 == Some("card"))
-            .then_some(argument_id)
+            .then_some((statement.id, argument_id))
         })
         .expect("should locate the collection item passed to the user call");
 
     assert_eq!(
-        report
-            .analysis
-            .value_fact(item_argument)
-            .expect("collection item call argument should have a borrow fact")
-            .optional_transfer,
+        super::borrow_checker_fact_tests::fact_at(&report, call, item_argument).optional_transfer,
         OptionalTransferStatus::Borrow,
         "the source item must remain borrowed while the hidden iterable carrier has future uses"
     );
@@ -378,7 +375,7 @@ return [: [output]</section>]
     let report = run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
         .expect("a projected collection source should keep its carrier root live");
 
-    let item_argument = hir
+    let (call, item_argument) = hir
         .blocks
         .iter()
         .flat_map(|block| block.statements.iter())
@@ -408,16 +405,12 @@ return [: [output]</section>]
             (hir.side_table
                 .resolve_local_name(local, &path_fork, &string_table)
                 == Some("card"))
-            .then_some(argument_id)
+            .then_some((statement.id, argument_id))
         })
         .expect("should locate the projected collection item passed to the user call");
 
     assert_eq!(
-        report
-            .analysis
-            .value_fact(item_argument)
-            .expect("projected collection item call should have a borrow fact")
-            .optional_transfer,
+        super::borrow_checker_fact_tests::fact_at(&report, call, item_argument).optional_transfer,
         OptionalTransferStatus::Borrow,
         "the projected source must remain borrowed while the hidden carrier has future uses"
     );
@@ -548,6 +541,55 @@ return 0
     *target = HirWriteTarget::DefineLocal(writer);
     *value = rvalue;
 
+    // One row reads the writer before the loop and at the start of every iteration.
+    let (entry_block, entry_index) = hir
+        .blocks
+        .iter()
+        .filter(|block| block.id != body_block)
+        .find_map(|block| {
+            let index = block.statements.iter().position(|statement| {
+                matches!(
+                    &statement.kind,
+                    HirStatementKind::Write {
+                        target: HirWriteTarget::DefineLocal(local),
+                        ..
+                    } if *local == writer
+                )
+            })?;
+            Some((block.id, index + 1))
+        })
+        .expect("the writer is first defined before the loop");
+    let entry_region = hir.blocks[entry_block.0 as usize].region;
+    let writer_read = expression(
+        HirExpressionKind::Load(HirPlace::local(writer)),
+        left_type,
+        entry_region,
+        ValueKind::Place,
+        &mut hir.expressions,
+    );
+    let first_read_id = hir
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .map(|statement| statement.id.0 + 1)
+        .max()
+        .expect("the fixture has statements");
+    let [before_loop, in_loop] = [
+        (first_read_id, entry_block, entry_index),
+        (first_read_id + 1, body_block, 0),
+    ]
+    .map(|(id, block, index)| {
+        let read = HirStatement {
+            id: HirNodeId(id),
+            kind: HirStatementKind::Expr(writer_read),
+            span: None,
+        };
+        let id = read.id;
+        hir.side_table.map_statement(None, &read);
+        hir.blocks[block.0 as usize].statements.insert(index, read);
+        id
+    });
+
     validate_hir_module(&hir, &type_environment, &registry)
         .expect("loop re-entry definition should preserve HIR invariants");
     let report = run_borrow_checker_with_types(
@@ -558,6 +600,22 @@ return 0
         &string_table,
     )
     .expect("re-entry should retire the stale alias before the new value is installed");
+
+    let read_roots = |site| {
+        &report
+            .analysis
+            .statement_fact(site)
+            .and_then(|fact| fact.values.get(writer_read))
+            .expect("each read should have its own fact")
+            .roots
+    };
+    assert_eq!(read_roots(before_loop), &[left]);
+    for root in [left, writer] {
+        assert!(
+            read_roots(in_loop).contains(&root),
+            "the repeated read must see the first alias and the slot from the back edge"
+        );
+    }
 
     let definition_entry = report
         .analysis

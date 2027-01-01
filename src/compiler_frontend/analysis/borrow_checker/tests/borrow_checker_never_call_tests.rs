@@ -127,30 +127,27 @@ run {shared String, mutable ~String  -> !:
 
     let arguments = source.hir.expressions.values(*args);
     assert_eq!(arguments.len(), 3);
-    let shared_fact = source
-        .report
-        .analysis
-        .value_fact(arguments[0])
+    let shared_fact = fact
+        .values
+        .get(arguments[0])
         .expect("the shared argument must retain its value fact");
     assert_eq!(
         shared_fact.classification,
         ValueAccessClassification::SharedRead
     );
     assert_eq!(shared_fact.roots, vec![shared_local]);
-    let repeated_shared_fact = source
-        .report
-        .analysis
-        .value_fact(arguments[2])
+    let repeated_shared_fact = fact
+        .values
+        .get(arguments[2])
         .expect("the repeated shared argument must retain its value fact");
     assert_eq!(
         repeated_shared_fact.classification,
         ValueAccessClassification::SharedRead
     );
     assert_eq!(repeated_shared_fact.roots, vec![shared_local]);
-    let mutable_fact = source
-        .report
-        .analysis
-        .value_fact(arguments[1])
+    let mutable_fact = fact
+        .values
+        .get(arguments[1])
         .expect("the mutable argument must retain its value fact");
     assert_eq!(
         mutable_fact.classification,

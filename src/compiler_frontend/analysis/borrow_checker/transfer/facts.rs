@@ -12,11 +12,12 @@ use super::super::state::{
     BorrowState, Coverage, DependencySet, ValueAlt, ValueKind, remap_dependencies,
     remap_dependency_cells,
 };
-use super::super::types::{OptionalTransferStatus, ValueAccessClassification, ValueBorrowFact};
+use super::super::types::{
+    OptionalTransferStatus, SiteValueFacts, ValueAccessClassification, ValueBorrowFact,
+};
 use super::access::overlap::{AccessFootprint, PlaceUse};
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::hash_map::Entry;
 
 /// Identity is the stored occurrence, not the allocation it happens to hold.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -255,32 +256,18 @@ pub(super) fn collect_selected_members(
     }
 }
 
-#[derive(Debug, Clone)]
+/// Scratch for the value facts of the statement or terminator being checked.
+#[derive(Debug)]
 pub(in super::super) struct ValueFactBuffer {
     local_count: usize,
     facts: FxHashMap<HirValueId, BufferedValueFact>,
-    current_use_values: Vec<HirValueId>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct BufferedValueFact {
     classification: ValueAccessClassification,
     roots: RootSet,
-    current_use_transfer: OptionalTransferStatus,
-    completed_use_transfer: Option<OptionalTransferStatus>,
-    observed_in_current_use: bool,
-}
-
-impl BufferedValueFact {
-    fn new(local_count: usize) -> Self {
-        Self {
-            classification: ValueAccessClassification::None,
-            roots: RootSet::empty(local_count),
-            current_use_transfer: OptionalTransferStatus::NotAttempted,
-            completed_use_transfer: None,
-            observed_in_current_use: false,
-        }
-    }
+    optional_transfer: OptionalTransferStatus,
 }
 
 impl ValueFactBuffer {
@@ -288,7 +275,6 @@ impl ValueFactBuffer {
         Self {
             local_count,
             facts: FxHashMap::default(),
-            current_use_values: Vec::new(),
         }
     }
 
@@ -298,7 +284,7 @@ impl ValueFactBuffer {
         classification: ValueAccessClassification,
         roots: &RootSet,
     ) {
-        let entry = self.entry_for_current_use(value_id);
+        let entry = self.entry(value_id);
         entry.classification = entry.classification.merge(classification);
         entry.roots.union_with(roots);
     }
@@ -309,9 +295,9 @@ impl ValueFactBuffer {
         status: OptionalTransferStatus,
         roots: &RootSet,
     ) {
-        let entry = self.entry_for_current_use(value_id);
+        let entry = self.entry(value_id);
         entry.roots.union_with(roots);
-        entry.current_use_transfer = entry.current_use_transfer.merge(status);
+        entry.optional_transfer = entry.optional_transfer.merge(status);
     }
 
     pub(super) fn record_optional_transfer_status(
@@ -319,75 +305,43 @@ impl ValueFactBuffer {
         value_id: HirValueId,
         status: OptionalTransferStatus,
     ) {
-        let entry = self.entry_for_current_use(value_id);
-        entry.current_use_transfer = entry.current_use_transfer.merge(status);
+        let entry = self.entry(value_id);
+        entry.optional_transfer = entry.optional_transfer.merge(status);
     }
 
-    /// Finish collecting one statement or terminator use context.
-    ///
-    /// A row touched only by ordinary access has an observed `NotAttempted` result. Merging that
-    /// completed observation with a transfer candidate must decline the row-wide permission.
-    pub(super) fn finish_use(&mut self) {
-        for value_id in self.current_use_values.drain(..) {
-            let entry = self
-                .facts
-                .get_mut(&value_id)
-                .expect("a touched value row should have a buffered fact");
-            entry.completed_use_transfer = Some(match entry.completed_use_transfer {
-                Some(completed) => completed.merge_completed_use(entry.current_use_transfer),
-                None => entry.current_use_transfer,
-            });
-            entry.current_use_transfer = OptionalTransferStatus::NotAttempted;
-            entry.observed_in_current_use = false;
+    /// Take the facts of the finished statement or terminator and leave the buffer empty.
+    pub(super) fn finish_use(&mut self, layout: &FunctionLayout) -> SiteValueFacts {
+        if self.facts.is_empty() {
+            return SiteValueFacts::default();
         }
+        // Bound retained scratch: one large site must not make every later small site scan and
+        // clear its entire hash table.
+        let oversized = self.facts.capacity() > self.facts.len().max(32).saturating_mul(4);
+        let mut rows = Vec::with_capacity(self.facts.len());
+        rows.extend(self.facts.drain().map(|(value_id, entry)| {
+            (
+                value_id,
+                ValueBorrowFact {
+                    classification: entry.classification,
+                    roots: roots_to_local_ids(layout, &entry.roots),
+                    optional_transfer: entry.optional_transfer,
+                },
+            )
+        }));
+        if oversized {
+            self.facts = FxHashMap::default();
+        }
+        SiteValueFacts::from_unsorted(rows)
     }
 
-    pub(in super::super) fn drain_serialized<'a>(
-        &'a mut self,
-        layout: &'a FunctionLayout,
-    ) -> impl Iterator<Item = (HirValueId, ValueBorrowFact)> + 'a {
-        debug_assert!(
-            self.current_use_values.is_empty(),
-            "all value-fact use contexts must be completed before serialization"
-        );
-        // Bound retained scratch: a large earlier block must not cause small later
-        // blocks to scan and clear its entire hash table on every drain.
-        let oversized = (self.facts.capacity() > self.facts.len().max(32).saturating_mul(4))
-            .then(|| std::mem::take(&mut self.facts));
-        oversized
-            .into_iter()
-            .flatten()
-            .chain(self.facts.drain())
-            .map(move |(value_id, entry)| {
-                (
-                    value_id,
-                    ValueBorrowFact {
-                        classification: entry.classification,
-                        roots: roots_to_local_ids(layout, &entry.roots),
-                        optional_transfer: entry
-                            .completed_use_transfer
-                            .expect("every buffered value row should have a completed use"),
-                    },
-                )
+    fn entry(&mut self, value_id: HirValueId) -> &mut BufferedValueFact {
+        self.facts
+            .entry(value_id)
+            .or_insert_with(|| BufferedValueFact {
+                classification: ValueAccessClassification::None,
+                roots: RootSet::empty(self.local_count),
+                optional_transfer: OptionalTransferStatus::NotAttempted,
             })
-    }
-
-    fn entry_for_current_use(&mut self, value_id: HirValueId) -> &mut BufferedValueFact {
-        match self.facts.entry(value_id) {
-            Entry::Occupied(mut occupied) => {
-                if !occupied.get().observed_in_current_use {
-                    occupied.get_mut().observed_in_current_use = true;
-                    self.current_use_values.push(value_id);
-                }
-                occupied.into_mut()
-            }
-            Entry::Vacant(vacant) => {
-                self.current_use_values.push(value_id);
-                let mut fact = BufferedValueFact::new(self.local_count);
-                fact.observed_in_current_use = true;
-                vacant.insert(fact)
-            }
-        }
     }
 }
 

@@ -17,7 +17,7 @@ use crate::compiler_frontend::ast::templates::tir::{
 use crate::compiler_frontend::ast::{Ast, AstBuildResult};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
@@ -26,8 +26,12 @@ use crate::compiler_frontend::hir::functions::{
     HirFunctionOriginLookup, PrivateFunctionOriginSeed,
 };
 use crate::compiler_frontend::hir::hir_builder::lower_module;
-use crate::compiler_frontend::hir::ids::{FunctionId, HirNodeId, HirValueId, LocalId, RegionId};
+use crate::compiler_frontend::hir::ids::{
+    BlockId, FunctionId, HirNodeId, HirValueId, LocalId, RegionId,
+};
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::hir::operators::HirBinOp;
+use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::reachability::{statement_call_target, terminator_call_target};
 use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind};
 use crate::compiler_frontend::module_compilation::generated::install_generated_request_contracts;
@@ -619,6 +623,59 @@ pub(crate) fn statement(id: u32, kind: HirStatementKind, line: i32) -> HirStatem
         kind,
         span: test_source_location(line),
     }
+}
+
+/// Compare `local` with an existing value at the start of a block and return the new statement.
+///
+/// A value also reports the roots read before it in its expression. This second use of `value`
+/// therefore names `local`, which the first use must not.
+pub(crate) fn insert_leading_comparison(
+    hir: &mut HirModule,
+    block: BlockId,
+    local: LocalId,
+    value: HirValueId,
+) -> HirNodeId {
+    let (ty, region) = hir
+        .blocks
+        .iter()
+        .flat_map(|block| &block.locals)
+        .find(|candidate| candidate.id == local)
+        .map(|local| (local.ty, local.region))
+        .expect("the compared local should be declared");
+    let left = expression(
+        HirExpressionKind::Load(HirPlace::local(local)),
+        ty,
+        region,
+        ValueKind::Place,
+        &mut hir.expressions,
+    );
+    let comparison = expression(
+        HirExpressionKind::BinOp {
+            left,
+            op: HirBinOp::Eq,
+            right: value,
+        },
+        builtin_type_ids::BOOL,
+        region,
+        ValueKind::RValue,
+        &mut hir.expressions,
+    );
+    let next_id = hir
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .map(|statement| statement.id.0 + 1)
+        .max()
+        .unwrap_or(0);
+    let read = HirStatement {
+        id: HirNodeId(next_id),
+        kind: HirStatementKind::Expr(comparison),
+        span: None,
+    };
+    let id = read.id;
+    hir.side_table.map_statement(None, &read);
+    hir.blocks[block.0 as usize].statements.insert(0, read);
+    id
 }
 
 pub(crate) fn local(local_id: u32, ty: TypeId, region: RegionId) -> HirLocal {

@@ -75,11 +75,6 @@ pub(crate) struct BorrowAnalysis {
     pub statement_entry_states: FxHashMap<HirNodeId, BorrowStateSnapshot>,
     pub statement_facts: FxHashMap<HirNodeId, StatementBorrowFact>,
     pub terminator_facts: FxHashMap<BlockId, TerminatorBorrowFact>,
-    /// Per-value facts conservatively merged across every reachable final block context.
-    ///
-    /// A dense HIR value row can be shared by several CFG edges or functions, so its published
-    /// roots and access outcomes describe the union of those execution contexts.
-    pub value_facts: FxHashMap<HirValueId, ValueBorrowFact>,
     /// Advisory drop insertion points for later lowering stages.
     ///
     /// WHY: borrow checking must not mutate HIR, but lowering still needs
@@ -108,9 +103,14 @@ impl BorrowAnalysis {
         self.terminator_facts.get(&block)
     }
 
-    #[cfg(test)]
-    pub(crate) fn value_fact(&self, id: HirValueId) -> Option<&ValueBorrowFact> {
-        self.value_facts.get(&id)
+    /// Every value fact in the analysis, without its site.
+    #[cfg(any(test, feature = "benchmark_counters", feature = "show_borrow_checker"))]
+    pub(crate) fn value_facts(&self) -> impl Iterator<Item = (HirValueId, &ValueBorrowFact)> {
+        let statements = self.statement_facts.values().map(|fact| &fact.values);
+        let terminators = self.terminator_facts.values().map(|fact| &fact.values);
+        statements
+            .chain(terminators)
+            .flat_map(|values| values.0.iter().map(|(id, fact)| (*id, fact)))
     }
 
     pub(crate) fn drop_sites_for_block(&self, block: BlockId) -> Option<&[BorrowDropSite]> {
@@ -148,6 +148,7 @@ pub(crate) struct StatementBorrowFact {
     /// writing it, so mutation summaries must not treat every exclusive access as a write.
     pub written_roots: Vec<LocalId>,
     pub conflicts_checked: usize,
+    pub values: SiteValueFacts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -155,6 +156,58 @@ pub(crate) struct TerminatorBorrowFact {
     pub shared_roots: Vec<LocalId>,
     pub mutable_roots: Vec<LocalId>,
     pub conflicts_checked: usize,
+    pub values: SiteValueFacts,
+}
+
+/// What one statement or terminator did with each value it used, sorted by value.
+///
+/// WHAT: facts from the final validation of that site, one row for each value.
+/// WHY: HIR can share a value between sites, blocks and functions. Each use has its own roots and
+/// transfer outcome, so a fact has no meaning without its site.
+///
+/// The checker also validates code after a call that never returns. A row therefore shows that the
+/// site was checked, not that it runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SiteValueFacts(Vec<(HirValueId, ValueBorrowFact)>);
+
+impl SiteValueFacts {
+    /// Collect rows that name each value once, in any order.
+    pub(crate) fn from_unsorted(mut rows: Vec<(HirValueId, ValueBorrowFact)>) -> Self {
+        rows.sort_unstable_by_key(|(id, _)| id.0);
+        Self(rows)
+    }
+
+    pub(crate) fn get(&self, id: HirValueId) -> Option<&ValueBorrowFact> {
+        let row = self.0.binary_search_by_key(&id.0, |(value, _)| value.0);
+        row.ok().map(|index| &self.0[index].1)
+    }
+
+    /// Merge the same site checked under another entry alternative.
+    ///
+    /// A value with a row on only one side has no transfer proof from the other.
+    pub(crate) fn merge_alternative(&mut self, other: Self) {
+        let mut other = other.0.into_iter().peekable();
+        let own_rows = self.0.len();
+        for index in 0..own_rows {
+            let id = self.0[index].0;
+            while let Some(row) = other.next_if(|(value, _)| value.0 < id.0) {
+                self.0.push(row);
+            }
+            let fact = &mut self.0[index].1;
+            match other.next_if(|(value, _)| *value == id) {
+                Some((_, alternative)) => fact.merge(alternative),
+                None => fact.decline_transfer(),
+            }
+        }
+        self.0.extend(other);
+        if self.0.len() == own_rows {
+            return;
+        }
+        for (_, fact) in &mut self.0[own_rows..] {
+            fact.decline_transfer();
+        }
+        self.0.sort_unstable_by_key(|(id, _)| id.0);
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -170,15 +223,22 @@ pub(crate) struct ValueBorrowFact {
 }
 
 impl ValueBorrowFact {
-    /// Merge facts from distinct final CFG contexts that share one immutable HIR value row.
-    pub(crate) fn merge(&mut self, other: Self) {
+    /// Merge one site's fact for this value from two entry alternatives.
+    fn merge(&mut self, other: Self) {
         self.classification = self.classification.merge(other.classification);
         self.roots.extend(other.roots);
         self.roots.sort_unstable_by_key(|local| local.0);
         self.roots.dedup_by_key(|local| local.0);
         self.optional_transfer = self
             .optional_transfer
-            .merge_completed_use(other.optional_transfer);
+            .merge_alternative(other.optional_transfer);
+    }
+
+    /// Keep this fact without a transfer proof from another entry alternative.
+    fn decline_transfer(&mut self) {
+        self.optional_transfer = self
+            .optional_transfer
+            .merge_alternative(OptionalTransferStatus::NotAttempted);
     }
 }
 
@@ -191,11 +251,11 @@ pub(crate) enum OptionalTransferStatus {
 }
 
 impl OptionalTransferStatus {
-    /// Merge observations from distinct completed uses of one shared HIR value row.
+    /// Merge one site's outcome from two entry alternatives.
     ///
     /// A missing transfer attempt is neutral only while collecting one use. Once a use is
-    /// complete, `NotAttempted` means that this observed context supplied no transfer proof.
-    pub(crate) fn merge_completed_use(self, other: Self) -> Self {
+    /// complete, `NotAttempted` means that this alternative supplied no transfer proof.
+    fn merge_alternative(self, other: Self) -> Self {
         match (self, other) {
             (Self::NotAttempted, Self::NotAttempted) => Self::NotAttempted,
             (Self::Transfer, Self::Transfer) => Self::Transfer,

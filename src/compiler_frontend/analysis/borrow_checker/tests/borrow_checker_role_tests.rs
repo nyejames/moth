@@ -6,7 +6,7 @@ use crate::builder_surface::BuilderSurface;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::FieldKey;
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     BorrowAnalysis, BorrowDropSite, BorrowDropSiteKind, LocalMode, OptionalTransferStatus,
-    StatementBorrowFact, TerminatorBorrowFact, ValueBorrowFact,
+    SiteValueFacts, StatementBorrowFact, TerminatorBorrowFact, ValueBorrowFact,
 };
 use crate::compiler_frontend::compiler_errors::CompilationOutcome;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
@@ -475,38 +475,65 @@ fn two_disjoint_retargets_use_four_extra_runs_without_publishing_anchors() {
 
 #[test]
 fn alternative_without_transfer_proof_declines_transfer() {
-    let value = HirValueId(7);
-    for (proof, expected) in [
+    use OptionalTransferStatus::{Borrow, NotAttempted, Transfer};
+
+    let [before, value, after] = [HirValueId(6), HirValueId(7), HirValueId(8)];
+    let (common, alternative_only) = (HirNodeId(2), HirNodeId(3));
+    let (block, alternative_block) = (BlockId(4), BlockId(5));
+    let site = |rows: &[(HirValueId, OptionalTransferStatus)]| {
+        SiteValueFacts::from_unsorted(
+            rows.iter()
+                .map(|&(value, optional_transfer)| {
+                    let fact = ValueBorrowFact {
+                        optional_transfer,
+                        ..ValueBorrowFact::default()
+                    };
+                    (value, fact)
+                })
+                .collect(),
+        )
+    };
+    let statement = |values| StatementBorrowFact {
+        values,
+        ..StatementBorrowFact::default()
+    };
+    let terminator = |values| TerminatorBorrowFact {
+        values,
+        ..TerminatorBorrowFact::default()
+    };
+
+    for (alternative, expected) in [
+        (vec![(value, Transfer)], vec![(value, Transfer)]),
+        (vec![(value, NotAttempted)], vec![(value, Borrow)]),
+        (vec![], vec![(value, Borrow)]),
         (
-            Some(OptionalTransferStatus::Transfer),
-            OptionalTransferStatus::Transfer,
+            vec![(after, Transfer), (before, NotAttempted)],
+            vec![(before, NotAttempted), (value, Borrow), (after, Borrow)],
         ),
-        (
-            Some(OptionalTransferStatus::NotAttempted),
-            OptionalTransferStatus::Borrow,
-        ),
-        (None, OptionalTransferStatus::Borrow),
     ] {
         let mut base = BorrowAnalysis::default();
-        base.value_facts.insert(
-            value,
-            ValueBorrowFact {
-                optional_transfer: OptionalTransferStatus::Transfer,
-                ..ValueBorrowFact::default()
-            },
-        );
+        base.statement_facts
+            .insert(common, statement(site(&[(value, Transfer)])));
+        base.terminator_facts
+            .insert(block, terminator(site(&[(value, Transfer)])));
         let mut alt = BorrowAnalysis::default();
-        if let Some(optional_transfer) = proof {
-            alt.value_facts.insert(
-                value,
-                ValueBorrowFact {
-                    optional_transfer,
-                    ..ValueBorrowFact::default()
-                },
-            );
-        }
+        alt.statement_facts
+            .insert(common, statement(site(&alternative)));
+        alt.statement_facts
+            .insert(alternative_only, statement(site(&[(value, Transfer)])));
+        alt.terminator_facts
+            .insert(block, terminator(site(&alternative)));
+        alt.terminator_facts
+            .insert(alternative_block, terminator(site(&[(value, Transfer)])));
+
         BorrowChecker::merge_entry_facts(&mut base, alt);
-        assert_eq!(base.value_facts[&value].optional_transfer, expected);
+        let expected = site(&expected);
+        assert_eq!(base.statement_facts[&common].values, expected);
+        assert_eq!(base.terminator_facts[&block].values, expected);
+        // A site that only one alternative executes keeps its facts.
+        let kept = site(&[(value, Transfer)]);
+        assert_eq!(base.statement_facts[&alternative_only].values, kept);
+        assert_eq!(base.terminator_facts[&alternative_block].values, kept);
     }
 }
 

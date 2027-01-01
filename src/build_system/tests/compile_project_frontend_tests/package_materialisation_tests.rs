@@ -2523,7 +2523,6 @@ $runtime
             )
             .expect("the published entry must independently pass borrow validation");
         assert_eq!(borrow.statement_facts, cold.borrow_facts().statement_facts);
-        assert_eq!(borrow.value_facts, cold.borrow_facts().value_facts);
         assert_eq!(
             borrow.terminator_facts,
             cold.borrow_facts().terminator_facts

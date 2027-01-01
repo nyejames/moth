@@ -5,10 +5,10 @@
 //! before it reaches higher-level diagnostics.
 
 use crate::compiler_frontend::analysis::borrow_checker::types::{
-    ValueAccessClassification, ValueBorrowFact,
+    SiteValueFacts, ValueAccessClassification, ValueBorrowFact,
 };
 use crate::compiler_frontend::analysis::borrow_checker::{
-    BorrowCheckError, LocalMode, OptionalTransferStatus,
+    BorrowCheckError, BorrowCheckReport, LocalMode, OptionalTransferStatus,
 };
 use crate::compiler_frontend::ast::ast_nodes::{MultiBindTargetKind, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -62,7 +62,9 @@ use crate::compiler_frontend::tests::borrow_fixture_support::{
     run_borrow_checker_with_types, run_prepared_borrow_checker,
 };
 use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
-use crate::compiler_frontend::tests::hir_fixture_support::{PreparedHirFixture, lower_hir};
+use crate::compiler_frontend::tests::hir_fixture_support::{
+    PreparedHirFixture, fixed_scalar_expression, insert_leading_comparison, lower_hir,
+};
 use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 use crate::compiler_frontend::tests::type_id_fixture_support::{
     build_ast_with_registered_types, lower_ast, multi_bind_target,
@@ -92,17 +94,20 @@ fn i32_expression(
 }
 
 #[test]
-fn shared_value_fact_merge_is_conservative_and_deterministic() {
-    let mut fact = ValueBorrowFact {
+fn entry_alternatives_of_one_use_merge_conservatively() {
+    let value = HirValueId(1);
+    let one_row = |fact| SiteValueFacts::from_unsorted(vec![(value, fact)]);
+    let mut facts = one_row(ValueBorrowFact {
         classification: ValueAccessClassification::SharedRead,
         roots: vec![LocalId(5), LocalId(2)],
         optional_transfer: OptionalTransferStatus::Transfer,
-    };
-    fact.merge(ValueBorrowFact {
+    });
+    facts.merge_alternative(one_row(ValueBorrowFact {
         classification: ValueAccessClassification::MutableArgument,
         roots: vec![LocalId(5), LocalId(3)],
         optional_transfer: OptionalTransferStatus::Borrow,
-    });
+    }));
+    let fact = facts.get(value).expect("both alternatives use the value");
 
     assert_eq!(fact.classification, ValueAccessClassification::Mixed);
     assert_eq!(fact.roots, vec![LocalId(2), LocalId(3), LocalId(5)]);
@@ -276,7 +281,7 @@ fn shared_expression_row_merges_branch_roots_in_either_successor_order() {
         );
 
         // The shared row observes the union after the ordinary Jump edge definitions.
-        // Reusing it before and after the authored binding checks side-table merging.
+        // Each of its two reads must report that union at its own site.
         let shared_read = hir
             .expressions
             .append_expression(HirExpression {
@@ -296,6 +301,7 @@ fn shared_expression_row_merges_branch_roots_in_either_successor_order() {
             .unwrap_or(0)
             .checked_add(1)
             .expect("HIR statement IDs should have room for the two join reads");
+        let mut reads = Vec::new();
         for index in [0, hir.blocks[join_block.0 as usize].statements.len() + 1] {
             let block = hir
                 .blocks
@@ -311,6 +317,7 @@ fn shared_expression_row_merges_branch_roots_in_either_successor_order() {
                 .checked_add(1)
                 .expect("HIR statement IDs should have room for the two join reads");
             hir.side_table.map_statement(None, &read_statement);
+            reads.push(read_statement.id);
             block.statements.insert(index, read_statement);
         }
 
@@ -352,34 +359,19 @@ fn shared_expression_row_merges_branch_roots_in_either_successor_order() {
             &string_table,
         )
         .expect("the shared scratch alias should be borrow-safe");
-        let fact = report
-            .analysis
-            .value_fact(shared_read)
-            .expect("the shared join Load should retain a merged fact");
-        assert!(
-            fact.roots.contains(&left_local),
-            "left root was lost: {:?}",
-            fact.roots
-        );
-        assert!(
-            fact.roots.contains(&right_local),
-            "right root was lost: {:?}",
-            fact.roots
-        );
         let mut expected_roots = [left_local, right_local];
         expected_roots.sort_unstable_by_key(|local| local.0);
-        assert_eq!(fact.roots, expected_roots);
-        assert_eq!(fact.classification, ValueAccessClassification::SharedRead);
-        assert_eq!(
-            fact.optional_transfer,
-            OptionalTransferStatus::NotAttempted,
-            "the same actual HIR row is observed on both sides of the joined binding"
-        );
+        for read in reads {
+            let fact = fact_at(&report, read, shared_read);
+            assert_eq!(fact.roots, expected_roots);
+            assert_eq!(fact.classification, ValueAccessClassification::SharedRead);
+            assert_eq!(fact.optional_transfer, OptionalTransferStatus::NotAttempted);
+        }
     }
 }
 
 #[test]
-fn statement_terminator_and_value_facts_are_populated() {
+fn each_statement_and_terminator_has_a_fact_for_every_value_it_uses() {
     let mut expression_builder = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let types = TypeEnvironment::new();
@@ -512,34 +504,34 @@ fn statement_terminator_and_value_facts_are_populated() {
 
     for block_id in &reachable {
         let block = &hir.blocks[block_id.0 as usize];
-        assert!(
-            report.analysis.terminator_fact(*block_id).is_some(),
-            "missing terminator fact for block {block_id:?}"
-        );
-
         for statement in &block.statements {
+            let mut used = FxHashSet::default();
+            collect_statement_values(&hir.expressions, &statement.kind, &mut used);
+            let fact = report
+                .analysis
+                .statement_fact(statement.id)
+                .unwrap_or_else(|| panic!("missing fact for statement {:?}", statement.id));
+            for value in used {
+                assert!(
+                    fact.values.get(value).is_some(),
+                    "statement {:?} is missing a fact for {value:?}",
+                    statement.id
+                );
+            }
+        }
+
+        let mut used = FxHashSet::default();
+        collect_terminator_values(&hir.expressions, &block.terminator, &mut used);
+        let fact = report
+            .analysis
+            .terminator_fact(*block_id)
+            .unwrap_or_else(|| panic!("missing terminator fact for block {block_id:?}"));
+        for value in used {
             assert!(
-                report.analysis.statement_fact(statement.id).is_some(),
-                "missing statement fact for statement {:?}",
-                statement.id
+                fact.values.get(value).is_some(),
+                "terminator of {block_id:?} is missing a fact for {value:?}"
             );
         }
-    }
-
-    let mut value_ids = FxHashSet::default();
-    for block_id in &reachable {
-        let block = &hir.blocks[block_id.0 as usize];
-        for statement in &block.statements {
-            collect_statement_values(&hir.expressions, &statement.kind, &mut value_ids);
-        }
-        collect_terminator_values(&hir.expressions, &block.terminator, &mut value_ids);
-    }
-
-    for value_id in value_ids {
-        assert!(
-            report.analysis.value_fact(value_id).is_some(),
-            "missing value fact for value {value_id:?}"
-        );
     }
 }
 
@@ -804,7 +796,7 @@ fn optional_assignment_transfer_keeps_source_state_and_records_advisory_fact() {
         "borrow fallback should retain the source root on the target"
     );
 
-    let target_initializer = hir
+    let (definition, target_initializer) = hir
         .blocks
         .iter()
         .flat_map(|block| block.statements.iter())
@@ -815,18 +807,14 @@ fn optional_assignment_transfer_keeps_source_state_and_records_advisory_fact() {
             } = &statement.kind
                 && *local == target_local
             {
-                Some(*value)
+                Some((statement.id, *value))
             } else {
                 None
             }
         })
         .expect("should locate the optional target initializer");
     assert_eq!(
-        report
-            .analysis
-            .value_fact(target_initializer)
-            .expect("target initializer should have a borrow fact")
-            .optional_transfer,
+        fact_at(&report, definition, target_initializer).optional_transfer,
         OptionalTransferStatus::Transfer
     );
 }
@@ -1976,7 +1964,7 @@ sentinel = 0"#;
         );
 
         assert!(
-            report.analysis.value_facts.values().any(|fact| {
+            report.analysis.value_facts().any(|(_, fact)| {
                 fact.optional_transfer == OptionalTransferStatus::Transfer
                     && fact.roots.contains(&local)
             }),
@@ -1986,7 +1974,7 @@ sentinel = 0"#;
 }
 
 #[test]
-fn earlier_nonconsuming_read_of_a_shared_row_downgrades_later_transfer() {
+fn earlier_read_of_a_shared_row_keeps_the_later_transfer() {
     let source = r#"scores ~[String -> String] = [->]
 key ~= "key"
 value ~= "hello"
@@ -2032,6 +2020,7 @@ sentinel = 0"#;
         kind: HirStatementKind::Expr(shared_argument),
         span: None,
     };
+    let read = shared_read.id;
     hir.side_table.map_statement(None, &shared_read);
     hir.blocks
         .iter_mut()
@@ -2042,14 +2031,20 @@ sentinel = 0"#;
 
     let report = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
         .expect("the earlier shared read should not invalidate the later set");
-    let fact = report
-        .analysis
-        .value_fact(shared_argument)
-        .expect("the reused value row should retain one merged fact");
     assert_eq!(
-        fact.optional_transfer,
-        OptionalTransferStatus::Borrow,
-        "an earlier ordinary use and later transfer candidate share one HIR row"
+        fact_at(&report, read, shared_argument).optional_transfer,
+        OptionalTransferStatus::NotAttempted
+    );
+    let set = report
+        .analysis
+        .terminator_fact(block_id)
+        .expect("the map set is checked");
+    assert_eq!(
+        set.values
+            .get(shared_argument)
+            .expect("the set uses the shared row")
+            .optional_transfer,
+        OptionalTransferStatus::Transfer
     );
 }
 
@@ -2107,7 +2102,7 @@ label = value
             snapshot.alias_roots
         );
         assert!(
-            report.analysis.value_facts.values().any(|fact| {
+            report.analysis.value_facts().any(|(_, fact)| {
                 fact.optional_transfer == OptionalTransferStatus::Borrow
                     && fact.roots.contains(&local)
             }),
@@ -2136,7 +2131,7 @@ label = value
     let value_local = find_local_by_name(&hir, &path_fork, &string_table, "value")
         .expect("should locate the inner inserted value local by name");
     assert!(
-        report.analysis.value_facts.values().any(|fact| {
+        report.analysis.value_facts().any(|(_, fact)| {
             fact.optional_transfer == OptionalTransferStatus::Borrow
                 && fact.roots.contains(&value_local)
         }),
@@ -2204,7 +2199,7 @@ sentinel = 0"#;
         value_snapshot.alias_roots
     );
     assert!(
-        report.analysis.value_facts.values().any(|fact| {
+        report.analysis.value_facts().any(|(_, fact)| {
             fact.optional_transfer == OptionalTransferStatus::Transfer
                 && fact.roots.contains(&value_local)
         }),
@@ -2234,8 +2229,8 @@ fn struct_direct_load_keeps_optional_transfer_not_attempted() {
         let value_local = find_local_by_name(&hir, &path_fork, &string_table, "value")
             .expect("should locate the struct field source");
         let mut loads = 0;
-        for (row, fact) in &report.analysis.value_facts {
-            if loaded_local(&hir, *row) == Some(value_local) {
+        for (row, fact) in report.analysis.value_facts() {
+            if loaded_local(&hir, row) == Some(value_local) {
                 loads += 1;
                 assert_eq!(
                     fact.optional_transfer,
@@ -2270,8 +2265,8 @@ fn variant_direct_load_keeps_optional_transfer_not_attempted() {
         let value_local = find_local_by_name(&hir, &path_fork, &string_table, "value")
             .expect("should locate the variant payload source");
         let mut loads = 0;
-        for (row, fact) in &report.analysis.value_facts {
-            if loaded_local(&hir, *row) == Some(value_local) {
+        for (row, fact) in report.analysis.value_facts() {
+            if loaded_local(&hir, row) == Some(value_local) {
                 loads += 1;
                 assert_eq!(
                     fact.optional_transfer,
@@ -2307,7 +2302,7 @@ sentinel = 0
     let report = run_borrow_checker(&hir, &external_package_registry, &path_fork, &string_table)
         .expect("a retained aliased result should borrow its final-use argument");
 
-    let argument = hir
+    let (call, argument) = hir
         .blocks
         .iter()
         .flat_map(|block| &block.statements)
@@ -2315,17 +2310,13 @@ sentinel = 0
             HirStatementKind::Call { args, results, .. }
                 if !results.is_empty() && args.len() == 1 =>
             {
-                hir.expressions.values(*args).first().copied()
+                Some((statement.id, hir.expressions.values(*args)[0]))
             }
             _ => None,
         })
         .expect("the alias call should have one actual argument row");
     assert_eq!(
-        report
-            .analysis
-            .value_fact(argument)
-            .expect("the actual argument row should have a value fact")
-            .optional_transfer,
+        fact_at(&report, call, argument).optional_transfer,
         OptionalTransferStatus::Borrow,
         "retained-result protection must record the downgraded row as a borrow"
     );
@@ -2376,13 +2367,20 @@ sentinel = 0
 }
 
 #[test]
-fn retained_result_and_transfer_calls_share_one_actual_row_in_either_statement_order() {
-    for retained_call_first in [false, true] {
-        let calls = if retained_call_first {
-            "retained = retain(value)\ninspect(value)\n"
-        } else {
-            "inspect(value)\nretained = retain(value)\n"
-        };
+fn sharing_a_row_with_a_retaining_call_changes_neither_call() {
+    for (calls, inspected) in [
+        (
+            "inspect(value)\nretained = retain(value)\n",
+            Some(OptionalTransferStatus::Borrow),
+        ),
+        (
+            "retained = retain(value)\ninspect(value)\nlabel = retained\n",
+            Some(OptionalTransferStatus::Borrow),
+        ),
+        // Nothing reads the alias again. The checker may still be cautious, so only the
+        // comparison with separate rows applies.
+        ("retained = retain(value)\ninspect(value)\n", None),
+    ] {
         let source = format!(
             "retain {{input String  -> String:\nreturn input\n}}\n\
              inspect {{input String :\n}}\n\
@@ -2404,57 +2402,40 @@ fn retained_result_and_transfer_calls_share_one_actual_row_in_either_statement_o
             "both use statements should lower into one HIR block"
         );
         let shared_row = *transfer_call.2.first().expect("inspect has one argument");
-        assert_ne!(
-            shared_row,
-            *retained_call.2.first().expect("retain has one argument")
-        );
+        let retained_row = *retained_call.2.first().expect("retain has one argument");
+        assert_ne!(shared_row, retained_row);
+        let separate = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
+            .expect("the authored calls are legal");
         replace_call_arguments(&mut hir, retained_call.1, &[shared_row]);
 
-        let mut transfer_only_hir = hir.clone();
-        let retained_local = find_local_by_name(&hir, &path_fork, &string_table, "retained")
-            .expect("the source binds the retained alias result");
-        for block in &mut transfer_only_hir.blocks {
-            block.statements.retain(|statement| {
-                statement.id != retained_call.1
-                    && !matches!(
-                        &statement.kind,
-                        HirStatementKind::Write {
-                            target: HirWriteTarget::DefineLocal(local),
-                            ..
-                        } if *local == retained_local
-                    )
-            });
-        }
-
-        let transfer_only =
-            run_borrow_checker(&transfer_only_hir, &registry, &path_fork, &string_table)
-                .expect("the isolated inspect call should remain legal");
-        assert_eq!(
-            transfer_only
-                .analysis
-                .value_fact(shared_row)
-                .expect("the shared row remains the actual inspect argument")
-                .optional_transfer,
-            OptionalTransferStatus::Transfer,
-            "the transfer statement should provide real transfer evidence in isolation"
-        );
-
-        let report = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
+        let shared = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
             .expect("the shared row should remain borrow-safe with a retained result");
+        for (call, row) in [
+            (retained_call.1, retained_row),
+            (transfer_call.1, shared_row),
+        ] {
+            assert_eq!(
+                fact_at(&shared, call, shared_row),
+                fact_at(&separate, call, row)
+            );
+        }
         assert_eq!(
-            report
-                .analysis
-                .value_fact(shared_row)
-                .expect("both actual call statements share this row")
-                .optional_transfer,
+            fact_at(&shared, retained_call.1, shared_row).optional_transfer,
             OptionalTransferStatus::Borrow,
-            "the retained-result borrow observation must conservatively combine with the transfer use"
+            "a call that returns an alias of its argument keeps the owner"
         );
+        if let Some(inspected) = inspected {
+            assert_eq!(
+                fact_at(&shared, transfer_call.1, shared_row).optional_transfer,
+                inspected,
+                "a later read still uses the value: {calls}"
+            );
+        }
     }
 }
 
 #[test]
-fn sibling_root_and_transfer_calls_share_one_actual_row_in_both_argument_positions() {
+fn sharing_a_row_with_sibling_arguments_keeps_each_call_outcome() {
     for sibling_call_first in [false, true] {
         for argument_layout in 0..3 {
             let calls = if sibling_call_first {
@@ -2504,41 +2485,29 @@ fn sibling_root_and_transfer_calls_share_one_actual_row_in_both_argument_positio
                 "the call must retain the intended actual shared HIR rows"
             );
 
-            let mut transfer_only_hir = hir.clone();
-            for block in &mut transfer_only_hir.blocks {
-                block
-                    .statements
-                    .retain(|statement| statement.id != pair_call.1);
-            }
-            let transfer_only =
-                run_borrow_checker(&transfer_only_hir, &registry, &path_fork, &string_table)
-                    .expect("the isolated inspect call should remain legal");
-            assert_eq!(
-                transfer_only
-                    .analysis
-                    .value_fact(shared_row)
-                    .expect("the shared row is the actual inspect argument")
-                    .optional_transfer,
-                OptionalTransferStatus::Transfer
-            );
-
             let report = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
-                .expect("a sibling-root call should downgrade without rejecting the source");
+                .expect("a sibling-root call should borrow without rejecting the source");
             assert_eq!(
-                report
-                    .analysis
-                    .value_fact(shared_row)
-                    .expect("inspect and pair share this actual HIR row")
-                    .optional_transfer,
+                fact_at(&report, pair_call.1, shared_row).optional_transfer,
                 OptionalTransferStatus::Borrow,
-                "sibling-root protection must downgrade the row in either position and when repeated"
+                "a sibling argument uses the same root"
+            );
+            let expected = if sibling_call_first {
+                OptionalTransferStatus::Transfer
+            } else {
+                OptionalTransferStatus::Borrow
+            };
+            assert_eq!(
+                fact_at(&report, inspect_call.1, shared_row).optional_transfer,
+                expected,
+                "only the last use can give its value up"
             );
         }
     }
 }
 
 #[test]
-fn retained_result_and_transfer_observations_merge_across_final_cfg_contexts() {
+fn branches_that_share_a_row_keep_their_own_transfer_outcomes() {
     let source = r#"retain {input String  -> String:
 return input
 }
@@ -2580,20 +2549,20 @@ sentinel = 0
 
         let report = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
             .expect("mutually exclusive final call contexts should remain legal");
-        assert_eq!(
-            report
-                .analysis
-                .value_fact(shared_row)
-                .expect("both final CFG contexts share this actual row")
-                .optional_transfer,
-            OptionalTransferStatus::Borrow,
-            "a retained-result context must downgrade transfer in either successor visit order"
-        );
+        for (call, expected) in [
+            (retained_call.1, OptionalTransferStatus::Borrow),
+            (transfer_call.1, OptionalTransferStatus::Transfer),
+        ] {
+            assert_eq!(
+                fact_at(&report, call, shared_row).optional_transfer,
+                expected
+            );
+        }
     }
 }
 
 #[test]
-fn actual_cfg_rows_preserve_all_transfer_and_ignore_absent_contexts() {
+fn a_branch_transfer_does_not_depend_on_the_other_branch() {
     let both_branches_transfer = r#"inspect {input String :
 }
 caller {flag Bool :
@@ -2624,15 +2593,12 @@ sentinel = 0
 
         let report = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
             .expect("both transfer branches should remain legal");
-        assert_eq!(
-            report
-                .analysis
-                .value_fact(shared_row)
-                .expect("both final branch observations share one actual row")
-                .optional_transfer,
-            OptionalTransferStatus::Transfer,
-            "all present CFG observations prove transfer in either successor visit order"
-        );
+        for (_, call, _) in &calls {
+            assert_eq!(
+                fact_at(&report, *call, shared_row).optional_transfer,
+                OptionalTransferStatus::Transfer
+            );
+        }
     }
 
     let one_branch_transfer = r#"inspect {input String :
@@ -2663,11 +2629,7 @@ sentinel = 0
         let report = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
             .expect("an absent value row in the other branch is legal");
         assert_eq!(
-            report
-                .analysis
-                .value_fact(shared_row)
-                .expect("the one observed transfer row should remain present")
-                .optional_transfer,
+            fact_at(&report, transfer_call.1, shared_row).optional_transfer,
             OptionalTransferStatus::Transfer,
             "a CFG context with no row is absent and must not downgrade the observed transfer"
         );
@@ -2675,7 +2637,7 @@ sentinel = 0
 }
 
 #[test]
-fn actual_cfg_transfer_and_ordinary_definition_merge_conservatively() {
+fn a_definition_that_shares_a_row_keeps_the_other_branch_transfer() {
     let source = r#"inspect {input String :
 }
 caller {flag Bool :
@@ -2741,37 +2703,146 @@ sentinel = 0
             reverse_if_successors_for_blocks(&mut hir, transfer_call.0, ordinary_block);
         }
 
-        let mut transfer_only_hir = hir.clone();
-        for block in &mut transfer_only_hir.blocks {
-            block
-                .statements
-                .retain(|statement| statement.id != ordinary_statement_id);
-        }
-        let transfer_only =
-            run_borrow_checker(&transfer_only_hir, &registry, &path_fork, &string_table)
-                .expect("the actual inspect call alone should remain legal");
-        assert_eq!(
-            transfer_only
-                .analysis
-                .value_fact(shared_row)
-                .expect("the shared row remains the actual inspect argument")
-                .optional_transfer,
-            OptionalTransferStatus::Transfer,
-            "the transfer context should prove transfer when the ordinary use is absent"
-        );
-
         let report = run_borrow_checker(&hir, &registry, &path_fork, &string_table)
             .expect("both mutually exclusive final contexts should remain legal");
-        assert_eq!(
+        for (site, expected) in [
+            (transfer_call.1, OptionalTransferStatus::Transfer),
+            (ordinary_statement_id, OptionalTransferStatus::NotAttempted),
+        ] {
+            assert_eq!(
+                fact_at(&report, site, shared_row).optional_transfer,
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn functions_that_share_a_row_report_only_their_own_roots() {
+    let mut fixture = PreparedHirFixture::new("first {a I32 :\n}\nsecond {b I32 :\n}\n");
+    let functions: Vec<_> = fixture
+        .hir
+        .functions
+        .iter()
+        .filter(|function| function.params.len() == 1)
+        .map(|function| (function.entry, function.params[0]))
+        .collect();
+    assert_eq!(functions.len(), 2);
+    let region = fixture.hir.blocks[functions[0].0.0 as usize].region;
+    let literal = fixed_scalar_expression(
+        FixedScalarValue::signed(FixedScalar::I32, 1).expect("I32 literal in range"),
+        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        region,
+        &mut fixture.hir.expressions,
+    );
+    let sites: Vec<_> = functions
+        .iter()
+        .map(|&(entry, parameter)| {
+            let site = insert_leading_comparison(&mut fixture.hir, entry, parameter, literal);
+            (site, parameter)
+        })
+        .collect();
+
+    let report = run_prepared_borrow_checker(&fixture).expect("both comparisons are legal");
+    for (site, parameter) in sites {
+        assert_eq!(fact_at(&report, site, literal).roots, [parameter]);
+    }
+}
+
+// WHAT: each written operand that lowering can reserve early is reported at the call itself.
+// WHY: parameter writes are published from the call's facts. An operand reported only where it
+//      was reserved would make a valid program an internal error.
+#[test]
+fn reserved_written_operands_have_facts_at_their_call() {
+    use crate::compiler_frontend::hir::hir_side_table::{
+        CallOperandDispatch, CallOperandStageKind,
+    };
+    use crate::compiler_frontend::public_call_summary::PublicCallMutationEffect::{
+        NoWrite, Writes,
+    };
+
+    for (actual, stage_kind, mutations) in [
+        (
+            "~slot",
+            CallOperandStageKind::Whole,
+            [NoWrite, Writes, NoWrite],
+        ),
+        (
+            "~pair.left",
+            CallOperandStageKind::ProjectedPin,
+            [NoWrite, NoWrite, Writes],
+        ),
+        (
+            "7",
+            CallOperandStageKind::FreshMutableValue,
+            [NoWrite, NoWrite, NoWrite],
+        ),
+    ] {
+        let fixture = PreparedHirFixture::new(&format!(
+            r#"Pair = (left I32, right I32)
+observe {{target ~I32, amount I32  -> I32:
+    ~target = 1
+    return target
+}}
+later {{flag Bool  -> I32, Error!:
+    if flag {{
+        return! Error("later")
+    }}
+    return 1
+}}
+probe {{flag Bool, slot ~I32, pair ~Pair  -> I32:
+    result = observe({actual}, later(flag)) catch then 0
+    return result
+}}
+"#
+        ));
+        let (_, call, arguments) = calls_with_argument_count(&fixture.hir, 2)
+            .into_iter()
+            .next()
+            .expect("probe calls observe");
+        let schedule = fixture.hir.side_table.call_operands();
+        let stage = schedule
+            .at_dispatch(CallOperandDispatch::Statement(call))
+            .and_then(|site| schedule.site(site))
+            .and_then(|site| site.stages().find(|stage| stage.key.abi_slot == 0))
+            .expect("the written operand is reserved before the fallible one");
+        assert_eq!(stage.kind, stage_kind, "{actual}");
+
+        let report = run_prepared_borrow_checker(&fixture)
+            .unwrap_or_else(|error| panic!("{actual} is a legal operand: {error:?}"));
+        assert!(
             report
                 .analysis
-                .value_fact(shared_row)
-                .expect("the call and definition share one actual HIR row")
-                .optional_transfer,
-            OptionalTransferStatus::Borrow,
-            "the observed ordinary definition must downgrade transfer in either CFG order"
+                .statement_fact(call)
+                .is_some_and(|fact| fact.values.get(arguments[0]).is_some()),
+            "{actual}"
         );
+        let probe = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| function.params.len() == 3)
+            .expect("probe has three parameters");
+        let published: Vec<_> = report.analysis.public_call_summaries[&probe.id]
+            .parameters
+            .iter()
+            .map(|parameter| parameter.mutation)
+            .collect();
+        assert_eq!(published, mutations, "{actual}");
     }
+}
+
+/// What one checked statement recorded for a value it uses.
+pub(super) fn fact_at(
+    report: &BorrowCheckReport,
+    site: HirNodeId,
+    value: HirValueId,
+) -> &ValueBorrowFact {
+    report
+        .analysis
+        .statement_fact(site)
+        .and_then(|fact| fact.values.get(value))
+        .unwrap_or_else(|| panic!("{site:?} should have a fact for {value:?}"))
 }
 
 fn calls_with_result_presence(
@@ -3663,7 +3734,7 @@ fn catch_failed_argument_keeps_optional_transfer_consistent_with_handler_use() {
             .expect("optional transfers must respect the error continuation's future reads");
         let data = find_local_by_name(&hir, &path_fork, &string_table, "data")
             .expect("the source parameter must exist");
-        let argument = hir
+        let (call, argument) = hir
             .blocks
             .iter()
             .flat_map(|block| &block.statements)
@@ -3678,15 +3749,12 @@ fn catch_failed_argument_keeps_optional_transfer_consistent_with_handler_use() {
                                 && loaded_local(&hir, *argument) == Some(data)
                         }) =>
                 {
-                    hir.expressions.values(*args).first().copied()
+                    Some((statement.id, hir.expressions.values(*args)[0]))
                 }
                 _ => None,
             })
             .expect("the earlier produce call must receive the source parameter");
-        let fact = report
-            .analysis
-            .value_fact(argument)
-            .expect("the earlier argument must have its own optional-transfer fact");
+        let fact = fact_at(&report, call, argument);
         assert!(fact.roots.contains(&data));
         assert_eq!(fact.optional_transfer, expected_transfer);
         let branch = hir
@@ -4076,7 +4144,6 @@ probe {slot ~I32, number I32  -> I32:
         cold.analysis.terminator_facts,
         refreshed.analysis.terminator_facts
     );
-    assert_eq!(cold.analysis.value_facts, refreshed.analysis.value_facts);
 }
 
 #[test]

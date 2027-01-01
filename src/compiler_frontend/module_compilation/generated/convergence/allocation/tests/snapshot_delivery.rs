@@ -693,7 +693,7 @@ fn run_delivery(
                 .expect("shared callers can validate against the witness");
             assert!(!accepted.analysis.statement_facts.is_empty());
             assert!(!accepted.analysis.terminator_facts.is_empty());
-            assert!(!accepted.analysis.value_facts.is_empty());
+            assert!(accepted.analysis.value_facts().next().is_some());
         }
     }
     DeliveryRun {
@@ -747,7 +747,6 @@ fn compare_validation(left: &Validation, right: &Validation) {
             assert_eq!(left.public_call_summaries, right.public_call_summaries);
             assert_eq!(left.statement_facts, right.statement_facts);
             assert_eq!(left.terminator_facts, right.terminator_facts);
-            assert_eq!(left.value_facts, right.value_facts);
             assert_eq!(left.advisory_drop_sites, right.advisory_drop_sites);
         }
         (Err(left), Err(right)) => assert_eq!(left, right),
@@ -2034,6 +2033,7 @@ fn assert_same_runtime_borrows(actual: &BorrowCheckReport, expected: &BorrowChec
         assert_eq!(fact.shared_roots, other.shared_roots, "statement {id:?}");
         assert_eq!(fact.mutable_roots, other.mutable_roots, "statement {id:?}");
         assert_eq!(fact.written_roots, other.written_roots, "statement {id:?}");
+        assert_eq!(fact.values, other.values, "statement {id:?}");
     }
     assert_eq!(
         actual.terminator_facts.len(),
@@ -2043,8 +2043,8 @@ fn assert_same_runtime_borrows(actual: &BorrowCheckReport, expected: &BorrowChec
         let other = &expected.terminator_facts[id];
         assert_eq!(fact.shared_roots, other.shared_roots, "terminator {id:?}");
         assert_eq!(fact.mutable_roots, other.mutable_roots, "terminator {id:?}");
+        assert_eq!(fact.values, other.values, "terminator {id:?}");
     }
-    assert_eq!(actual.value_facts, expected.value_facts);
 }
 
 fn assert_published_scalar_stream(

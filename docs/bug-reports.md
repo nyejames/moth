@@ -25,6 +25,31 @@ The escaped backslash character literal (`'\\'`) appears to cause highlighting t
 
 Investigate the shared Moth Tree-sitter character-literal and escape rules and Zed highlight queries/installed grammar. Add a regression covering an escaped backslash directly before its closing quote, followed by ordinary character literals and code; compare native parser/query spans and the actual Zed host. Check VS Code parity if the shared grammar is affected. No compiler defect established. Non-blocking editor-support follow-up.
 
+### A function-shaped proof declaration gets a misleading trait diagnostic
+
+User-reported on 1 January 2027 and reproduced with the release CLI:
+
+```moth
+VALID_SPAN = {
+    haystack_len I32, start I32, end I32, valid Bool -> Bool
+:
+    if not valid {
+        return true
+    }
+    return start >= 0 and start <= end and end <= haystack_len
+}
+```
+
+`MOTH-SYNTAX-0001` at 2:54 expects a comma but found `->`. Adding the comma only leads to another declaration error. `src/compiler_frontend/headers/header_dispatch.rs` classifies `NAME = { ... }` as a requirements declaration, so `trait_headers.rs` reads the typed names as trait fields. The same body and signature pass as `valid_span { ... }` and `valid_span #{ ... }`.
+
+The shape resembles the deferred predicate in the [verified constraints proposal](./verified-constraints-proposal.md), which the language doesn't support. Keep the grammar. Consider recognising the outer arrow and body after classification, then saying that a braced declaration is a trait contract and that proof predicates aren't implemented. Keep nested trait method arrows, optional trailing commas and other malformed-trait diagnostics as they are. Cover the reported shape and its valid neighbours.
+
+### Benchmark mock executables can fail to start on Linux
+
+Seen once in [Validate 53086477317](https://github.com/nyejames/moth/actions/runs/53086477317) attempt 1. `diagnosed_cli_expectation_accepts_user_errors_and_rejects_other_outcomes` in `xtask/src/benchmark_execution/tests.rs` failed with "Text file busy (os error 26)". It passed in four other Linux runs.
+
+Suspected cause, not reproduced: `create_output_executable` writes a script and the test runs it at once. Tests run in parallel in one process, so a child started by another test can briefly inherit the open write handle. Linux refuses to run a file that is open for writing. Check every test that writes and then runs an executable. Prefer a mock that isn't written during the test. Don't hide the error with a retry in production code.
+
 ### Windows recoverable output publication can refuse valid ACLs
 
 Confirmed on native Windows in [Validate 53006494079](https://github.com/nyejames/moth/actions/runs/53006494079) and [Validate 53016413494](https://github.com/nyejames/moth/actions/runs/53016413494) (diagnostic branch `diagnostics/windows-acl-readback-20261231`, second commit `5ff7c1dc6`). The second run passed all 5,108 integration tests but failed 14 unit tests, primarily around recoverable publication and permissions. The isolated hard-link witness confirmed the same NTFS file identity and stable ordered discretionary ACL differences between names with different parent inheritance policies on D-only readback. DACL+policy and independent kernel-D readback agreed in that witness; this does not establish which read is authoritative generally. A separate direct-leaf inheritance/control-flag discrepancy remains unresolved.

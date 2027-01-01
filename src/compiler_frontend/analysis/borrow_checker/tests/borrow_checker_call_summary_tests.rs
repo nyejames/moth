@@ -1317,6 +1317,99 @@ fn slot_rebind_of_mutable_parameter_publishes_no_write() {
     }
 }
 
+// WHAT: a read uses the written argument's HIR value after it reads another parameter.
+// WHY: only the writing site decides which parameter a call or map edit writes. The read's
+//      roots must not make an unwritten parameter look written.
+#[test]
+fn a_read_that_shares_a_written_argument_adds_no_parameter_write() {
+    use crate::compiler_frontend::hir::terminators::HirFallibleOperation;
+    use crate::compiler_frontend::tests::hir_fixture_support::insert_leading_comparison;
+
+    for source in [
+        r#"edit {target ~I32 :
+    ~target = 1
+}
+probe {other I32, written ~I32 :
+    edit(~written)
+}
+"#,
+        r#"edit {target ~I32  -> I32, Error!:
+    ~target = 1
+    if target is 5 {
+        return! Error("five")
+    }
+    return 1
+}
+probe {other I32, written ~I32  -> I32, Error!:
+    return edit(~written)!
+}
+"#,
+        r#"probe {other I32, written ~[String -> I32] :
+    ~written.clear()
+}
+"#,
+        r#"probe {other I32, written ~[String -> I32]  -> Error!:
+    ~written.set("key", 1)!
+}
+"#,
+    ] {
+        let mut fixture = PreparedHirFixture::new(source);
+        let probe = fixture
+            .hir
+            .functions
+            .iter()
+            .find(|function| function.params.len() == 2)
+            .expect("probe has two parameters");
+        let (id, entry) = (probe.id, probe.entry);
+        let (other, written) = (probe.params[0], probe.params[1]);
+        let block = &fixture.hir.blocks[entry.0 as usize];
+        let argument = block
+            .statements
+            .iter()
+            .find_map(|statement| match &statement.kind {
+                HirStatementKind::Call { args, .. } => {
+                    Some(fixture.hir.expressions.values(*args)[0])
+                }
+                HirStatementKind::MapOp { receiver, .. } => Some(*receiver),
+                _ => None,
+            })
+            .or_else(|| match &block.terminator {
+                HirTerminator::Invoke { operation, .. } => match operation {
+                    HirFallibleOperation::Call { args, .. } => {
+                        Some(fixture.hir.expressions.values(*args)[0])
+                    }
+                    HirFallibleOperation::MapOp { receiver, .. } => Some(*receiver),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("probe writes its second parameter");
+        let read = insert_leading_comparison(&mut fixture.hir, entry, other, argument);
+
+        let report = run_prepared_borrow_checker(&fixture)
+            .unwrap_or_else(|error| panic!("the read ends before the write: {error:?}\n{source}"));
+        let read_fact = report
+            .analysis
+            .statement_fact(read)
+            .and_then(|fact| fact.values.get(argument))
+            .expect("the read uses the written argument");
+        assert_eq!(read_fact.roots, [other, written], "{source}");
+        let mutations: Vec<_> = report.analysis.public_call_summaries[&id]
+            .parameters
+            .iter()
+            .map(|parameter| parameter.mutation)
+            .collect();
+        assert_eq!(
+            mutations,
+            [
+                PublicCallMutationEffect::NoWrite,
+                PublicCallMutationEffect::Writes
+            ],
+            "{source}"
+        );
+    }
+}
+
 // WHAT: a write through a mutable binding that may alias a projected parameter field on one
 //       control-flow path publishes a write to that parameter.
 // WHY: the alias targets the containing allocation `pair` observed when the assignment stored
@@ -1866,14 +1959,14 @@ sentinel = 0
         .expect("should locate the path-dependent parameter");
 
     assert!(
-        report.analysis.value_facts.values().any(|fact| {
+        report.analysis.value_facts().any(|(_, fact)| {
             fact.optional_transfer == OptionalTransferStatus::Transfer
                 && fact.roots.contains(&op_name_local)
         }),
         "the final-use branch should record advisory transfer"
     );
     assert!(
-        report.analysis.value_facts.values().any(|fact| {
+        report.analysis.value_facts().any(|(_, fact)| {
             fact.optional_transfer == OptionalTransferStatus::Borrow
                 && fact.roots.contains(&op_name_local)
         }),
@@ -1949,7 +2042,7 @@ inspect(source)
         })
         .map(|local| local.id)
         .expect("should locate the source parameter");
-    let call_argument = hir
+    let (call, call_argument) = hir
         .blocks
         .iter()
         .flat_map(|block| block.statements.iter())
@@ -1965,16 +2058,12 @@ inspect(source)
                     if place.root == source_local
                         && hir.expressions.projections(place.projections).is_empty()
             )
-            .then_some(argument_id)
+            .then_some((statement.id, argument_id))
         })
         .expect("should locate the final shared call argument");
 
     assert_eq!(
-        report
-            .analysis
-            .value_fact(call_argument)
-            .expect("the call argument should have a borrow fact")
-            .optional_transfer,
+        super::borrow_checker_fact_tests::fact_at(&report, call, call_argument).optional_transfer,
         OptionalTransferStatus::Borrow,
         "failed transfer exclusivity must fall back to an ordinary shared borrow"
     );
@@ -6119,7 +6208,22 @@ probe {{slot ~I32, n I32  -> I32:
                 .analyze_function(probe_index, &mut report)
                 .expect("writes after abandonment and after dispatch are both legal");
             let facts = report.analysis;
-            assert!(facts.statement_facts.contains_key(&stage.statement));
+            assert!(
+                facts.statement_facts[&stage.statement]
+                    .values
+                    .get(stage.presentation)
+                    .is_none(),
+                "the reservation does not report the argument"
+            );
+            if let Some(dispatched) = facts.statement_facts.get(&dispatch) {
+                assert!(
+                    dispatched
+                        .values
+                        .get(stage.presentation)
+                        .is_some_and(|fact| fact.roots == [probe.params[0]]),
+                    "{body}"
+                );
+            }
             assert_eq!(
                 facts.statement_facts.contains_key(&dispatch),
                 expected[0],

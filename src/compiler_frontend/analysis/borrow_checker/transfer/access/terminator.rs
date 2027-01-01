@@ -4,7 +4,7 @@
 //! WHY: terminators join control-flow analysis with expression access checks, so their
 //! transfer entrypoint is kept separate from ordinary statement handling.
 
-use super::super::super::types::TerminatorBorrowFact;
+use super::super::super::types::{SiteValueFacts, TerminatorBorrowFact};
 use super::super::facts::roots_to_local_ids;
 use super::*;
 use crate::compiler_frontend::analysis::borrow_checker::state::DependencySet;
@@ -48,6 +48,8 @@ pub(crate) fn transfer_terminator(
             shared_roots: roots_to_local_ids(layout, &tracker.shared_roots),
             mutable_roots: roots_to_local_ids(layout, &tracker.mutable_roots),
             conflicts_checked: stats.conflicts_checked - conflicts_before,
+            // The block transfer adds these once the terminator's aggregates are checked.
+            values: SiteValueFacts::default(),
         },
     ));
 

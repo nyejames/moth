@@ -13,6 +13,7 @@ use super::state::{
     roots::RootSet,
 };
 use super::transfer::InlineVec;
+use super::types::SiteValueFacts;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalAccessKind};
@@ -815,14 +816,14 @@ impl<'a> BorrowChecker<'a> {
                 positions.insert(*position);
             }
         };
-        let value_facts = &report.analysis.value_facts;
         let record_call = |target: &CallTarget,
                            args: &[HirValueId],
+                           values: &SiteValueFacts,
                            terminator,
                            positions: &mut FxHashSet<_>| {
             for (index, argument) in args.iter().enumerate() {
                 if self.call_argument_writes(target, index)? {
-                    let fact = value_facts.get(argument).ok_or_else(|| {
+                    let fact = values.get(*argument).ok_or_else(|| {
                         if terminator {
                             self.diagnostics.internal_error(
                                 "Missing call argument borrow fact during call-summary publication",
@@ -842,8 +843,11 @@ impl<'a> BorrowChecker<'a> {
             }
             Ok::<(), BorrowCheckError>(())
         };
-        let record_map = |receiver: &HirValueId, terminator, positions: &mut FxHashSet<_>| {
-            let fact = value_facts.get(receiver).ok_or_else(|| {
+        let record_map = |receiver: &HirValueId,
+                          values: &SiteValueFacts,
+                          terminator,
+                          positions: &mut FxHashSet<_>| {
+            let fact = values.get(*receiver).ok_or_else(|| {
                 if terminator {
                     self.diagnostics.internal_error(
                         "Missing Invoke map receiver borrow fact during call-summary publication",
@@ -890,6 +894,7 @@ impl<'a> BorrowChecker<'a> {
                         record_call(
                             target,
                             self.module.expressions.values(*args),
+                            &statement_fact.values,
                             false,
                             &mut mutation_positions,
                         )?;
@@ -901,14 +906,22 @@ impl<'a> BorrowChecker<'a> {
                     HirStatementKind::MapOp { op, receiver, .. }
                         if op.requires_mutable_receiver() =>
                     {
-                        record_map(receiver, false, &mut mutation_positions)?;
+                        record_map(
+                            receiver,
+                            &statement_fact.values,
+                            false,
+                            &mut mutation_positions,
+                        )?;
                     }
                     _ => {}
                 }
             }
-            if block_diverged || !report.analysis.terminator_facts.contains_key(block_id) {
+            if block_diverged {
                 continue;
             }
+            let Some(terminator_fact) = report.analysis.terminator_facts.get(block_id) else {
+                continue;
+            };
             // A terminating call mutates its arguments before divergence exactly like an ordinary
             // call. Its effects must still reach this function's public summary even though the
             // block has no successor.
@@ -921,6 +934,7 @@ impl<'a> BorrowChecker<'a> {
                 record_call(
                     target,
                     self.module.expressions.values(*args),
+                    &terminator_fact.values,
                     true,
                     &mut mutation_positions,
                 )?;
@@ -931,7 +945,12 @@ impl<'a> BorrowChecker<'a> {
             } = &block.terminator
                 && op.requires_mutable_receiver()
             {
-                record_map(receiver, true, &mut mutation_positions)?;
+                record_map(
+                    receiver,
+                    &terminator_fact.values,
+                    true,
+                    &mut mutation_positions,
+                )?;
             }
         }
 

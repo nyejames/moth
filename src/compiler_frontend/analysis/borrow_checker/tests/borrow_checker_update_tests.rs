@@ -50,7 +50,6 @@ use crate::compiler_frontend::tests::borrow_fixture_support::{
 use crate::compiler_frontend::tests::external_package_support::default_external_package_registry;
 use crate::compiler_frontend::tests::parse_support::parse_single_file_ast;
 use crate::compiler_frontend::tests::type_id_fixture_support::lower_ast;
-use rustc_hash::FxHashMap;
 
 fn assert_invalid_mutable_access_at(
     error: BorrowCheckError,
@@ -438,10 +437,10 @@ fn first_heap_definition_matches_retirement_with_sparse_facts() {
         let mut retirement_state = state.clone();
         let mut retirement_layout = layout.clone();
         retirement_layout.acyclic_entry_block = None;
-        let (entry_stats, mut entry_facts) =
+        let entry_stats =
             transfer_isolated_statement(checker, &layout, block, definition, &mut state)
                 .expect("the entry definition should keep the captured child");
-        let (retirement_stats, mut retirement_facts) = transfer_isolated_statement(
+        let retirement_stats = transfer_isolated_statement(
             checker,
             &retirement_layout,
             block,
@@ -454,15 +453,12 @@ fn first_heap_definition_matches_retirement_with_sparse_facts() {
             entry_stats.statement_facts,
             retirement_stats.statement_facts
         );
-        let entry_facts = entry_facts
-            .drain_serialized(&layout)
-            .collect::<FxHashMap<_, _>>();
-        let retirement_facts = retirement_facts
-            .drain_serialized(&retirement_layout)
-            .collect::<FxHashMap<_, _>>();
-        assert_eq!(entry_facts, retirement_facts);
-        let child_fact = entry_facts
-            .get(&child_value)
+        let [(_, entry_fact)] = entry_stats.statement_facts.as_slice() else {
+            panic!("the isolated block has one statement");
+        };
+        let child_fact = entry_fact
+            .values
+            .get(child_value)
             .expect("the incoming projected read should publish a value fact");
         assert_eq!(
             child_fact.classification,
@@ -2368,7 +2364,7 @@ fn transfer_isolated_statement(
     original_block: &HirBlock,
     statement: &HirStatement,
     state: &mut BorrowState,
-) -> Result<(BlockTransferStats, ValueFactBuffer), BorrowCheckError> {
+) -> Result<BlockTransferStats, BorrowCheckError> {
     let transfer_context = BorrowTransferContext {
         external_package_registry: checker.external_package_registry,
         public_call_summaries: &checker.public_call_summaries,
@@ -2410,14 +2406,12 @@ fn transfer_isolated_statement(
             kind: RuntimeFailureKind::NoMatchFallback,
         },
     };
-    let mut value_facts = ValueFactBuffer::new(layout.local_count());
-    let stats = transfer_block(
+    transfer_block(
         &transfer_context,
         layout,
         &isolated_block,
         state,
-        &mut value_facts,
+        &mut ValueFactBuffer::new(layout.local_count()),
         true,
-    )?;
-    Ok((stats, value_facts))
+    )
 }

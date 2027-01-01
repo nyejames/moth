@@ -39,6 +39,8 @@ use crate::compiler_frontend::hir::functions::{
 #[cfg(feature = "boracle")]
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::reachability::collect_module_function_link_facts;
+#[cfg(feature = "benchmark_counters")]
+use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::module_compilation::artefact::{
     EntryRootMetadata, Module, ModuleCompilerMetadata, ModuleExecutable, ModuleLinkFacts,
@@ -1206,7 +1208,7 @@ fn run_semantic_stages(
         borrow_analysis.stats.conflicts_checked,
         borrow_analysis.analysis.statement_facts.len(),
         borrow_analysis.analysis.terminator_facts.len(),
-        borrow_analysis.analysis.value_facts.len()
+        borrow_analysis.analysis.value_facts().count()
     ));
     borrow_log!("=== END BORROW CHECKER OUTPUT ===");
 
@@ -1466,8 +1468,9 @@ fn record_borrow_counters(report: &BorrowCheckReport) {
         FrontendCounter::BorrowTerminatorFactCount,
         report.analysis.terminator_facts.len(),
     );
-    add_frontend_counter(
-        FrontendCounter::BorrowValueFactCount,
-        report.analysis.value_facts.len(),
-    );
+    // Counting visits every site, so it runs only while counters are recorded.
+    #[cfg(feature = "benchmark_counters")]
+    add_frontend_counter_lazy(FrontendCounter::BorrowValueFactCount, || {
+        report.analysis.value_facts().count()
+    });
 }

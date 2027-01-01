@@ -146,6 +146,7 @@ pub(crate) enum FrontendCounter {
     BorrowPlaceAccessCount,
     BorrowStatementFactCount,
     BorrowTerminatorFactCount,
+    #[cfg(feature = "benchmark_counters")]
     BorrowValueFactCount,
     #[cfg(feature = "benchmark_counters")]
     BorrowFirstExtractions,

@@ -4551,7 +4551,8 @@ $runtime
     let returned_fact = executable
         .borrow_analysis
         .borrow_facts()
-        .value_fact(*returned)
+        .terminator_fact(block.id)
+        .and_then(|fact| fact.values.get(*returned))
         .expect("the return read must have a borrow fact");
     assert_eq!(
         returned_fact.roots,

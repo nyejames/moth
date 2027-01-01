@@ -1659,7 +1659,6 @@ pub(super) fn transfer_block(
             &mut stats,
             value_fact_buffer,
         )?;
-        value_fact_buffer.finish_use();
         stats.statements_analyzed += 1;
         if stats.diverges {
             #[cfg(test)]
@@ -1758,7 +1757,11 @@ pub(super) fn transfer_block(
             successor: CallOperandSuccessor::Terminal,
         }));
     }
-    value_fact_buffer.finish_use();
+    let (_, terminator_fact) = stats
+        .terminator_fact
+        .as_mut()
+        .expect("a checked terminator should have a fact");
+    terminator_fact.values = value_fact_buffer.finish_use(layout);
     #[cfg(test)]
     state.assert_allocation_incidence();
     Ok(stats)

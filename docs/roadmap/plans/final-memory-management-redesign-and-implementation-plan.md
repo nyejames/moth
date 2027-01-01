@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A approved to start | A, source and test design only. No compiler change yet | The native validation slot and this plan's documentation gate | Pass the documentation gate, then take A's baseline and start A1 |
+| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1, written but not yet validated | A native validation slot or an approved hosted run | Validate A1 and compare it with its saved baseline |
 
 **Goal**
 

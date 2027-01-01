@@ -992,7 +992,6 @@ $runtime
     let new = fixture.checker().run_cold().unwrap();
     assert_eq!(old.analysis.statement_facts, new.analysis.statement_facts);
     assert_eq!(old.analysis.terminator_facts, new.analysis.terminator_facts);
-    assert_eq!(old.analysis.value_facts, new.analysis.value_facts);
     let checker = fixture.checker();
     for name in ["writer", "forward", "outer"] {
         let id = named_function(&checker, name).id;
@@ -1272,10 +1271,9 @@ pub(in super::super) fn compare_snapshot_reports(
     let rhs = &reference.analysis;
     assert!(!lhs.statement_facts.is_empty());
     assert!(!lhs.terminator_facts.is_empty());
-    assert!(!lhs.value_facts.is_empty());
+    assert!(lhs.value_facts().next().is_some());
     assert_eq!(lhs.statement_facts, rhs.statement_facts);
     assert_eq!(lhs.terminator_facts, rhs.terminator_facts);
-    assert_eq!(lhs.value_facts, rhs.value_facts);
     assert_eq!(lhs.public_call_summaries, rhs.public_call_summaries);
 
     let checker = fixture.checker();
@@ -2952,6 +2950,131 @@ incomplete {x Leaf  -> I32:
     }
 }
 
+/// A caller of a gate that returns only when both arguments hold the same child.
+///
+/// The two collections hold different children, so `left, left` returns and `left, other` stops
+/// the checker at the call. Both forms lower to the same IDs.
+fn guarded_caller(arguments: &str) -> (ResultFixture, BlockId, usize) {
+    let mut fixture = ResultFixture::new(&format!(
+        r#"Leaf = (tag I32)
+Holder = (child Leaf)
+gate {{a [Holder], b [Holder] :
+    return
+}}
+probe {{first String, second String  -> String, String:
+    left = [Holder(Leaf(1))]
+    other = [Holder(Leaf(2))]
+    gate({arguments})
+    after = 1
+    return first, second
+}}
+"#
+    ));
+    let path = [CallField::Elem, CallField::Field(0)];
+    guarded_generated_gate(&mut fixture, "gate", &path, true);
+    let entry = named_function(&fixture.checker(), "probe").entry;
+    let call = fixture.0.hir.blocks[entry.0 as usize]
+        .statements
+        .iter()
+        .position(|statement| {
+            matches!(
+                statement.kind,
+                HirStatementKind::Call {
+                    target: CallTarget::Generated(_),
+                    ..
+                }
+            )
+        })
+        .expect("probe calls the gate from its entry block");
+    (fixture, entry, call)
+}
+
+// WHAT: one caller is checked twice into one report, and only the first visit passes its call.
+// WHY: the last visit decides every fact. Earlier roots at the call must be replaced, and facts
+//      past it describe code the last visit did not check.
+#[test]
+fn a_visit_that_stops_at_a_call_replaces_the_facts_of_the_visit_before_it() {
+    use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
+
+    let (returning, entry, call) = guarded_caller("left, left");
+    let (stopping, stopping_entry, stopping_call) = guarded_caller("left, other");
+    assert_eq!((entry, call), (stopping_entry, stopping_call));
+    let visit = |fixture: &ResultFixture, report: &mut BorrowCheckReport| {
+        let mut checker = fixture.checker();
+        checker.build_public_call_summaries().unwrap();
+        let probe = named_function(&checker, "probe").id;
+        let index = fixture
+            .0
+            .hir
+            .functions
+            .iter()
+            .position(|function| function.id == probe)
+            .unwrap();
+        checker
+            .analyze_function(index, report)
+            .expect("both calls are legal");
+    };
+    let statements = &stopping.0.hir.blocks[entry.0 as usize].statements;
+    let (site, after) = (statements[call].id, statements[call + 1].id);
+
+    let mut report = BorrowCheckReport::default();
+    visit(&returning, &mut report);
+    let passed = report.analysis.statement_fact(site).cloned();
+    assert!(report.analysis.statement_fact(after).is_some());
+    assert!(report.analysis.terminator_fact(entry).is_some());
+
+    let mut expected = BorrowCheckReport::default();
+    visit(&stopping, &mut expected);
+    assert!(expected.analysis.statement_fact(site).is_some());
+    assert_ne!(expected.analysis.statement_fact(site), passed.as_ref());
+    assert!(expected.analysis.statement_fact(after).is_none());
+    assert!(expected.analysis.terminator_fact(entry).is_none());
+
+    visit(&stopping, &mut report);
+    assert_eq!(
+        report.analysis.statement_facts,
+        expected.analysis.statement_facts
+    );
+    assert_eq!(
+        report.analysis.terminator_facts,
+        expected.analysis.terminator_facts
+    );
+}
+
+// WHAT: JavaScript still emits a text return that the checker never reached.
+// WHY: the backend requires slot facts from a checked return, so it must tell the two apart.
+#[test]
+fn javascript_emits_a_return_after_a_call_that_stops_the_checker() {
+    use crate::backends::js::{JsLoweringConfig, lower_hir_to_js};
+    use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
+    use std::sync::Arc;
+
+    let (fixture, entry, _) = guarded_caller("left, other");
+    let report = fixture.checker().run_cold().unwrap();
+    assert!(report.analysis.terminator_fact(entry).is_none());
+
+    let fixture = &fixture.0;
+    let mut config = JsLoweringConfig::direct_js(false).with_borrow_facts(&report.analysis);
+    config.generated_function_names = Arc::new(
+        fixture
+            .hir
+            .generated_call_summaries
+            .keys()
+            .map(|identity| (identity.clone(), "gate".to_owned()))
+            .collect(),
+    );
+    let module = lower_hir_to_js(
+        &fixture.hir,
+        &NumericProofs::default(),
+        &fixture.strings,
+        config,
+        &fixture.hir.type_environment,
+        &fixture.paths.snapshot_table(),
+    )
+    .expect("an unchecked return needs no slot facts");
+    assert!(module.source.contains("return ["), "{}", module.source);
+}
+
 #[test]
 fn sparse_forward_transfer_executes_admitted_entry_roles_without_validation() {
     use crate::compiler_frontend::analysis::borrow_checker::state::{
@@ -3489,7 +3612,7 @@ return_operand {value ~I32  -> I32:
             }
             let outer = named_function(checker, "outer");
             let blocks = checker.collect_reachable_blocks(outer).unwrap();
-            let args = blocks
+            let (call_block, args) = blocks
                 .iter()
                 .find_map(|&id| {
                     let block = checker.block_by_id_or_error(id, outer.id).unwrap();
@@ -3498,7 +3621,7 @@ return_operand {value ~I32  -> I32:
                             target: CallTarget::Local(target),
                             args,
                             ..
-                        } if *target == function("forward_forever") => Some(*args),
+                        } if *target == function("forward_forever") => Some((id, *args)),
                         _ => None,
                     }
                 })
@@ -3517,10 +3640,25 @@ return_operand {value ~I32  -> I32:
                     reference.analysis.public_call_summaries[&id].return_alias.facts().unwrap(),
                 );
             }
-            assert_eq!(report.analysis.value_facts, reference.analysis.value_facts);
+            let (actual, expected) = (&report.analysis, &reference.analysis);
+            assert_eq!(actual.statement_facts.len(), expected.statement_facts.len());
+            for (site, fact) in &actual.statement_facts {
+                assert_eq!(fact.values, expected.statement_facts[site].values);
+            }
+            assert_eq!(
+                actual.terminator_facts.len(),
+                expected.terminator_facts.len()
+            );
+            for (block, fact) in &actual.terminator_facts {
+                assert_eq!(fact.values, expected.terminator_facts[block].values);
+            }
             let value = checker.module.expressions.values(args)[1];
             assert_eq!(
-                report.analysis.value_fact(value).unwrap().optional_transfer,
+                actual
+                    .terminator_fact(call_block)
+                    .and_then(|fact| fact.values.get(value))
+                    .unwrap()
+                    .optional_transfer,
                 if retaining {
                     OptionalTransferStatus::Borrow
                 } else {
@@ -3635,7 +3773,7 @@ outer {{  -> !:
                 "{ty}, {inner}, {token}",
             );
             let outer = named_function(checker, "outer");
-            let argument = checker
+            let (call_block, argument) = checker
                 .collect_reachable_blocks(outer)
                 .unwrap()
                 .into_iter()
@@ -3646,7 +3784,9 @@ outer {{  -> !:
                             target: CallTarget::Local(target),
                             args,
                             ..
-                        } if target == callee => Some(checker.module.expressions.values(args)[1]),
+                        } if target == callee => {
+                            Some((id, checker.module.expressions.values(args)[1]))
+                        }
                         _ => None,
                     }
                 })
@@ -3655,7 +3795,8 @@ outer {{  -> !:
             assert_eq!(
                 report
                     .analysis
-                    .value_fact(argument)
+                    .terminator_fact(call_block)
+                    .and_then(|fact| fact.values.get(argument))
                     .unwrap()
                     .optional_transfer,
                 if retaining {
