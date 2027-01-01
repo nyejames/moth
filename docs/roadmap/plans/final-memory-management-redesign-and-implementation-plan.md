@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1, written but not yet validated | A native validation slot or an approved hosted run | Validate A1 and compare it with its saved baseline |
+| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1 accepted at `a81ba8e35`. A2 is next | The receiver-scoped method landing settles first | Run the A2 controls against A1 before changing a transfer |
 
 **Goal**
 
@@ -258,18 +258,18 @@ unions every use of a `HirValueId` across blocks and functions. Move the complet
 `StatementBorrowFact` or `TerminatorBorrowFact` for that site. The existing `HirNodeId` or `BlockId` is the key,
 so this needs no new ID or map.
 
-- [ ] Let `finish_use` return the completed rows sorted by `HirValueId`. Attach them in `transfer.rs`. A
+- [x] Let `finish_use` return the completed rows sorted by `HirValueId`. Attach them in `transfer.rs`. A
       terminator's rows are complete only after its aggregate operands run, which is after its fact is created.
-- [ ] Delete `BorrowAnalysis::value_facts`, `merge_value_facts`, `final_value_facts_by_block`,
+- [x] Delete `BorrowAnalysis::value_facts`, `merge_value_facts`, `final_value_facts_by_block`,
       `drain_serialized` and the buffer's completed-use state. Replace all of a block's site facts on each visit,
       including sites a later visit no longer reaches. Keep one scratch buffer and bound the capacity it retains.
-- [ ] In `merge_entry_facts`, merge rows only when both entry alternatives executed the site. Keep the current
+- [x] In `merge_entry_facts`, merge rows only when both entry alternatives executed the site. Keep the current
       loss of `Transfer` when one of them lacks the row. A site executed by one alternative keeps its own rows.
-- [ ] Give both production readers the site they already visit. `metadata.rs` passes the call or map operation.
+- [x] Give both production readers the site they already visit. `metadata.rs` passes the call or map operation.
       `src/backends/js/value_use.rs::return_slots` passes the returning block. In `metadata.rs` a missing row
       stays an internal error, even if another site has that value. The JS reader silently accepts one today. Check
       whether a return can lack a row before making that an error too.
-- [ ] Update the counts in `engine.rs` and `module_compilation/service.rs`. Compare site rows in the existing
+- [x] Update the counts in `engine.rs` and `module_compilation/service.rs`. Compare site rows in the existing
       cold, refreshed, generated and package equality tests.
 
 One value used twice by the same operation keeps one row, because both occurrences see the same input state.
@@ -295,6 +295,11 @@ remove a real write or cell.
 
 Rename tests whose names describe the old merge. Add one row shared by two functions, and one read before and
 after a loop's back edge.
+
+Accepted on 1 January 2027 after two independent reviews. Every checkpoint command passed on the accepted tree.
+Feature Clippy and the CLI's Boracle Clippy ran on macOS. Boracle Clippy for `moth`, the full unit suite,
+integration and docs ran in [hosted Linux run 53130015819](https://github.com/nyejames/moth/actions/runs/53130015819).
+Borrow counters, generated docs and integration verdicts matched the baseline.
 
 ### A2. Pin access and transfer at each use
 
