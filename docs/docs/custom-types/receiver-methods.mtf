@@ -107,9 +107,13 @@ by a factory. Callers never import a method separately. A namespace cannot
 provide a method as a field.
 
 Each method name is unique on its receiver across the module. Changing
-access, signature or evaluation time does not create an overload. The usual
-name collisions still apply within a file. Different files can declare
-methods with the same name on different types.
+access, signature or evaluation time does not create an overload. An alias of
+the type names the same receiver. Different types can each declare a method
+with the same name, even in one file.
+
+A method is reached only through its receiver, so its name is not visible in
+the file. A function, constant, dependency binding or entry binding can share
+that name. An unqualified call selects the function, never the method.
 
 A receiver method's name cannot collide with any common or payload field
 of the type, including fields in inactive variants. Different variants can

@@ -70,8 +70,10 @@ listed = sync_navigation(sidebar_id)!
       module constants with value-producing `if` and `#` locals, whole-value
       constant Custom Types, field-only and variant-bearing Custom Types
       (receiver methods can attach across reachable helpers in the same
-      module; root-local types keep methods in that root; facade `$export`
-      lists select which methods travel with values across module boundaries;
+      module; types in one file can share a method name, and a method name
+      reserves no file-visible name; root-local types keep methods in that
+      root; facade `$export` lists select which methods travel with values
+      across module boundaries;
       dot access selects common fields only). A single leading underscore
       marks a module-private field. Only its module can select it, capture
       it with a local alias or construct a value that includes it, even

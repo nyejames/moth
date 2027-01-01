@@ -1,0 +1,10 @@
+Gauge = (count I32)
+
+describe {this Gauge -> I32:
+    return this.count
+}
+
+-- An import of this name selects the function, never the method.
+describe { -> I32:
+    return 30
+}

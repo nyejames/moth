@@ -210,6 +210,7 @@ pub(super) fn create_header(
     };
     // Conservative local declaration-ordering hints; binding and Stage 3 resolve them.
     let mut kind: HeaderKind = HeaderKind::StartFunction { runs: Vec::new() };
+    let mut declaration_path = full_name;
     let mut capacity_references: Vec<InitializerReference> = Vec::new();
     let mut modified_limit = None;
     let mut local_ordering_hints: HashSet<LocalDeclarationOrderingHint> = HashSet::new();
@@ -304,13 +305,8 @@ pub(super) fn create_header(
                 cursor.position().index(),
                 "could not read the opening brace of a callable",
             )?;
+            // The caller checks the naming convention after duplicates, which need the signature.
             ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
-            validate_identifier_naming(
-                declaration_name,
-                Some(name_span),
-                IdentifierNamingKind::ValueLike,
-                context.string_table,
-            )?;
             let (signature, cursor_position) = {
                 let mut declaration_cursor = DeclarationCursor::new(*cursor);
                 let signature = parse_function_signature_syntax_with_evaluation(
@@ -329,6 +325,15 @@ pub(super) fn create_header(
                 cursor_position,
                 "function signature cursor handoff exceeded its source owner",
             )?;
+
+            // Parameters are children of the callable path, which a receiver moves.
+            if let Some(path) = signature
+                .parameters
+                .first()
+                .and_then(|parameter| context.path_fork.parent(parameter.id))
+            {
+                declaration_path = path;
+            }
 
             // Local declaration-ordering hints come from parameter and return type references.
             for param in &signature.parameters {
@@ -532,7 +537,7 @@ pub(super) fn create_header(
             source_directives: Vec::new(),
             synthetic_content_payload: None,
             tokens: body_range,
-            declaration_path: full_name,
+            declaration_path,
             token_sequence: None,
             capacity_references,
         },

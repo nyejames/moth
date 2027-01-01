@@ -6,6 +6,10 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### `declared_names_by_file` has no production reader
+
+Confirmed redundancy. `ModuleSymbols` fills `declared_names_by_file` in `src/compiler_frontend/headers/module_symbols.rs` for every ordinary declaration, but only `declared_header_names` in `src/compiler_frontend/headers/tests/parse_file_headers_tests.rs` reads it. Derive those test names from `declared_paths_by_file`, then delete the map.
+
 ### Zed character-literal highlighting breaks after an escaped backslash
 
 User-reported in Zed on 1 January 2027; not independently reproduced. In Moth code such as:

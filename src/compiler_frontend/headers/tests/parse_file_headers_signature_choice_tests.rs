@@ -196,6 +196,62 @@ fn duplicate_top_level_function_names_error_during_header_parsing() {
 }
 
 #[test]
+fn same_name_methods_and_a_function_keep_separate_declarations() {
+    let source = "Left = (value I32)\nRight = (value I32)\n\
+                  read {this Left -> I32: return this.value}\n\
+                  read { -> I32: return 0}\n\
+                  read {this Right -> I32: return this.value}\n";
+    let headers = parse_single_file_headers(source);
+    let symbols = &headers.module_symbols;
+    let functions = headers
+        .headers
+        .iter()
+        .filter(|header| matches!(header.kind, HeaderKind::Function { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(functions.len(), 3);
+
+    for (occurrence, header) in functions.iter().enumerate() {
+        let name_span = source_span_for(source, "read", occurrence);
+        assert_eq!(header.name_span, Some(name_span));
+        // A shared path would leave only the last declaration's span.
+        assert_eq!(
+            symbols
+                .declaration_spans_by_symbol_path
+                .get(&header.declaration_path),
+            Some(&name_span)
+        );
+        assert_eq!(
+            symbols
+                .receiver_method_paths
+                .contains(&header.declaration_path),
+            occurrence != 1,
+            "only the function without a receiver is an ordinary declaration"
+        );
+    }
+}
+
+#[test]
+fn a_method_between_duplicate_functions_does_not_hide_the_collision() {
+    let source = "Left = (value I32)\n\
+                  read { -> I32: return 0}\n\
+                  read {this Left -> I32: return this.value}\n\
+                  read { -> I32: return 1}\n";
+    let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+    let errors = expect_header_error(result, "two functions cannot share a name");
+    let diagnostic =
+        find_diagnostic_family::<names_declarations::DuplicateDeclarationView>(&errors.diagnostics)
+            .expect("expected duplicate declaration diagnostic");
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "read", 2))
+    );
+    assert_eq!(
+        diagnostic_previous_declaration_span(diagnostic),
+        Some(source_span_for(source, "read", 0))
+    );
+}
+
+#[test]
 fn empty_wrong_case_shell_keeps_type_name_span() {
     let source = "marker = ()\n";
     let result = parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");

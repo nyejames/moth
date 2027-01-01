@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::generic_functions::{
     ConstFunctionMaterialisationTarget, ModuleMaterialisationContext,
     materialise_imported_const_function, materialise_retained_const_function,
 };
+use crate::compiler_frontend::ast::module_ast::environment::RetainedConstCallable;
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::nominal::imported_nominal_path;
 use crate::compiler_frontend::ast::statements::functions::{
     CallbackContract, FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
@@ -266,15 +267,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     pub(in crate::compiler_frontend::ast::module_ast::environment) fn materialise_declaring_const_callables(
         &mut self,
         declaring: &ModuleMaterialisationContext,
-        methods: &[(PathId, usize)],
+        callables: &[RetainedConstCallable],
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
         let budget_span = self.binding_environment.imported_projection_request_span;
-        for &(path, row) in methods {
+        for callable in callables {
+            let path = callable.local_path;
             self.has_const_functions = true;
             materialise_retained_const_function(
                 declaring,
-                row,
+                callable.row_index,
                 false,
                 path,
                 &mut self.const_materialisation_target(string_table, budget_span),

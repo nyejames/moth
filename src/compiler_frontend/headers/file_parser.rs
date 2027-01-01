@@ -69,6 +69,9 @@ use crate::compiler_frontend::style_directives::{
     StyleDirectiveRegistry, capture_constraint_prefix, capture_documentation,
     capture_source_directive_operand, source_modifier_contract,
 };
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{
@@ -1139,10 +1142,13 @@ fn handle_symbol_item(
                     .any(|candidate| candidate.name == name_id && !candidate.follows_header);
             // A duplicate ordinary declaration takes precedence over its naming convention.
             // An empty requirement head still belongs to ordered file binding.
+            // Only a parsed signature tells a method, which reserves no name, from a function.
             if !deferred_collision
                 && !matches!(
                     start,
-                    SymbolStatementStart::Requirements | SymbolStatementStart::CompileTimeBinding
+                    SymbolStatementStart::Requirements
+                        | SymbolStatementStart::CompileTimeBinding
+                        | SymbolStatementStart::Function
                 )
             {
                 return Err(duplicate(previous));
@@ -1236,6 +1242,7 @@ fn handle_symbol_item(
     }
     // `export_mode` already owns the route, and documentation folds after every header, so
     // neither stays on the header it was written above.
+    let declaration_path = header.declaration_path;
     source_directives.retain(|annotation| {
         if let PrefixAnnotationKind::Documentation { template } = annotation.kind {
             state.documents.push(RetainedDocument {
@@ -1248,12 +1255,12 @@ fn handle_symbol_item(
     });
     header.source_directives = source_directives;
 
+    let is_receiver_method = matches!(&header.kind, HeaderKind::Function { signature, .. }
+        if is_receiver_method_candidate(signature, context.string_table, context.path_fork));
+
     // Structural directive targets are already settled by the pending-run preflight and
     // `header_accepts_prefix`; only receiver-method ownership needs an extra check.
-    if export_mode.is_public()
-        && let HeaderKind::Function { signature, .. } = &header.kind
-        && is_receiver_method_candidate(signature, context.string_table, context.path_fork)
-    {
+    if export_mode.is_public() && is_receiver_method {
         return Err(diagnostic_failure(
             generics_traits_api::invalid_receiver_declaration(
                 InvalidReceiverDeclarationReason::ReceiverMethodImportOrExportNotAllowed,
@@ -1278,26 +1285,49 @@ fn handle_symbol_item(
             }
         }
         _ => {
-            if let Some(previous) = previous_header {
-                if !deferred_collision {
-                    return Err(duplicate(previous));
-                }
-                state
-                    .reusable_generic_syntax
-                    .duplicate_header
-                    .get_or_insert((name_id, previous, current_span));
-                return Ok(());
-            }
             let name_span = header
                 .name_span
                 .expect("authored declaration headers carry a source span");
+            let is_function = matches!(&header.kind, HeaderKind::Function { .. });
+            if is_receiver_method {
+                if let Some(previous) = state
+                    .receiver_method_spans
+                    .insert(declaration_path, name_span)
+                {
+                    return Err(diagnostic_failure(
+                        generics_traits_api::duplicate_receiver_method(
+                            Some(previous),
+                            Some(name_span),
+                        ),
+                    ));
+                }
+            } else {
+                if let Some(previous) = previous_header {
+                    if !deferred_collision {
+                        return Err(duplicate(previous));
+                    }
+                    state
+                        .reusable_generic_syntax
+                        .duplicate_header
+                        .get_or_insert((name_id, previous, current_span));
+                    return Ok(());
+                }
+                state.encountered_symbols.insert(name_id, name_span);
+            }
+            if is_function {
+                validate_identifier_naming(
+                    name_id,
+                    Some(name_span),
+                    IdentifierNamingKind::ValueLike,
+                    context.string_table,
+                )?;
+            }
             if !pending_defaults.is_empty() {
                 state
                     .pending_defaults
                     .push((state.headers.len(), pending_defaults));
             }
             state.register_header(header);
-            state.encountered_symbols.insert(name_id, name_span);
         }
     }
 

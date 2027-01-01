@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "read=1/10|total=2/20|describe=3/30|limit=4/40|later=5/5"

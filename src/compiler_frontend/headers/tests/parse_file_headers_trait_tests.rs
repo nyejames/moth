@@ -1024,7 +1024,7 @@ fn trait_closer_trailing_code_reports_the_first_trailing_token() {
 
 #[test]
 fn omitting_trait_assignment_leaves_a_callable_not_a_trait() {
-    let source = "MARKER {}\n";
+    let source = "MARKER {:}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(outcome, "callable names must use snake case");

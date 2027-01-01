@@ -1,8 +1,7 @@
 //! Stable capture types shared by generated materialisation lanes.
 //!
-//! These mirror types intentionally own donor-independent names, identities and spans. A frozen
-//! artefact must outlive the declaring environment, so it cannot retain live `StringId`,
-//! `PathId` or type-table handles.
+//! These mirror types own stable names and semantic identities. Retained paths travel with the
+//! tables that issued them or are remapped before entering another domain.
 use super::frozen_syntax::StableBodySyntax;
 use super::nominal_blueprints::{
     MaterialisationTypeBlueprint, NominalMaterialisationBlueprint, intern_generated_canonical_type,
@@ -11,6 +10,7 @@ use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisat
 use super::semantic_closure::{StableLocalAlias, StableLocalConstant};
 use super::visibility::StableFileVisibility;
 use crate::compiler_frontend::ast::const_values::store::{ConstValueStore, ConstValueStoreError};
+use crate::compiler_frontend::ast::module_ast::environment::RetainedConstCallable;
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::FoldedValueMaterialiser;
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     FileValueResolutionServices, Stage0ResolutionFacts,
@@ -89,8 +89,7 @@ pub(super) struct GenericTemplateArtefact {
     /// Dense rows of the declaring semantic closure reached by this template.
     pub(super) private_trait_rows: Box<[usize]>,
     pub(super) evidence_rows: Box<[usize]>,
-    /// Template-local call paths paired with dense const rows in the same declaring context.
-    pub(super) const_callable_rows: Box<[(PathId, usize)]>,
+    pub(super) const_callable_rows: Box<[RetainedConstCallable]>,
     pub(super) callables: Box<[StableCallableBinding]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
@@ -105,6 +104,7 @@ pub(super) struct GenericTemplateArtefact {
 pub(super) struct StableReceiverMethod {
     pub(super) evaluation: crate::compiler_frontend::datatypes::CallableEvaluation,
     pub(super) local_path: PathId,
+    pub(super) source_file: PathId,
     pub(super) target: StableFunctionTarget,
     pub(super) receiver: StableReceiverKey,
     pub(super) signature: StableFunctionSignature,
@@ -136,6 +136,7 @@ pub(crate) struct ConstFunctionArtefact {
     pub(super) author: Option<Arc<StableModuleOriginIdentity>>,
     /// Provider-local declaration path, rebased to the consumer domain on materialisation.
     pub(crate) function_path: PathId,
+    pub(super) source_file: PathId,
     /// Donor body preparation order, independent of the path-sorted publication index.
     pub(super) preparation_order: usize,
     /// Whether parameter zero supplies the nominal receiver when this signature is materialised.
@@ -145,16 +146,30 @@ pub(crate) struct ConstFunctionArtefact {
     pub(super) visibility: StableFileVisibility,
     pub(super) constants: Box<[StableLocalConstant]>,
     pub(super) aliases: Box<[StableLocalAlias]>,
-    /// Direct resolved calls, with a stable origin when the callee belongs to another provider.
-    pub(super) callees: Box<[(PathId, Option<OriginFunctionId>)]>,
+    pub(super) callees: Box<[StableConstCallee]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
         FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint>,
 }
 
+/// Local callees retain their source on their own row. Foreign calls keep the projection
+/// binding, not the source file of the provider body behind that binding.
+#[derive(Clone)]
+pub(super) struct StableConstCallee {
+    pub(super) local_path: PathId,
+    pub(super) imported: Option<StableImportedConstCallee>,
+}
+
+#[derive(Clone)]
+pub(super) struct StableImportedConstCallee {
+    pub(super) origin: OriginFunctionId,
+    pub(super) receiver_binding: Option<PathId>,
+}
+
 impl ConstFunctionArtefact {
     pub(super) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         self.function_path = remap.get(self.function_path);
+        self.source_file = remap.get(self.source_file);
         self.body.remap_path_ids(remap);
         self.visibility.remap_path_ids(remap);
         for constant in &mut self.constants {
@@ -163,8 +178,11 @@ impl ConstFunctionArtefact {
         for alias in &mut self.aliases {
             alias.local_path = remap.get(alias.local_path);
         }
-        for (path, _) in &mut self.callees {
-            *path = remap.get(*path);
+        for callee in &mut self.callees {
+            callee.local_path = remap.get(callee.local_path);
+            if let Some(imported) = &mut callee.imported {
+                imported.receiver_binding = imported.receiver_binding.map(|path| remap.get(path));
+            }
         }
         for nominal in &mut self.nominals {
             nominal.remap_path_ids(remap);
@@ -196,13 +214,15 @@ impl GenericTemplateArtefact {
         self.visibility.remap_path_ids(remap);
         for method in &mut self.receiver_methods {
             method.local_path = remap.get(method.local_path);
+            method.source_file = remap.get(method.source_file);
             method.receiver.remap_path_ids(remap);
         }
         for declaration in &mut self.declarations {
             declaration.remap_path_ids(remap);
         }
-        for (path, _) in &mut self.const_callable_rows {
-            *path = remap.get(*path);
+        for callable in &mut self.const_callable_rows {
+            callable.local_path = remap.get(callable.local_path);
+            callable.source_file = remap.get(callable.source_file);
         }
         for path in &mut self.local_declarations {
             *path = remap.get(*path);

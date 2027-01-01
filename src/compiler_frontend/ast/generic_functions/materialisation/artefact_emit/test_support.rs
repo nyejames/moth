@@ -125,6 +125,7 @@ impl ModuleMaterialisationContext {
                 origin,
                 author: None,
                 function_path: PathId::ROOT,
+                source_file: PathId::ROOT,
                 preparation_order: 0,
                 has_receiver: false,
                 body: empty_body_for_test(&frozen_identity_handle),

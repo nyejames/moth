@@ -30,7 +30,9 @@ pub(in crate::compiler_frontend::ast) use builder::AstModuleEnvironmentBuilder;
 pub(crate) use builder::DeclarationPassLanes;
 pub(in crate::compiler_frontend::ast) use declaration_table::ResolvedConstantSet;
 pub(crate) use declaration_table::TopLevelDeclarationTable;
-pub(in crate::compiler_frontend::ast) use input::{AstEnvironmentInput, RetainedConstCallables};
+pub(in crate::compiler_frontend::ast) use input::{
+    AstEnvironmentInput, RetainedConstCallable, RetainedConstCallables,
+};
 pub(in crate::compiler_frontend::ast) use lookups::{
     AstModuleEnvironment, AstModuleLookups, PreparedConstFunctionBodies, constructor_field,
 };

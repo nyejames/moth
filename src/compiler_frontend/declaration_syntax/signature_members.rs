@@ -48,6 +48,14 @@ use crate::compiler_frontend::utilities::token_scan::{
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 
+/// A non-identifier path segment separates a receiver method from every other declaration.
+///
+/// WHAT: a method's path is `<file>/<receiver spelling>/::this/<method>`.
+/// WHY: no authored name can spell this segment, so a method cannot share a path with a function,
+///      field or nested type. It follows the receiver because that spelling varies in length:
+///      `types.Point` must not meet a method called `Point` on `types`.
+pub(crate) const RECEIVER_METHOD_NAMESPACE: &str = "::this";
+
 /// Two-lane result for signature member/parameter parsing.
 ///
 /// WHAT: keeps parameter and member shell parsing on one small error boundary while
@@ -588,6 +596,9 @@ pub(crate) fn misplaced_constraint(
 
 /// Parse a named callable head from `{constraints, parameters -> returns:`.
 ///
+/// A leading `this` moves the callable into its receiver's method namespace. Every parameter path
+/// is a child of the settled callable path.
+///
 /// ENTRY INVARIANT: the stream is positioned on the opening `{`.
 /// EXIT INVARIANT: the stream is positioned immediately after the body separator `:`.
 pub(crate) fn parse_function_signature_syntax_with_evaluation(
@@ -637,6 +648,38 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
     })
 }
 
+/// The authored receiver spelling, without generic arguments.
+///
+/// Arguments never distinguish methods, and a receiver with no nominal head is rejected by AST.
+fn receiver_spelling(receiver: &ParsedTypeRef) -> &[StringId] {
+    match receiver {
+        ParsedTypeRef::Named { name, .. } => std::slice::from_ref(name),
+        ParsedTypeRef::Qualified { path, .. } => path,
+        ParsedTypeRef::Applied { base, .. } => receiver_spelling(base),
+        _ => &[],
+    }
+}
+
+/// Move a callable's `<file>/<name>` path into its receiver's method namespace.
+///
+/// This is provisional module-local identity. One spelling has one binding per file, so equal paths
+/// are duplicates, but AST still decides uniqueness across aliases and files.
+fn receiver_method_path(
+    function_path: PathId,
+    receiver: &ParsedTypeRef,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Option<PathId> {
+    let method_name = path_fork.component(function_path)?;
+    let mut path = path_fork.parent(function_path)?;
+    for component in receiver_spelling(receiver) {
+        path = path_fork.try_intern_child(path, *component)?;
+    }
+    let namespace = string_table.intern(RECEIVER_METHOD_NAMESPACE);
+    let path = path_fork.try_intern_child(path, namespace)?;
+    path_fork.try_intern_child(path, method_name)
+}
+
 /// Side outputs shared by a declaration's whole member tree, including nested callbacks.
 pub(super) struct SignatureMemberParseOutputs<'a> {
     pub(super) path_fork: &'a mut PathInternerFork,
@@ -651,7 +694,7 @@ pub(super) fn parse_signature_members_syntax(
     string_table: &mut StringTable,
     outputs: &mut SignatureMemberParseOutputs<'_>,
     member_context: SignatureMemberContext,
-    owner_path: PathId,
+    mut owner_path: PathId,
     callback_depth: u8,
 ) -> SignatureMemberParseResult<Vec<SignatureMemberSyntax>> {
     let mut members = Vec::with_capacity(1);
@@ -812,17 +855,19 @@ pub(super) fn parse_signature_members_syntax(
             TokenTag::THIS if member_context == SignatureMemberContext::FunctionParameter => {
                 ensure_member_slot(expecting_member, token_stream, string_table)?;
 
+                let this_span = current_source_span(token_stream);
+                let path_capacity = || {
+                    HeaderParseFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
+                        CapacityResource::PathNodes,
+                        this_span,
+                    ))
+                };
                 let this_id = string_table.intern("this");
                 let this_path = outputs
                     .path_fork
                     .try_intern_child(owner_path, this_id)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::HeaderParsing,
-                            "path table exhausted while interning a signature member path",
-                        )
-                    })?;
-                let member = parse_signature_member_syntax(
+                    .ok_or_else(path_capacity)?;
+                let mut member = parse_signature_member_syntax(
                     token_stream,
                     this_path,
                     string_table,
@@ -831,6 +876,24 @@ pub(super) fn parse_signature_members_syntax(
                     member_context,
                     callback_depth,
                 )?;
+
+                // The receiver type names the namespace, so the path settles once it is parsed
+                // and before any later parameter path exists.
+                if members.is_empty()
+                    && let Some(SignatureMemberSyntax {
+                        id,
+                        kind: SignatureMemberKind::DeclaredType(receiver),
+                        ..
+                    }) = &mut member
+                {
+                    owner_path =
+                        receiver_method_path(owner_path, receiver, string_table, outputs.path_fork)
+                            .ok_or_else(path_capacity)?;
+                    *id = outputs
+                        .path_fork
+                        .try_intern_child(owner_path, this_id)
+                        .ok_or_else(path_capacity)?;
+                }
 
                 members.extend(member);
                 expecting_member = false;

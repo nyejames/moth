@@ -238,6 +238,13 @@ fn register_header_symbol(
 ) {
     match &header.kind {
         HeaderKind::Function { signature, .. } => {
+            // A method is reached through its receiver, so it enters no name or import table.
+            if is_receiver_method_candidate(signature, string_table, &*path_fork) {
+                module_symbols
+                    .receiver_method_paths
+                    .insert(header.declaration_path);
+                return;
+            }
             register_declared_symbol(
                 module_symbols,
                 &header.declaration_path,
@@ -245,11 +252,6 @@ fn register_header_symbol(
                 is_dependency_bindable_for_symbol_collection(header),
                 path_fork,
             );
-            if is_receiver_method_candidate(signature, string_table, &*path_fork) {
-                module_symbols
-                    .receiver_method_paths
-                    .insert(header.declaration_path);
-            }
         }
 
         HeaderKind::Custom {

@@ -12,11 +12,11 @@ use super::semantic_closure::{
 use super::sidecar_build::bootstrap_call_summary_from_signature;
 use super::stable_types::{
     ConstFunctionArtefact, GenericTemplateArtefact, MaterialisationNominalSource,
-    StableCallableBinding, StableConversionProbe, StableDeclarationBinding,
+    StableCallableBinding, StableConstCallee, StableConversionProbe, StableDeclarationBinding,
     StableFunctionParameter, StableFunctionReturnContract, StableFunctionSignature,
     StableFunctionTarget, StableGenericCallableContract, StableGenericParameter,
-    StableNominalBinding, StableParameterType, StableReceiverKey, StableReceiverMethod,
-    StableReturns,
+    StableImportedConstCallee, StableNominalBinding, StableParameterType, StableReceiverKey,
+    StableReceiverMethod, StableReturns,
 };
 use super::visibility::{
     StableExternalSymbol, StableFileVisibility, StableNamespaceBinding, StableVisibleDeclaration,
@@ -26,7 +26,9 @@ use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstExecutionMeter, ConstValueId, ConstValueStore,
 };
-use crate::compiler_frontend::ast::module_ast::environment::AstModuleLookups;
+use crate::compiler_frontend::ast::module_ast::environment::{
+    AstModuleLookups, RetainedConstCallable,
+};
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     ConstFunctionExecutables, Stage0ResolutionFacts,
 };
@@ -99,6 +101,7 @@ pub(crate) struct ModuleMaterialisationCapture {
     /// Flattened declarations keep their own author, not the enclosing executable's.
     synthetic_origins: Option<Arc<SourceModuleOriginTable>>,
     source_roles_by_path: FxHashMap<PathId, (ModuleRootRole, Option<SourceId>)>,
+    source_files_by_declaration: FxHashMap<PathId, PathId>,
     pub(crate) public_source_trait_origins:
         Arc<FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTraitId>>,
     pub(crate) stage0_resolution_facts: Option<Arc<Stage0ResolutionFacts>>,
@@ -178,7 +181,12 @@ pub(super) struct ConversionProbeSurface {
     pub(super) parent: Option<Rc<ConversionProbeSurface>>,
 }
 
-pub(super) enum ProbeCallable {
+pub(super) struct ProbeCallable {
+    pub(super) source_file: PathId,
+    pub(super) target: ProbeCallableTarget,
+}
+
+pub(super) enum ProbeCallableTarget {
     Concrete {
         path: PathId,
         signature: Arc<StableFunctionSignature>,
@@ -194,6 +202,7 @@ pub(crate) struct ModuleMaterialisationPreparedBuilder {
 /// Declaring-module facts captured together before AST finalisation releases its local owners.
 pub(crate) struct ModuleMaterialisationEnvironmentInput<'a> {
     pub(crate) lookups: &'a AstModuleLookups,
+    pub(crate) source_files_by_declaration: FxHashMap<PathId, PathId>,
     pub(crate) type_environment: &'a TypeEnvironment,
     pub(crate) public_trait_paths: FxHashSet<PathId>,
     pub(crate) synthetic_origins: Option<Arc<SourceModuleOriginTable>>,
@@ -875,24 +884,27 @@ impl ModuleMaterialisationCapture {
                 continue;
             };
             let path = method.function_path;
-            let callable = if let Ok(index) =
+            let target = if let Ok(index) =
                 generic_callable_contracts.binary_search_by_key(&path, |row| row.function_path)
             {
-                ProbeCallable::Generic(index)
+                ProbeCallableTarget::Generic(index)
             } else if let Ok(index) =
                 callable_contracts.binary_search_by_key(&path, |row| row.local_path)
             {
-                ProbeCallable::Concrete {
+                ProbeCallableTarget::Concrete {
                     path,
                     signature: Arc::clone(&callable_contracts[index].signature),
                 }
             } else {
                 continue;
             };
-            probe_methods
-                .entry(identity.clone())
-                .or_default()
-                .insert(*name, callable);
+            probe_methods.entry(identity.clone()).or_default().insert(
+                *name,
+                ProbeCallable {
+                    source_file: method.source_file,
+                    target,
+                },
+            );
         }
         let type_environment = Rc::new(self.type_environment);
         let generic_callable_contracts = Rc::from(generic_callable_contracts);
@@ -995,7 +1007,7 @@ impl ModuleMaterialisationCapture {
             return Ok(None);
         }
         let body = &self.const_function_bodies_by_path[&function_path];
-        let source_file = path_fork.parent(function_path).unwrap_or(PathId::ROOT);
+        let source_file = self.authored_callable_source(function_path)?;
         let capture_string_table =
             body.capture_string_table(self.donor_identity().strings().as_ref());
         let StableBodyNames {
@@ -1031,21 +1043,43 @@ impl ModuleMaterialisationCapture {
         // Declaration-time calls have already folded out of the executable. They are
         // materialisation dependencies, not additional executable recursion edges.
         let mut seen = FxHashSet::default();
-        let callees = executable.callees.iter().chain(&executable.declaration_callees)
-            .filter(|path| seen.insert(**path))
-            .map(|path| {
-            if self.const_function_bodies_by_path.contains_key(path) {
-                return Ok((*path, None));
+        let mut callees = Vec::new();
+        for &local_path in executable
+            .callees
+            .iter()
+            .chain(&executable.declaration_callees)
+        {
+            if !seen.insert(local_path) {
+                continue;
             }
-            let origin = self.receiver_methods.by_function_path.get(path)
-                .and_then(|method| method.imported_origin.as_ref())
-                .or_else(|| match self.binding_environment.imported_declarations_by_local_path.get(path) {
-                    Some(OriginDeclarationId::Function(origin)) => Some(origin),
-                    _ => None,
-                }).ok_or_else(|| InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
-                    format!("Resolved const callee {path:?} has neither a local body nor an imported origin")))?;
-            Ok((*path, Some(origin.clone())))
-        }).collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
+            let imported = if self.const_function_bodies_by_path.contains_key(&local_path) {
+                None
+            } else {
+                let receiver = self.receiver_methods.by_function_path.get(&local_path);
+                let origin = receiver
+                    .and_then(|method| method.imported_origin.as_ref())
+                    .or_else(|| {
+                        match self.binding_environment.imported_declarations_by_local_path.get(&local_path) {
+                            Some(OriginDeclarationId::Function(origin)) => Some(origin),
+                            _ => None,
+                        }
+                    })
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::GenericMaterialisation,
+                            format!("Resolved const callee {local_path:?} has neither a local body nor an imported origin"),
+                        )
+                    })?;
+                Some(StableImportedConstCallee {
+                    origin: origin.clone(),
+                    receiver_binding: receiver.map(|method| method.source_file),
+                })
+            };
+            callees.push(StableConstCallee {
+                local_path,
+                imported,
+            });
+        }
         let constants =
             self.stable_selected_constants(const_values, &selected_paths, resources, path_fork)?;
         let aliases = self.stable_selected_aliases(&selected_paths)?;
@@ -1083,12 +1117,19 @@ impl ModuleMaterialisationCapture {
             },
             &content_value_at_path,
         )?;
+        let author = self
+            .module_origin
+            .as_ref()
+            .map(|origin| {
+                self.callable_surface_origin(origin, source_file)
+                    .map(Arc::new)
+            })
+            .transpose()?;
         Ok(Some(ConstFunctionArtefact {
             origin: None,
-            author: self.module_origin.as_ref().map(|origin| {
-                Arc::new(self.surface_origin_for_path(origin, &function_path, path_fork))
-            }),
+            author,
             function_path,
+            source_file,
             preparation_order: executable.preparation_order,
             has_receiver: resolved.receiver.is_some(),
             body,
@@ -1096,7 +1137,7 @@ impl ModuleMaterialisationCapture {
             visibility,
             constants,
             aliases,
-            callees,
+            callees: callees.into_boxed_slice(),
             nominals,
             nominal_blueprints,
         }))
@@ -1346,9 +1387,13 @@ impl ModuleMaterialisationCapture {
                 InfrastructureFailure::internal(CompilerStage::GenericMaterialisation,
                     format!("Declaring template selected const callable {path:?} without a retained body"))
             })?;
-            const_callable_rows.push((*path, index));
+            const_callable_rows.push(RetainedConstCallable {
+                local_path: *path,
+                source_file: const_rows[index].source_file,
+                row_index: index,
+            });
         }
-        const_callable_rows.sort_unstable();
+        const_callable_rows.sort_unstable_by_key(|callable| callable.local_path);
         let callable_paths = selected_paths
             .iter()
             .copied()
@@ -2173,13 +2218,17 @@ impl ModuleMaterialisationCapture {
             // Locally authored const bodies retain their own exact closure rows.
             return Ok(None);
         };
-        let value_carried = method.is_some_and(|method| {
-            method.value_carried
-                && path_fork.component(local_path).is_some_and(|name| {
-                    self.receiver_methods
-                        .allows_method_from(method, name, Some(source_file))
-                })
-        });
+        let method = method.ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Selected receiver method has no catalogue entry for its source",
+            )
+        })?;
+        let value_carried = method.value_carried
+            && path_fork.component(local_path).is_some_and(|name| {
+                self.receiver_methods
+                    .allows_method_from(method, name, Some(source_file))
+            });
         let resolved = self
             .resolved_function_signatures_by_path
             .get(&local_path)
@@ -2213,6 +2262,7 @@ impl ModuleMaterialisationCapture {
             evaluation: resolved.evaluation,
             value_carried,
             local_path,
+            source_file: method.source_file,
             target,
             receiver,
             signature: self.stable_function_signature(
@@ -2278,6 +2328,7 @@ impl ModuleMaterialisationCapture {
                 GeneratedDeclarationIdentity::ModulePrivate(self.private_executable_identity(
                     module_origin,
                     &path,
+                    self.generic_function_templates_by_path[&path].source_file,
                     resolved,
                     ModulePrivateExecutableCategory::GenericFunction,
                     path_fork,
@@ -2402,6 +2453,7 @@ impl ModuleMaterialisationCapture {
                 let identity = self.private_executable_identity(
                     module_origin,
                     &path,
+                    self.authored_callable_source(path)?,
                     &resolved,
                     category,
                     path_fork,
@@ -2672,10 +2724,8 @@ impl ModuleMaterialisationCapture {
         Ok(())
     }
 
-    /// The declaring source surface origin for one declaration path.
-    ///
-    /// WHAT: a declaration path's parent is its source file. A reached child in a flattened
-    ///       compilation must use the same structural owner as its nominal blueprints.
+    /// Keep the nominal and trait origin policy, including module fallback for a missing role.
+    /// Hidden nominal descendants inherit their root's identity instead of using this lookup.
     fn surface_origin_for_path(
         &self,
         module_origin: &StableModuleOriginIdentity,
@@ -2685,32 +2735,69 @@ impl ModuleMaterialisationCapture {
         let source_path = path_fork
             .try_parent(*declaration_path)
             .unwrap_or(PathId::ROOT);
-        let Some(&(role, source)) = self.source_roles_by_path.get(&source_path) else {
-            return module_origin.clone();
-        };
+        self.surface_origin_for_source(module_origin, source_path)
+            .unwrap_or_else(|| module_origin.clone())
+    }
+
+    fn authored_callable_source(
+        &self,
+        function_path: PathId,
+    ) -> Result<PathId, InfrastructureFailure> {
+        self.source_files_by_declaration
+            .get(&function_path)
+            .copied()
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    format!("Local callable {function_path:?} has no recorded source file"),
+                )
+            })
+    }
+
+    fn callable_surface_origin(
+        &self,
+        module_origin: &StableModuleOriginIdentity,
+        source_file: PathId,
+    ) -> Result<StableModuleOriginIdentity, InfrastructureFailure> {
+        self.surface_origin_for_source(module_origin, source_file)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    format!("Local callable source {source_file:?} has no recorded surface role"),
+                )
+            })
+    }
+
+    fn surface_origin_for_source(
+        &self,
+        module_origin: &StableModuleOriginIdentity,
+        source_file: PathId,
+    ) -> Option<StableModuleOriginIdentity> {
+        let &(role, source) = self.source_roles_by_path.get(&source_file)?;
         if let (Some(origins), Some(source)) = (&self.synthetic_origins, source) {
             let origin = origins
                 .origin_for(source)
                 .expect("prepared source belongs to the synthetic source table")
                 .expect("each synthetic source has an origin");
-            return origin.with_role(role);
+            return Some(origin.with_role(role));
         }
-        module_origin.with_role(role)
+        Some(module_origin.with_role(role))
     }
 
     fn private_executable_identity(
         &self,
         module_origin: &crate::compiler_frontend::semantic_identity::StableModuleOriginIdentity,
         path: &PathId,
+        source_file: PathId,
         resolved: &ResolvedFunctionSignature,
         category: ModulePrivateExecutableCategory,
         path_fork: &PathInternerFork,
     ) -> Result<ModulePrivateExecutableIdentity, InfrastructureFailure> {
-        let paths = path_fork;
+        let origin = self.callable_surface_origin(module_origin, source_file)?;
+        let mut scratch = Vec::new();
         let receiver_path = match resolved.receiver.as_ref() {
             Some(ReceiverKey::Custom(receiver)) => {
-                let mut scratch = Vec::new();
-                Some(paths.render_portable(*receiver, &self.string_table, &mut scratch))
+                Some(path_fork.render_portable(*receiver, &self.string_table, &mut scratch))
             }
             Some(ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_)) => {
                 return Err(InfrastructureFailure::internal(
@@ -2720,7 +2807,7 @@ impl ModuleMaterialisationCapture {
             }
             None => None,
         };
-        let name = paths
+        let name = path_fork
             .component(*path)
             .map(|name| self.string_table.resolve(name).to_owned())
             .ok_or_else(|| {
@@ -2729,14 +2816,11 @@ impl ModuleMaterialisationCapture {
                     "Module-private executable path has no defining name",
                 )
             })?;
-        let declaring_source = {
-            let parent = paths.try_parent(*path).unwrap_or(PathId::ROOT);
-            let mut scratch = Vec::new();
-            paths.render_portable(parent, &self.string_table, &mut scratch)
-        };
+        let declaring_source =
+            path_fork.render_portable(source_file, &self.string_table, &mut scratch);
 
         Ok(ModulePrivateExecutableIdentity::new(
-            self.surface_origin_for_path(module_origin, path, path_fork),
+            origin,
             declaring_source,
             category,
             name,
@@ -2747,6 +2831,7 @@ impl ModuleMaterialisationCapture {
     fn from_environment(input: ModuleMaterialisationEnvironmentInput<'_>) -> Self {
         let ModuleMaterialisationEnvironmentInput {
             lookups,
+            source_files_by_declaration,
             type_environment,
             public_trait_paths,
             module_origin,
@@ -2781,6 +2866,7 @@ impl ModuleMaterialisationCapture {
                     (*path, (surface, source))
                 })
                 .collect(),
+            source_files_by_declaration,
             synthetic_origins,
             public_source_trait_origins,
             stage0_resolution_facts,

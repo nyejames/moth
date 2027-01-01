@@ -19,7 +19,7 @@ pub(crate) fn diagnostic_place_name(
         DiagnosticPlace::Local(name) => {
             format!("`{}`", context.string_table.resolve(*name))
         }
-        DiagnosticPlace::Path(path) => format!("`{}`", context.render_path(*path)),
+        DiagnosticPlace::Path(path) => format!("`{}`", context.render_declaration_path(*path)),
         DiagnosticPlace::Unknown => "this value".to_string(),
     }
 }

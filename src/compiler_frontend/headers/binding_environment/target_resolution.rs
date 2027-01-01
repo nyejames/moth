@@ -14,6 +14,7 @@ use crate::compiler_frontend::external_packages::{
     ExternalPackageId, ExternalPackageRegistry, ExternalSymbolId,
 };
 use crate::compiler_frontend::headers::binding_environment::diagnostics;
+use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -27,6 +28,11 @@ pub(crate) enum ResolvedDependencyTarget {
     Source {
         symbol_path: PathId,
         access: SourceDependencyAccess,
+    },
+    /// The requested file declares the name only as a receiver method, which is never bindable.
+    /// Callers report a boundary the path crosses before they reject the method.
+    ReceiverMethod {
+        method_path: PathId,
     },
     External {
         symbol_id: ExternalSymbolId,
@@ -50,8 +56,7 @@ pub(crate) enum SourceDependencyAccess {
 pub(crate) struct DependencyTargetResolutionInput<'a> {
     pub(crate) dependency_path: &'a PathId,
     pub(crate) span: Option<SourceSpan>,
-    pub(crate) module_file_paths: &'a FxHashSet<PathId>,
-    pub(crate) dependency_bindable_symbol_paths: &'a FxHashSet<PathId>,
+    pub(crate) module_symbols: &'a ModuleSymbols,
     pub(crate) external_package_registry: &'a ExternalPackageRegistry,
     pub(crate) string_table: &'a mut StringTable,
     pub(crate) path_fork: &'a PathInternerFork,
@@ -123,10 +128,17 @@ pub(crate) fn resolve_external_package_symbol(
 pub(crate) fn resolve_dependency_target(
     input: DependencyTargetResolutionInput<'_>,
 ) -> Result<ResolvedDependencyTarget, DiagnosticDraft> {
+    if let Some(method_path) = resolve_receiver_method_target(&input)? {
+        return Ok(ResolvedDependencyTarget::ReceiverMethod { method_path });
+    }
+
+    let module_file_paths = &input.module_symbols.module_file_paths;
+    let bindable_symbol_paths = &input.module_symbols.dependency_bindable_source_symbol_paths;
+
     // Resolve as a source symbol dependency first.
     match resolve_dependency_target_path(
         input.dependency_path,
-        input.dependency_bindable_symbol_paths,
+        bindable_symbol_paths,
         input.string_table,
         input.path_fork,
     ) {
@@ -143,7 +155,7 @@ pub(crate) fn resolve_dependency_target(
             // try appending the path's last component to the file path as the symbol name.
             if let DependencyPathMatch::Resolved(file_path) = resolve_dependency_target_path(
                 input.dependency_path,
-                input.module_file_paths,
+                module_file_paths,
                 input.string_table,
                 input.path_fork,
             ) && let Some(inferred_name) = input.path_fork.component(*input.dependency_path)
@@ -151,7 +163,7 @@ pub(crate) fn resolve_dependency_target(
                 match resolve_inferred_dependency_target(
                     file_path,
                     inferred_name,
-                    input.dependency_bindable_symbol_paths,
+                    bindable_symbol_paths,
                     input.path_fork,
                 ) {
                     DependencyPathMatch::Resolved(symbol_path) => {
@@ -167,8 +179,16 @@ pub(crate) fn resolve_dependency_target(
                         ));
                     }
                     DependencyPathMatch::Missing => {
-                        // The file exists but the inferred symbol does not.
-                        // Fall through to standard error handling.
+                        // The file exists but the inferred symbol does not. Fall through to
+                        // standard error handling unless the file has a method of that name.
+                        if let Some(method_path) = receiver_method_in_file(
+                            input.module_symbols,
+                            file_path,
+                            inferred_name,
+                            input.path_fork,
+                        ) {
+                            return Ok(ResolvedDependencyTarget::ReceiverMethod { method_path });
+                        }
                     }
                 }
             }
@@ -209,7 +229,7 @@ pub(crate) fn resolve_dependency_target(
             if let DependencyPathMatch::Resolved(_) | DependencyPathMatch::Ambiguous =
                 resolve_dependency_target_path(
                     input.dependency_path,
-                    input.module_file_paths,
+                    module_file_paths,
                     input.string_table,
                     input.path_fork,
                 )
@@ -225,6 +245,88 @@ pub(crate) fn resolve_dependency_target(
                 input.span,
             ))
         }
+    }
+}
+
+/// Every receiver method with this name, paired with its declaring file.
+fn receiver_methods_named<'a>(
+    symbols: &'a ModuleSymbols,
+    name: StringId,
+    path_fork: &'a PathInternerFork,
+) -> impl Iterator<Item = (PathId, PathId)> + 'a {
+    symbols
+        .receiver_method_paths
+        .iter()
+        .filter(move |method| path_fork.component(**method) == Some(name))
+        .filter_map(move |method| {
+            let file = symbols.canonical_source_by_symbol_path.get(method)?;
+            Some((*method, *file))
+        })
+}
+
+/// The first-interned method with this name in one file, so a diagnostic site is deterministic.
+fn receiver_method_in_file(
+    symbols: &ModuleSymbols,
+    file: PathId,
+    name: StringId,
+    path_fork: &PathInternerFork,
+) -> Option<PathId> {
+    receiver_methods_named(symbols, name, path_fork)
+        .filter(|(_, declaring_file)| *declaring_file == file)
+        .map(|(method, _)| method)
+        .min()
+}
+
+/// Find the method named by a path whose file declares that name only as a receiver method.
+///
+/// WHAT: picks the file among every file declaring that name, as a method or otherwise. An
+///       ordinary declaration in the chosen file wins.
+/// WHY: methods travel with their receiver type and are never import candidates. Matching only
+///      ordinary declarations would let `@helper tick` skip a method in `helper.moth` and bind an
+///      unrelated `tick` from `nested/helper.moth`.
+fn resolve_receiver_method_target(
+    input: &DependencyTargetResolutionInput<'_>,
+) -> Result<Option<PathId>, DiagnosticDraft> {
+    let symbols = input.module_symbols;
+    let paths = input.path_fork;
+    let Some(name) = paths.component(*input.dependency_path) else {
+        return Ok(None);
+    };
+    let Some(requested_file) = paths
+        .parent(*input.dependency_path)
+        .filter(|file| paths.component(*file).is_some())
+    else {
+        return Ok(None);
+    };
+
+    let mut declaring_files: FxHashSet<PathId> = receiver_methods_named(symbols, name, paths)
+        .map(|(_, file)| file)
+        .collect();
+    if declaring_files.is_empty() {
+        return Ok(None);
+    }
+    let ordinary_files: FxHashSet<PathId> = symbols
+        .dependency_bindable_source_symbol_paths
+        .iter()
+        .filter(|symbol| paths.component(**symbol) == Some(name))
+        .filter_map(|symbol| paths.parent(*symbol))
+        .collect();
+    declaring_files.extend(&ordinary_files);
+
+    match resolve_dependency_target_path(
+        &requested_file,
+        &declaring_files,
+        input.string_table,
+        paths,
+    ) {
+        DependencyPathMatch::Resolved(file) if !ordinary_files.contains(&file) => {
+            Ok(receiver_method_in_file(symbols, file, name, paths))
+        }
+        DependencyPathMatch::Ambiguous => Err(diagnostics::ambiguous_dependency_target(
+            input.dependency_path,
+            input.span,
+        )),
+        DependencyPathMatch::Resolved(_) | DependencyPathMatch::Missing => Ok(None),
     }
 }
 

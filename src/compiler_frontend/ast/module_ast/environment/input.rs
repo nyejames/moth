@@ -11,11 +11,20 @@ use crate::compiler_frontend::semantic_identity::OriginFunctionId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use rustc_hash::FxHashSet;
 
+/// A generated body's local name for one const row in the same declaring context.
+#[derive(Clone)]
+pub(in crate::compiler_frontend::ast) struct RetainedConstCallable {
+    pub local_path: PathId,
+    /// In this path's own domain. The const row keeps a separately mounted copy.
+    pub source_file: PathId,
+    pub row_index: usize,
+}
+
 /// A generated body replays local const rows from its declaring context. Only
 /// methods retained as provider calls need to cross the registry boundary.
 pub(in crate::compiler_frontend::ast) struct RetainedConstCallables<'a> {
     pub context: &'a ModuleMaterialisationContext,
-    pub rows: &'a [(PathId, usize)],
+    pub rows: &'a [RetainedConstCallable],
     pub provider_methods: FxHashSet<&'a OriginFunctionId>,
 }
 

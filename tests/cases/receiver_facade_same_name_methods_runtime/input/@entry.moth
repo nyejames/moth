@@ -1,0 +1,17 @@
+@provider Left, Right
+
+SCORED = {score {This -> String}}
+
+show {item SCORED -> String:
+    return item.score()
+}
+
+left Left of I32 = Left(1)
+right Right of Bool = Right(true)
+direct_left = left.score()
+direct_right = right.score()
+bound_left = show(left)
+bound_right = show(right)
+
+$runtime
+[:direct=[direct_left]/[direct_right]|bound=[bound_left]/[bound_right]]

@@ -20,6 +20,7 @@ mod visible_names;
 
 pub(crate) use diagnostics::{
     cross_file_root_local_declaration, provider_public_surface_diagnostic,
+    receiver_method_not_importable,
 };
 
 pub(crate) use bindings::{

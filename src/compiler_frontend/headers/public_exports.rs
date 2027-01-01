@@ -25,7 +25,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
     CapacityResource, ImportPublicSurfaceType, InvalidDependencyClauseReason,
-    InvalidImportPathReason, InvalidReceiverDeclarationReason, SourceSpanCapacityResource,
+    InvalidImportPathReason, SourceSpanCapacityResource,
 };
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::{
@@ -33,8 +33,8 @@ use crate::compiler_frontend::headers::binding_environment::{
     ExternalPackageSymbolResolutionInput, ModuleBoundaryCheckInput, PublicExportLookupResult,
     PublicExportResolutionInput, PublicExportSurfaceType, ResolvedDependencyTarget,
     SourcePackageBoundaryCheckInput, check_module_boundary, check_source_package_boundary,
-    provider_public_surface_diagnostic, resolve_dependency_target, resolve_external_package_symbol,
-    resolve_public_export_boundary,
+    provider_public_surface_diagnostic, receiver_method_not_importable, resolve_dependency_target,
+    resolve_external_package_symbol, resolve_public_export_boundary,
 };
 use crate::compiler_frontend::headers::module_symbols::{
     ModuleRootBoundary, ModuleSymbols, PublicExportEntry, PublicExportTarget,
@@ -246,11 +246,6 @@ fn build_source_package_public_exports(
             if let Some(export_name) = path_fork.component(header.declaration_path)
                 && let Some(name_span) = header.name_span
             {
-                reject_source_receiver_method_export(
-                    module_symbols,
-                    &header.declaration_path,
-                    Some(name_span),
-                )?;
                 collector.insert(
                     header.export_mode.route(),
                     export_name,
@@ -334,11 +329,6 @@ fn build_source_package_public_dependencies(
                         },
                     )?;
 
-                    reject_public_export_target_if_source_receiver_method(
-                        module_symbols,
-                        &target,
-                        Some(selection.source_span),
-                    )?;
                     collector.insert(
                         dependency.export_mode.route(),
                         export_name,
@@ -419,11 +409,6 @@ fn build_module_root_public_exports_pass1(
             && let Some(export_name) = path_fork.component(header.declaration_path)
             && let Some(name_span) = header.name_span
         {
-            reject_source_receiver_method_export(
-                module_symbols,
-                &header.declaration_path,
-                Some(name_span),
-            )?;
             collectors.entry(logical).or_default().insert(
                 header.export_mode.route(),
                 export_name,
@@ -540,11 +525,6 @@ fn build_module_root_public_dependencies(
                     },
                 )?;
 
-                reject_public_export_target_if_source_receiver_method(
-                    module_symbols,
-                    &target,
-                    Some(selection.source_span),
-                )?;
                 collector.insert(
                     dependency.export_mode.route(),
                     export_name,
@@ -742,39 +722,6 @@ fn resolve_public_export_dependency_or_provider(
         path_fork,
     )
 }
-fn reject_public_export_target_if_source_receiver_method(
-    module_symbols: &ModuleSymbols,
-    target: &PublicExportTarget,
-    span: Option<SourceSpan>,
-) -> PublicExportDataResult<()> {
-    match target {
-        PublicExportTarget::SourceDeclaration { path } => {
-            reject_source_receiver_method_export(module_symbols, path, span)
-        }
-        // Provider selections are validated before their tagged target is retained. The later
-        // namespace consumer repeats the member check as an internal invariant at its binding
-        // boundary, where malformed retained state must still fail closed.
-        PublicExportTarget::ProviderSelection { .. } => Ok(()),
-        PublicExportTarget::External(_) => Ok(()),
-    }
-}
-
-fn reject_source_receiver_method_export(
-    module_symbols: &ModuleSymbols,
-    method_path: &PathId,
-    span: Option<SourceSpan>,
-) -> PublicExportDataResult<()> {
-    if module_symbols.receiver_method_paths.contains(method_path) {
-        return Err(HeaderParseFailure::Diagnostic(
-            generics_traits_api::invalid_receiver_declaration(
-                InvalidReceiverDeclarationReason::ReceiverMethodImportOrExportNotAllowed,
-                span,
-            ),
-        ));
-    }
-
-    Ok(())
-}
 
 // --------------------------
 //  Public dependency resolution
@@ -927,55 +874,60 @@ fn resolve_public_export_dependency(
     let target = resolve_dependency_target(DependencyTargetResolutionInput {
         dependency_path: &source_path,
         span: Some(selection.source_span),
-        module_file_paths: &module_symbols.module_file_paths,
-        dependency_bindable_symbol_paths: &module_symbols.dependency_bindable_source_symbol_paths,
+        module_symbols,
         external_package_registry,
         string_table,
         path_fork: &*path_fork,
     })?;
-    match target {
-        ResolvedDependencyTarget::Source { symbol_path, .. } => {
-            if let Some(target_file) = module_symbols
-                .canonical_source_by_symbol_path
-                .get(&symbol_path)
-            {
-                if let Some(diagnostic) =
-                    crate::compiler_frontend::headers::binding_environment::cross_file_root_local_declaration(
-                        module_symbols,
-                        root_file,
-                        target_file,
-                        &symbol_path,
-                        Some(selection.source_span),
-                    )
-                {
-                    return Err(HeaderParseFailure::Diagnostic(diagnostic));
-                }
-
-                check_source_package_boundary(SourcePackageBoundaryCheckInput {
-                    consumer_file: root_file,
-                    target_file,
-                    requested_path: &selected_path,
-                    span: Some(selection.source_span),
-                    file_package_membership: &module_symbols.file_package_membership,
-                    source_package_root_files: &module_symbols.source_package_root_files,
-                    string_table,
-                })?;
-                check_module_boundary(ModuleBoundaryCheckInput {
-                    consumer_file: root_file,
-                    target_file,
-                    symbol_path: &symbol_path,
-                    span: Some(selection.source_span),
-                    file_module_membership: &module_symbols.file_module_membership,
-                    module_root_public_exports: &module_symbols.module_root_public_exports,
-                })?;
-            }
-
-            Ok(PublicExportTarget::SourceDeclaration { path: symbol_path })
-        }
+    let (symbol_path, is_method) = match target {
+        ResolvedDependencyTarget::Source { symbol_path, .. } => (symbol_path, false),
+        ResolvedDependencyTarget::ReceiverMethod { method_path } => (method_path, true),
         ResolvedDependencyTarget::External { symbol_id } => {
-            Ok(PublicExportTarget::External(symbol_id))
+            return Ok(PublicExportTarget::External(symbol_id));
         }
+    };
+
+    if let Some(target_file) = module_symbols
+        .canonical_source_by_symbol_path
+        .get(&symbol_path)
+    {
+        if let Some(diagnostic) =
+            crate::compiler_frontend::headers::binding_environment::cross_file_root_local_declaration(
+                module_symbols,
+                root_file,
+                target_file,
+                &symbol_path,
+                Some(selection.source_span),
+            )
+        {
+            return Err(HeaderParseFailure::Diagnostic(diagnostic));
+        }
+
+        check_source_package_boundary(SourcePackageBoundaryCheckInput {
+            consumer_file: root_file,
+            target_file,
+            requested_path: &selected_path,
+            span: Some(selection.source_span),
+            file_package_membership: &module_symbols.file_package_membership,
+            source_package_root_files: &module_symbols.source_package_root_files,
+            string_table,
+        })?;
+        check_module_boundary(ModuleBoundaryCheckInput {
+            consumer_file: root_file,
+            target_file,
+            symbol_path: &symbol_path,
+            span: Some(selection.source_span),
+            file_module_membership: &module_symbols.file_module_membership,
+            module_root_public_exports: &module_symbols.module_root_public_exports,
+        })?;
     }
+
+    if is_method {
+        return Err(HeaderParseFailure::Diagnostic(
+            receiver_method_not_importable(Some(selection.source_span)),
+        ));
+    }
+    Ok(PublicExportTarget::SourceDeclaration { path: symbol_path })
 }
 
 // --------------------------

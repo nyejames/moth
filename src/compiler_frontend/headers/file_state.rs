@@ -18,6 +18,7 @@ use crate::compiler_frontend::headers::types::{
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::PreparedEntryRun;
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
@@ -38,6 +39,8 @@ pub(super) struct HeaderFileParseState {
     pub(super) headers: Vec<Header>,
     pub(super) pending_defaults: Vec<(usize, Vec<PendingSignatureDefault>)>,
     pub(super) encountered_symbols: HashMap<StringId, SourceSpan>,
+    /// Receiver methods by declaration path. They reserve no ordinary name.
+    pub(super) receiver_method_spans: FxHashMap<PathId, SourceSpan>,
     /// Statement heads already seen in the implicit root `start` body.
     ///
     /// WHAT: every top-level executable statement head keeps its token run under one header.
@@ -80,6 +83,7 @@ impl HeaderFileParseState {
             encountered_symbols: HashMap::with_capacity(
                 MINIMUM_LIKELY_DECLARATIONS + (token_count / TOKEN_TO_DECLARATION_RATIO),
             ),
+            receiver_method_spans: FxHashMap::default(),
             start_body_symbols: HashSet::new(),
             start_body_binding_spans: FxHashMap::default(),
             start_body_ranges: Vec::new(),

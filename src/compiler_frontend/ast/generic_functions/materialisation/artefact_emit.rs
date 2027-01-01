@@ -1028,12 +1028,12 @@ impl GenericTemplateArtefact {
             }
         }
 
-        for (path, _) in &self.const_callable_rows {
+        for callable in &self.const_callable_rows {
             let lookups = Rc::get_mut(&mut environment.lookups)
                 .expect("AST environment lookups are uniquely owned before materialisation");
             let resolved = lookups
                 .resolved_function_signatures_by_path
-                .get(path)
+                .get(&callable.local_path)
                 .cloned()
                 .ok_or_else(|| {
                     InfrastructureFailure::internal(
@@ -1048,7 +1048,8 @@ impl GenericTemplateArtefact {
                 materialised_receiver_key(&resolved.signature, &environment.type_environment)?;
             register_materialised_receiver_method(
                 lookups,
-                *path,
+                callable.local_path,
+                callable.source_file,
                 receiver,
                 resolved.signature,
                 path_fork,
@@ -1166,6 +1167,7 @@ impl GenericTemplateArtefact {
                 register_materialised_receiver_method(
                     lookups,
                     method_path,
+                    method.source_file,
                     receiver,
                     signature.clone(),
                     path_fork,
@@ -1432,6 +1434,7 @@ impl GenericTemplateArtefact {
                     register_materialised_receiver_method(
                         lookups,
                         nested_path,
+                        source_file,
                         receiver,
                         signature.clone(),
                         path_fork,
@@ -1651,9 +1654,14 @@ pub(super) fn materialised_receiver_key(
 /// Installs a materialised receiver method so generic bodies can dispatch it by function path.
 ///
 /// Only a method from the declaring body's value-carried surface also participates in lookup.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the catalogue needs the independently rebased declaration and source paths"
+)]
 fn register_materialised_receiver_method(
     lookups: &mut AstModuleLookups,
     function_path: PathId,
+    source_file: PathId,
     receiver: ReceiverKey,
     signature: FunctionSignature,
     path_fork: &crate::compiler_frontend::symbols::path_interner::PathInternerFork,
@@ -1671,7 +1679,7 @@ fn register_materialised_receiver_method(
         evaluation,
         imported_origin: None,
         receiver,
-        source_file: path_fork.parent(function_path).unwrap_or(PathId::ROOT),
+        source_file,
         declaration_span: None,
         receiver_mutable: signature
             .parameters

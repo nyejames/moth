@@ -244,9 +244,9 @@ fn reachable_const_row_indices(
         let mut changed = false;
         for row in rows {
             if reachable_paths.contains(&row.function_path) {
-                for (path, origin) in &row.callees {
-                    if origin.is_none() {
-                        changed |= reachable_paths.insert(*path);
+                for callee in &row.callees {
+                    if callee.imported.is_none() {
+                        changed |= reachable_paths.insert(callee.local_path);
                     }
                 }
             }
@@ -532,6 +532,7 @@ struct MaterialisedConstRow<'rows> {
 /// One registered provider closure plus the member tables every body in it resolves against.
 struct MaterialisedProviderClosure<'rows> {
     rows: Vec<MaterialisedConstRow<'rows>>,
+    receiver_sources: FxHashMap<PathId, PathId>,
     resource_origin: Option<&'rows StableModuleOriginIdentity>,
     struct_fields: Rc<FxHashMap<PathId, Vec<Declaration>>>,
     variants: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
@@ -550,10 +551,15 @@ fn register_materialised_const_rows<'rows>(
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<MaterialisedProviderClosure<'rows>, ExpressionParseError> {
     let mut materialised_rows = Vec::with_capacity(rows.len());
+    let mut receiver_sources = FxHashMap::default();
     let mut struct_fields = FxHashMap::default();
     let mut variants = FxHashMap::default();
     let mut type_aliases = FxHashMap::default();
     for row in rows {
+        // A body can call an already prepared method. Its source still comes from this closure.
+        if row.has_receiver {
+            receiver_sources.insert(row.function_path, row.source_file);
+        }
         if target
             .materialised_const_function_paths
             .contains(&row.function_path)
@@ -567,6 +573,7 @@ fn register_materialised_const_rows<'rows>(
     }
     Ok(MaterialisedProviderClosure {
         rows: materialised_rows,
+        receiver_sources,
         resource_origin,
         struct_fields: Rc::new(struct_fields),
         variants: Rc::new(variants),
@@ -779,15 +786,22 @@ fn materialise_foreign_const_callees(
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), ExpressionParseError> {
     for materialised in rows {
-        for (path, origin) in &materialised.row.callees {
-            let Some(origin) = origin else { continue };
+        for callee in &materialised.row.callees {
+            let Some(imported) = &callee.imported else {
+                continue;
+            };
             let registry = target.provider_materialisations.ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "A published foreign const call has no provider registry",
                 )
             })?;
-            materialise_imported_const_function(origin, *path, registry, target)?;
+            materialise_imported_const_function(
+                &imported.origin,
+                callee.local_path,
+                registry,
+                target,
+            )?;
         }
     }
     Ok(())
@@ -849,12 +863,13 @@ fn install_materialised_const_executables(
 /// Restore only the const methods the declaring body can reach, under rebased callable paths.
 fn materialised_const_receiver_catalog(
     row: &ConstFunctionArtefact,
+    receiver_sources: &FxHashMap<PathId, PathId>,
     target: &ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<ReceiverMethodCatalog, InfrastructureFailure> {
     let mut methods = ReceiverMethodCatalog::default();
     let signatures = target.early_const_function_signatures.borrow();
-    for (path, imported_origin) in &row.callees {
-        let path = *path;
+    for callee in &row.callees {
+        let path = callee.local_path;
         let Some(resolved) = signatures.signatures.get(&path) else {
             continue;
         };
@@ -867,17 +882,27 @@ fn materialised_const_receiver_catalog(
                 "Materialised const method path has no name",
             )
         })?;
+        let (source_file, imported_origin) = match &callee.imported {
+            Some(imported) => (imported.receiver_binding, Some(&imported.origin)),
+            None => (receiver_sources.get(&path).copied(), None),
+        };
+        let source_file = source_file.ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("Materialised const method {path:?} has no recorded source"),
+            )
+        })?;
         methods.insert_unique(
             name,
             ReceiverMethodEntry {
                 function_path: path,
                 receiver: receiver.clone(),
-                source_file: target.path_fork.parent(path).unwrap_or(PathId::ROOT),
+                source_file,
                 declaration_span: None,
                 receiver_mutable: false,
                 value_carried: true,
                 evaluation: resolved.evaluation,
-                imported_origin: imported_origin.clone(),
+                imported_origin: imported_origin.cloned(),
                 signature: resolved.signature.clone(),
             },
         );
@@ -892,12 +917,7 @@ fn materialise_const_executable(
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<ConstFunctionExecutable, ExpressionParseError> {
     let row = materialised.row;
-    // The retained source file came from the provider domain. The consumer's path fork is
-    // authoritative for the rebased hierarchy, so derive the enclosing source directory here.
-    let source_file = target
-        .path_fork
-        .parent(row.function_path)
-        .unwrap_or(PathId::ROOT);
+    let source_file = row.source_file;
     let materialised_body = row.body.materialise(source_file, target.path_fork)?;
     let qualified_targets = row
         .body
@@ -931,7 +951,11 @@ fn materialise_const_executable(
         0,
         Rc::clone(target.template_ir_store),
     )
-    .with_receiver_methods(Rc::new(materialised_const_receiver_catalog(row, target)?))
+    .with_receiver_methods(Rc::new(materialised_const_receiver_catalog(
+        row,
+        &closure.receiver_sources,
+        target,
+    )?))
     .with_style_directives(target.style_directives)
     .with_file_visibility(Arc::new(visibility))
     .with_early_const_function_signatures(Rc::clone(target.early_const_function_signatures))

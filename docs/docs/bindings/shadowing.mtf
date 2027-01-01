@@ -69,6 +69,9 @@ read legal. Same-file constant forward reads remain invalid under
 @../constants/#constant-folding (Constant folding). Runtime statements at an
 entry root follow ordinary local binding order.
 
+A receiver method belongs to its type and does not reserve a file-visible
+name. See @../custom-types/#receiver-methods (Receiver methods).
+
 Dependency, module public-surface and namespace collisions add more specific rules, but they build
 on the same no-shadowing principle.
 

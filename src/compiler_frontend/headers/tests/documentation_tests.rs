@@ -5,6 +5,7 @@
 //!      keeps the two stages in step.
 
 use super::*;
+use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::tests::parse_support::{
     assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span, parse_single_file_ast,
@@ -86,6 +87,36 @@ fn documentation_attaches_to_the_declaration_below_it() {
         ),
     ] {
         assert_documents(source, &[(target, "text")]);
+    }
+}
+
+#[test]
+fn same_name_methods_and_a_function_keep_their_own_documentation() {
+    let source = "Left = (value I32)\nRight = (value I32)\n\
+                  --[:left]\nread {this Left -> I32: return this.value}\n\
+                  --[:right]\nread {this Right -> I32: return this.value}\n\
+                  --[:free]\nread { -> I32: return 0}\n";
+    assert_documents(
+        source,
+        &[("read", "left"), ("read", "right"), ("read", "free")],
+    );
+
+    // The names match, so only the authored span proves which declaration each target means.
+    let (ast, _, _) = parse_single_file_ast(source);
+    for (occurrence, fragment) in ast.doc_fragments.iter().enumerate() {
+        let documented = ast
+            .nodes
+            .iter()
+            .filter(|node| {
+                matches!(node.kind, NodeKind::Function(path, ..)
+                    if fragment.target == DocumentationTarget::Declaration(path))
+            })
+            .map(|node| node.span)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            documented,
+            [Some(source_span_for(source, "read", occurrence))]
+        );
     }
 }
 

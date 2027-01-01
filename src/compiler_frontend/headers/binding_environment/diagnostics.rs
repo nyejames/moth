@@ -7,9 +7,12 @@
 
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::ImportPublicSurfaceType;
+use crate::compiler_frontend::compiler_messages::InvalidReceiverDeclarationReason;
 use crate::compiler_frontend::compiler_messages::RootLocalDeclarationRole;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    generics_traits_api, imports,
+};
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::parse_file_headers::FileRole;
 use crate::compiler_frontend::public_interface::PublicSemanticInterface;
@@ -144,6 +147,14 @@ pub(crate) fn cross_file_root_local_declaration(
         span,
         declaration_span,
     ))
+}
+
+/// Diagnostic when a dependency selects a receiver method, which travels only with its type.
+pub(crate) fn receiver_method_not_importable(span: Option<SourceSpan>) -> DiagnosticDraft {
+    generics_traits_api::invalid_receiver_declaration(
+        InvalidReceiverDeclarationReason::ReceiverMethodImportOrExportNotAllowed,
+        span,
+    )
 }
 
 /// Diagnostic when a dependency path matches a source file but not a symbol.

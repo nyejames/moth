@@ -1,0 +1,40 @@
+@helpers describe
+
+-- A method reserves no ordinary name, whichever declaration comes first.
+Counter = (one I32, two I32, three I32, four I32, five I32)
+
+read {this Counter -> I32:
+    return this.one
+}
+
+read { -> I32:
+    return 10
+}
+
+total { -> I32:
+    return 20
+}
+
+total {this Counter -> I32:
+    return this.two
+}
+
+describe {this Counter -> I32:
+    return this.three
+}
+
+limit #I32 = 40
+
+limit {this Counter -> I32:
+    return this.four
+}
+
+later {this Counter -> I32:
+    return this.five
+}
+
+counter = Counter(1, 2, 3, 4, 5)
+later = counter.later()
+
+$runtime
+[:read=[counter.read()]/[read()]|total=[counter.total()]/[total()]|describe=[counter.describe()]/[describe()]|limit=[counter.limit()]/[limit]|later=[counter.later()]/[later]]

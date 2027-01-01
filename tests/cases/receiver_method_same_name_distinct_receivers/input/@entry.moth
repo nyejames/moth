@@ -1,0 +1,27 @@
+-- Each receiver owns its own method, even in one file.
+CaptureCounter = (weight I32)
+TagAccumulator = (capture_group I32)
+
+MATCHER = {on_match {This -> I32}}
+
+on_match {this CaptureCounter -> I32:
+    return this.weight
+}
+
+on_match {this TagAccumulator -> I32:
+    return this.capture_group
+}
+
+evaluate {item MATCHER -> I32:
+    return item.on_match()
+}
+
+counter = CaptureCounter(1)
+accumulator = TagAccumulator(2)
+direct_counter = counter.on_match()
+direct_accumulator = accumulator.on_match()
+bound_counter = evaluate(counter)
+bound_accumulator = evaluate(accumulator)
+
+$runtime
+[:direct=[direct_counter]/[direct_accumulator]|bound=[bound_counter]/[bound_accumulator]]

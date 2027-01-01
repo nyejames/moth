@@ -1,0 +1,21 @@
+Item = {}
+
+Left of Item = (value Item)
+Right of Item = (value Item)
+
+score {this Left of Item -> String:
+    return this.side()
+}
+
+score {this Right of Item -> String:
+    return this.side()
+}
+
+-- The facade keeps these private. Generated bodies must still select the right one.
+side {this Left of Item -> String:
+    return "left"
+}
+
+side {this Right of Item -> String:
+    return "right"
+}

@@ -565,9 +565,12 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 }
             };
         let materialisation_context = if retain_materialisation_context {
+            let source_files_by_declaration =
+                std::mem::take(&mut owned_lookups.module_symbols.canonical_source_by_symbol_path);
             Some(Self::capture_materialisation_context(
                 &self.context,
                 &owned_lookups,
+                source_files_by_declaration,
                 &type_environment,
                 &[
                     &resolved_public_trait_roots,
@@ -739,6 +742,8 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 builder: Self::capture_materialisation_context(
                     &self.context,
                     &self.environment.lookups,
+                    // Generated failure validation reconstructs retained bodies without headers.
+                    FxHashMap::default(),
                     &self.environment.type_environment,
                     &[
                         &self.environment.resolved_public_trait_roots,
@@ -815,6 +820,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
     fn capture_materialisation_context(
         services: &AstPhaseContext<'_>,
         lookups: &AstModuleLookups,
+        source_files_by_declaration: FxHashMap<PathId, PathId>,
         type_environment: &TypeEnvironment,
         public_trait_roots: &[&[ResolvedPublicTraitRoot]],
         string_table: &StringTable,
@@ -822,6 +828,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         ModuleMaterialisationPreparationBuilder::from_environment(
             ModuleMaterialisationEnvironmentInput {
                 lookups,
+                source_files_by_declaration,
                 type_environment,
                 public_trait_paths: public_trait_roots
                     .iter()

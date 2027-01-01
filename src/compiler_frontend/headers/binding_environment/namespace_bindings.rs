@@ -555,14 +555,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 continue;
             }
 
-            // Receiver methods are not callable as namespace-record value fields.
-            // They remain visible only through the receiver catalog.
-            if self
-                .module_symbols
-                .receiver_method_paths
-                .contains(&symbol_path)
-                || self.module_symbols.trait_paths.contains(&symbol_path)
-            {
+            if self.module_symbols.trait_paths.contains(&symbol_path) {
                 continue;
             }
 
@@ -624,12 +617,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             }
             match &entry.target {
                 PublicExportTarget::SourceDeclaration { path: symbol_path } => {
-                    if self
-                        .module_symbols
-                        .receiver_method_paths
-                        .contains(symbol_path)
-                        || self.module_symbols.trait_paths.contains(symbol_path)
-                    {
+                    if self.module_symbols.trait_paths.contains(symbol_path) {
                         continue;
                     }
 

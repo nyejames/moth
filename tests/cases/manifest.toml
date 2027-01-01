@@ -16848,6 +16848,27 @@ contract = "language.structs.receiver_method_auto_imported_with_type_acceptance"
 role = "boundary"
 
 [[case]]
+id = "receiver_method_same_name_distinct_receivers"
+path = "receiver_method_same_name_distinct_receivers"
+tags = ["integration", "receiver-methods", "traits", "runtime"]
+contract = "language.custom_types.receiver_scoped_method_names"
+role = "primary"
+
+[[case]]
+id = "receiver_method_free_name_coexistence"
+path = "receiver_method_free_name_coexistence"
+tags = ["integration", "receiver-methods", "functions", "constants", "dependencies", "runtime"]
+contract = "language.custom_types.methods_reserve_no_ordinary_name"
+role = "primary"
+
+[[case]]
+id = "receiver_facade_same_name_methods_runtime"
+path = "receiver_facade_same_name_methods_runtime"
+tags = ["integration", "receiver-methods", "generics", "facade", "traits", "runtime"]
+contract = "language.custom_types.receiver_scoped_method_names"
+role = "boundary"
+
+[[case]]
 id = "receiver_method_source_alias_collision_namespace"
 path = "receiver_method_source_alias_collision_namespace"
 tags = ["integration", "receiver-methods", "diagnostics", "dependencies", "aliases", "namespace-bindings"]

@@ -401,7 +401,7 @@ fn qualified_const_call_captures_only_its_resolved_helper() {
         let rows = &result.stable_context.artefacts[0].const_callable_rows;
         assert_eq!(rows.len(), 1, "only the called const function is retained");
         let mut scratch = Vec::new();
-        let captured = paths.render_portable(rows[0].0, &strings, &mut scratch);
+        let captured = paths.render_portable(rows[0].local_path, &strings, &mut scratch);
         assert!(
             captured.contains(expected_file),
             "expected {expected_file} helper, captured {captured}"

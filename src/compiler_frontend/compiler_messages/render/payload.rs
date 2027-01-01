@@ -308,7 +308,10 @@ pub(crate) fn render_trait_private_surface_leak(
     }
 }
 fn circular_dependency_message(path: PathId, context: DiagnosticRenderContext<'_>) -> String {
-    format!("Circular dependency at '{}'", context.render_path(path))
+    format!(
+        "Circular dependency at '{}'",
+        context.render_declaration_path(path)
+    )
 }
 
 pub(crate) fn render_circular_dependency(
@@ -890,7 +893,7 @@ fn cross_module_import_not_exported_message(
 ) -> String {
     format!(
         "Cannot bind '{}' because it is not exported by the target module's public surface.",
-        context.render_path(symbol_path)
+        context.render_declaration_path(symbol_path)
     )
 }
 
@@ -947,7 +950,7 @@ pub(crate) fn render_root_local_declaration_not_visible(
     view: &RootLocalDeclarationNotVisibleView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    let symbol_path = context.render_path(view.symbol_path);
+    let symbol_path = context.render_declaration_path(view.symbol_path);
     let root_role = root_local_declaration_role_text(view.root_role);
     let root_file = context.render_path(view.root_file);
     RenderedPayload {
@@ -1002,7 +1005,7 @@ fn missing_module_root_public_surface_message(
 ) -> String {
     format!(
         "Cannot bind '{}' because the target module has no public export surface. Depend on a concrete file from inside the same module, or add `$export` to declarations or direct-selection dependency clauses in the module's `@mod.moth` or `@package.moth` facade.",
-        context.render_path(symbol_path)
+        context.render_declaration_path(symbol_path)
     )
 }
 

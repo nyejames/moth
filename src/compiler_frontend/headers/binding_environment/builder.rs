@@ -15,7 +15,6 @@ use crate::compiler_frontend::compiler_messages::InvalidConstraintUseReason;
 use crate::compiler_frontend::compiler_messages::InvalidDeclarationReason;
 use crate::compiler_frontend::compiler_messages::InvalidGenericInstantiationReason;
 use crate::compiler_frontend::compiler_messages::InvalidImportPathReason;
-use crate::compiler_frontend::compiler_messages::InvalidReceiverDeclarationReason;
 use crate::compiler_frontend::compiler_messages::NameNamespace;
 use crate::compiler_frontend::compiler_messages::ReservedNameOwner;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
@@ -336,10 +335,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         // 1. Register same-file declarations.
         if let Some(declared_paths) = self.module_symbols.declared_paths_by_file.get(source_file) {
             for path in declared_paths {
-                // An attached method reserves no ordinary binding name or lookup path.
-                if self.module_symbols.receiver_method_paths.contains(path) {
-                    continue;
-                }
                 file_visibility
                     .visible_declaration_paths_mut()
                     .insert(*path);
@@ -1678,41 +1673,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         Ok(())
     }
 
-    /// Resolve one direct-selection target through the existing dependency lanes.
-    ///
-    /// WHAT: checks an authored provider shell first, then a registered provider-backed file,
-    ///       then a virtual package symbol, then the source public-export and ordinary source
-    ///       target path. It performs every visibility, boundary and declaration-origin check the
-    ///       clause form performs.
-    /// WHY: a qualified occurrence is a single-use direct selection. Sharing this operation keeps
-    ///      the occurrence lane from inventing a second visibility or provider policy while the
-    ///      caller decides whether to publish a local name.
-    fn resolve_selected_target(
-        &mut self,
-        dependency: &RetainedDependencyPath,
-        selection: &DependencySelection,
-        source_file: &PathId,
-    ) -> BuilderResult<ResolvedSelectedTarget> {
-        let target = self.resolve_selected_target_inner(dependency, selection, source_file)?;
-        if let ResolvedSelectedTarget::Source { symbol_path, .. } = &target
-            && self
-                .module_symbols
-                .receiver_method_paths
-                .contains(symbol_path)
-        {
-            // Source-authored receiver methods are not independently bindable or aliasable.
-            // They travel with their receiver type's visibility. Both direct clauses and
-            // expression-qualified occurrences must reject this selection here, before either
-            // caller can publish or record a free-standing target.
-            return Err(generics_traits_api::invalid_receiver_declaration(
-                InvalidReceiverDeclarationReason::ReceiverMethodImportOrExportNotAllowed,
-                Some(selection.source_span),
-            )
-            .into());
-        }
-        Ok(target)
-    }
-
     /// Reject a dependency clause that names a compiler-owned implicit package.
     ///
     /// WHAT: keeps the package registered for compiler-owned syntax while refusing authored
@@ -1738,12 +1698,16 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         .into())
     }
 
-    /// Resolve one selection without the shared receiver-method policy.
+    /// Resolve one direct-selection target through the existing dependency lanes.
     ///
-    /// WHY: provider, package and source routes each return a target, so the receiver-method
-    ///      rejection belongs in the outer wrapper after every route has produced a final source
-    ///      path. Keeping the inner function policy-free prevents one route from forgetting it.
-    fn resolve_selected_target_inner(
+    /// WHAT: checks an authored provider shell first, then a registered provider-backed file,
+    ///       then a virtual package symbol, then the source public-export and ordinary source
+    ///       target path. It performs every visibility, boundary and declaration-origin check the
+    ///       clause form performs.
+    /// WHY: a qualified occurrence is a single-use direct selection. Sharing this operation keeps
+    ///      the occurrence lane from inventing a second visibility or provider policy while the
+    ///      caller decides whether to publish a local name.
+    fn resolve_selected_target(
         &mut self,
         dependency: &RetainedDependencyPath,
         selection: &DependencySelection,
@@ -1996,9 +1960,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         source_file: &PathId,
         selected_path: &PathId,
     ) -> BuilderResult<ResolvedSelectedTarget> {
-        let dependency_bindable_symbol_paths =
-            &self.module_symbols.dependency_bindable_source_symbol_paths;
-
         let mut source_path = *selected_path;
         let mut public_export_input = PublicExportResolutionInput {
             consumer_file: source_file,
@@ -2083,68 +2044,74 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         let target = resolve_dependency_target(DependencyTargetResolutionInput {
             dependency_path: &source_path,
             span: Some(selection.source_span),
-            module_file_paths: &self.module_symbols.module_file_paths,
-            dependency_bindable_symbol_paths,
+            module_symbols: self.module_symbols,
             external_package_registry: self.external_package_registry,
             string_table: self.string_table,
             path_fork: &*self.path_fork,
         })?;
 
-        match target {
+        let (symbol_path, access) = match target {
             ResolvedDependencyTarget::Source {
                 symbol_path,
                 access,
-            } => {
-                if let Some(target_file) = self
-                    .module_symbols
-                    .canonical_source_by_symbol_path
-                    .get(&symbol_path)
-                {
-                    if let Some(diagnostic) = super::diagnostics::cross_file_root_local_declaration(
-                        self.module_symbols,
-                        source_file,
-                        target_file,
-                        &symbol_path,
-                        Some(selection.source_span),
-                    ) {
-                        return Err(diagnostic.into());
-                    }
-
-                    check_source_package_boundary(SourcePackageBoundaryCheckInput {
-                        consumer_file: source_file,
-                        target_file,
-                        requested_path: selected_path,
-                        span: Some(selection.source_span),
-                        file_package_membership: &self.module_symbols.file_package_membership,
-                        source_package_root_files: &self.module_symbols.source_package_root_files,
-                        string_table: self.string_table,
-                    })?;
-                    check_module_boundary(ModuleBoundaryCheckInput {
-                        consumer_file: source_file,
-                        target_file,
-                        symbol_path: &symbol_path,
-                        span: Some(selection.source_span),
-                        file_module_membership: &self.module_symbols.file_module_membership,
-                        module_root_public_exports: &self.module_symbols.module_root_public_exports,
-                    })?;
-                }
-
-                let effective_requirement =
-                    if self.is_internal_dependency(source_file, &symbol_path) {
-                        SourceDependencyAccess::Internal
-                    } else {
-                        access
-                    };
-
-                Ok(ResolvedSelectedTarget::Source {
-                    symbol_path,
-                    access: effective_requirement,
-                })
-            }
+            } => (symbol_path, Some(access)),
+            ResolvedDependencyTarget::ReceiverMethod { method_path } => (method_path, None),
             ResolvedDependencyTarget::External { symbol_id } => {
-                Ok(ResolvedSelectedTarget::External { symbol_id })
+                return Ok(ResolvedSelectedTarget::External { symbol_id });
             }
+        };
+
+        if let Some(target_file) = self
+            .module_symbols
+            .canonical_source_by_symbol_path
+            .get(&symbol_path)
+        {
+            if let Some(diagnostic) = super::diagnostics::cross_file_root_local_declaration(
+                self.module_symbols,
+                source_file,
+                target_file,
+                &symbol_path,
+                Some(selection.source_span),
+            ) {
+                return Err(diagnostic.into());
+            }
+
+            check_source_package_boundary(SourcePackageBoundaryCheckInput {
+                consumer_file: source_file,
+                target_file,
+                requested_path: selected_path,
+                span: Some(selection.source_span),
+                file_package_membership: &self.module_symbols.file_package_membership,
+                source_package_root_files: &self.module_symbols.source_package_root_files,
+                string_table: self.string_table,
+            })?;
+            check_module_boundary(ModuleBoundaryCheckInput {
+                consumer_file: source_file,
+                target_file,
+                symbol_path: &symbol_path,
+                span: Some(selection.source_span),
+                file_module_membership: &self.module_symbols.file_module_membership,
+                module_root_public_exports: &self.module_symbols.module_root_public_exports,
+            })?;
         }
+
+        let Some(access) = access else {
+            return Err(super::diagnostics::receiver_method_not_importable(Some(
+                selection.source_span,
+            ))
+            .into());
+        };
+
+        let access = if self.is_internal_dependency(source_file, &symbol_path) {
+            SourceDependencyAccess::Internal
+        } else {
+            access
+        };
+
+        Ok(ResolvedSelectedTarget::Source {
+            symbol_path,
+            access,
+        })
     }
 
     /// Bind every retained expression-qualified occurrence authored by one file.
@@ -2421,10 +2388,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         let target = resolve_dependency_target(DependencyTargetResolutionInput {
             dependency_path: &dependency.dependency.path,
             span: Some(dependency.dependency.span),
-            module_file_paths: &self.module_symbols.module_file_paths,
-            dependency_bindable_symbol_paths: &self
-                .module_symbols
-                .dependency_bindable_source_symbol_paths,
+            module_symbols: self.module_symbols,
             external_package_registry: self.external_package_registry,
             string_table: self.string_table,
             path_fork: &*self.path_fork,
@@ -2436,6 +2400,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 imports::direct_symbol_path_import(symbol_path, Some(dependency.dependency.span))
                     .into(),
             ),
+            ResolvedDependencyTarget::ReceiverMethod { .. } => {
+                Err(super::diagnostics::receiver_method_not_importable(Some(
+                    dependency.dependency.span,
+                ))
+                .into())
+            }
             ResolvedDependencyTarget::External { .. } => Err(imports::direct_symbol_path_import(
                 dependency.dependency.path,
                 Some(dependency.dependency.span),

@@ -17,7 +17,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::{
         generics_traits_api::{InvalidReceiverDeclarationView, TraitNameUsedAsTypeView},
         imports::{
             DuplicateImportSurfaceMemberView, ExplicitMothExtensionView, ImportNameCollisionView,
-            NotExportedByPublicSurfaceView,
+            MissingModuleRootPublicSurfaceView, NotExportedByPublicSurfaceView,
+            RootLocalDeclarationNotVisibleView,
         },
         names_declarations::ReservedNameCollisionView,
         names_declarations::TypeUsedAsValueView,
@@ -40,8 +41,9 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::headers::binding_environment::{
-    BindingEnvironmentInput, ExternalPackageSymbolLookup, ExternalPackageSymbolResolutionInput,
-    VisibleNameBinding, VisibleNameRegistry, prepare_binding_environment,
+    BindingEnvironmentInput, DependencyTargetResolutionInput, ExternalPackageSymbolLookup,
+    ExternalPackageSymbolResolutionInput, ResolvedDependencyTarget, VisibleNameBinding,
+    VisibleNameRegistry, prepare_binding_environment, resolve_dependency_target,
     resolve_external_package_symbol,
 };
 use crate::compiler_frontend::headers::dependency_clause_syntax::{
@@ -1237,78 +1239,6 @@ fn duplicate_external_namespace_and_type_slot_is_rejected() {
         .expect_err("namespace/type slot collision should fail");
 
     assert_duplicate_dependency_surface_member(dependency_error_diagnostic(error));
-}
-
-#[test]
-fn source_receiver_methods_remain_absent_from_namespace_records() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let helper_file = path_fork
-        .try_intern_portable_path("src/helper.moth", &mut string_table)
-        .expect("test path fits");
-    let method_path = path_fork
-        .try_intern_portable_path("src/helper/tick", &mut string_table)
-        .expect("test path fits");
-    let span = location_for(&["src", "@entry.moth"], &mut string_table);
-    let method_name = path_fork
-        .component(method_path)
-        .expect("method path should have a leaf name");
-
-    let mut declared_paths = FxHashSet::default();
-    declared_paths.insert(method_path);
-
-    let mut module_symbols = ModuleSymbols::empty();
-    module_symbols
-        .declared_paths_by_file
-        .insert(helper_file, declared_paths);
-    module_symbols
-        .dependency_bindable_source_symbol_paths
-        .insert(method_path);
-    module_symbols.receiver_method_paths.insert(method_path);
-
-    let registry = ExternalPackageRegistry::new();
-    let external_imports = ExternalImportSourceResolutions::default();
-    let source_provider_dependencies = Default::default();
-    let builder = BindingEnvironmentBuilder {
-        path_fork: &mut path_fork,
-        module_symbols: &module_symbols,
-        external_package_registry: &registry,
-        external_imports,
-        source_provider_dependencies: &source_provider_dependencies,
-        source_files: &SourceDatabase::empty(),
-        string_table: &mut string_table,
-        environment: Default::default(),
-        provider_semantics_registered: Default::default(),
-    };
-
-    let record = builder
-        .build_source_namespace_record(&helper_file, Some(span))
-        .expect("source namespace record should build");
-
-    assert!(!record.value_members.contains_key(&method_name));
-    assert!(!record.type_members.contains_key(&method_name));
-    assert!(record.child_namespaces.is_empty());
-    assert!(
-        !record
-            .member_names_for_role(
-                crate::compiler_frontend::compiler_messages::NamespaceMemberRole::Value
-            )
-            .contains(&method_name)
-    );
-    assert!(
-        !record
-            .member_names_for_role(
-                crate::compiler_frontend::compiler_messages::NamespaceMemberRole::Type
-            )
-            .contains(&method_name)
-    );
-    assert!(
-        !record
-            .member_names_for_role(
-                crate::compiler_frontend::compiler_messages::NamespaceMemberRole::ChildNamespace
-            )
-            .contains(&method_name)
-    );
 }
 
 #[test]
@@ -3386,12 +3316,18 @@ fn bind_local_source_occurrence(
     let expected_span = occurrence.selected_span;
     let (mut module_symbols, _source_file) =
         single_file_occurrences(vec![occurrence], string_table, path_fork);
-    module_symbols
-        .dependency_bindable_source_symbol_paths
-        .insert(selected_path);
+    if !matches!(kind, LocalOccurrenceKind::ReceiverMethod) {
+        module_symbols
+            .dependency_bindable_source_symbol_paths
+            .insert(selected_path);
+    }
     match kind {
+        // A method is no import candidate. Its name and source only explain the rejection.
         LocalOccurrenceKind::ReceiverMethod => {
             module_symbols.receiver_method_paths.insert(selected_path);
+            module_symbols
+                .canonical_source_by_symbol_path
+                .insert(selected_path, helper);
         }
         LocalOccurrenceKind::TypeAlias => {
             module_symbols.type_alias_paths.insert(selected_path);
@@ -3435,6 +3371,156 @@ fn qualified_occurrence_rejects_source_receiver_method_like_a_clause() {
         diagnostic.descriptor().code
     );
     assert_eq!(primary_span(diagnostic), Some(expected_span));
+}
+
+#[test]
+fn a_method_in_the_requested_file_blocks_a_nested_files_function() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let helper = intern_path(&["helper.moth"], &mut strings, &mut paths);
+    let method = intern_path(
+        &["helper.moth", "Counter", "::this", "tick"],
+        &mut strings,
+        &mut paths,
+    );
+    let nested = intern_path(&["nested", "helper.moth", "tick"], &mut strings, &mut paths);
+    let same_file = intern_path(&["helper.moth", "tick"], &mut strings, &mut paths);
+    let requested = intern_path(&["helper", "tick"], &mut strings, &mut paths);
+    let registry = ExternalPackageRegistry::new();
+    let mut symbols = ModuleSymbols::empty();
+    symbols.receiver_method_paths.insert(method);
+    symbols
+        .canonical_source_by_symbol_path
+        .insert(method, helper);
+    symbols
+        .dependency_bindable_source_symbol_paths
+        .insert(nested);
+
+    let mut resolve = |symbols: &ModuleSymbols| {
+        resolve_dependency_target(DependencyTargetResolutionInput {
+            dependency_path: &requested,
+            span: None,
+            module_symbols: symbols,
+            external_package_registry: &registry,
+            string_table: &mut strings,
+            path_fork: &paths,
+        })
+    };
+    assert!(matches!(
+        resolve(&symbols),
+        Ok(ResolvedDependencyTarget::ReceiverMethod { method_path }) if method_path == method
+    ));
+
+    symbols
+        .dependency_bindable_source_symbol_paths
+        .insert(same_file);
+    assert!(matches!(
+        resolve(&symbols),
+        Ok(ResolvedDependencyTarget::Source { symbol_path, .. }) if symbol_path == same_file
+    ));
+}
+
+#[test]
+fn an_inferred_symbol_can_resolve_to_a_method() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let file = intern_path(&["lib", "helper.moth"], &mut strings, &mut paths);
+    let method = intern_path(
+        &["lib", "helper.moth", "Counter", "::this", "helper"],
+        &mut strings,
+        &mut paths,
+    );
+    let requested = intern_path(&["lib", "helper"], &mut strings, &mut paths);
+    let mut symbols = ModuleSymbols::empty();
+    symbols.module_file_paths.insert(file);
+    symbols.receiver_method_paths.insert(method);
+    symbols.canonical_source_by_symbol_path.insert(method, file);
+
+    let target = resolve_dependency_target(DependencyTargetResolutionInput {
+        dependency_path: &requested,
+        span: None,
+        module_symbols: &symbols,
+        external_package_registry: &ExternalPackageRegistry::new(),
+        string_table: &mut strings,
+        path_fork: &paths,
+    });
+    assert!(matches!(
+        target,
+        Ok(ResolvedDependencyTarget::ReceiverMethod { method_path }) if method_path == method
+    ));
+}
+
+#[test]
+fn a_method_import_across_a_boundary_reports_the_boundary() {
+    #[derive(Clone, Copy, Debug)]
+    enum Boundary {
+        RootFile,
+        Package,
+        Module,
+    }
+
+    for boundary in [Boundary::RootFile, Boundary::Package, Boundary::Module] {
+        let mut strings = StringTable::new();
+        let mut paths = PathInternerFork::empty();
+        let helper = intern_path(&["src", "helper.moth"], &mut strings, &mut paths);
+        let method = intern_path(
+            &["src", "helper.moth", "Counter", "::this", "tick"],
+            &mut strings,
+            &mut paths,
+        );
+        let occurrence =
+            qualified_occurrence(test_dependency(helper).dependency, "tick", &mut strings);
+        let (mut symbols, source_file) =
+            single_file_occurrences(vec![occurrence], &mut strings, &mut paths);
+        symbols.receiver_method_paths.insert(method);
+        symbols
+            .canonical_source_by_symbol_path
+            .insert(method, helper);
+        match boundary {
+            Boundary::RootFile => {
+                symbols.file_roles_by_source.insert(
+                    helper,
+                    FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
+                );
+            }
+            Boundary::Package => {
+                symbols
+                    .file_package_membership
+                    .insert(helper, "kit".to_owned());
+            }
+            Boundary::Module => {
+                symbols
+                    .file_module_membership
+                    .extend([(source_file, source_file), (helper, helper)]);
+            }
+        }
+
+        let failure = bind_environment(
+            &SourceProviderDependencySet::default(),
+            &mut symbols,
+            &mut strings,
+            &mut paths,
+        )
+        .expect_err("a method import across a boundary must fail");
+        let diagnostics = failure_diagnostics(failure);
+        let diagnostic = diagnostics.first().expect("expected one diagnostic");
+        let reports_boundary = match boundary {
+            Boundary::RootFile => diagnostic
+                .family_view::<RootLocalDeclarationNotVisibleView>()
+                .is_some(),
+            Boundary::Package => diagnostic
+                .family_view::<NotExportedByPublicSurfaceView>()
+                .is_some(),
+            Boundary::Module => diagnostic
+                .family_view::<MissingModuleRootPublicSurfaceView>()
+                .is_some(),
+        };
+        assert!(
+            reports_boundary,
+            "{boundary:?} boundary reported {}",
+            diagnostic.descriptor().code
+        );
+    }
 }
 
 #[test]

@@ -8,7 +8,7 @@ use super::nominal_blueprints::{
 };
 use super::preparation_freeze::{
     ConversionProbeSurface, ModuleMaterialisationCapture, ModuleMaterialisationPreparation,
-    ProbeCallable,
+    ProbeCallable, ProbeCallableTarget,
 };
 use super::stable_types::{
     GeneratedValueMaterialisationServices, MaterialisationNominalSource, StableConversionProbe,
@@ -832,8 +832,8 @@ fn project_conversion_probe_method<N: MaterialisationNominalSource>(
     strings: &mut StringTable,
     paths: &mut PathInternerFork,
 ) -> Result<ReceiverMethodEntry, PreparedFailure> {
-    let (function_path, signature) = match method {
-        ProbeCallable::Concrete { path, signature } => {
+    let (function_path, signature) = match &method.target {
+        ProbeCallableTarget::Concrete { path, signature } => {
             let materialised = signature
                 .materialise_with_defaults(
                     path,
@@ -856,7 +856,7 @@ fn project_conversion_probe_method<N: MaterialisationNominalSource>(
                 })?;
             (*path, materialised.signature)
         }
-        ProbeCallable::Generic(index) => {
+        ProbeCallableTarget::Generic(index) => {
             let contract = &surface.generic_callable_contracts[*index];
             let template = materialise_generated_requester_template(
                 contract,
@@ -877,7 +877,7 @@ fn project_conversion_probe_method<N: MaterialisationNominalSource>(
     Ok(ReceiverMethodEntry {
         function_path,
         receiver: receiver.clone(),
-        source_file: paths.try_parent(function_path).unwrap_or(PathId::ROOT),
+        source_file: method.source_file,
         declaration_span: None,
         receiver_mutable: signature
             .parameters

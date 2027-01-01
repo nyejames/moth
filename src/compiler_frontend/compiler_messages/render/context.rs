@@ -14,6 +14,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReport;
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
+use crate::compiler_frontend::declaration_syntax::signature_members::RECEIVER_METHOD_NAMESPACE;
 use crate::compiler_frontend::source::line_index::{LineIndex, LinePosition};
 use crate::compiler_frontend::source::{FrozenIdentityContext, FrozenSitePathDisplay};
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
@@ -150,6 +151,14 @@ impl<'a> DiagnosticRenderContext<'a> {
     pub(crate) fn with_path_table(mut self, path_table: &'a PathTable) -> Self {
         self.path_context = Some(DiagnosticPathContext::Table(path_table));
         self
+    }
+
+    /// Render a path that can name a declaration, without a receiver method's internal segment.
+    ///
+    /// Source file paths use [`Self::render_path`], which shows every real directory name.
+    pub(crate) fn render_declaration_path(self, path: PathId) -> String {
+        self.render_path(path)
+            .replace(&format!("/{RECEIVER_METHOD_NAMESPACE}/"), "/")
     }
 
     /// Render a complete logical path through the explicitly attached identity table.

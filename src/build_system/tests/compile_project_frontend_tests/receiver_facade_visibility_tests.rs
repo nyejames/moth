@@ -4,6 +4,7 @@ use super::entry_api_stability_tests::exported_constant_text;
 use super::package_materialisation_tests::diagnostic_canonical_sites;
 use super::*;
 use crate::compiler_frontend::public_interface::PublicDeclarationSemantics;
+use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use std::ops::Range;
 
@@ -645,6 +646,349 @@ fn duplicate_uninvoked_runtime_receivers_label_both_helpers() {
                 [Path::new("src/first.moth"), Path::new("src/second.moth")]
             );
         }
+    }
+}
+
+#[test]
+fn same_file_receiver_duplicates_label_both_methods() {
+    for (case, source) in [
+        (
+            "parameters",
+            "Meter = (text String)\n\
+             read {this Meter -> String: return this.text}\n\
+             read {this Meter, extra I32 -> I32: return extra}\n",
+        ),
+        (
+            "access",
+            "Meter = (text String)\n\
+             read {this Meter -> String: return this.text}\n\
+             read {this ~Meter -> String: return this.text}\n",
+        ),
+        (
+            "evaluation",
+            "Meter = (text String)\n\
+             read #{this Meter -> String: return this.text}\n\
+             read {this Meter -> String: return this.text}\n",
+        ),
+        (
+            "alias",
+            "Meter = (text String)\nGauge as Meter\n\
+             read {this Meter -> String: return this.text}\n\
+             read {this Gauge -> String: return this.text}\n",
+        ),
+        (
+            "generic parameters",
+            "Item = {}\nPart = {}\nMeter of Item = (text Item)\n\
+             read {this Meter of Item -> Item: return this.text}\n\
+             read {this Meter of Part -> Part: return this.text}\n",
+        ),
+    ] {
+        let model = format!("{source}\n[:unused]\n");
+        let project = write_project_fixture(&[("src/@entry.moth", &model)]);
+        let root = project.path().canonicalize().expect("canonical fixture");
+        for mode in [None, Some("src/@entry.moth")] {
+            let result = direct_or_directory(&root, mode);
+            let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+            let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+            let (report, diagnostic) = errors.next().expect("duplicate method");
+            assert!(errors.next().is_none(), "{case}: {mode:?}");
+            assert_eq!(
+                (diagnostic.descriptor().code, diagnostic.reason_key()),
+                (
+                    "MOTH-RULE-0041",
+                    Some("invalid_receiver_declaration.duplicate_method")
+                ),
+                "{case}: {mode:?}"
+            );
+
+            let context = DiagnosticRenderContext::for_report(report);
+            let mut sites = std::iter::once(diagnostic.primary_site())
+                .chain(diagnostic.durable_labels().map(|label| label.site))
+                .map(|site| {
+                    let range = context
+                        .site_position(site)
+                        .expect("exact declaration site")
+                        .byte_range;
+                    range.start as usize..range.end as usize
+                })
+                .collect::<Vec<_>>();
+            sites.sort_unstable_by_key(|site| site.start);
+            let expected = model
+                .match_indices("read ")
+                .map(|(start, _)| start..start + "read".len())
+                .collect::<Vec<_>>();
+            assert_eq!(sites, expected, "{case}: {mode:?}");
+        }
+    }
+}
+
+#[test]
+fn a_shared_method_name_cannot_be_imported_without_a_function() {
+    let project = write_project_fixture(&[
+        ("src/@entry.moth", "@model read\n[:unused]\n"),
+        (
+            "src/model.moth",
+            "Left = (text String)\nRight = (text String)\n\
+             read {this Left -> String: return this.text}\n\
+             read {this Right -> String: return this.text}\n",
+        ),
+    ]);
+    let rejected = reject_both(
+        project.path(),
+        "src/@entry.moth",
+        "MOTH-RULE-0041",
+        "invalid_receiver_declaration.receiver_method_import_or_export_not_allowed",
+    );
+    assert_eq!(rejected.file, Path::new("src/@entry.moth"));
+    assert_eq!(rejected.token, "read");
+}
+
+#[test]
+fn facades_keep_same_name_methods_and_functions_apart() {
+    let project = write_project_fixture(&[
+        (
+            "src/@entry.moth",
+            "\
+@relay Primary, Secondary, caption
+
+primary #Primary = Primary(\"p\")
+secondary #Secondary = Secondary(\"s\")
+first #= primary.caption()
+second #= secondary.caption()
+free #= caption()
+[:[first] [second] [free]]
+",
+        ),
+        (
+            "src/relay/@mod.moth",
+            "$export\n@provider Left as Primary, Right as Secondary, caption\n",
+        ),
+        (
+            "src/relay/provider/@mod.moth",
+            "$export\n@model Left, Right, caption\n\n\
+             $export\nLeft.caption, Left.detail, Right.caption\n",
+        ),
+        // The bodies use a name bound only in this file, so replay needs its real source.
+        (
+            "src/relay/provider/model.moth",
+            "\
+@words mark
+
+Left = (text String)
+Right = (text String)
+
+caption #{this Left -> String:
+    return [:left[mark()][this.detail()]]
+}
+
+caption #{this Right -> String:
+    return [:right[mark()][this.detail()]]
+}
+
+caption #{ -> String:
+    return [:free[mark()]]
+}
+
+detail #{this Left -> String:
+    return [:l[this.text]]
+}
+
+detail #{this Right -> String:
+    return [:r[this.text]]
+}
+",
+        ),
+        (
+            "src/relay/provider/words.moth",
+            "mark #{ -> String: return \"-\"}\n",
+        ),
+    ]);
+    for mode in [None, Some("src/@entry.moth")] {
+        let compiled = successful_compilation_value(direct_or_directory(project.path(), mode));
+        assert_eq!(
+            entry_folded_output(&compiled).trim(),
+            "left-lp right-rs free-",
+            "{mode:?}"
+        );
+        if mode.is_some() {
+            continue;
+        }
+
+        // Only the provider publishes `Left`, and only the relay publishes `Primary`.
+        let [provider, relay] = ["Left", "Primary"].map(|published| {
+            compiled
+                .project
+                .successful_artefacts_in_module_id_order()
+                .filter_map(|artifact| artifact.normal_interface.as_ref())
+                .find(|interface| {
+                    interface
+                        .export_bindings
+                        .iter()
+                        .any(|binding| binding.public_name() == published)
+                })
+                .expect("each facade publishes its own names")
+        });
+        let [original, reexported] = [
+            (provider, ["Left", "Right", "caption"]),
+            (relay, ["Primary", "Secondary", "caption"]),
+        ]
+        .map(|(interface, names)| {
+            let origins = names.map(|name| {
+                interface
+                    .export_bindings
+                    .iter()
+                    .find(|binding| binding.public_name() == name)
+                    .expect("published name")
+                    .origin()
+            });
+            let [left, right, free] = origins;
+            for (origin, expected) in [(left, "caption,detail"), (right, "caption")] {
+                let OriginDeclarationId::Type(owner) = origin else {
+                    panic!("a type keeps its type origin");
+                };
+                let Some(PublicDeclarationSemantics::Custom(custom)) = interface
+                    .declarations
+                    .iter()
+                    .find(|declaration| declaration.origin == *origin)
+                    .map(|declaration| &declaration.semantics)
+                else {
+                    panic!("the facade carries the type's declaration");
+                };
+                let mut methods = Vec::new();
+                for method in &custom.receiver_methods {
+                    assert_eq!(method.method_origin.receiver(), Some(owner));
+                    methods.push(method.method_origin.defining_name());
+                }
+                methods.sort_unstable();
+                assert_eq!(methods.join(","), expected);
+            }
+            let OriginDeclarationId::Function(free) = free else {
+                panic!("the function keeps its function origin");
+            };
+            assert_eq!(free.defining_name(), "caption");
+            assert!(free.receiver().is_none());
+            origins
+        });
+        assert_eq!(original, reexported, "renaming keeps every origin");
+    }
+}
+
+/// `Left.detail` is published, so an access check by name alone would also admit `Right.detail`.
+#[test]
+fn selecting_one_receivers_method_does_not_publish_anothers() {
+    let project = write_project_fixture(&[
+        (
+            "src/@entry.moth",
+            "@provider Right\n\nright = Right(\"s\")\n$runtime\n[:[right.detail()]]\n",
+        ),
+        (
+            "src/provider/@mod.moth",
+            "\
+$export
+Left = (text String)
+$export
+Right = (text String)
+
+detail {this Left -> String: return this.text}
+detail {this Right -> String: return this.text}
+
+$export
+Left.detail
+",
+        ),
+    ]);
+    let rejected = reject_both(
+        project.path(),
+        "src/@entry.moth",
+        "MOTH-RULE-0048",
+        "invalid_field_access.unselected_method",
+    );
+    assert_eq!(rejected.file, Path::new("src/@entry.moth"));
+    assert_eq!(rejected.token, "detail");
+}
+
+/// A private executable belongs to the source that declares it. The three sources have different
+/// surfaces, so falling back to the module's own origin changes at least two identities.
+#[test]
+fn private_methods_and_functions_share_their_sources_identity() {
+    let compiled = compile_fixture(&[
+        ("src/@entry.moth", "@provider Shared\n[:unused]\n"),
+        (
+            "src/provider/@mod.moth",
+            "\
+$export
+@model Shared
+
+Item = {}
+
+$export
+normal_label {item Item -> String:
+    return \"normal\"
+}
+
+Normal = (text String)
+normal_method {this Normal -> String: return \"method\"}
+normal_function { -> String: return \"function\"}
+",
+        ),
+        (
+            "src/provider/@package.moth",
+            "\
+Item = {}
+
+$export
+support_label {item Item -> String:
+    return \"support\"
+}
+
+Support = (text String)
+support_method {this Support -> String: return \"method\"}
+support_function { -> String: return \"function\"}
+",
+        ),
+        (
+            "src/provider/model.moth",
+            "\
+Shared = (text String)
+shared_method {this Shared -> String: return \"method\"}
+shared_function { -> String: return \"function\"}
+",
+        ),
+    ]);
+    let provider = compiled
+        .project
+        .successful_artefacts_in_module_id_order()
+        .find(|artifact| artifact.support_interface.is_some())
+        .expect("the provider publishes both facades");
+    let private = &provider
+        .module
+        .executable
+        .hir
+        .function_ids_by_private_origin;
+    let identity = |name: String| {
+        private
+            .keys()
+            .find(|identity| identity.defining_name() == name)
+            .unwrap_or_else(|| panic!("{name} keeps a private identity"))
+    };
+
+    let mut surfaces = Vec::new();
+    for source in ["normal", "support", "shared"] {
+        let method = identity(format!("{source}_method"));
+        let function = identity(format!("{source}_function"));
+        assert!(method.receiver_path().is_some(), "{source}");
+        assert!(function.receiver_path().is_none(), "{source}");
+        assert_eq!(
+            method.declaring_source(),
+            function.declaring_source(),
+            "{source}"
+        );
+        assert_eq!(method.module_origin(), function.module_origin(), "{source}");
+        assert!(
+            !surfaces.contains(&method.module_origin()),
+            "{source} has its own surface"
+        );
+        surfaces.push(method.module_origin());
     }
 }
 

@@ -1719,6 +1719,31 @@ fn rejects_field_method_name_collisions() {
         Some("invalid_receiver_declaration.field_name_conflict"),
     );
 }
+
+/// An inline field type is itself a declaration at the field's path, so a method of that name must
+/// reach the same rejection as one that collides with a scalar field.
+#[test]
+fn rejects_method_names_taken_by_inline_field_types() {
+    for source in [
+        "Window = (size = (width I32))\n\nsize {this Window -> I32:\n    return 0\n}\n",
+        "Shape = (:\n    Square = (size = (width I32)),\n)\n\nsize {this Shape -> I32:\n    return 0\n}\n",
+    ] {
+        assert_function_diagnostic(
+            source,
+            "MOTH-RULE-0041",
+            Some("invalid_receiver_declaration.field_name_conflict"),
+        );
+    }
+}
+
+#[test]
+fn rejects_free_function_call_syntax_when_several_receivers_share_the_method() {
+    assert_invalid_receiver_call(
+        "Point = (x I32)\nCounter = (count I32)\n\nreset {this Point :\n    return\n}\n\nreset {this Counter :\n    return\n}\n\npoint = Point(1)\nreset(point)\n",
+        "invalid_receiver_call.called_as_free_function",
+    );
+}
+
 #[test]
 fn rejects_free_function_call_syntax_for_receiver_methods() {
     assert_invalid_receiver_call(
