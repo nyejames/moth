@@ -322,6 +322,7 @@ pub(super) fn transfer_call_arguments_and_result(
     }
 
     if matches!(result_transfer, CallResultTransfer::Diverges) {
+        input.stats.callee_never_returns = true;
         input.consume_site(site);
         return Ok(());
     }
@@ -681,6 +682,7 @@ fn transfer_typed_user_call(
     }
     if inferred_divergence {
         // Neither lane has a typed post to match, so skip port capture and matching.
+        input.stats.callee_never_returns = true;
         return transfer_unknown_continuation(input, actuals, results, error, site);
     }
     let success_lane = success.expect("known facts have a success lane");

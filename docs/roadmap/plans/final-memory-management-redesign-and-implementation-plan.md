@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1 accepted at `a81ba8e35`. A2 is next | The receiver-scoped method landing settles first | Run the A2 controls against A1 before changing a transfer |
+| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1 accepted at `a81ba8e35`. A2 accepted. A3 lands with C2, its first reader | Gate A's independent safety review comes before B | Review A1 and A2 together, then start B |
 
 **Goal**
 
@@ -303,11 +303,13 @@ Borrow counters, generated docs and integration verdicts matched the baseline.
 
 ### A2. Pin access and transfer at each use
 
-- [ ] Settle two likely false transfers. Call arguments check live observers and sibling operands.
-      `access.rs::check_assignment` and `record_aggregate_load_transfer` check only later uses of the source
-      binding. Both cases come from reading source and haven't been reproduced. Nothing in production reads
-      `Transfer` today. Reuse the call check's exclusivity rule and add no second alias analysis.
-- [ ] Use these controls. Each `Borrow` below is required.
+- [x] Settle two false transfers. Assigned values and literal children were checked only for later uses of the
+      source binding. Every transfer now goes through `conflicts.rs::is_exclusive_for_transfer`, the call check's
+      exclusivity rule, which also covers storage owners and loans held by lookup or callback results. Nothing in
+      production reads `Transfer` today. With that check switched off, the new tests fail. Native `push` takes a
+      shared borrow, so it never attempts a transfer. A parameter's value also needs the caller to have handed it
+      over, which the site can't see.
+- [x] Use these controls. Each `Borrow` below is required.
 
 | Control | Required result |
 | --- | --- |
@@ -318,27 +320,28 @@ Borrow counters, generated docs and integration verdicts matched the baseline.
 | Assign `text` directly to a new mutable binding, then read `other` | Existing source rejection, unchanged |
 | Bind fresh text to a local, then build `[text]` with no alias or later use | `Transfer` |
 
-- [ ] Give B evidence of which operations run and which outcomes this call can reach. For the executed part of a
+- [x] Give B evidence of which operations run and which outcomes this call can reach. For the executed part of a
       block, reuse the walk in `metadata.rs` that stops at a call which can't return. That walk asks only what the
       callee can ever do. For each call also publish the reachable outcomes already found by matching its actual
       arguments, in `transfer/access/call.rs` and the edge checks in `engine.rs`. B can't publish retention or a
-      commit for an outcome this call can't reach.
-- [ ] Pin both parts. In `convergence_tests.rs` the push after a non-returning call has a site fact but
+      commit for an outcome this call can't reach. `RuledOutOutcomes` on each statement and terminator fact
+      carries this.
+- [x] Pin both parts. In `convergence_tests.rs` the push after a non-returning call has a site fact but
       publishes no write. In `return_alias/tests/support.rs` the `same` and `disjoint` calls reach different
       outcomes of one guarded callee.
-- [ ] Require resolved places, overlap, origin and projection evidence, cell versus referent, validated
+- [x] Require resolved places, overlap, origin and projection evidence, cell versus referent, validated
       shared/exclusive liveness, ordered accesses, mutation and external effects, preliminary result aliases,
       path-sensitive future use, optional transfer candidates, temporary-borrow protection, capable-source death
       and path/epoch evidence for coexistence. Query these at semantic sites. Lifetime analysis owns actual
       edges, owners and frontiers. Preserve source spans for conflicts.
       Record which existing test covers each item. Add only the missing ones.
-- [ ] Pin both immutable and mutable final-use calls, argument capture before later side effects, stores,
+- [x] Pin both immutable and mutable final-use calls, argument capture before later side effects, stores,
       returns, disjoint siblings, repeated child aliases, guarded captures, success/error paths and loop exits.
       A call using an input that is read again stays borrowed. A final call in only one branch can transfer
       there. A merged uncertain call borrows. Never issues its effects and has no successor or result. Zero-trip
       loops clean up at the real exit. Known finite final iterations may optimise without re-evaluating the
       header. A conditional loop with unknown finality keeps storage. No synthetic exit for divergence.
-- [ ] Extend the fact, transfer, jump, loop, callback and Never tests for direct calls. Extend
+- [x] Extend the fact, transfer, jump, loop, callback and Never tests for direct calls. Extend
       `return_alias/tests/` for forwarded, imported and recursive calls, and the generated convergence tests for
       specialised calls. Pair each accepted case with the smallest rejected one.
 
@@ -357,8 +360,9 @@ Borrow counters, generated docs and integration verdicts matched the baseline.
 - [ ] Cover a zero-trip loop, a back edge, nested `break`, an invoke whose error side skips its result, two match
       arms with one target and a branch where only one side uses the value again. Static edges don't distinguish
       loop iterations. C owns that proof.
-- [ ] C2 is the first production reader. Land the edge fact with that reader if it would otherwise need a
-      dead-code exception. B doesn't use it. Keep advisory drop sites unchanged until D4 removes them.
+- [ ] Land the edge fact with C2, its first production reader. The fact types are private to the crate, so
+      landing it sooner would need a dead-code exception. B doesn't use it. Keep advisory drop sites unchanged
+      until D4 removes them.
 
 ### A4. Close the gate
 

@@ -14,9 +14,7 @@ use self::access::call_sparse::{SparseCall, replay_sparse_call};
 use self::access::operand_index::StatementAccessTracker;
 use self::access::statement::{transfer_statement, transfer_statement_operation};
 use self::access::terminator::{transfer_terminator, transfer_terminator_operation};
-use self::access::{
-    AggregateTransferContext, CallTransferContext, transfer_aggregate_expression_ownership,
-};
+use self::access::{AggregateTransferContext, CallTransferContext};
 use self::call_publication::CapturedCallBatch;
 use self::facts::ValueFactBuffer;
 use self::observations::ValueObservations;
@@ -28,7 +26,7 @@ use super::state::roots::RootSet;
 use super::state::{BorrowState, SmallSet};
 #[cfg(any(test, feature = "show_borrow_checker"))]
 use super::types::BorrowStateSnapshot;
-use super::types::{StatementBorrowFact, TerminatorBorrowFact};
+use super::types::{RuledOutOutcomes, StatementBorrowFact, TerminatorBorrowFact};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallbackContractId, ExternalPackageRegistry};
@@ -1620,6 +1618,8 @@ pub(super) struct BlockTransferStats {
     pub invoke: InvokeTransfer,
     pub observations: ValueObservations,
     pub diverges: bool,
+    /// The callee can't return, which doesn't stop validation of any continuation.
+    pub callee_never_returns: bool,
     pub deferred: bool,
     pub sparse: bool,
     pub schedule_only: bool,
@@ -1627,6 +1627,20 @@ pub(super) struct BlockTransferStats {
     pub executed_retention: BTreeSet<usize>,
     pub conditioned_permissions: SparsePermissions,
     pub returning_conditions: BTreeMap<Lane, ReplayReach>,
+}
+
+impl BlockTransferStats {
+    /// Outcomes ruled out at the site just checked. Call facts that haven't arrived rule out none.
+    fn take_ruled_out_outcomes(&mut self) -> RuledOutOutcomes {
+        let stops = std::mem::take(&mut self.callee_never_returns) || self.diverges;
+        if self.deferred {
+            return RuledOutOutcomes::default();
+        }
+        RuledOutOutcomes {
+            success: stops || self.invoke.success.unreachable,
+            error: stops || self.invoke.error.unreachable,
+        }
+    }
 }
 
 /// Executes one forward transfer step for a single basic block.
@@ -1667,6 +1681,24 @@ pub(super) fn transfer_block(
         }
     }
 
+    let aggregates = AggregateTransferContext {
+        context,
+        layout,
+        state,
+        block_id: block.id,
+        current_order: layout.terminator_order_or_unknown(block.id),
+    };
+    match &block.terminator {
+        HirTerminator::Return(values) | HirTerminator::NeverCall { args: values, .. } => {
+            let values = context.expressions.values(*values).iter().copied();
+            aggregates.record(values, value_fact_buffer)?;
+        }
+        HirTerminator::ReturnError(value) => aggregates.record([*value], value_fact_buffer)?,
+        HirTerminator::Invoke { operation, .. } => {
+            aggregates.record(operation.operands(context.expressions), value_fact_buffer)?;
+        }
+        _ => {}
+    }
     transfer_terminator(
         context,
         layout,
@@ -1678,77 +1710,6 @@ pub(super) fn transfer_block(
     )?;
     stats.terminators_analyzed += 1;
 
-    // Aggregate literal children in return terminators receive optional transfer analysis.
-    let mut aggregate_context = AggregateTransferContext {
-        diagnostics: &context.diagnostics,
-        expressions: context.expressions,
-        value_fact_buffer,
-    };
-
-    match &block.terminator {
-        HirTerminator::Return(values) => {
-            let terminator_order = layout.terminator_order_or_unknown(block.id);
-            let location = context.diagnostics.terminator_error_span(block.id);
-            for value in context.expressions.values(*values) {
-                transfer_aggregate_expression_ownership(
-                    layout,
-                    state,
-                    *value,
-                    block.id,
-                    terminator_order,
-                    location,
-                    &mut aggregate_context,
-                )?;
-            }
-        }
-        HirTerminator::ReturnError(value) => {
-            let terminator_order = layout.terminator_order_or_unknown(block.id);
-            let location = context.diagnostics.terminator_error_span(block.id);
-            transfer_aggregate_expression_ownership(
-                layout,
-                state,
-                *value,
-                block.id,
-                terminator_order,
-                location,
-                &mut aggregate_context,
-            )?;
-        }
-        HirTerminator::Invoke { operation, .. } => {
-            let terminator_order = layout.terminator_order_or_unknown(block.id);
-            let location = context.diagnostics.terminator_error_span(block.id);
-            for value in operation.operands(context.expressions) {
-                transfer_aggregate_expression_ownership(
-                    layout,
-                    state,
-                    value,
-                    block.id,
-                    terminator_order,
-                    location,
-                    &mut aggregate_context,
-                )?;
-            }
-        }
-        HirTerminator::NeverCall { args, .. } => {
-            // Evaluated arguments keep their aggregate ownership and optional-transfer effects
-            // before the call diverges, exactly like an ordinary call's arguments.
-            let terminator_order = layout.terminator_order_or_unknown(block.id);
-            let location = context.diagnostics.terminator_error_span(block.id);
-            for value in context.expressions.values(*args) {
-                transfer_aggregate_expression_ownership(
-                    layout,
-                    state,
-                    *value,
-                    block.id,
-                    terminator_order,
-                    location,
-                    &mut aggregate_context,
-                )?;
-            }
-        }
-        _ => {}
-    }
-
     if let Some(schedule) = context.call_operands
         && !stats.deferred
     {
@@ -1757,11 +1718,6 @@ pub(super) fn transfer_block(
             successor: CallOperandSuccessor::Terminal,
         }));
     }
-    let (_, terminator_fact) = stats
-        .terminator_fact
-        .as_mut()
-        .expect("a checked terminator should have a fact");
-    terminator_fact.values = value_fact_buffer.finish_use(layout);
     #[cfg(test)]
     state.assert_allocation_incidence();
     Ok(stats)

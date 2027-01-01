@@ -6,7 +6,7 @@ use crate::builder_surface::BuilderSurface;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::FieldKey;
 use crate::compiler_frontend::analysis::borrow_checker::types::{
     BorrowAnalysis, BorrowDropSite, BorrowDropSiteKind, LocalMode, OptionalTransferStatus,
-    SiteValueFacts, StatementBorrowFact, TerminatorBorrowFact, ValueBorrowFact,
+    RuledOutOutcomes, SiteValueFacts, StatementBorrowFact, TerminatorBorrowFact, ValueBorrowFact,
 };
 use crate::compiler_frontend::compiler_errors::CompilationOutcome;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
@@ -569,6 +569,41 @@ fn alternatives_union_fact_keys_and_written_roots() {
     );
     assert!(base.statement_facts.contains_key(&extra));
     assert!(base.terminator_facts.contains_key(&block));
+}
+
+#[test]
+fn an_outcome_is_ruled_out_only_when_every_alternative_rules_it_out() {
+    let (site, block) = (HirNodeId(2), BlockId(4));
+    let analysis = |ruled_out| {
+        let mut analysis = BorrowAnalysis::default();
+        analysis.statement_facts.insert(
+            site,
+            StatementBorrowFact {
+                ruled_out,
+                ..StatementBorrowFact::default()
+            },
+        );
+        analysis.terminator_facts.insert(
+            block,
+            TerminatorBorrowFact {
+                ruled_out,
+                ..TerminatorBorrowFact::default()
+            },
+        );
+        analysis
+    };
+    let outcomes = |success, error| RuledOutOutcomes { success, error };
+    for (first, second, merged) in [
+        ((true, true), (true, true), (true, true)),
+        ((true, true), (false, true), (false, true)),
+        ((true, false), (false, true), (false, false)),
+    ] {
+        let mut base = analysis(outcomes(first.0, first.1));
+        BorrowChecker::merge_entry_facts(&mut base, analysis(outcomes(second.0, second.1)));
+        let merged = outcomes(merged.0, merged.1);
+        assert_eq!(base.statement_facts[&site].ruled_out, merged);
+        assert_eq!(base.terminator_facts[&block].ruled_out, merged);
+    }
 }
 
 #[test]

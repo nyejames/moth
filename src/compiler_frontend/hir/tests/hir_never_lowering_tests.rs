@@ -43,6 +43,7 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     entry_start_node, function_node, make_test_variable, param_with_type_id,
     reference_expr_with_type_id,
 };
+use crate::compiler_frontend::tests::borrow_fixture_support::run_borrow_checker_with_types;
 use crate::compiler_frontend::tests::hir_fixture_support::PreparedHirFixture;
 use crate::compiler_frontend::tests::type_id_fixture_support::{
     build_ast_with_registered_types, lower_ast,
@@ -931,7 +932,7 @@ fn never_external_binding_lowers_to_an_external_terminating_call() {
         constants,
         TypeEnvironment::new(),
     );
-    let (module, _type_environment) =
+    let (module, type_environment) =
         lower_ast(ast, &mut string_table, &mut path_fork, &external_packages)
             .expect("external Never fixture should lower");
 
@@ -956,6 +957,17 @@ fn never_external_binding_lowers_to_an_external_terminating_call() {
             .contains_key(&CallTarget::External(external_never)),
         "a binding-backed external target never needs a nonlocal contract entry"
     );
+
+    let report = run_borrow_checker_with_types(
+        &module,
+        &type_environment,
+        &external_packages,
+        &path_fork,
+        &string_table,
+    )
+    .expect("an external terminating call passes borrow validation");
+    let ruled_out = report.analysis.terminator_facts[&block.id].ruled_out;
+    assert!(ruled_out.success && ruled_out.error);
 }
 
 #[test]

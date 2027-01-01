@@ -14,15 +14,15 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) mod operand_index;
 pub(in crate::compiler_frontend::analysis::borrow_checker) mod operands;
 pub(in crate::compiler_frontend::analysis::borrow_checker) mod overlap;
 
-use self::conflicts::check_access;
+use self::conflicts::{check_access, is_exclusive_for_transfer};
 use self::layer::{
     CapturedDetachments, LayerValueContext, capture_projected_binding, capture_slot_value,
     check_cell_permission, check_place_replacement, check_shared_place_access, resolve_place,
     stored_values,
 };
 use self::move_decision::{MoveDecision, classify_move_decision};
-use self::operand_index::{HeldCallOperand, StatementAccessTracker};
-use self::overlap::{PlaceUse, footprint};
+use self::operand_index::{HeldCallOperand, OperandAccessIndex, StatementAccessTracker};
+use self::overlap::{AccessFootprint, Overlap, PlaceUse, footprint, into_footprint, overlap};
 use super::super::BorrowCheckError;
 use super::super::diagnostics::BorrowDiagnostics;
 use super::super::state::allocation_layer::bindings::BindingSpec;
@@ -37,7 +37,8 @@ use super::super::state::{BorrowState, CapturedValue, Coverage, LocalState, Valu
 use super::super::types::{LocalMode, OptionalTransferStatus, ValueAccessClassification};
 use super::facts::ValueFactBuffer;
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
-    BlockTransferStats, BorrowTransferContext, OperationView, PermissionSink, ValidationSink,
+    BlockTransferStats, BorrowTransferContext, InlineVec, OperationView, PermissionSink,
+    ValidationSink,
 };
 use crate::compiler_frontend::canonical_type_identity::project_type_id_to_canonical_identity;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
@@ -45,6 +46,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::types_bo
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::hir_side_table::{CallOperandDispatch, HirLocalOriginKind};
@@ -196,6 +198,13 @@ const BORROW_ACCESS: MutableAccessPolicy = MutableAccessPolicy {
 const STORE_ACCESS: MutableAccessPolicy = MutableAccessPolicy {
     allow_prior_shared: true,
     strict_move_exclusivity: false,
+    edits_text: true,
+};
+
+/// Exclusivity that an optional transfer needs beyond a legal borrow.
+const TRANSFER_ACCESS: MutableAccessPolicy = MutableAccessPolicy {
+    allow_prior_shared: false,
+    strict_move_exclusivity: true,
     edits_text: true,
 };
 
@@ -428,21 +437,6 @@ fn check_assignment(
     let layout = context.layout;
     let state = &*context.state;
     let local = plan.local;
-    if plan.is_definition
-        && plan.mode.is_definitely_uninit()
-        && layout.local_mutable[local]
-        && let Some(roots) = plan.rhs_roots.as_ref().filter(|roots| !roots.is_empty())
-        && roots.iter_ones().all(|root| layout.local_mutable[root])
-    {
-        let status =
-            match classify_move_decision(layout, context.block_id, roots, context.current_order) {
-                MoveDecision::Borrow => OptionalTransferStatus::Borrow,
-                MoveDecision::Move => OptionalTransferStatus::Transfer,
-            };
-        context
-            .value_fact_buffer
-            .record_optional_transfer(value, status, roots);
-    }
     let mut check = AccessCheckContext {
         context: transfer,
         layout,
@@ -479,6 +473,20 @@ fn check_assignment(
     }
     // The cell store and the new link are two accesses of one operation.
     check.tracker.clear_reservations();
+    if plan.is_definition
+        && plan.mode.is_definitely_uninit()
+        && layout.local_mutable[local]
+        && let Some(roots) = plan.rhs_roots.as_ref().filter(|roots| !roots.is_empty())
+        && roots.iter_ones().all(|root| layout.local_mutable[root])
+        && let statement::DirectValueRoots::Load(place) =
+            statement::direct_value_root_source(transfer.expressions, value)
+    {
+        check.actor_index_hint = layout.index_of(place.root);
+        let status = place_transfer_status(&check, value, &place, roots)?;
+        context
+            .value_fact_buffer
+            .record_optional_transfer(value, status, roots);
+    }
     if let Some(acquisition) = &plan.acquisition {
         let resolved = &acquisition.resolved;
         check.span = transfer.expressions.expression(value).span;
@@ -1324,150 +1332,213 @@ fn collect_expression_roots(
     Ok(())
 }
 
-/// Shared inputs for aggregate-literal optional transfer analysis.
+/// WHAT: decides whether the operation reading `place` can take over its value.
+/// WHY: an assigned value and a literal child need the same proof as a call argument. No later
+///      use of the source is not enough while another binding still observes the value.
 ///
-/// WHAT: keeps diagnostic lookup and advisory fact emission together while aggregate traversal
-/// visits nested expressions on an explicit work stack.
-/// WHY: optional transfer facts must be emitted without threading a wide argument list through
-/// every aggregate child.
-pub(super) struct AggregateTransferContext<'a, 'module> {
-    pub(super) diagnostics: &'a BorrowDiagnostics<'module>,
-    pub(super) expressions: &'a HirExpressionStore,
-    pub(super) value_fact_buffer: &'a mut ValueFactBuffer,
-}
-
-/// Pending step for aggregate optional-transfer analysis.
-///
-/// WHAT: `Visit` traverses an expression. `AggregateChild` handles only direct children of map
-/// and collection literals, recording optional transfer advice for their place reads.
-/// WHY: the explicit stack preserves traversal order without adding transfer checks for direct
-/// loads in struct and variant fields.
-#[derive(Clone, Copy)]
-enum AggregateOwnershipStep {
-    Visit(HirValueId),
-    AggregateChild(HirValueId),
-}
-
-/// WHAT: records optional transfer outcomes for children of aggregate literals.
-/// WHY: aggregate construction can receive destruction responsibility, but failed proof must
-///      leave mandatory source state available for conservative borrow validation.
-pub(super) fn transfer_aggregate_expression_ownership(
-    layout: &FunctionLayout,
-    state: &BorrowState,
-    expression_id: HirValueId,
-    block_id: BlockId,
-    current_order: i32,
-    location: Option<SourceSpan>,
-    aggregate_context: &mut AggregateTransferContext<'_, '_>,
-) -> Result<(), BorrowCheckError> {
-    let expressions = aggregate_context.expressions;
-    let mut pending = vec![AggregateOwnershipStep::Visit(expression_id)];
-
-    while let Some(step) = pending.pop() {
-        match step {
-            AggregateOwnershipStep::Visit(expression_id) => {
-                match &expressions.expression(expression_id).kind {
-                    // WHY: aggregate transfer does not walk place index expressions, so a place
-                    // read is a leaf here.
-                    HirExpressionKind::Load(_) | HirExpressionKind::Copy(_) => {}
-
-                    HirExpressionKind::MapLiteral(_) | HirExpressionKind::Collection(_) => {
-                        let first = expressions.push_child_values_in_source_order(
-                            expression_id,
-                            &mut pending,
-                            AggregateOwnershipStep::AggregateChild,
-                        );
-                        pending.extend(first);
-                    }
-
-                    // WHY: only map and collection children can receive optional transfer advice;
-                    // other children are walked as plain expressions.
-                    _ => {
-                        let first = expressions.push_child_values_in_source_order(
-                            expression_id,
-                            &mut pending,
-                            AggregateOwnershipStep::Visit,
-                        );
-                        pending.extend(first);
-                    }
-                }
-            }
-
-            AggregateOwnershipStep::AggregateChild(expression_id) => {
-                if matches!(
-                    &expressions.expression(expression_id).kind,
-                    HirExpressionKind::Load(_)
-                ) {
-                    record_aggregate_load_transfer(
-                        layout,
-                        state,
-                        expression_id,
-                        block_id,
-                        current_order,
-                        location,
-                        aggregate_context,
-                    )?;
-                } else {
-                    pending.push(AggregateOwnershipStep::Visit(expression_id));
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// WHAT: records optional transfer for a direct place child of a map or collection literal.
-/// WHY: these children can receive destruction responsibility without changing mandatory source
-///      state. Computed children are visited by the walk instead.
-fn record_aggregate_load_transfer(
-    layout: &FunctionLayout,
-    state: &BorrowState,
-    expression_id: HirValueId,
-    block_id: BlockId,
-    current_order: i32,
-    location: Option<SourceSpan>,
-    aggregate_context: &mut AggregateTransferContext<'_, '_>,
-) -> Result<(), BorrowCheckError> {
-    let diagnostics = aggregate_context.diagnostics;
-    let expression = aggregate_context.expressions.expression(expression_id);
-    let HirExpressionKind::Load(place) = &expression.kind else {
-        return Ok(());
-    };
-
-    let roots = roots_for_place(layout, state, place, location, expression.span, diagnostics)?;
-    if roots.is_empty() {
-        return Ok(());
-    }
-
-    // Scalar builtins are implicitly copied into aggregate literals. Non-scalar values keep
-    // shared storage unless this site has a proven optional transfer opportunity. The implicitly
-    // copied numeric scalars are `I32`, `U32` and `F64`. Other fixed widths keep their ordinary
-    // transfer decision.
-    if expression.ty == builtin_type_ids::BOOL
-        || expression.ty == builtin_type_ids::fixed_scalar(FixedScalar::I32)
-        || expression.ty == builtin_type_ids::fixed_scalar(FixedScalar::U32)
-        || expression.ty == builtin_type_ids::fixed_scalar(FixedScalar::F64)
-        || expression.ty == builtin_type_ids::CHAR
-        || expression.ty == builtin_type_ids::NONE
+/// The caller sets the check's actor to the place's root and compares the operation's other reads.
+fn place_transfer_status(
+    check: &AccessCheckContext<'_, '_>,
+    expression: HirValueId,
+    place: &HirPlace,
+    roots: &RootSet,
+) -> Result<OptionalTransferStatus, BorrowCheckError> {
+    if classify_move_decision(check.layout, check.block_id, roots, check.current_order)
+        == MoveDecision::Borrow
     {
-        return Ok(());
+        return Ok(OptionalTransferStatus::Borrow);
+    }
+    let source = resolve_read_value(check.context, check.layout, check.state, expression, place)?;
+    let mut access = footprint(&source, PlaceUse::Read);
+    Ok(
+        if is_exclusive_for_transfer(check, &mut access, Some(&source))? {
+            OptionalTransferStatus::Transfer
+        } else {
+            OptionalTransferStatus::Borrow
+        },
+    )
+}
+
+/// Resolve a place read together with the contents its value can reach.
+fn resolve_read_value(
+    context: &BorrowTransferContext<'_>,
+    layout: &FunctionLayout,
+    state: &BorrowState,
+    expression: HirValueId,
+    place: &HirPlace,
+) -> Result<PlaceResolution, BorrowCheckError> {
+    let view = OperationView::from_layout(layout);
+    let root = require_place_index(view.index_of(place.root), &context.diagnostics, place)?;
+    let mut source = resolve_place(view, state, context.expressions, place)
+        .expect("a read's root is in the layout");
+    let heap = if place.projections.is_empty() {
+        view.local_has_in_place_mutation_surface[root]
+    } else {
+        layer::is_heap_value(context, expression)?
+    };
+    if heap {
+        state.load_place_content(&mut source, view.local_mutable, false);
+    }
+    Ok(source)
+}
+
+/// One operation that may build map or collection literals, before it publishes any effect.
+///
+/// WHAT: records optional transfer advice for the direct place children of those literals.
+/// WHY: once the operation publishes, its result observes its own children. Its shared reads
+///      would also count against them, so this check uses the state the operation starts from.
+pub(super) struct AggregateTransferContext<'a, 'module> {
+    pub(super) context: &'a BorrowTransferContext<'module>,
+    pub(super) layout: &'a FunctionLayout,
+    pub(super) state: &'a BorrowState,
+    pub(super) block_id: BlockId,
+    pub(super) current_order: i32,
+}
+
+struct AggregateRead {
+    expression: HirValueId,
+    place: HirPlace,
+    root: usize,
+    /// A direct child of a map or collection literal, which the literal may take over.
+    may_transfer: bool,
+}
+
+impl AggregateTransferContext<'_, '_> {
+    pub(super) fn record(
+        &self,
+        values: impl IntoIterator<Item = HirValueId>,
+        value_facts: &mut ValueFactBuffer,
+    ) -> Result<(), BorrowCheckError> {
+        let reads = self.collect_reads(values);
+        if !reads.iter().any(|read| read.may_transfer) {
+            return Ok(());
+        }
+        // Advice reports no access, so the probes share their own empty tracker and counts.
+        let mut tracker = StatementAccessTracker::new(self.layout.local_count());
+        let mut check = AccessCheckContext {
+            context: self.context,
+            layout: self.layout,
+            state: self.state,
+            block_id: self.block_id,
+            tracker: &mut tracker,
+            location: None,
+            span: None,
+            stats: &mut BlockTransferStats::default(),
+            actor_index_hint: None,
+            current_order: self.current_order,
+        };
+        // One literal can hold many children, so their overlap is indexed once. Each read has a
+        // second position after all the others, which lets one query cover both directions.
+        let mut siblings = None;
+        for (position, read) in reads.iter().enumerate() {
+            if !read.may_transfer {
+                continue;
+            }
+            let roots = self.state.effective_roots(read.root);
+            if roots.is_empty() {
+                continue;
+            }
+            check.actor_index_hint = Some(read.root);
+            let mut status = place_transfer_status(&check, read.expression, &read.place, &roots)?;
+            if status == OptionalTransferStatus::Transfer && reads.len() > 1 {
+                if siblings.is_none() {
+                    siblings = Some(self.index_reads(&reads)?);
+                }
+                let (accesses, index) = siblings.as_mut().expect("sibling reads are indexed");
+                let mut probe = accesses[position].clone();
+                probe.usage = probe.usage.for_transfer_probe();
+                if index.any_later(self.state, position, &probe, |other| {
+                    let other = other % accesses.len();
+                    other != position
+                        && overlap(self.state, &probe, &accesses[other]) != Overlap::No
+                }) {
+                    status = OptionalTransferStatus::Borrow;
+                }
+            }
+            value_facts.record_optional_transfer(read.expression, status, &roots);
+        }
+        Ok(())
     }
 
-    match classify_move_decision(layout, block_id, &roots, current_order) {
-        MoveDecision::Move => {
-            aggregate_context
-                .value_fact_buffer
-                .record_optional_transfer(expression_id, OptionalTransferStatus::Transfer, &roots);
+    /// Every place the operation reads, in source order. Struct and variant fields never receive
+    /// transfer advice, but they can read the same value as a literal's child.
+    fn collect_reads(
+        &self,
+        values: impl IntoIterator<Item = HirValueId>,
+    ) -> InlineVec<AggregateRead> {
+        let expressions = self.context.expressions;
+        let mut reads = InlineVec::Empty;
+        let mut pending = Vec::new();
+        for value in values {
+            let mut next = Some((value, false));
+            while let Some((id, literal_child)) = next.take().or_else(|| pending.pop()) {
+                let expression = expressions.expression(id);
+                if let HirExpressionKind::Load(place) | HirExpressionKind::Copy(place) =
+                    &expression.kind
+                    && let Some(root) = self.layout.index_of(place.root)
+                    // The operation itself reports a read of an uninitialised local.
+                    && !self.state.binding_mode(root).is_definitely_uninit()
+                {
+                    reads.push(AggregateRead {
+                        expression: id,
+                        place: *place,
+                        root,
+                        may_transfer: literal_child
+                            && matches!(
+                                statement::direct_value_root_source(expressions, id),
+                                statement::DirectValueRoots::Load(_)
+                            )
+                            && !is_implicitly_copied_scalar(expression.ty),
+                    });
+                }
+                let is_literal = matches!(
+                    expression.kind,
+                    HirExpressionKind::MapLiteral(_) | HirExpressionKind::Collection(_)
+                );
+                next = expressions.push_child_values_in_source_order(id, &mut pending, |child| {
+                    (child, is_literal)
+                });
+            }
         }
-        MoveDecision::Borrow => {
-            aggregate_context
-                .value_fact_buffer
-                .record_optional_transfer(expression_id, OptionalTransferStatus::Borrow, &roots);
-        }
+        reads
     }
 
-    Ok(())
+    fn index_reads(
+        &self,
+        reads: &[AggregateRead],
+    ) -> Result<(Vec<AccessFootprint>, OperandAccessIndex), BorrowCheckError> {
+        let accesses = reads
+            .iter()
+            .map(|read| {
+                resolve_read_value(
+                    self.context,
+                    self.layout,
+                    self.state,
+                    read.expression,
+                    &read.place,
+                )
+                .map(|source| into_footprint(source, PlaceUse::Read))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let index = OperandAccessIndex::new(
+            accesses.len() * 2,
+            accesses.iter().chain(&accesses).enumerate(),
+        );
+        Ok((accesses, index))
+    }
+}
+
+/// Literals copy these scalars. Other fixed widths keep their ordinary transfer decision.
+fn is_implicitly_copied_scalar(ty: TypeId) -> bool {
+    [
+        builtin_type_ids::BOOL,
+        builtin_type_ids::fixed_scalar(FixedScalar::I32),
+        builtin_type_ids::fixed_scalar(FixedScalar::U32),
+        builtin_type_ids::fixed_scalar(FixedScalar::F64),
+        builtin_type_ids::CHAR,
+        builtin_type_ids::NONE,
+    ]
+    .contains(&ty)
 }
 
 pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) struct CallTransferContext<

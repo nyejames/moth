@@ -3020,12 +3020,20 @@ fn a_visit_that_stops_at_a_call_replaces_the_facts_of_the_visit_before_it() {
     let mut report = BorrowCheckReport::default();
     visit(&returning, &mut report);
     let passed = report.analysis.statement_fact(site).cloned();
+    assert!(!passed.as_ref().unwrap().ruled_out.success);
     assert!(report.analysis.statement_fact(after).is_some());
     assert!(report.analysis.terminator_fact(entry).is_some());
 
     let mut expected = BorrowCheckReport::default();
     visit(&stopping, &mut expected);
-    assert!(expected.analysis.statement_fact(site).is_some());
+    assert!(
+        expected
+            .analysis
+            .statement_fact(site)
+            .unwrap()
+            .ruled_out
+            .success
+    );
     assert_ne!(expected.analysis.statement_fact(site), passed.as_ref());
     assert!(expected.analysis.statement_fact(after).is_none());
     assert!(expected.analysis.terminator_fact(entry).is_none());

@@ -25,7 +25,7 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::access::{
     AggregateTransferContext, AssignTransferContext, CallTransferContext, check_assignment,
     first_definition_index, plan_assignment, publish_assignment, record_assignment_value_reads,
     record_shared_reads_in_expression, record_shared_reads_in_place_indices,
-    require_initialized_update_target, transfer_aggregate_expression_ownership,
+    require_initialized_update_target,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::{
     BlockTransferStats, BorrowTransferContext, OperationView, ValidationSink,
@@ -134,6 +134,22 @@ pub(crate) fn transfer_statement(
     let conflicts_before = stats.conflicts_checked;
     let order = layout.statement_order_or_unknown(statement.id);
     let location = context.diagnostics.statement_error_span(statement);
+    if let HirStatementKind::Write { value, .. }
+    | HirStatementKind::Expr(value)
+    | HirStatementKind::PushRuntimeFragment { value, .. }
+    | HirStatementKind::FormatFloat { source: value, .. }
+    | HirStatementKind::ValidateFloat { source: value, .. }
+    | HirStatementKind::FastStoreConversion { source: value, .. } = &statement.kind
+    {
+        AggregateTransferContext {
+            context,
+            layout,
+            state,
+            block_id,
+            current_order: order,
+        }
+        .record([*value], value_fact_buffer)?;
+    }
     transfer_statement_operation(
         &mut CallTransferContext::new(
             context,
@@ -153,20 +169,12 @@ pub(crate) fn transfer_statement(
         None,
     )?;
 
-    check_aggregate_transfers(
-        context,
-        layout,
-        state,
-        block_id,
-        statement,
-        order,
-        value_fact_buffer,
-    )?;
     let statement_fact = StatementBorrowFact {
         shared_roots: roots_to_local_ids(layout, &tracker.shared_roots),
         mutable_roots: roots_to_local_ids(layout, &tracker.mutable_roots),
         written_roots: roots_to_local_ids(layout, &tracker.written_roots),
         conflicts_checked: stats.conflicts_checked - conflicts_before,
+        ruled_out: stats.take_ruled_out_outcomes(),
         values: value_fact_buffer.finish_use(layout),
     };
     stats.statement_facts.push((statement.id, statement_fact));
@@ -418,41 +426,4 @@ pub(super) fn read_statement_operands(
         )?;
     }
     Ok(())
-}
-
-fn check_aggregate_transfers(
-    context: &BorrowTransferContext<'_>,
-    layout: &FunctionLayout,
-    state: &BorrowState,
-    block_id: BlockId,
-    statement: &HirStatement,
-    statement_order: i32,
-    value_fact_buffer: &mut ValueFactBuffer,
-) -> Result<(), BorrowCheckError> {
-    let location = || context.diagnostics.statement_error_span(statement);
-    let (value, span) = match &statement.kind {
-        HirStatementKind::Write { value, .. } => (*value, location()),
-        HirStatementKind::Expr(value)
-        | HirStatementKind::PushRuntimeFragment { value, .. }
-        | HirStatementKind::FormatFloat { source: value, .. }
-        | HirStatementKind::ValidateFloat { source: value, .. }
-        | HirStatementKind::FastStoreConversion { source: value, .. } => (
-            *value,
-            context.diagnostics.value_error_span(*value, location()),
-        ),
-        _ => return Ok(()),
-    };
-    transfer_aggregate_expression_ownership(
-        layout,
-        state,
-        value,
-        block_id,
-        statement_order,
-        span,
-        &mut AggregateTransferContext {
-            diagnostics: &context.diagnostics,
-            expressions: context.expressions,
-            value_fact_buffer,
-        },
-    )
 }

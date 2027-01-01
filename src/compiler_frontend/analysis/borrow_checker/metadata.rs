@@ -13,7 +13,7 @@ use super::state::{
     roots::RootSet,
 };
 use super::transfer::InlineVec;
-use super::types::SiteValueFacts;
+use super::types::{BorrowAnalysis, SiteValueFacts};
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalAccessKind};
@@ -898,7 +898,7 @@ impl<'a> BorrowChecker<'a> {
                             false,
                             &mut mutation_positions,
                         )?;
-                        if !self.call_lane_can_return(target, false) {
+                        if statement_fact.ruled_out.success {
                             block_diverged = true;
                             break;
                         }
@@ -1501,53 +1501,39 @@ impl<'a> BorrowChecker<'a> {
         )
     }
 
-    fn call_lane_can_return(&self, target: &CallTarget, error_lane: bool) -> bool {
-        if let CallTarget::External(_) = target {
-            return true;
-        }
-        let Some(summary) = self.call_signatures().summary(target) else {
-            return true;
-        };
-        let FunctionReturnAliasSummary::Known(facts) = &summary.return_alias else {
-            return true;
-        };
-        if error_lane {
-            facts.error.can_return()
-        } else {
-            facts.success.can_return()
-        }
-    }
-
     pub(super) fn collect_summary_reachable_blocks(
         &self,
         function: &HirFunction,
+        analysis: &BorrowAnalysis,
     ) -> Result<Vec<BlockId>, BorrowCheckError> {
-        // Follow only lanes whose callee summary can return so mandatory validation of
-        // syntactically present continuations never leaks unexecuted effects into summaries.
+        // Follow only outcomes that each call can reach, so mandatory validation of syntactically
+        // present continuations never leaks unexecuted effects into summaries.
         crate::compiler_frontend::hir::utils::collect_reachable_blocks(
             function.entry,
             |block_id, visit| {
                 let block = self.block_by_id_or_error(block_id, function.id)?;
-                if block.statements.iter().any(|statement| {
-                    matches!(
-                        &statement.kind,
-                        HirStatementKind::Call { target, .. }
-                            if !self.call_lane_can_return(target, false)
-                    )
-                }) {
+                // Validation stops before the terminator when a call can't continue.
+                let Some(terminator) = analysis.terminator_facts.get(&block_id) else {
+                    return Ok(());
+                };
+                let stops = |statement: &HirStatement| {
+                    matches!(statement.kind, HirStatementKind::Call { .. })
+                        && analysis
+                            .statement_facts
+                            .get(&statement.id)
+                            .is_some_and(|fact| fact.ruled_out.success)
+                };
+                if block.statements.iter().any(stops) {
                     return Ok(());
                 }
                 if let HirTerminator::Invoke {
-                    operation: HirFallibleOperation::Call { target, .. },
-                    success,
-                    failure,
-                    ..
+                    success, failure, ..
                 } = &block.terminator
                 {
-                    if self.call_lane_can_return(target, false) {
+                    if !terminator.ruled_out.success {
                         visit(*success);
                     }
-                    if self.call_lane_can_return(target, true) {
+                    if !terminator.ruled_out.error {
                         visit(*failure);
                     }
                 } else {

@@ -108,9 +108,7 @@ impl BorrowAnalysis {
     pub(crate) fn value_facts(&self) -> impl Iterator<Item = (HirValueId, &ValueBorrowFact)> {
         let statements = self.statement_facts.values().map(|fact| &fact.values);
         let terminators = self.terminator_facts.values().map(|fact| &fact.values);
-        statements
-            .chain(terminators)
-            .flat_map(|values| values.0.iter().map(|(id, fact)| (*id, fact)))
+        statements.chain(terminators).flat_map(SiteValueFacts::iter)
     }
 
     pub(crate) fn drop_sites_for_block(&self, block: BlockId) -> Option<&[BorrowDropSite]> {
@@ -148,6 +146,7 @@ pub(crate) struct StatementBorrowFact {
     /// writing it, so mutation summaries must not treat every exclusive access as a write.
     pub written_roots: Vec<LocalId>,
     pub conflicts_checked: usize,
+    pub ruled_out: RuledOutOutcomes,
     pub values: SiteValueFacts,
 }
 
@@ -156,7 +155,30 @@ pub(crate) struct TerminatorBorrowFact {
     pub shared_roots: Vec<LocalId>,
     pub mutable_roots: Vec<LocalId>,
     pub conflicts_checked: usize,
+    pub ruled_out: RuledOutOutcomes,
     pub values: SiteValueFacts,
+}
+
+/// Outcomes that one call site can't reach.
+///
+/// WHAT: combines what the callee can ever do with what this call's arguments allow.
+/// WHY: validation continues past a callee that never returns, so a fact after the call doesn't
+///      show that the code runs. Summary publication must not attribute those effects.
+///
+/// Missing proof leaves an outcome reachable. A call with no error edge has no error outcome, so
+/// only its `success` has meaning. A terminating call reaches neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct RuledOutOutcomes {
+    pub success: bool,
+    pub error: bool,
+}
+
+impl RuledOutOutcomes {
+    /// Another entry alternative reaches whatever it can't rule out.
+    pub(crate) fn merge_alternative(&mut self, other: Self) {
+        self.success &= other.success;
+        self.error &= other.error;
+    }
 }
 
 /// What one statement or terminator did with each value it used, sorted by value.
@@ -180,6 +202,11 @@ impl SiteValueFacts {
     pub(crate) fn get(&self, id: HirValueId) -> Option<&ValueBorrowFact> {
         let row = self.0.binary_search_by_key(&id.0, |(value, _)| value.0);
         row.ok().map(|index| &self.0[index].1)
+    }
+
+    #[cfg(any(test, feature = "benchmark_counters", feature = "show_borrow_checker"))]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (HirValueId, &ValueBorrowFact)> {
+        self.0.iter().map(|(id, fact)| (*id, fact))
     }
 
     /// Merge the same site checked under another entry alternative.
@@ -247,6 +274,8 @@ pub(crate) enum OptionalTransferStatus {
     #[default]
     NotAttempted,
     Borrow,
+    /// Nothing in this function can observe the value after this use. A value that came from a
+    /// parameter also needs the caller to have handed it over, which this site can't see.
     Transfer,
 }
 

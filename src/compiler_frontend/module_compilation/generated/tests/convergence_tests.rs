@@ -5,7 +5,7 @@ use crate::build_system::create_project_modules::ProjectFrontendCompilation;
 use crate::build_system::create_project_modules::compile_project_frontend;
 use crate::builder_surface::BuilderSurface;
 use crate::compiler_frontend::analysis::borrow_checker::{
-    BorrowCheckReport, check_borrows_with_projection_for_test,
+    BorrowCheckReport, OptionalTransferStatus, check_borrows_with_projection_for_test,
     summarize_call_allocations_with_projection,
 };
 use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
@@ -5242,6 +5242,8 @@ fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool
         else {
             panic!("the private stop call must install a failure lane");
         };
+        let ruled_out = analysis.terminator_facts[&entry.id].ruled_out;
+        assert!(ruled_out.success && !ruled_out.error);
         executable.hir.block(*success).unwrap()
     } else {
         let call = entry
@@ -5257,7 +5259,7 @@ fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool
                 )
             })
             .expect("the private stop call must remain an ordinary statement");
-        assert!(analysis.statement_facts.contains_key(&call.id));
+        assert!(analysis.statement_facts[&call.id].ruled_out.success);
         entry
     };
     let write = suffix
@@ -5280,6 +5282,57 @@ fn assert_no_success_private_call_skips_suffix(total: &str, has_error_lane: bool
         analysis.statement_facts.contains_key(&write.id),
         !has_error_lane
     );
+}
+
+#[test]
+fn a_specialised_call_borrows_an_argument_that_its_live_result_keeps() {
+    // A generic body can't copy an unconstrained value, so the other result is unrelated text.
+    for (result_type, result, expected) in [
+        ("Item", "value", OptionalTransferStatus::Borrow),
+        ("String", "\"fresh\"", OptionalTransferStatus::Transfer),
+    ] {
+        let source = format!(
+            "Item = {{}}\n\
+             same {{value Item -> {result_type}:\n    return {result}\n}}\n\
+             probe {{ -> String:\n    text ~= \"hello\"\n    kept = same(text)\n    return copy kept\n}}\n\
+             $runtime\n[:[probe()]]\n"
+        );
+        let (frontend, _) = compile_owned_service_fixture(&source, false, &[]);
+        let CompilationOutcome::Success {
+            value: frontend, ..
+        } = frontend
+        else {
+            panic!("the specialised call fixture should compile");
+        };
+        let (module, call) = frontend
+            .successful_module_views()
+            .find_map(|module| {
+                let blocks = &module.executable.hir.blocks;
+                let mut statements = blocks.iter().flat_map(|block| &block.statements);
+                let call = statements.find(|statement| {
+                    matches!(
+                        &statement.kind,
+                        HirStatementKind::Call {
+                            target: CallTarget::Generated(_),
+                            ..
+                        }
+                    )
+                })?;
+                Some((module, call))
+            })
+            .expect("probe calls the specialised function");
+        let HirStatementKind::Call { args, .. } = &call.kind else {
+            unreachable!("the selected statement is a call");
+        };
+        let executable = &module.executable;
+        let argument = executable.hir.expressions.values(*args)[0];
+        let facts = &executable.borrow_analysis.analysis.statement_facts[&call.id].values;
+        assert_eq!(
+            facts.get(argument).unwrap().optional_transfer,
+            expected,
+            "{result}"
+        );
+    }
 }
 
 #[test]

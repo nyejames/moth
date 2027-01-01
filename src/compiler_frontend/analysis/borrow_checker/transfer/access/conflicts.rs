@@ -26,7 +26,7 @@ use crate::compiler_frontend::analysis::borrow_checker::state::layout::{
 use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
 use crate::compiler_frontend::analysis::borrow_checker::state::{BorrowState, Coverage, SmallSet};
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::{
-    AccessCheckContext, BORROW_ACCESS, BorrowTransferContext, MutableAccessPolicy,
+    AccessCheckContext, BORROW_ACCESS, BorrowTransferContext, MutableAccessPolicy, TRANSFER_ACCESS,
 };
 use crate::compiler_frontend::analysis::borrow_checker::types::{AccessKind, LocalMode};
 use crate::compiler_frontend::compiler_messages::{
@@ -88,23 +88,55 @@ pub(super) fn validate_call_access(
     validate_access(check, access, source, BORROW_ACCESS, true)
 }
 
-/// An optimisation probe may upgrade the report, not the callee's declared access.
-pub(super) fn probe_mutable_access(
-    check: &mut AccessCheckContext<'_, '_>,
-    roots: &RootSet,
+/// Whether nothing can still observe a value that this operation may take over.
+///
+/// An optimisation probe reports nothing and never rejects the source. The caller compares the
+/// operation's own operands, because they aren't observers yet.
+pub(super) fn is_exclusive_for_transfer(
+    check: &AccessCheckContext<'_, '_>,
     access: &mut AccessFootprint,
     source: Option<&PlaceResolution>,
-    policy: MutableAccessPolicy,
 ) -> Result<bool, BorrowCheckError> {
+    // The access rule exempts the binding read here and the slots that own its storage, because
+    // they are the route to the value. A transfer also needs every one of them to be finished.
+    let owners = source.into_iter().flat_map(|source| {
+        let slots = source.address.cells().iter().filter_map(|cell| match cell {
+            CellId::Slot(slot) => Some(*slot),
+            CellId::Projected(..) => None,
+        });
+        slots.chain(source.projection_owner())
+    });
+    let route = owners
+        .filter(|slot| !slot.is_call_owned())
+        .map(|slot| slot.local)
+        .chain(check.actor_index_hint);
+    for local in route {
+        let future = check
+            .layout
+            .future_use_kind(check.block_id, local, check.current_order);
+        if future != FutureUseKind::None {
+            return Ok(false);
+        }
+    }
+
     let usage = access.usage;
     access.usage = usage.for_transfer_probe();
-    let result = validate_access(check, access, source, policy, true);
+    let result = validate_access(check, access, source, TRANSFER_ACCESS, true);
+    // A lookup or callback result can depend on this value without reaching its storage.
+    let is_lent = result.is_ok()
+        && mutation_checkpoint(
+            check.state,
+            access,
+            check.actor_index_hint,
+            check.span,
+            check.current_order,
+            None,
+            TRANSFER_ACCESS.edits_text,
+        )
+        .is_some();
     access.usage = usage;
     match result {
-        Ok(()) => {
-            check.tracker.report(roots, AccessKind::Mutable);
-            Ok(true)
-        }
+        Ok(()) => Ok(!is_lent),
         Err(BorrowCheckError::Diagnostic(_)) => Ok(false),
         Err(error) => Err(error),
     }
@@ -161,11 +193,10 @@ fn validate_access_in_scope<const SCOPED: bool>(
         layout: check.layout,
         block_id: check.block_id,
         current_order: check.current_order,
-        preserve_cfg_future_use_activity: preserves_cfg_future_use_activity(
-            check.context,
-            check.layout,
-            actor,
-        ),
+        // Linear order can place a reachable later read before this one, so a transfer needs
+        // the control-flow answer even for a compiler temporary.
+        preserve_cfg_future_use_activity: policy.strict_move_exclusivity
+            || preserves_cfg_future_use_activity(check.context, check.layout, actor),
     };
     let diagnostics = &check.context.diagnostics;
     let describe = |index: usize| diagnostics.local_place(check.layout.local_ids[index]);

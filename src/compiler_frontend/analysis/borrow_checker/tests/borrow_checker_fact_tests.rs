@@ -3399,7 +3399,7 @@ fn a_retained_native_slot_borrows_the_argument_without_aliasing_the_fresh_slot()
     }
 }
 
-fn find_local_by_name(
+pub(super) fn find_local_by_name(
     hir: &crate::compiler_frontend::hir::module::HirModule,
     path_fork: &crate::compiler_frontend::symbols::path_interner::PathInternerFork,
     string_table: &StringTable,

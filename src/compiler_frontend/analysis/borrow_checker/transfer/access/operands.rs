@@ -7,7 +7,9 @@ use super::super::call_semantics::{ArgEffect, resolve_call_semantics};
 use super::super::observations::record_call_observations;
 use super::call_capture::{CallActuals, preserve_qualified_projection, qualified_ordered_factor};
 use super::collection::{CallStorage, map_slot_effect};
-use super::conflicts::{check_access, probe_mutable_access, publish_access, validate_call_access};
+use super::conflicts::{
+    check_access, is_exclusive_for_transfer, publish_access, validate_call_access,
+};
 use super::layer::{LayerValueContext, check_cell_permission, resolve_place};
 use super::move_decision::{MoveDecision, classify_move_decision};
 use super::operand_index::{
@@ -1015,19 +1017,15 @@ pub(super) fn check_call_arguments(
             let source = actuals
                 .entry_place(input, arg_index)?
                 .map(|source| &*source);
-            with_evaluated_access(input, &plan, |input, access| {
-                let mut check = call_check_context(input, argument_location, location, plan.actor);
-                probe_mutable_access(
-                    &mut check,
-                    &plan.roots,
-                    access,
-                    source,
-                    MutableAccessPolicy {
-                        strict_move_exclusivity: true,
-                        ..BORROW_ACCESS
-                    },
-                )
-            })?
+            let exclusive = with_evaluated_access(input, &plan, |input, access| {
+                let check = call_check_context(input, argument_location, location, plan.actor);
+                is_exclusive_for_transfer(&check, access, source)
+            })?;
+            if exclusive && let Some(validation) = &mut input.validation {
+                // Report the stronger access, not a change to the callee's declared one.
+                validation.tracker.report(&plan.roots, AccessKind::Mutable);
+            }
+            exclusive
         } else {
             false
         };

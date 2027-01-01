@@ -1356,13 +1356,16 @@ impl<'a> BorrowChecker<'a> {
             .sum::<usize>();
         let max_iterations = parameter_count.saturating_add(1);
 
-        // Only parameter mutation changes below. The return facts that decide lane reachability
-        // are already final, so one traversal per function serves every iteration.
+        // Only parameter mutation changes below. Each call's reachable outcomes are already final,
+        // so one traversal per function serves every iteration.
         let module = self.module;
         let mut summary_blocks = Vec::with_capacity(module.functions.len());
         for function in &module.functions {
             if !function.params.is_empty() {
-                summary_blocks.push((function, self.collect_summary_reachable_blocks(function)?));
+                summary_blocks.push((
+                    function,
+                    self.collect_summary_reachable_blocks(function, &report.analysis)?,
+                ));
             }
         }
 
@@ -2211,6 +2214,7 @@ fn union_statement_fact(left: &mut StatementBorrowFact, right: StatementBorrowFa
     union_ids(&mut left.mutable_roots, &right.mutable_roots);
     union_ids(&mut left.written_roots, &right.written_roots);
     left.conflicts_checked += right.conflicts_checked;
+    left.ruled_out.merge_alternative(right.ruled_out);
     left.values.merge_alternative(right.values);
 }
 
@@ -2218,6 +2222,7 @@ fn union_terminator_fact(left: &mut TerminatorBorrowFact, right: TerminatorBorro
     union_ids(&mut left.shared_roots, &right.shared_roots);
     union_ids(&mut left.mutable_roots, &right.mutable_roots);
     left.conflicts_checked += right.conflicts_checked;
+    left.ruled_out.merge_alternative(right.ruled_out);
     left.values.merge_alternative(right.values);
 }
 

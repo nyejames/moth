@@ -12,6 +12,7 @@ mod borrow_checker_fact_tests;
 mod borrow_checker_jump_tests;
 mod borrow_checker_loop_tests;
 mod borrow_checker_never_call_tests;
+mod borrow_checker_optional_transfer_tests;
 mod borrow_checker_pipeline_tests;
 mod borrow_checker_scope_tests;
 mod borrow_checker_update_tests;
