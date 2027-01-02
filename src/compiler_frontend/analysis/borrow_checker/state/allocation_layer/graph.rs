@@ -495,6 +495,112 @@ impl BorrowState {
             .is_some()
     }
 
+    /// Visit each value held here, and whether it is part of a larger one held elsewhere.
+    ///
+    /// A part is complete only when its own whole leads to it. Finding the whole elsewhere isn't
+    /// enough, because the two can belong to different control-flow paths.
+    fn visit_held_parts(
+        &self,
+        table: &AllocTable,
+        ids: &[AllocId],
+        mut visit: impl FnMut(AllocId, bool) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        for &id in ids {
+            visit(id, table.whole(id) != id)?;
+        }
+        let mut seen: FxHashSet<_> = ids.iter().copied().collect();
+        let mut pending = ids.to_vec();
+        while let Some(holder) = pending.pop() {
+            self.visit_forward_links(holder, false, false, |next, explicit| {
+                if explicit {
+                    let whole = table.whole(next);
+                    visit(next, whole != next && whole != table.whole(holder))?;
+                } else if self
+                    .layer
+                    .covered_parent(table, next, false, false)
+                    .is_none()
+                {
+                    return ControlFlow::Continue(());
+                }
+                if seen.insert(next) {
+                    pending.push(next);
+                }
+                ControlFlow::Continue(())
+            })?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Whether something outside these values can still hold part of their storage. That is so
+    /// for a part without its whole, and for a call result with no proof of where it came from.
+    pub(in super::super::super) fn may_belong_elsewhere(&self, ids: &[AllocId]) -> bool {
+        let table = self.layer.table.borrow();
+        self.visit_held_parts(&table, ids, |id, separate| {
+            if separate || table.is_unproven_result(id) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
+    }
+
+    /// The parts that these values hold without their wholes, by whole.
+    pub(in super::super::super) fn separate_parts(
+        &self,
+        ids: &[AllocId],
+    ) -> FxHashMap<AllocId, FxHashSet<AllocId>> {
+        let table = self.layer.table.borrow();
+        let mut parts: FxHashMap<_, FxHashSet<_>> = FxHashMap::default();
+        let _ = self.visit_held_parts(&table, ids, |id, separate| {
+            if separate {
+                parts.entry(table.whole(id)).or_default().insert(id);
+            }
+            ControlFlow::Continue(())
+        });
+        parts
+    }
+
+    /// The whole behind each value and, when `deep`, behind everything it is known to hold.
+    pub(in super::super::super) fn visit_wholes(
+        &self,
+        ids: &[AllocId],
+        deep: bool,
+        mut visit: impl FnMut(AllocId) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let table = self.layer.table.borrow();
+        if deep {
+            return self.walk_explicit_allocations(&table, ids, false, false, |table, id| {
+                visit(table.whole(id))
+            });
+        }
+        ids.iter().try_for_each(|&id| visit(table.whole(id)))
+    }
+
+    /// Whether two graphs can share storage because both hold something from one value.
+    ///
+    /// A path without a stored edge names a place, not the allocation found there, so two paths
+    /// into one value can lead to the same storage.
+    pub(in super::super::super) fn shares_whole(
+        &self,
+        (left, left_deep): (&[AllocId], bool),
+        (right, right_deep): (&[AllocId], bool),
+    ) -> bool {
+        let mut wholes = FxHashSet::default();
+        let _ = self.visit_wholes(left, left_deep, |whole| {
+            wholes.insert(whole);
+            ControlFlow::Continue(())
+        });
+        self.visit_wholes(right, right_deep, |whole| {
+            if wholes.contains(&whole) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
+    }
+
     pub(in super::super::super) fn visit_operand_reach(
         &self,
         id: AllocId,
@@ -890,11 +996,12 @@ impl BorrowState {
 
     /// Find retained keys through incoming edges rather than walking from the mutation once
     /// for each map. Scoped call counterparts contribute identity, not their outgoing edges.
-    pub(in super::super::super) fn visit_mutably_reached_map_keys(
+    pub(in super::super::super) fn visit_reached_map_keys(
         &self,
         ids: &[AllocId],
         views: &[AllocId],
         deep: bool,
+        writable_only: bool,
         mut visit: impl FnMut(CellId, AllocId),
     ) {
         let table = self.layer.table.borrow();
@@ -938,7 +1045,7 @@ impl BorrowState {
                         .children_of(counterpart, EdgeEnd::Held)
                         .filter(|&child| {
                             self.layer
-                                .covered_parent(&table, child, true, false)
+                                .covered_parent(&table, child, writable_only, false)
                                 .is_some()
                         }),
                 );
@@ -947,7 +1054,7 @@ impl BorrowState {
                 if (explicit
                     || self
                         .layer
-                        .covered_parent(&table, child, true, false)
+                        .covered_parent(&table, child, writable_only, false)
                         .is_some())
                     && walked.insert(child)
                 {
@@ -955,7 +1062,7 @@ impl BorrowState {
                 }
                 ControlFlow::Continue(())
             };
-            let _ = self.visit_forward_links(id, true, false, &mut enqueue);
+            let _ = self.visit_forward_links(id, writable_only, false, &mut enqueue);
             for child in self.layer.edges.children_of(id, EdgeEnd::Held) {
                 let _ = enqueue(child, false);
             }

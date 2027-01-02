@@ -54,7 +54,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn deep(
 ) -> bool {
     matches!(
         footprint.usage,
-        PlaceUse::Read | PlaceUse::Mutate { deep: true }
+        PlaceUse::Read | PlaceUse::Mutate { deep: true } | PlaceUse::Transfer
     )
 }
 
@@ -80,6 +80,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn projecte
     if !entries && !descendants {
         return Overlap::No;
     }
+    let writable_only = observer.edits() && edit.usage != PlaceUse::Transfer;
     let mut projected = false;
     for &cell in edit.address.cells() {
         let CellId::Projected(holder, key) = cell else {
@@ -89,7 +90,10 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn projecte
             continue;
         }
         projected = true;
-        if state.alloc_may_reach_typed(observer.ids, holder, descendants, observer.writable()) {
+        if state.alloc_may_reach_typed(observer.ids, holder, descendants, writable_only)
+            || observer.usage == PlaceUse::Transfer
+                && state.shares_whole((observer.ids, descendants), (&[holder], false))
+        {
             return Overlap::Yes;
         }
     }
@@ -132,21 +136,35 @@ impl<'a> GraphFootprint<'a> {
     }
 
     pub(super) fn deep(self) -> bool {
-        matches!(self.usage, PlaceUse::Read | PlaceUse::Mutate { deep: true })
+        matches!(
+            self.usage,
+            PlaceUse::Read | PlaceUse::Mutate { deep: true } | PlaceUse::Transfer
+        )
     }
 
-    fn writable(self) -> bool {
-        self.usage.kind() == AccessKind::Mutable
+    /// An edit can't change what lies past a read-only edge, so it doesn't follow one.
+    fn edits(self) -> bool {
+        self.usage.kind() == AccessKind::Mutable && self.usage != PlaceUse::Transfer
     }
 
-    fn reaches(self, state: &BorrowState, targets: &[AllocId]) -> bool {
+    /// An operation on entries can also return one, so its contents matter to a transfer.
+    pub(super) fn observes_contents(self, transfer: bool) -> bool {
         self.deep()
-            && self.ids.iter().any(|&id| {
-                targets.iter().any(|&target| {
-                    id != target
-                        && state.alloc_may_reach_typed(&[id], target, true, self.writable())
-                })
+            || transfer && matches!(self.usage, PlaceUse::ReadEntries | PlaceUse::WriteEntries)
+    }
+
+    fn reaches(
+        self,
+        state: &BorrowState,
+        targets: &[AllocId],
+        deep: bool,
+        writable_only: bool,
+    ) -> bool {
+        deep && self.ids.iter().any(|&id| {
+            targets.iter().any(|&target| {
+                id != target && state.alloc_may_reach_typed(&[id], target, true, writable_only)
             })
+        })
     }
 }
 
@@ -166,18 +184,24 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn graph_ov
     a: GraphFootprint<'_>,
     b: GraphFootprint<'_>,
 ) -> Overlap {
+    // A transfer conflicts with every observer that can read the value or anything it holds. It
+    // also needs proof that the two share nothing, so parts of one value conflict.
+    let transfer = a.usage == PlaceUse::Transfer || b.usage == PlaceUse::Transfer;
+    let (a_edits, b_edits) = (!transfer && a.edits(), !transfer && b.edits());
+    let (a_deep, b_deep) = (a.observes_contents(transfer), b.observes_contents(transfer));
     if state.alloc_paths_may_share(a.ids, a.views, b.ids, b.views)
-        || a.reaches(state, b.ids)
-        || b.reaches(state, a.ids)
+        || a.reaches(state, b.ids, a_deep, a_edits)
+        || b.reaches(state, a.ids, b_deep, b_edits)
+        || transfer && state.shares_whole((a.ids, a_deep), (b.ids, b_deep))
     {
         return Overlap::Yes;
     }
     // Either side can name a shared child explicitly while the other reaches it lazily.
-    if a.deep()
-        && b.deep()
+    if a_deep
+        && b_deep
         && state.has_alloc_edges()
-        && (state.alloc_shared_descendant(a.ids, a.writable(), b.ids, b.writable())
-            || state.alloc_shared_descendant(b.ids, b.writable(), a.ids, a.writable()))
+        && (state.alloc_shared_descendant(a.ids, a_edits, b.ids, b_edits)
+            || state.alloc_shared_descendant(b.ids, b_edits, a.ids, a_edits))
     {
         return Overlap::Yes;
     }
@@ -237,15 +261,8 @@ pub(super) fn overlap_with_detachment(
         relation == Overlap::Yes
     };
     // A projected cell cannot designate a local slot, even if its allocation is unknown.
-    let slot_only = |address: &AddressSet| {
-        address.may_coverage() == Coverage::Complete
-            && address
-                .cells()
-                .iter()
-                .all(|cell| matches!(cell, CellId::Slot(_)))
-    };
-    let disjoint_cell_domains = a.address.projected_only() && slot_only(&b.address)
-        || b.address.projected_only() && slot_only(&a.address);
+    let disjoint_cell_domains = a.address.projected_only() && b.address.slot_only()
+        || b.address.projected_only() && a.address.slot_only();
     if !disjoint_cell_domains
         && ((writable(a) && a.usage.touches_cell()) || (writable(b) && b.usage.touches_cell()))
         && consider(cell_relation(
@@ -321,6 +338,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) enum PlaceUse {
     },
     ReadEntries,
     WriteEntries,
+    /// Take over the value and everything it holds. Only an optional transfer probe uses this.
+    Transfer,
 }
 
 impl PlaceUse {
@@ -339,15 +358,6 @@ impl PlaceUse {
         self,
     ) -> bool {
         !matches!(self, Self::ReadEntries | Self::WriteEntries)
-    }
-
-    pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn for_transfer_probe(
-        self,
-    ) -> Self {
-        match self.kind() {
-            AccessKind::Shared => Self::Mutate { deep: true },
-            AccessKind::Mutable => self,
-        }
     }
 }
 

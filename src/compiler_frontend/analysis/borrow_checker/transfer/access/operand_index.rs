@@ -368,6 +368,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) struct Oper
     postings: FxHashMap<OperandIncidence, SmallSet<usize>>,
     sharing: ExpandedOperands,
     reach: OperandReach,
+    /// Parts that some operand holds without their wholes, by whole.
+    separate_parts: Option<FxHashMap<AllocId, FxHashSet<AllocId>>>,
     seen: Vec<usize>,
 }
 
@@ -380,6 +382,7 @@ impl OperandAccessIndex {
             postings: FxHashMap::default(),
             sharing: ExpandedOperands::default(),
             reach: OperandReach::default(),
+            separate_parts: None,
             seen: vec![usize::MAX; len],
         };
         for (position, access) in operands {
@@ -416,6 +419,7 @@ impl OperandAccessIndex {
         probe: &AccessFootprint,
         mut check: impl FnMut(usize) -> bool,
     ) -> bool {
+        let len = self.seen.len();
         let seen = &mut self.seen;
         let mut check = |index| {
             if seen[index] != after {
@@ -449,8 +453,45 @@ impl OperandAccessIndex {
         {
             return true;
         }
-        self.reach
+        if self
+            .reach
             .any_later(state, probe, after, &mut check)
+            .is_break()
+        {
+            return true;
+        }
+        if probe.usage != PlaceUse::Transfer || after + 1 >= len {
+            return false;
+        }
+        // Only a part held without its whole can share storage that no path above relates.
+        let reach = &self.reach;
+        let parts = self.separate_parts.get_or_insert_with(|| {
+            let roots: Vec<_> = reach.roots.keys().map(|&(id, _)| id).collect();
+            state.separate_parts(&roots)
+        });
+        if parts.is_empty() {
+            return false;
+        }
+        let mut wholes = FxHashSet::default();
+        let _ = Self::visit_groups(probe, |group| {
+            if let OperandGroup::Reach(id, role) = group {
+                let _ = state.visit_wholes(&[id], role == ReachRole::Deep, |whole| {
+                    wholes.insert(whole);
+                    Continue(())
+                });
+            }
+            Continue(())
+        });
+        let mut walk = ReachWalk::default();
+        let roles = [ReachRole::Shallow, ReachRole::Projected];
+        wholes
+            .iter()
+            .filter_map(|whole| parts.get(whole))
+            .flatten()
+            .try_for_each(|&part| {
+                OperandReach::check_root(&reach.roots, part, &roles, after, &mut check)?;
+                reach.check_reverse(state, part, &mut walk, after, &mut check)
+            })
             .is_break()
     }
 
@@ -538,7 +579,7 @@ impl OperandAccessIndex {
             for &id in graph.share_ids() {
                 each(Share(id))?;
             }
-            let role = if graph.deep() {
+            let role = if graph.observes_contents(true) {
                 ReachRole::Deep
             } else {
                 ReachRole::Shallow

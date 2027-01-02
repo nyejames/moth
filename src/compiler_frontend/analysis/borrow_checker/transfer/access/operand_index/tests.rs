@@ -186,7 +186,7 @@ fn indexed_call_operands_match_full_scan_with_sharing_and_reach() {
             traversal: access.traversal.clone(),
             traversal_coverage: access.traversal_coverage,
             content: access.content.clone(),
-            usage: access.usage.for_transfer_probe(),
+            usage: PlaceUse::Transfer,
         };
         let expected: Vec<_> = (position + 1..accesses.len())
             .filter(|&other| overlap(&state, &probe, &accesses[other]) != Overlap::No)
@@ -212,6 +212,48 @@ fn indexed_call_operands_match_full_scan_with_sharing_and_reach() {
         !examined.contains(&7),
         "an unrelated holder with the same selector"
     );
+}
+
+#[test]
+fn a_transfer_checks_only_operands_with_a_part_of_the_same_value() {
+    const WHOLES: usize = 16;
+    let (mut state, roots) = parameter_allocations::<64>();
+    let (wholes, others) = roots.split_at(WHOLES);
+    let (replacements, unrelated) = others.split_at(WHOLES);
+    let field = FieldKey::Field(0);
+    // Each whole no longer holds its first part, so no stored path relates the two.
+    let taken: Vec<_> = wholes
+        .iter()
+        .zip(replacements)
+        .map(|(&whole, &id)| {
+            let part = state.alloc_child(whole, field);
+            let replacement =
+                CapturedValue::new(vec![StoredValue { id, writable: true }], Vec::new());
+            state.record_constructed_value(whole, field, &replacement, true);
+            part
+        })
+        .collect();
+    let accesses: Vec<_> = wholes
+        .iter()
+        .chain(unrelated)
+        .chain(&taken)
+        .map(|&id| graph_access(id, vec![], PlaceUse::Read))
+        .collect();
+    let first_part = WHOLES + unrelated.len();
+    let mut index = OperandAccessIndex::new(accesses.len(), accesses.iter().enumerate());
+    for (position, &id) in wholes.iter().chain(unrelated).chain(&taken).enumerate() {
+        let probe = graph_access(id, vec![], PlaceUse::Transfer);
+        let mut examined = Vec::new();
+        index.any_later(&state, position, &probe, |other| {
+            examined.push(other);
+            false
+        });
+        let expected = (position < WHOLES).then_some(first_part + position);
+        assert_eq!(examined, Vec::from_iter(expected), "operand {position}");
+        if let Some(part) = expected {
+            assert_eq!(overlap(&state, &probe, &accesses[part]), Overlap::Yes);
+        }
+    }
 }
 
 #[test]

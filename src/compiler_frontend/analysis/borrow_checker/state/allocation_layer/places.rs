@@ -113,6 +113,15 @@ impl AddressSet {
         self.projected_only
     }
 
+    /// Whether every possible cell is known and is a local's own slot, not part of a value.
+    pub(in super::super::super) fn slot_only(&self) -> bool {
+        self.may_coverage() == Coverage::Complete
+            && self
+                .cells()
+                .iter()
+                .all(|cell| matches!(cell, CellId::Slot(_)))
+    }
+
     pub(in super::super::super) fn selection_prefix(&self) -> &[CellId] {
         self.selection_prefix.as_slice()
     }

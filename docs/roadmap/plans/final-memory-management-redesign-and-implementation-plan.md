@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1 accepted at `a81ba8e35`. A2 accepted. A3 lands with C2, its first reader | Gate A's independent safety review comes before B | Review A1 and A2 together, then start B |
+| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1 accepted at `a81ba8e35`. Gate A's review reopened A2 over false transfers. A3 lands with C2, its first reader | The corrected A2 needs its tests and a second review | Qualify the correction, then close gate A |
 
 **Goal**
 
@@ -303,12 +303,16 @@ Borrow counters, generated docs and integration verdicts matched the baseline.
 
 ### A2. Pin access and transfer at each use
 
-- [x] Settle two false transfers. Assigned values and literal children were checked only for later uses of the
-      source binding. Every transfer now goes through `conflicts.rs::is_exclusive_for_transfer`, the call check's
-      exclusivity rule, which also covers storage owners and loans held by lookup or callback results. Nothing in
-      production reads `Transfer` today. With that check switched off, the new tests fail. Native `push` takes a
-      shared borrow, so it never attempts a transfer. A parameter's value also needs the caller to have handed it
-      over, which the site can't see.
+- [ ] Settle the false transfers. Assigned values and literal children were checked only for later uses of the
+      source binding. Every transfer now goes through `conflicts.rs::is_exclusive_for_transfer`, the call
+      check's exclusivity rule, which also covers storage owners and loans held by lookup or callback results.
+      Gate A's review found more, because the rule followed only what each side could edit. A transfer now
+      counts everything that either side can read. Parts of one value can share storage, so a part never
+      transfers without its whole, and a whole doesn't transfer while a part taken out of it can still be read.
+      Parts that were built as separate values are the proof that allows a transfer. A call result with no proof
+      of what else holds it never transfers. Nothing in production reads `Transfer` today. Native `push` takes a
+      shared borrow, so it never attempts a transfer. A parameter's value also needs the caller to have handed
+      it over, which the site can't see.
 - [x] Use these controls. Each `Borrow` below is required.
 
 | Control | Required result |
@@ -325,7 +329,7 @@ Borrow counters, generated docs and integration verdicts matched the baseline.
       callee can ever do. For each call also publish the reachable outcomes already found by matching its actual
       arguments, in `transfer/access/call.rs` and the edge checks in `engine.rs`. B can't publish retention or a
       commit for an outcome this call can't reach. `RuledOutOutcomes` on each statement and terminator fact
-      carries this.
+      carries this. It covers calls only, and where paths join it doesn't say which path each outcome came from.
 - [x] Pin both parts. In `convergence_tests.rs` the push after a non-returning call has a site fact but
       publishes no write. In `return_alias/tests/support.rs` the `same` and `disjoint` calls reach different
       outcomes of one guarded callee.
@@ -334,16 +338,18 @@ Borrow counters, generated docs and integration verdicts matched the baseline.
       path-sensitive future use, optional transfer candidates, temporary-borrow protection, capable-source death
       and path/epoch evidence for coexistence. Query these at semantic sites. Lifetime analysis owns actual
       edges, owners and frontiers. Preserve source spans for conflicts.
-      Record which existing test covers each item. Add only the missing ones.
+      Record which existing test covers each item. Add only the missing ones. Source death and coexistence are
+      pinned only where they change transfer advice. C2 and C3 own the general proofs.
 - [x] Pin both immutable and mutable final-use calls, argument capture before later side effects, stores,
       returns, disjoint siblings, repeated child aliases, guarded captures, success/error paths and loop exits.
       A call using an input that is read again stays borrowed. A final call in only one branch can transfer
       there. A merged uncertain call borrows. Never issues its effects and has no successor or result. Zero-trip
       loops clean up at the real exit. Known finite final iterations may optimise without re-evaluating the
-      header. A conditional loop with unknown finality keeps storage. No synthetic exit for divergence.
-- [x] Extend the fact, transfer, jump, loop, callback and Never tests for direct calls. Extend
-      `return_alias/tests/` for forwarded, imported and recursive calls, and the generated convergence tests for
-      specialised calls. Pair each accepted case with the smallest rejected one.
+      header. A conditional loop with unknown finality keeps storage. No synthetic exit for divergence. The tests
+      pin transfer advice, not cleanup. Nothing optimises a known final iteration yet.
+- [x] Test direct, forwarded, imported and recursive calls in `borrow_checker_optional_transfer_tests.rs` and
+      specialised calls in the generated convergence tests. Pair each `Transfer` with the smallest `Borrow`. The
+      guarded capture, storage owner and `if` cases have only the `Borrow` side.
 
 ### A3. Record what ends on each edge
 

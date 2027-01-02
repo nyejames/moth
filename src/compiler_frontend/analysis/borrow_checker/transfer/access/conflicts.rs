@@ -119,8 +119,17 @@ pub(super) fn is_exclusive_for_transfer(
         }
     }
 
-    let usage = access.usage;
-    access.usage = usage.for_transfer_probe();
+    // A whole value left behind can share storage with the part taken from it. A scalar field is
+    // stored in its holder, so it is always a part.
+    let belongs_elsewhere = match &access.content {
+        Some(content) => check.state.may_belong_elsewhere(&content.ids),
+        None => !access.address.slot_only(),
+    };
+    if belongs_elsewhere {
+        return Ok(false);
+    }
+
+    let usage = std::mem::replace(&mut access.usage, PlaceUse::Transfer);
     let result = validate_access(check, access, source, TRANSFER_ACCESS, true);
     // A lookup or callback result can depend on this value without reaching its storage.
     let is_lent = result.is_ok()
@@ -313,8 +322,11 @@ fn validate_access_in_scope<const SCOPED: bool>(
             .as_ref()
             .zip(candidate.content.as_ref())
             .is_some_and(|(a, b)| {
-                actor.is_some_and(|actor| check.state.detached_from(actor, &b.ids))
-                    || check.state.detached_from(local, &a.ids)
+                (actor.is_some_and(|actor| check.state.detached_from(actor, &b.ids))
+                    || check.state.detached_from(local, &a.ids))
+                    // A removed element can still share a part with the elements left behind.
+                    && !(access.usage == PlaceUse::Transfer
+                        && check.state.may_belong_elsewhere(&b.ids))
             });
         if matches!(access.usage, PlaceUse::Replace)
             && wrapped
@@ -375,11 +387,12 @@ fn validate_access_in_scope<const SCOPED: bool>(
         if let Some(content) = &access.content {
             content.ids.iter().copied().for_each(&mut record_origin);
             if deep(access) && graph_edges {
-                check
-                    .state
-                    .alloc_writable_closure(&content.ids)
-                    .into_iter()
-                    .for_each(&mut record_origin);
+                let held = if access.usage == PlaceUse::Transfer {
+                    check.state.alloc_readable_closure(&content.ids)
+                } else {
+                    check.state.alloc_writable_closure(&content.ids)
+                };
+                held.into_iter().for_each(&mut record_origin);
             }
         }
         for &cell in access.address.cells() {

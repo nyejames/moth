@@ -163,6 +163,8 @@ pub(super) enum AllocKey {
 pub(super) struct AllocInfo {
     key: AllocKey,
     base: AllocBase,
+    /// The value this id is a part of, or the id itself.
+    whole: AllocId,
     /// Whether this id names at most one allocation at a time, so a write to one of its fields
     /// may replace that field's contents.
     singular: bool,
@@ -199,9 +201,20 @@ impl AllocTable {
             return *id;
         }
         let id = AllocId(self.infos.len() as u32);
+        let whole = match key {
+            AllocKey::Child(parent, _) | AllocKey::CopyPair(_, parent, _) => self.whole(parent),
+            // A copy is named from its site, and its parts from the copy.
+            AllocKey::Copied(graph, _)
+                if !matches!(self.infos[graph.0 as usize].key, AllocKey::Base(_)) =>
+            {
+                self.whole(graph)
+            }
+            AllocKey::Base(_) | AllocKey::Copied(..) | AllocKey::CopiedOccurrence(..) => id,
+        };
         self.infos.push(AllocInfo {
             key,
             base,
+            whole,
             singular,
         });
         self.index.insert(key, id);
@@ -303,6 +316,18 @@ impl AllocTable {
 
     pub(super) fn base(&self, id: AllocId) -> AllocBase {
         self.infos[id.0 as usize].base
+    }
+
+    /// Whether `id` came from a call that proved nothing about what else holds it.
+    pub(super) fn is_unproven_result(&self, id: AllocId) -> bool {
+        matches!(
+            self.base(id),
+            AllocBase::OpaqueCall(..) | AllocBase::TypedCallFamily(..) | AllocBase::RoutedCall(..)
+        )
+    }
+
+    pub(super) fn whole(&self, id: AllocId) -> AllocId {
+        self.infos[id.0 as usize].whole
     }
 
     pub(super) fn singular(&self, id: AllocId) -> bool {
