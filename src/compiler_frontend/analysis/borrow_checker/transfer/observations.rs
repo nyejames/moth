@@ -157,12 +157,20 @@ pub(super) fn mutation_checkpoint(
         && state.has_retained_map_keys()
         && matches!(
             access.usage,
-            PlaceUse::WriteEntries | PlaceUse::Mutate { deep: true }
+            PlaceUse::WriteEntries | PlaceUse::Mutate { deep: true } | PlaceUse::Transfer
         )
         && let Some(graph) = graph
     {
-        let deep = matches!(access.usage, PlaceUse::Mutate { deep: true });
-        extend_map_key_candidates(state, graph.ids, graph.views, deep, &mut candidates);
+        let deep = access.usage != PlaceUse::WriteEntries;
+        let writable_only = access.usage != PlaceUse::Transfer;
+        extend_map_key_candidates(
+            state,
+            graph.ids,
+            graph.views,
+            deep,
+            writable_only,
+            &mut candidates,
+        );
     }
     if candidates.is_empty() {
         return None;
@@ -208,9 +216,10 @@ pub(super) fn extend_map_key_candidates(
     ids: &[AllocId],
     views: &[AllocId],
     deep: bool,
+    writable_only: bool,
     candidates: &mut Demand,
 ) {
-    state.visit_mutably_reached_map_keys(ids, views, deep, |cell, id| {
+    state.visit_reached_map_keys(ids, views, deep, writable_only, |cell, id| {
         for value in state.value_cell(cell) {
             if retained_map_key(cell, value) == Some(id)
                 && let Some(carrier) = Carrier::stored(cell, value)

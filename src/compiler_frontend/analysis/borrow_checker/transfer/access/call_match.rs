@@ -601,6 +601,7 @@ fn visit_permission_restrictions(
                         &ids,
                         &entry.value.views,
                         deep,
+                        true,
                         &mut candidates,
                     );
                     if !candidates.is_empty() {

@@ -89,15 +89,6 @@ fn attempts_from(source: &str, name: &str) -> Vec<OptionalTransferStatus> {
 }
 
 #[track_caller]
-fn assert_only_borrows_from(source: &str, name: &str) {
-    let attempts = attempts_from(source, name);
-    assert!(
-        !attempts.is_empty() && attempts.iter().all(|&status| status == Borrow),
-        "{attempts:?} for {name} in\n{source}"
-    );
-}
-
-#[track_caller]
 fn assert_attempts(source: &str, name: &str, expected: &[OptionalTransferStatus]) {
     assert_eq!(attempts(source, name), expected, "{name} in\n{source}");
 }
@@ -237,7 +228,8 @@ fn a_literal_store_borrows_only_what_is_read_again() {
 fn a_chosen_value_borrows_while_an_alias_can_still_read_it() {
     let source = "probe {flag Bool -> String:\n    text ~= \"hello\"\n    other = text\n    \
                   next ~= if flag then text else \"x\"\n    return other\n}\n";
-    assert_only_borrows_from(source, "text");
+    // Once into the branch result, then once into `next`.
+    assert_eq!(attempts_from(source, "text"), [Borrow, Borrow]);
 }
 
 // The early path reaches the return first, so in visiting order the last read of `kept` comes
@@ -248,7 +240,8 @@ fn a_chosen_value_borrows_when_a_shallower_merge_reads_its_holder() {
                   text ~= \"hello\"\n    kept = [text]\n    if flag {\n        \
                   if deep {\n            first = 1\n        else:\n            second = 2\n        }\n        \
                   next ~= if pick then text else \"x\"\n    }\n    return kept\n}\n";
-    assert_only_borrows_from(source, "text");
+    // The literal first, then the two steps of the choice.
+    assert_eq!(attempts_from(source, "text"), [Borrow, Borrow, Borrow]);
 }
 
 #[test]
@@ -391,6 +384,229 @@ fn an_alias_borrows_while_the_slot_it_names_is_read_again() {
     assert_attempts(source, "link", &[Borrow]);
 }
 
+// `holder` is replaced, so only `writer` still reaches the first `Inner`. It can't edit the
+// immutable leaf stored there, but it can read it.
+#[test]
+fn a_value_borrows_while_an_exclusive_alias_can_still_read_it() {
+    for (name, expected) in [("leaf", Borrow), ("other", Transfer)] {
+        for operation in ["items = [VALUE]", "edit(~writer, VALUE)"] {
+            let operation = operation.replace("VALUE", name);
+            assert_attempts(
+                &format!(
+                    "Leaf = (\nlabel String,\n)\nInner = (\nleaf Leaf,\n)\nOuter = (\ninner Inner,\n)\n\
+                     edit {{target ~Inner, value Leaf :\n}}\n\
+                     leaf = Leaf(\"Priya\")\nother = Leaf(\"Emmy\")\n\
+                     holder ~= Outer(Inner(leaf))\nwriter ~= holder.inner\n\
+                     ~holder = Outer(Inner(Leaf(\"Rob\")))\n{operation}\nlabel = writer.leaf.label\n"
+                ),
+                name,
+                &[expected],
+            );
+        }
+    }
+}
+
+// `holder` can't edit the leaf either, but `view` reads it through the storage `holder` owns.
+#[test]
+fn a_holder_borrows_while_a_view_of_its_immutable_part_is_read() {
+    for (later, expected) in [("view.label", Borrow), ("\"done\"", Transfer)] {
+        assert_attempts(
+            &format!(
+                "Leaf = (\nlabel String,\n)\nInner = (\nleaf Leaf,\n)\nleaf = Leaf(\"Priya\")\n\
+                 holder ~= Inner(leaf)\nview = holder.leaf\nitems = [holder]\nlabel = {later}\n"
+            ),
+            "holder",
+            &[expected],
+        );
+    }
+}
+
+#[test]
+fn a_holder_borrows_while_a_lookup_in_its_immutable_map_is_still_read() {
+    for (lookup, expected) in [("box.scores.get(\"k\")!", Borrow), ("7", Transfer)] {
+        assert_attempts(
+            &format!(
+                "Box = (\nscores [String -> I32],\n)\nprobe {{ -> I32, Error!:\n    \
+                 scores [String -> I32] = [\"k\" -> 7]\n    box ~= Box(scores)\n    score = {lookup}\n    \
+                 held = [box]\n    return score\n}}\n"
+            ),
+            "box",
+            &[expected],
+        );
+    }
+}
+
+// The map temporary keeps `name` as its key until `contains` runs, after the nested call.
+#[test]
+fn a_holder_borrows_while_a_waiting_map_keeps_its_immutable_text_as_a_key() {
+    for (key, expected) in [("name", Borrow), ("\"Rob\"", Transfer)] {
+        assert_attempts(
+            &format!(
+                "Holder = (\nname String,\n)\npick {{item Holder -> String:\n    return \"Rob\"\n}}\n\
+                 probe {{ -> Bool:\n    name = \"Priya\"\n    holder ~= Holder(name)\n    \
+                 return [{key} -> 1].contains(pick(holder))\n}}\n"
+            ),
+            "holder",
+            &[expected],
+        );
+    }
+}
+
+// A function can't see that two of its parameters share a part, so its caller has to keep both.
+#[test]
+fn a_caller_keeps_both_arguments_when_they_share_a_part() {
+    for (part, expected) in [("shared", Borrow), ("Box(2)", Transfer)] {
+        let (fixture, report) = checked(&format!(
+            "Box = (\ntag I32,\n)\nHolder = (\nbox Box,\n)\n\
+             edit {{first ~Holder, second ~Holder:\n    ~first.box = Box(3)\n    \
+             ~second.box = Box(4)\n}}\n\
+             shared = Box(1)\nleft ~= Holder(shared)\nright ~= Holder({part})\n\
+             edit(~left, ~right)\n"
+        ));
+        for argument in ["left", "right"] {
+            assert_eq!(
+                attempts_in(&fixture, &report, argument),
+                [expected],
+                "`{argument}` with {part}"
+            );
+        }
+    }
+}
+
+const PARTS: &str = "Box = (\ntag I32,\n)\nHolder = (\nbox Box,\n)\n\
+     Pair = (\nleft Holder,\nright Holder,\n)\nNest = (\nholder Holder,\n)\n\
+     take {a Holder, b Holder:\n    tag = a.box.tag + b.box.tag\n}\n\
+     store {whole Pair, part Holder:\n    tag = whole.left.box.tag + part.box.tag\n}\n";
+
+// The caller can build a `Pair` whose fields hold one `Box`, and can still hand over the pair.
+#[test]
+fn parts_of_one_parameter_borrow_because_they_may_share() {
+    for (body, name, expected) in [
+        ("take(pair.left, pair.right)", "pair", &[Borrow, Borrow][..]),
+        ("items = [pair.left, pair.right]", "pair", &[Borrow, Borrow]),
+        ("items = [pair]", "pair", &[Transfer]),
+        // The pair's cleanup still covers `right`.
+        ("items = [pair.left]", "pair", &[Borrow]),
+        (
+            "kept = Nest(pair.left)\n    items = [kept]",
+            "kept",
+            &[Borrow],
+        ),
+        (
+            "kept = Nest(Holder(Box(1)))\n    items = [kept]",
+            "kept",
+            &[Transfer],
+        ),
+    ] {
+        let source = format!("{PARTS}probe {{pair Pair:\n    {body}\n}}\n");
+        assert_attempts(&source, name, expected);
+    }
+}
+
+// On one path the literal holds the whole pair, and on the other only a part of it.
+#[test]
+fn a_chosen_part_borrows_even_when_another_path_holds_the_whole() {
+    for (part, expected) in [("pair.left", Borrow), ("Holder(Box(4))", Transfer)] {
+        // A value `if` would keep its result in a temporary that also holds the pair.
+        let source = format!(
+            "{PARTS}probe {{flag Bool, pair Pair:\n    carrier ~[Pair] = []\n    \
+             if flag {{\n        ~carrier = [pair]\n    else:\n        \
+             ~carrier = [Pair({part}, Holder(Box(3)))]\n    }}\n    kept = [carrier]\n}}\n"
+        );
+        assert_attempts(&source, "carrier", &[expected]);
+    }
+}
+
+// The map waits for `pick`, then returns the value that `pick` received.
+#[test]
+fn an_argument_borrows_while_a_waiting_map_can_return_it() {
+    for (entry, expected) in [
+        ("item", &[Borrow, Borrow][..]),
+        ("Holder(Box(2))", &[Transfer]),
+    ] {
+        let source = format!(
+            "{PARTS}pick {{chosen Holder -> String:\n    return \"k\"\n}}\n\
+             probe {{ -> I32, Error!:\n    item = Holder(Box(1))\n    table = [\"k\" -> {entry}]\n    \
+             found = table.get(pick(item))!\n    return found.box.tag\n}}\n"
+        );
+        assert_attempts(&source, "item", expected);
+    }
+}
+
+// A callback can return a pair whose fields hold one `Box`, or a value that it still holds itself.
+#[test]
+fn a_callback_result_borrows_without_proof_of_what_else_holds_it() {
+    for (result, taken, expected) in [
+        ("make()", "result.left", Borrow),
+        ("make()", "result", Borrow),
+        ("Pair(Holder(Box(1)), Holder(Box(2)))", "result", Transfer),
+    ] {
+        let source = format!(
+            "{PARTS}probe {{make {{-> Pair}}:\n    result = {result}\n    \
+             items = [{taken}]\n}}\n"
+        );
+        assert_attempts(&source, "result", &[expected]);
+    }
+}
+
+#[test]
+fn a_scalar_field_borrows_because_its_holder_keeps_it() {
+    for (argument, name, expected) in [("~item.tag", "item", Borrow), ("~count", "count", Transfer)]
+    {
+        let source = format!(
+            "{PARTS}bump {{number ~I32:\n    ~number = number + 1\n}}\n\
+             item ~= Box(1)\ncount ~= 1\nbump({argument})\n"
+        );
+        assert_attempts(&source, name, &[expected]);
+    }
+}
+
+#[test]
+fn parts_transfer_when_they_were_built_separately() {
+    let source = format!(
+        "{PARTS}first = Holder(Box(1))\nsecond = Holder(Box(2))\npair = Pair(first, second)\n\
+         take(pair.left, pair.right)\n"
+    );
+    assert_attempts(&source, "pair", &[Transfer, Transfer]);
+}
+
+// `pair.right` can hold the same `Box` as the part that `kept` took out.
+#[test]
+fn a_whole_borrows_while_a_part_taken_from_it_is_read() {
+    for (part, expected) in [("pair.left", Borrow), ("Holder(Box(3))", Transfer)] {
+        for use_pair in [
+            "items = [pair]\n    tag = kept.holder.box.tag",
+            "store(pair, kept.holder)",
+        ] {
+            let source = format!(
+                "{PARTS}probe {{pair ~Pair:\n    kept = Nest({part})\n    \
+                 ~pair.left = Holder(Box(1))\n    {use_pair}\n}}\n"
+            );
+            assert_attempts(&source, "pair", &[expected]);
+        }
+    }
+}
+
+// Removing an element doesn't show that it shares nothing with the elements left behind.
+#[test]
+fn a_collection_borrows_while_an_element_removed_from_it_is_read() {
+    for (parameter, setup, expected) in [
+        ("items ~[Holder]", "", Borrow),
+        // The only element was built separately, so nothing left behind can share with it.
+        (
+            "",
+            "item = Holder(Box(1))\n    items ~= [item]\n    ",
+            Transfer,
+        ),
+    ] {
+        let source = format!(
+            "{PARTS}probe {{{parameter} -> I32, Error!:\n    {setup}first = ~items.remove(0)!\n    \
+             kept = [items]\n    return first.box.tag\n}}\n"
+        );
+        assert_attempts(&source, "items", &[expected]);
+    }
+}
+
 #[test]
 fn a_map_borrows_while_an_entry_lookup_is_still_read() {
     let source = |lookup: &str| {
@@ -478,28 +694,56 @@ fn a_forwarded_or_recursive_call_borrows_what_its_live_result_keeps() {
     }
 }
 
+// The checker also enters `probe` as if its argument were a field of some caller's value. Only
+// that caller can see the rest of the value, so it makes that decision.
+#[test]
+fn a_forwarded_argument_transfers_unless_this_function_takes_a_part_of_it() {
+    let fixture =
+        ImportedCallFixture::new("$export\nbump {number ~I32 :\n    ~number = number + 1\n}\n");
+    for (parameter, argument, expected) in
+        [("I32", "~value", Transfer), ("Box", "~value.tag", Borrow)]
+    {
+        let caller = lower_caller(
+            &fixture,
+            &format!(
+                "@donor bump\nBox = (\ntag I32,\n)\nprobe {{value ~{parameter} :\n    bump({argument})\n}}\n"
+            ),
+        );
+        let report = run_prepared_borrow_checker(&caller).expect("the caller passes");
+        assert_eq!(
+            attempts_in(&caller, &report, "value"),
+            [expected],
+            "{argument}"
+        );
+    }
+}
+
+/// Lower a module that imports the one callable which `fixture` exports.
+fn lower_caller(fixture: &ImportedCallFixture, source: &str) -> PreparedHirFixture {
+    let donor = fixture
+        .donor
+        .hir
+        .functions
+        .iter()
+        .find(|function| !function.params.is_empty())
+        .expect("the donor declares one callable")
+        .id;
+    let summary = run_prepared_borrow_checker(&fixture.donor)
+        .expect("the donor passes")
+        .analysis
+        .public_call_summaries[&donor]
+        .clone();
+    fixture.lower_relay(donor, summary, source)
+}
+
 #[test]
 fn an_imported_call_borrows_what_its_live_result_keeps() {
     for (result, expected) in [("value", Borrow), ("copy value", Transfer)] {
         let fixture = ImportedCallFixture::new(&format!(
             "$export\npass {{value String  -> String:\n    return {result}\n}}\n"
         ));
-        let donor = fixture
-            .donor
-            .hir
-            .functions
-            .iter()
-            .find(|function| !function.params.is_empty())
-            .expect("the donor declares one callable")
-            .id;
-        let summary = run_prepared_borrow_checker(&fixture.donor)
-            .expect("the donor passes")
-            .analysis
-            .public_call_summaries[&donor]
-            .clone();
-        let caller = fixture.lower_relay(
-            donor,
-            summary,
+        let caller = lower_caller(
+            &fixture,
             "@donor pass\nprobe {  -> String:\n    text ~= \"hello\"\n    kept = pass(text)\n    return kept\n}\n",
         );
         let report = run_prepared_borrow_checker(&caller).expect("the caller passes");

@@ -276,6 +276,8 @@ pub(crate) enum OptionalTransferStatus {
     Borrow,
     /// Nothing in this function can observe the value after this use. A value that came from a
     /// parameter also needs the caller to have handed it over, which this site can't see.
+    /// A part of a larger value only qualifies when it was built as a separate value. A call
+    /// result never qualifies without proof that nothing else holds it.
     Transfer,
 }
 

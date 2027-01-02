@@ -611,9 +611,11 @@ impl BorrowState {
             },
             Role::ProjectedAlias => {
                 let holder = self.local_alloc_ids(anchor.local).0[0];
+                let key = FieldKey::Field(0);
+                self.mark_whole_argument(holder, key);
                 BindingSpec::Projected {
                     addresses: AddressSet::from_cells(
-                        [CellId::Projected(holder, FieldKey::Field(0))],
+                        [CellId::Projected(holder, key)],
                         Coverage::Complete,
                     ),
                     origin: WrapperId::current(local),
