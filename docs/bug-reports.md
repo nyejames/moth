@@ -517,3 +517,112 @@ Compare the known-type `NONE_LITERAL` path in `src/compiler_frontend/ast/express
 On `d8169e482`, `line_break #Char = '\n'` reports `MOTH-SYNTAX-0009` at `n` even with a closing quote. The rejection matches the current single-scalar grammar. `line_break #Char = cast "\n"` passes. This is separate from Zed highlighting.
 
 In `src/compiler_frontend/tokenizer/lexer.rs`, `tokenize_char_literal` reads the backslash as the scalar and reports `UnexpectedScalar` for the next character. If this grammar remains, suggest the quoted cast for recognised text escapes. Check the character-literal work before changing diagnostics. Preserve ordinary extra-scalar and missing-quote coverage.
+
+### Recursive writer trips the call summary containment check
+
+Confirmed on `d8169e482` and `9aa01f26e` with `moth check --terse`. The JSON toolkit's parser and writer each trigger `MOTH-INFRA-0001` with `typed call postconditions narrowed` independently. Stubbing both recursive paths makes the project check cleanly. This single file reproduces the writer failure without an entry call or a recursive type.
+
+```moth
+Node = (:
+    Text = (value String),
+    Mark,
+    Object = (members [I32]),
+)
+Printer = (_out String = "", _depth I32 = 0)
+
+write {
+    this ~Printer, document [Node], id I32
+:
+    node = document.get(id) catch { return }
+    if node {
+        case Text |value as text|: ~this.write_text(copy text)
+        case Mark: ~this.mark()
+        case Object |members|: ~this.write_object(document, copy members)
+    }
+}
+
+mark {
+    this ~Printer
+:
+    ~this._depth += 1
+}
+
+write_object {
+    this ~Printer, document [Node], members [I32]
+:
+    loop members |member, position| {
+        if position > 0 { ~this._out.push(',') }
+        ~this.write(document, member)
+    }
+}
+
+write_text {
+    this ~Printer, text String
+:
+    loop text |letter| {
+        if letter is not 'a' { ~this._out.push(letter) }
+    }
+}
+
+```
+
+Each of three independent changes passes while keeping recursion. Inline `~this._depth += 1` at `case Mark`, change the increment in `mark` to `~this._depth = 1` or push the comma unconditionally. Removing just the recursive call in favour of a literal push also passes.
+
+Trace successive candidates in `src/compiler_frontend/analysis/borrow_checker/metadata.rs` at `admission.transition`. The check in `public_call_summary.rs` detects a lost fact. Compare ports, retention, permissions and success and error paths in `typed/lane.rs::contains_transfer` to distinguish an unstable summary from a containment comparison error. Start with the checked helper's failure path and the conditional write before re-entry. Keep the invariant. Cover both recursive components and require a source diagnostic or successful check, never internal failure.
+
+### A call argument takes the mutable marker from its receiver call
+
+Confirmed on `d8169e482` and `9aa01f26e`. Given a mutable `store`, a method `add` taking `this ~Store` and returning `I32` and a shared parameter `x I32`, both `sink(~store.add())` and `sink(x = ~store.add())` report `MOTH-RULE-0047` suggesting the spelling already present. `sink((~store.add()))`, `[~store.add()]` and binding the result first all pass.
+
+In `src/compiler_frontend/ast/expressions/call_arguments.rs`, argument routing consumes a leading `MUTABLE` before the expression sees it. Resolve the marker against the receiver call or the outer place argument exactly once. Test positional and named arguments, constructors and `push` alongside real mutable arguments such as `sink_mut(~store.field)`. Keep rejecting a missing receiver marker.
+
+### A captured list appears to conflict with a fresh output
+
+Reproduced on `d8169e482` and `9aa01f26e`. Suspected borrow precision issue. This reduction needs no callback, generic argument or use of the captured element.
+
+```moth
+Node = (: Null, List = (items [I32]))
+
+lookup {
+    nodes [Node] -> Node?
+:
+    return nodes.get(0) catch { return none }
+}
+
+read {
+    nodes [Node] -> [I32]
+:
+    if lookup(nodes) is |node| {
+        if node {
+            case List |items|:
+                result ~[I32] = []
+                loop items |id| { ~result.push(1) }
+                return result
+            else: return []
+        }
+    }
+    return []
+}
+
+```
+
+`MOTH-BORROW-0003` at `~result.push(1)` names `items`. Pushing `id` also fails. Dropping `|id|`, iterating a local copy or binding `node = nodes.get(0) catch { return [] }` before the match each passes for the literal push. Compare the projected roots from the optional call result and loop element against the fresh allocation in `analysis/borrow_checker/transfer/access/conflicts.rs`. Keep conflicts for genuine aliases.
+
+A second probe on `d8169e482` also depends on the optional lookup. Change the payload to `Text = (value String)` and match it inside a mutable printer method. With `case Text |value as text|: ~this.append(copy text)`, where `append` pushes characters into `this.out`, the receiver gets `MOTH-BORROW-0007`. Binding the copy first or using direct `get` with early return passes. Trace when the captured source stops being live relative to receiver activation. Verify whether the two symptoms share a cause before changing either check.
+
+### A borrow diagnostic suggests reading through the same receiver
+
+Reproduced on `d8169e482`. With `Printer = (_out String, _indent String)` and `append` appending the characters of its second argument to its first, `append(~this._out, this._indent)` in a mutable method gets `MOTH-BORROW-0003`. It says to read through `this` while already doing so. Inline `copy this._indent` still fails. Binding that copy before the call passes, as does the original call on a local record with two fresh strings.
+
+Compare the field paths in the conflict check and preserve both access sites in `compiler_messages/render/borrow.rs` when both names collapse to one root. Check whether the two string fields can share storage before changing acceptance. The first argument captures a mutable projection before the second argument runs.
+
+### A missing comma in a method export looks like runtime code
+
+On `d8169e482`, place `T.first` and `T.last` on consecutive lines under one bare `$export` in a facade exporting `T` with both methods. The second line reports `MOTH-RULE-0023` for an invalid top-level runtime statement. Adding a comma after `T.first` passes. In `headers/file_parser.rs::parse_receiver_method_selections`, check for an immediately following method selection and suggest the comma. Keep unrelated top-level statements and trailing commas invalid.
+
+### Deferred syntax can surface as an unrelated type or dependency error
+
+Diagnostic gaps on `d8169e482`. Both features remain unsupported.
+
+- `Value = (children [Value])` reports the recursive type restriction (`MOTH-RULE-0043`). Splitting it into `Value = (children [Member])` and `Member = (value Value)` hits generic cycle detection (`MOTH-RULE-0033`). Check whether Stage 3 can distinguish this nominal cycle from ordinary dependency cycles using existing edge facts.
+- `reader, writer Channel of String = Channel()` and parameters typed `ChannelReader of String` or `ChannelWriter of String` give unknown type (`MOTH-RULE-0035`). Child dispatch gives `MOTH-DEFERRED-0001`. Check recognition of these specific type positions against the Channels plan before changing name resolution. Keep unrelated unknown names distinct.

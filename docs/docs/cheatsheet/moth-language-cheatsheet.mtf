@@ -18,8 +18,7 @@ Write the name first, then an optional type.
 ]
 
 Use `snake_case` for values, constants and functions, `PascalCase` for types,
-variants and reusable generics and `UPPER_CASE` for traits. A name can't
-shadow a visible name.
+variants and reusable generics and `UPPER_CASE` for traits. No shadowing.
 Newlines separate statements. Put spaces around binary operators and
 assignments. `--` starts a line comment in code or a template head.
 Use `["[-- note]"]` inside a template body. Start a code line with
@@ -38,8 +37,10 @@ a file, leave a blank line after it to document the file.
     independent ~= copy items   -- independent contents
 ]
 
-Shared access lasts through its last use. Writes need exclusive access.
-`copy` duplicates a copyable binding or field, preserving internal sharing.
+Binding an existing value aliases it, even for scalars. A mutable alias
+needs a writable source. Use `next ~= copy count` for an independent
+counter. `copy` preserves internal sharing. A shared alias blocks
+conflicting writes until its last use.
 A mutable record can replace a field holding a read-only value.
 
 [codeblock, $code "moth":
@@ -70,9 +71,8 @@ Braces enclose a signature and body. Keep `{:` together for an empty head.
     greeting = greet("Priya", prefix = "Welcome")
 ]
 
-Calls and constructors take positional arguments first, then named ones.
-Defaults are compile-time values. A mutable parameter requests access and
-the caller marks the existing value that grants it.
+Put positional arguments before named ones. Defaults are constant.
+Mark existing arguments to mutable parameters with `~`.
 
 [codeblock, $code "moth":
     increment {
@@ -105,7 +105,7 @@ A function with `-> !` never returns. See @../functions (Functions) and
 - `Byte` stores an octet. Convert through `U8` for arithmetic.
 
 [codeblock, $code "moth":
-    count = 42                -- I32 by default
+    count = 42_000            -- I32 by default
     ratio = 0.5               -- F64 by default
     price Dec2 = 12.50
     samples [F32] = [1, 2.5]
@@ -116,18 +116,20 @@ A function with `-> !` never returns. See @../functions (Functions) and
     parsed I32 = cast text catch then 0
 ]
 
-Uses in the same body can constrain a numeric literal before it defaults.
-A completed expression keeps its type. `cast` needs an immediate target
-such as a typed binding, parameter or return slot. To widen a calculation,
-cast its operands before the operation. See @../numbers (Numbers) and
-@../casts (Casts).
+Uses in the same body can constrain a literal before it defaults.
+`cast` needs an immediate target such as a binding, parameter or return
+type. Cast operands first to widen a calculation.
+
+- Cast `Char` to `I32` for its code point. Casting back can fail.
+- Decimal and binary floats have no direct cast. Checked float arithmetic fails on non-finite results.
+- Numeric text rejects surrounding spaces, leading `+` and uppercase `E`. Use `1e6`.
+
+See @../numbers (Numbers) and @../casts (Casts).
 
 ## Custom Types @#types
 
-Parentheses list fields in a declaration and supply arguments at a call.
-Only fields can start with `_`. This keeps them private to the module.
-A constructor with a private field requires code in that module.
-A method takes `this` first. The value before the dot supplies that argument.
+Only fields can start with `_`. The prefix makes the field and
+constructor private to the module. A method takes its receiver as `this`.
 
 [codeblock, $code "moth":
     Person = (name String, age I32 = 0)
@@ -166,9 +168,8 @@ If the receiving type is known, write `::Failed(...)`. A variant with no
 common or payload fields takes no parentheses. Fields with defaults
 still count, so use `()` when you supply none of them.
 
-A runtime anonymous constructor needs a receiving type at every level. The field
-declaration supplies the identity of `size` below. A constant can also
-introduce its own anonymous type.
+Runtime anonymous constructors need a receiving type at each level.
+Constants can introduce their own anonymous types.
 
 [codeblock, $code "moth":
     Window = (size = (width I32, height I32 = 720))
@@ -177,16 +178,19 @@ introduce its own anonymous type.
 ]
 
 Matching fields alone never make two declarations the same type.
+Alpha defers recursive and mutually recursive types. For trees, store
+nodes in `["[Node]"]` and refer to children by `I32` index.
 See @../custom-types (Custom Types).
 
 ## Branches and loops @#control
 
 `is` tests equality and `is not` tests inequality. Combine conditions with
-`and`, `or` and `not`.
+`and`, `or` and `not`. With a subject, `case` matches values. Without one, it tests
+predicates in order and needs a final `else:`. Start arms on new lines.
 
-`if` tests a condition. With a subject, `case` matches values. Without
-one, it tests predicates in order and needs a final `else:`. Start the
-first arm on a new line. `then` supplies a result. `return` exits the function.
+`then` supplies a result. `return` exits the function. Use a value-producing
+`if` or `catch` in a declaration, assignment, multi-bind or return.
+Bind the result first to use it in an argument or after `then`.
 
 [codeblock, $code "moth":
     label = if ready then "ready" else "waiting"
@@ -227,14 +231,26 @@ See @../branching (Branching), @../loops (Loops) and
 
 ## Absence and failure @#failure
 
-`T?` holds a `T` or `none`. Postfix `?` propagates absence to an optional
-result. A final `E!` declares a possible error. Postfix `!` propagates
-a compatible error. The built-in constructor is `Error(message String, code U32 = 0)`.
+`T?` holds a `T` or `none`. Compare it directly with either. Postfix `?`
+returns `none` on absence. A final `E!` declares a possible error. Postfix `!`
+propagates errors to a compatible slot. Use any success values it yields.
 
 [codeblock, $code "moth":
     maybe_name String? = "Priya"
     display = if maybe_name is |name| then name else "guest"
 
+    initial Char? = 'a'
+    label = if initial {
+        case ' ': then "space"
+        case |ch| if ch < ' ': then "control"
+        case |ch|: then [:[ch]]
+        case none: then "missing"
+    }
+]
+
+The built-in constructor is `Error(message String, code U32 = 0)`.
+
+[codeblock, $code "moth":
     lookup {
         id String -> String, Error!
     :
@@ -250,10 +266,9 @@ a compatible error. The built-in constructor is `Error(message String, code U32 
     }
 ]
 
-`catch` protects the whole expression. The first failure stops evaluation
-but leaves earlier effects intact. `then` must match the success type,
-even if the destination is optional. Use `catch then none` for a call
-returning `T?`. For a plain `T`, the handler can exit the function instead.
+`catch` stops at the first failure in the expression. Earlier effects
+stand. `then` must match the success type. Use `catch then none` for a
+`T?` success. A `T?` destination alone doesn't change a `T` success.
 
 [codeblock, $code "moth":
     first_or_none {
@@ -263,9 +278,9 @@ returning `T?`. For a plain `T`, the handler can exit the function instead.
     }
 ]
 
-Checked arithmetic and fallible casts can fail implicitly. Private calls
-can pass those failures on. A public boundary must recover, expose `Error!`
-or map the failure explicitly. A failed `assert` stops execution.
+Even `~count += 1` can overflow. Private functions can pass on checked
+arithmetic and cast failures. Exported functions must catch them,
+declare `Error!` or map them explicitly. A failed `assert` stops execution.
 See @../errors (Errors and options).
 
 ## Collections and text @#collections
@@ -287,7 +302,8 @@ in order. It opens one level and can still share the elements.
 ]
 
 `String` is `["[Char]"]` and compares by content. Single quotes hold one
-Unicode scalar. Use double quotes for escapes (`\\`, `\"`, `\n`, `\r` and `\t`).
+raw Unicode scalar without escapes. Double quotes accept
+`\\`, `\"`, `\n`, `\r` and `\t`.
 A fixed `["[32 Char]"]` buffer needs a proven bound. Use `["[]"]` with a
 known element type or `""` for empty text.
 
@@ -307,9 +323,9 @@ Sequence indices are zero-based `I32` values. `get` borrows an element.
     score = scores.get("Priya")!      -- retrieve the value
 ]
 
-Maps keep insertion order. Keys can be text, `Char`, `Bool`, `Byte` or
-fixed-width integers. A stored key must stay unchanged while the map can
-read it.
+Maps keep insertion order but `loop` cannot iterate them. Keep a sequence
+for iteration. Keys can be text, `Char`, `Bool`, `Byte` or fixed-width integers.
+Keep stored keys unchanged while the map uses them.
 
 On `Byte` collections, `_le` puts the least significant byte first and
 `_be` puts it last. Offsets count bytes from zero.
@@ -332,18 +348,21 @@ See @../collections/#collection-operations (Collection operations).
 
 ## Templates and slots @#templates
 
-A colon opens a body and leaves head items alone. In a body, brackets
-insert one expression. A body collecting `T` takes one `T` or the elements
-of a collection of `T`. A loop passes that context to each iteration.
+A colon opens a body. Brackets insert one expression.
+A body collecting `T` takes a `T` or the elements of a collection of `T`.
+Give it a `String` target to format numbers or Booleans.
 
 [codeblock, $code "moth":
+    number = 2.5
+    values = [:[number]]          -- [F64]
+    text String = [:[number]]     -- "2.5"
+
     greetings [String] = [loop names |name|:[:Hello, [name]!]]
     page String = [loop greetings |line|:[line]]
     blank_row [[I32]] = [:[]]    -- one empty row
 ]
 
-A text body can format numbers and Booleans. A wrapper routes each argument
-to a slot. The slot composes it just as a body would.
+Wrapper slots compose content like a body.
 
 [codeblock, $code "moth":
     img #= [$html:<img src="[from 1]" alt="[from]">]
@@ -398,12 +417,10 @@ See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
 
-`Name = LIMIT` declares file-private generic metadata, not a value.
-Use `{}` for any eligible type, a closed numeric family for arithmetic or
-a trait for required members. Write one limit. `type` is not an introducer.
-Each free function or Custom Type owns its parameters. Receiver methods use
-the receiver type's parameters in order. Repeating one name within an owner
-links the types. Different names needn't match.
+`Name = LIMIT` declares a file-private generic with one limit.
+Use `{}` for any eligible type, a numeric family for arithmetic or a
+trait for required members. Repeated names link types within one
+function or Custom Type. Methods use the receiver's type parameters.
 
 [codeblock, $code "moth":
     Item = {}
@@ -436,7 +453,6 @@ changing its identity. It cannot alias a reusable generic.
 
 [codeblock, $code "moth":
     Number = NUMERIC
-    Whole = INTEGER
 
     add {
         left Number, right Number -> Number, Error!
@@ -444,22 +460,13 @@ changing its identity. It cannot alias a reusable generic.
         return left + right
     }
 
-    ratio {
-        left Whole, right Whole -> F64, Error!
-    :
-        return left / right
-    }
-
     total I8 = add(100, 28) catch then 0
-    fraction = ratio(7, 2) catch then 0.0
 ]
 
-A numeric limit guarantees operations only when every admitted type
-supports them with a uniform result. `add` keeps its selected width even
-when the sum overflows. The raw literal `1` fits every `NUMERIC` type.
-`256` doesn't fit every `INTEGER` type. Unary minus on a `NUMERIC`
-parameter is invalid because the limit includes unsigned types.
-See @../generics/#generic-limits (Numeric limits) for all eight families.
+Every type admitted by a @../generics/#generic-limits (numeric limit)
+must support the operation with a uniform result. Unsigned types rule
+out unary minus on `NUMERIC`. For generic casts to `F64`, use
+`CASTABLE_TO_F64` or the fallible `TRY_CASTABLE_TO_F64`.
 
 @../packages/core/math/ (Core math) uses one exact type per call to
 `min`, `max`, `clamp` and `abs`. Handle or propagate the error from `abs`.
@@ -471,9 +478,9 @@ See @../generics/#generic-limits (Numeric limits) for all eight families.
     distance I16 = abs(-80) catch then 0
 ]
 
-A sibling argument or result type can fix a nested call's type. Suppose
-`empty()` returns `["[Item]"]` and `pick` returns the first of two values
-of the same type. Arguments run once in source order.
+A sibling argument or immediate result type can guide inference.
+Here `empty()` returns `["[Item]"]` and `pick` returns the first of two
+values of the same type. Arguments run once in source order.
 
 [codeblock, $code "moth":
     known [I32] = [1, 2]
@@ -537,26 +544,17 @@ and @../closures (Closures).
 
 ## Channels and tasks @#channels
 
-Channels are deferred in @../progress (Alpha).
-In the @../async (Channels design), `>> produce(writer)` starts a child,
-`value >> writer` sends and `<< reader` receives an optional value.
-The caller joins its children before returning.
-
-[codeblock, $code "moth":
-    reader, writer Channel of String = Channel()
-    >> produce(writer)
-    writer.close()
-    loop << reader is |name| { io.line(name) }
-]
-
-A subjectless `if` with `when` arms selects one ready operation fairly.
-Add `else:` to avoid waiting. Keep `when` and `case` in separate blocks.
+@../progress (Alpha) defers @../async (Channels and tasks). The design
+uses `>> produce(writer)` for child calls, `value >> writer` for fallible
+sends and `<< reader` for optional receives. Parameters take
+`ChannelReader of T` or `ChannelWriter of T`. A subjectless `if` with
+`when` arms selects a ready operation. Add `else:` to avoid waiting.
 
 ## Files and projects @#projects
 
-Create these files and run `moth check my_site`. The directory name
-must be a valid project identifier unless you override it. For example,
-in `my-site/@config.moth` write `["[in project_name:my_site]"]`.
+Create these files and run `moth check my_site`. The project name
+defaults to the directory name and must be an identifier. For `my-site`,
+put `["[in project_name:my_site]"]` in the optional `@config.moth`.
 
 [codeblock, $code "moth":
     -- my_site/lib/@mod.moth
@@ -576,13 +574,25 @@ in `my-site/@config.moth` write `["[in project_name:my_site]"]`.
 ]
 
 `@mod.moth` publishes a module API and `@package.moth` a package API.
-Put `$export` above a declaration or direct selection in either file.
-Export methods separately with `$export` above a list such as
-`Person.birthday`. Alias a selection with `@lib greet as welcome` or a
-namespace with `@core/text as text`.
+Helpers cannot see declarations in `@mod.moth`, `@package.moth` or
+`@entry.moth`. Import sibling names explicitly. Define shared types in
+helpers such as `lib/model.moth`. Re-export names and methods in `lib/@mod.moth`.
 
-`@config.moth` holds project settings and exact package dependencies.
-`$config` marks a typed constant as a build input.
+[codeblock, $code "moth":
+    $export
+    @model Counter, make_counter
+
+    $export
+    Counter.count,
+        Counter.reset
+]
+
+Separate methods with commas. Omit the final comma. Call exported
+methods on the value. Use `@lib greet as welcome`
+or `@core/text as text` for aliases.
+
+`@config.moth` holds settings such as `["[in version:0.1.0]"]` and exact
+package dependencies. `$config` declares a typed build input.
 
 `@entry.moth` owns top-level work. An HTML page combines static and
 runtime fragments in source order. A direct `in` supplies static metadata.
