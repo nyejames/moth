@@ -512,12 +512,6 @@ Diagnostic gap on `d8169e482`. In a function taking `values [I32]` and returning
 
 Compare the known-type `NONE_LITERAL` path in `src/compiler_frontend/ast/expressions/parse_expression_literals.rs` with deferred catch checking. Explain that recovery needs the lookup's success type. Preserve `catch then none` for optional successes and `return values.get(0) catch { return none }` for the optional function.
 
-### Character escape attempts get a generic closing-quote diagnostic
-
-On `d8169e482`, `line_break #Char = '\n'` reports `MOTH-SYNTAX-0009` at `n` even with a closing quote. The rejection matches the current single-scalar grammar. `line_break #Char = cast "\n"` passes. This is separate from Zed highlighting.
-
-In `src/compiler_frontend/tokenizer/lexer.rs`, `tokenize_char_literal` reads the backslash as the scalar and reports `UnexpectedScalar` for the next character. If this grammar remains, suggest the quoted cast for recognised text escapes. Check the character-literal work before changing diagnostics. Preserve ordinary extra-scalar and missing-quote coverage.
-
 ### Recursive writer trips the call summary containment check
 
 Confirmed on `d8169e482` and `9aa01f26e` with `moth check --terse`. The JSON toolkit's parser and writer each trigger `MOTH-INFRA-0001` with `typed call postconditions narrowed` independently. Stubbing both recursive paths makes the project check cleanly. This single file reproduces the writer failure without an entry call or a recursive type.
@@ -626,3 +620,87 @@ Diagnostic gaps on `d8169e482`. Both features remain unsupported.
 
 - `Value = (children [Value])` reports the recursive type restriction (`MOTH-RULE-0043`). Splitting it into `Value = (children [Member])` and `Member = (value Value)` hits generic cycle detection (`MOTH-RULE-0033`). Check whether Stage 3 can distinguish this nominal cycle from ordinary dependency cycles using existing edge facts.
 - `reader, writer Channel of String = Channel()` and parameters typed `ChannelReader of String` or `ChannelWriter of String` give unknown type (`MOTH-RULE-0035`). Child dispatch gives `MOTH-DEFERRED-0001`. Check recognition of these specific type positions against the Channels plan before changing name resolution. Keep unrelated unknown names distinct.
+
+### Collection length blocks numeric guarantees
+
+Confirmed on `d8169e482` with `moth check --terse`. Both this body and `loop items { break }` followed by `return 1` fail with `MOTH-RULE-0091`. Replacing `NOT_FAIL` with `NOT_USE_FAST_MATH` gives the same result. Just `return 1` passes both.
+
+```moth
+size {
+    must NOT_FAIL, items [I32] -> I32
+:
+    return items.length()
+}
+```
+
+The diagnostic names `@core/collections.__moth_collection_length` as an unknown external. `collection_definition` in `src/builder_surface/core_packages/collections.rs` registers every operation with `ExternalNumericContract::Unknown`. Verify the builtin length contract on each backend and carry its proven guarantees into HIR constraint analysis for both direct and generated calls. Keep unknown hosts conservative. Report the source operation if a proof fails.
+
+### A generic success type absorbs the error slot
+
+Confirmed parsing ambiguity on `d8169e482`. This gets `MOTH-RULE-0057` reporting three arguments for `Pair`. Dropping `, Error!` passes. So does declaring `NamedCount as Pair of String, I32` and returning `-> NamedCount, Error!`.
+
+```moth
+First = {}
+Second = {}
+Pair of First, Second = (left First, right Second)
+
+make {
+    -> Pair of String, I32, Error!
+:
+    return Pair("abc", 1)
+}
+```
+
+In `src/compiler_frontend/declaration_syntax/type_syntax/parse.rs`, `comma_separates_signature_member` keeps consuming arguments in return position. Settle the boundary for multiple successes and a final error before changing parsing. A generic error type can itself end in `!`, so splitting before every last argument would break valid applications. If an alias is required, document it and suggest it at the comma. Cover both readings and genuine arity errors.
+
+### Terse errors display a slash in place of a pipe
+
+On `d8169e482`, give `found I32? = 1` to `if found is |_| { io.line("present") }`. Plain `moth check` expects a name inside `|...|` (`MOTH-RULE-0049`). `--terse` prints `/.../`. In a function returning `Bool`, `return found is |_|` reports an unexpected `/` instead of `|` (`MOTH-SYNTAX-0002`).
+
+`sanitize_terse_field` in `src/compiler_frontend/compiler_messages/render/terse.rs` replaces every delimiter with a slash. Preserve the five fields and describe the token as a pipe where literal spelling cannot survive. Compare both renderers with actual division and binding syntax. The loop remedies in AUD-0248 covered different messages.
+
+### Literal loop steps count as an escaping failure
+
+Precision issue on `d8169e482`. In `@mod.moth`, both this export and a version with `items [I32]` and `loop items by -1 { break }` get `MOTH-RULE-0051`. Both pass with the step omitted. No ordinal or checked body operation is involved.
+
+```moth
+$export
+walk {
+    limit I32
+:
+    loop 0 to limit by 1 { break }
+}
+```
+
+`RangeLoopSpec::has_zero_step_guard` tests only for an explicit step. The authored collection path in `hir/hir_statement/loop_lowering.rs` also emits the guard. Review whether known non-zero integer steps should eliminate this failure in both lowering and constraint evidence. Existing template and fast-math tests observe authored guards, including `implicit_failure_private_template_loop_rejected`. Preserve literal zero rejection, dynamic zero failure even on empty input, floating no-progress and ordinal overflow checks.
+
+### Checking pushes to distinct receiver fields slows sharply
+
+Reduced from the KV store. Save this as `fields.moth` and run a debug `moth check fields.moth --terse`. No entry call, map, codec or template is needed.
+
+```moth
+Store = (
+    f0 [String], f1 [String], f2 [String], f3 [String], f4 [String], f5 [String],
+)
+
+put {
+    this ~Store, key String
+:
+    ~this.f0.push(key)
+    ~this.f1.push(key)
+    ~this.f2.push(key)
+    ~this.f3.push(key)
+    ~this.f4.push(key)
+    ~this.f5.push(key)
+}
+
+restore {
+    this ~Store, keys [String]
+:
+    loop keys |key| { ~this.put(key) }
+}
+```
+
+On `d8169e482`, four, five and six fields with matching pushes took about 0.2 s, 1.3 s and 13.8 s respectively. Keeping all six fields but pushing six times to `f0` passed in 0.04 s. Taking one `key String` in `restore` and calling `~this.put(key)` once still took 1.9 s with six fields. The loop amplifies growth already present in straight-line code. A local A2 snapshot over `24d28dce5` also exceeded six seconds with the loop.
+
+Profile the direct call first. Count distinct permission and alias states per field in call summary construction and borrow replay, then compare the loop join. Check for overlap with [nested construction growth](#runtime-borrow-validation-slows-sharply-with-nested-ordered-constructions) before merging investigations. The responsible stage and the contribution to the full project's timeout remain unconfirmed.

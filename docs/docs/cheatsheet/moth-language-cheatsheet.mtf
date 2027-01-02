@@ -37,10 +37,11 @@ a file, leave a blank line after it to document the file.
     independent ~= copy items   -- independent contents
 ]
 
-Binding an existing value aliases it, even for scalars. A mutable alias
-needs a writable source. Use `next ~= copy count` for an independent
-counter. `copy` preserves internal sharing. A shared alias blocks
-conflicting writes until its last use.
+Bindings alias existing values, even scalars. A shared alias blocks
+conflicting writes until last use. Mutable aliases need writable sources.
+For an independent counter use `next ~= copy count` or `~next = copy count`.
+Use `copy` on a binding or field. Bind a call result first. A copy preserves
+internal sharing. An unrestricted generic need not support `copy`.
 A mutable record can replace a field holding a read-only value.
 
 [codeblock, $code "moth":
@@ -71,8 +72,9 @@ Braces enclose a signature and body. Keep `{:` together for an empty head.
     greeting = greet("Priya", prefix = "Welcome")
 ]
 
-Put positional arguments before named ones. Defaults are constant.
-Mark existing arguments to mutable parameters with `~`.
+Positional arguments come first. Defaults are constant.
+For a mutable parameter, mark an existing argument with `~`, even when
+forwarding it. Arguments run once in source order.
 
 [codeblock, $code "moth":
     increment {
@@ -90,12 +92,10 @@ and traps, `must NOT_USE_FAST_MATH,` to exclude fast arithmetic or
 `must NOT_SUSPEND,` to exclude suspension. The first two can also go
 above a statement, one per line without commas.
 
-Write `name #{` for a compile-time function. Its arguments must be constant.
-An ordinary function still runs at runtime when passed constants.
-Multiple results bind separately, as in
-`name, score = best_result()`. Write `~score` to update an existing target.
-A function with `-> !` never returns. See @../functions (Functions) and
-@../constants (Constants).
+A @../constants (const function) starts with `name #{` and takes only
+constants. Ordinary functions run at runtime.
+Bind each result in `name, score = best_result()`. Use `~score` to update
+an existing target. A @../functions (function) with `-> !` never returns.
 
 ## Numbers and conversions @#numbers
 
@@ -128,8 +128,9 @@ See @../numbers (Numbers) and @../casts (Casts).
 
 ## Custom Types @#types
 
-Only fields can start with `_`. The prefix makes the field and
-constructor private to the module. A method takes its receiver as `this`.
+Only fields can start with `_`, making the field and constructor private
+to the module. Mark the write with `~`, never the field declaration.
+A method takes its receiver as `this`.
 
 [codeblock, $code "moth":
     Person = (name String, age I32 = 0)
@@ -164,12 +165,10 @@ Fields before the colon belong to every variant. Select a variant with
     }
 ]
 
-If the receiving type is known, write `::Failed(...)`. A variant with no
-common or payload fields takes no parentheses. Fields with defaults
-still count, so use `()` when you supply none of them.
-
+With a known type, write `::Failed(...)`. Omit parentheses only if the
+variant has no common or payload fields. Use `()` for all defaults.
 Runtime anonymous constructors need a receiving type at each level.
-Constants can introduce their own anonymous types.
+Constants can introduce anonymous types.
 
 [codeblock, $code "moth":
     Window = (size = (width I32, height I32 = 720))
@@ -184,13 +183,15 @@ See @../custom-types (Custom Types).
 
 ## Branches and loops @#control
 
-`is` tests equality and `is not` tests inequality. Combine conditions with
-`and`, `or` and `not`. With a subject, `case` matches values. Without one, it tests
-predicates in order and needs a final `else:`. Start arms on new lines.
+Test equality with `is` and inequality with `is not`. Combine conditions
+with `and`, `or` and `not`.
+Match scalars against literals. For named constants use a subjectless
+`if` with predicates such as `case tag is tag_null:` and a final `else:`.
+Start arms on new lines.
 
 `then` supplies a result. `return` exits the function. Use a value-producing
 `if` or `catch` in a declaration, assignment, multi-bind or return.
-Bind the result first to use it in an argument or after `then`.
+Bind it first for use in an argument or after `then`.
 
 [codeblock, $code "moth":
     label = if ready then "ready" else "waiting"
@@ -223,17 +224,21 @@ Bind the result first to use it in an argument or after `then`.
     loop { if finished { break } }
 ]
 
-`to` excludes the end and `through` includes it. `continue` starts the next
-iteration. Braces alone limit local names. Declared lifetimes with
+`to` excludes the end and `through` includes it. Omit `by 1`. Alpha
+can require `Error!` even for `loop items by -1 |item|` in an export.
+Omit unused loop bindings. `_` cannot discard a result or capture.
+`continue` skips to the next iteration. Braces limit local names.
+Declared lifetimes with
 `$region scratch` and `into scratch` are deferred in Alpha.
 See @../branching (Branching), @../loops (Loops) and
 @../memory/#declared-regions (Declared regions).
 
 ## Absence and failure @#failure
 
-`T?` holds a `T` or `none`. Compare it directly with either. Postfix `?`
-returns `none` on absence. A final `E!` declares a possible error. Postfix `!`
-propagates errors to a compatible slot. Use any success values it yields.
+`T?` holds a `T` or `none`. Test presence with `value is not none` or compare
+directly with a `T`. Postfix `?` returns `none` on absence. A final `E!`
+declares a possible error. Postfix `!` propagates errors to a compatible
+slot. Use any success values it yields.
 
 [codeblock, $code "moth":
     maybe_name String? = "Priya"
@@ -280,13 +285,13 @@ stand. `then` must match the success type. Use `catch then none` for a
 
 Even `~count += 1` can overflow. Private functions can pass on checked
 arithmetic and cast failures. Exported functions must catch them,
-declare `Error!` or map them explicitly. A failed `assert` stops execution.
+declare `Error!` or map them explicitly. Use `assert(ready, "Not ready")` for an
+invariant. `assert(false)` always stops execution.
 See @../errors (Errors and options).
 
 ## Collections and text @#collections
 
-Each item adds one element. Spread (`..`) adds a collection's elements
-in order. It opens one level and can still share the elements.
+Spread (`..`) adds one level of elements in order and can share them.
 
 [codeblock, $code "moth":
     left = [1, 2]
@@ -302,13 +307,14 @@ in order. It opens one level and can still share the elements.
 ]
 
 `String` is `["[Char]"]` and compares by content. Single quotes hold one
-raw Unicode scalar without escapes. Double quotes accept
-`\\`, `\"`, `\n`, `\r` and `\t`.
-A fixed `["[32 Char]"]` buffer needs a proven bound. Use `["[]"]` with a
-known element type or `""` for empty text.
+Unicode scalar. Double quotes accept `\\`, `\"`, `\n`, `\r` and `\t`.
+The character escape update adds `'\n'`, `'\r'`, `'\t'`, `'\\'` or `'\''`.
+Use the cast above on earlier builds.
+Fixed buffers need a proven bound. Use `["[]"]` with a known element type
+or `""` for empty text.
 
-Sequence indices are zero-based `I32` values. `get` borrows an element.
-`set` replaces an existing element. On a map, `set` can also insert a key.
+Indices are zero-based `I32` values. `get` borrows, `set` replaces and `remove`
+returns the removed value. Map `set` also inserts new keys.
 
 [codeblock, $code "moth":
     items ~= [1, 2]
@@ -321,14 +327,16 @@ Sequence indices are zero-based `I32` values. `get` borrows an element.
     ~scores.set("Priya", 10)!
     found = scores.contains("Priya")  -- membership, no error
     score = scores.get("Priya")!      -- retrieve the value
+    removed = ~scores.remove("Rob")!
 ]
 
 Maps keep insertion order but `loop` cannot iterate them. Keep a sequence
 for iteration. Keys can be text, `Char`, `Bool`, `Byte` or fixed-width integers.
 Keep stored keys unchanged while the map uses them.
 
-On `Byte` collections, `_le` puts the least significant byte first and
-`_be` puts it last. Offsets count bytes from zero.
+Import `@core/text starts_with` for prefixes or `@core/bytes read, append`
+for byte blocks. Byte offsets start at zero. `_le` puts the least significant
+byte first and `_be` puts it last.
 
 [codeblock, $code "moth":
     data ~[Byte] = []
@@ -340,10 +348,10 @@ On `Byte` collections, `_le` puts the least significant byte first and
     ~data.set_be(1, word)!            -- [7, 2, 1]
 ]
 
-Both suffixes work with `get`, `set` and `push` for fixed-width integers
-and binary floats. A read needs an immediate target type, such as `word U16`
-above. A write uses its argument's exact type. Reads, replacements and fixed
-appends need `!` or `catch`. Growable appends need neither.
+`get`, `set` and `push` support both suffixes for fixed-width integers
+and binary floats. Give reads an immediate type. Writes use the argument's
+type. Reads, replacements and fixed appends need `!` or `catch`.
+Growable appends need neither.
 See @../collections/#collection-operations (Collection operations).
 
 ## Templates and slots @#templates
@@ -356,6 +364,7 @@ Give it a `String` target to format numbers or Booleans.
     number = 2.5
     values = [:[number]]          -- [F64]
     text String = [:[number]]     -- "2.5"
+    price String = [:$[number]]   -- "$2.5"
 
     greetings [String] = [loop names |name|:[:Hello, [name]!]]
     page String = [loop greetings |line|:[line]]
@@ -396,16 +405,13 @@ contributes a present `T?` once and nothing for `none`. See
     [link, "/docs":[in title, none]Docs]      -- no title attribute
 ]
 
-The image path fills one position. To assemble a path from two texts, write
-`["[img, [..base, ..file]:Alt]"]`. Spread belongs inside the construction,
-never on a slot argument. A bare `["[:]"]` is invalid even with a known
-type. An empty colon body needs a structural purpose such as `["[card:]"]`.
-Apply one wrapper per head and nest additional wrappers explicitly.
+Combine paths inside the argument as in `["[img, [..base, ..file]:Alt]"]`.
+Nest wrappers, one per head. Empty bodies need a purpose such as
+`["[card:]"]`. A bare `["[:]"]` is invalid.
 
-A slot loop repeats markup for each element supplied to a slot. Its body
-can place an item, read its common fields and test a `Bool` item or field.
-Prepare calculated values with an ordinary loop first. Use `by` for a constant
-step, and `["[Char]"]` to visit the characters of text.
+Slot loops can insert items, read common fields and test a `Bool` item
+or field. Calculate other values beforehand. Use a constant step with
+`by` and `["[Char]"]` to visit text characters.
 
 [codeblock, $code "moth":
     list #= [$html:<ul>[loop from [String] |item|:<li>[item]</li>]</ul>]
@@ -441,15 +447,16 @@ function or Custom Type. Methods use the receiver's type parameters.
         Empty,
     )
 
-    pair Pair of String, I32 = Pair(title, count)
+    NamedCount as Pair of String, I32
+    pair NamedCount = Pair(title, count)
     missing Maybe of String = Maybe::Empty
     -- Rejected without an applied receiver: untyped = Pair(title, count)
 ]
 
-`of` fixes type order. Omit it on function calls. Generic constructors need an
-applied receiving type even if every argument already has a type or the
-variant takes no arguments. `as` gives a concrete type another name without
-changing its identity. It cannot alias a reusable generic.
+`of` fixes type order. Omit it on function calls. Generic constructors need
+an applied receiving type. Type aliases put the new name first (`Key as String`)
+and preserve identity. Alias a concrete type before a trailing error slot
+(`-> NamedCount, Error!`). Construct with `Pair`, never `NamedCount`.
 
 [codeblock, $code "moth":
     Number = NUMERIC
@@ -479,14 +486,8 @@ out unary minus on `NUMERIC`. For generic casts to `F64`, use
 ]
 
 A sibling argument or immediate result type can guide inference.
-Here `empty()` returns `["[Item]"]` and `pick` returns the first of two
-values of the same type. Arguments run once in source order.
-
-[codeblock, $code "moth":
-    known [I32] = [1, 2]
-    first = pick(empty(), known)            -- known supplies the type
-    resolved [I32] = pick(empty(), empty()) -- needs the annotation
-]
+If only a callback body suggests the result type, annotate the binding,
+as in `["lengths [I32] = map_items(names, {n: return n.length()})!"]`.
 
 [codeblock, $code "moth":
     SIZED = {
@@ -520,17 +521,16 @@ values of the same type. Arguments run once in source order.
     selected = choose_first(shelf, Shelf(["Docs"]))
 ]
 
-Each direct trait input introduces an independent parameter. Here both a
-source method and the map's builtin `length()` meet `SIZED`. A common field
-with the same name wouldn't meet a method requirement. The repeated `Sized`
-name links both inputs and the result. A bare trait return such as
-`-> SIZED` is invalid.
+Each direct trait input accepts its own type. A method or builtin such
+as map `length()` satisfies the method requirement. A field cannot.
+Repeating `Sized` links inputs and result. A bare `-> SIZED` is invalid.
 
-A callback gets its signature from the receiving slot.
+A callback takes its signature from its slot. An exported function can
+require an infallible callback to keep errors from escaping.
 
 [codeblock, $code "moth":
     label {
-        caption String, format {text String -> String} -> String
+        caption String, format {must NOT_FAIL, text String -> String} -> String
     :
         return format(caption)
     }
@@ -574,9 +574,10 @@ put `["[in project_name:my_site]"]` in the optional `@config.moth`.
 ]
 
 `@mod.moth` publishes a module API and `@package.moth` a package API.
-Helpers cannot see declarations in `@mod.moth`, `@package.moth` or
-`@entry.moth`. Import sibling names explicitly. Define shared types in
-helpers such as `lib/model.moth`. Re-export names and methods in `lib/@mod.moth`.
+Helpers cannot see declarations in either root or `@entry.moth`.
+Import from the module root. In `lib/codec/read.moth`, `@model Counter`
+selects from `lib/model.moth`. Paths cannot climb with `..`.
+Re-export helper names and methods in `lib/@mod.moth`.
 
 [codeblock, $code "moth":
     $export
