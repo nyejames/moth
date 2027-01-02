@@ -169,7 +169,7 @@ impl From<PlaceUse> for ValidationAccess {
         match usage {
             PlaceUse::Read => Self::ReadGraph,
             PlaceUse::ReadValue | PlaceUse::ReadDiscriminant | PlaceUse::ReadEntries => Self::Read,
-            PlaceUse::Mutate { deep: true } => Self::MutateGraph,
+            PlaceUse::Mutate { deep: true } | PlaceUse::Transfer => Self::MutateGraph,
             PlaceUse::Mutate { deep: false } | PlaceUse::WriteEntries | PlaceUse::Acquire => {
                 Self::Mutate
             }

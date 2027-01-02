@@ -1446,7 +1446,7 @@ impl AggregateTransferContext<'_, '_> {
                 }
                 let (accesses, index) = siblings.as_mut().expect("sibling reads are indexed");
                 let mut probe = accesses[position].clone();
-                probe.usage = probe.usage.for_transfer_probe();
+                probe.usage = PlaceUse::Transfer;
                 if index.any_later(self.state, position, &probe, |other| {
                     let other = other % accesses.len();
                     other != position

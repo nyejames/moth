@@ -2033,6 +2033,7 @@ fn assert_same_runtime_borrows(actual: &BorrowCheckReport, expected: &BorrowChec
         assert_eq!(fact.shared_roots, other.shared_roots, "statement {id:?}");
         assert_eq!(fact.mutable_roots, other.mutable_roots, "statement {id:?}");
         assert_eq!(fact.written_roots, other.written_roots, "statement {id:?}");
+        assert_eq!(fact.ruled_out, other.ruled_out, "statement {id:?}");
         assert_eq!(fact.values, other.values, "statement {id:?}");
     }
     assert_eq!(
@@ -2043,6 +2044,7 @@ fn assert_same_runtime_borrows(actual: &BorrowCheckReport, expected: &BorrowChec
         let other = &expected.terminator_facts[id];
         assert_eq!(fact.shared_roots, other.shared_roots, "terminator {id:?}");
         assert_eq!(fact.mutable_roots, other.mutable_roots, "terminator {id:?}");
+        assert_eq!(fact.ruled_out, other.ruled_out, "terminator {id:?}");
         assert_eq!(fact.values, other.values, "terminator {id:?}");
     }
 }

@@ -1,7 +1,9 @@
 //! Real HIR fresh-store eligibility, observed fallback and per-owner work.
 
 use super::{ResultFixture, facts, for_each_post, named_function};
-use crate::compiler_frontend::analysis::borrow_checker::types::BorrowCheckReport;
+use crate::compiler_frontend::analysis::borrow_checker::types::{
+    BorrowCheckReport, OptionalTransferStatus, SiteValueFacts,
+};
 use crate::compiler_frontend::analysis::borrow_checker::{
     BorrowChecker,
     state::{
@@ -65,6 +67,67 @@ fn assert_semantic_report_parity(before: &BorrowCheckReport, after: &BorrowCheck
             "{block:?}"
         );
     }
+}
+
+/// Accept transfers that only the expanded check declines, and count them.
+///
+/// The expanded check also enters a function with two parameters sharing a part, which the pruned
+/// check leaves out. A caller that shares a part keeps both arguments, so neither answer hands
+/// over a value that something else can read. Only the arguments that `caller` forwards to
+/// `callee`, after the first `skipped`, can differ.
+fn settle_pruned_transfers(
+    fixture: &ResultFixture,
+    expanded: &mut BorrowCheckReport,
+    pruned: &BorrowCheckReport,
+    [caller, callee]: [&str; 2],
+    skipped: usize,
+) -> usize {
+    let checker = fixture.checker();
+    let caller = named_function(&checker, caller);
+    let callee = named_function(&checker, callee).id;
+    let (site, args) = checker
+        .collect_reachable_blocks(caller)
+        .unwrap()
+        .into_iter()
+        .find_map(|id| {
+            let block = checker.block_by_id_or_error(id, caller.id).unwrap();
+            block
+                .statements
+                .iter()
+                .find_map(|statement| match &statement.kind {
+                    HirStatementKind::Call {
+                        target: CallTarget::Local(target),
+                        args,
+                        ..
+                    } if *target == callee => Some((statement.id, *args)),
+                    _ => None,
+                })
+        })
+        .expect("the caller forwards its arguments");
+    let forwarded = &checker.module.expressions.values(args)[skipped..];
+    let pruned = &pruned.analysis.statement_facts[&site].values;
+    let fact = expanded
+        .analysis
+        .statement_facts
+        .get_mut(&site)
+        .expect("both checks reach the call");
+    let mut settled = 0;
+    let rows = fact.values.iter().map(|(id, value)| {
+        let mut value = value.clone();
+        if forwarded.contains(&id)
+            && value.optional_transfer == OptionalTransferStatus::Borrow
+            && pruned
+                .get(id)
+                .is_some_and(|row| row.optional_transfer == OptionalTransferStatus::Transfer)
+        {
+            value.optional_transfer = OptionalTransferStatus::Transfer;
+            settled += 1;
+        }
+        (id, value)
+    });
+    let rows = rows.collect();
+    fact.values = SiteValueFacts::from_unsorted(rows);
+    settled
 }
 
 #[derive(Clone, Copy)]
@@ -1343,7 +1406,7 @@ concrete {old Box  -> I32:
     assert_eq!(seen.get(), (true, true));
     let mut checker = fixture.checker();
     checker.build_public_call_summaries().unwrap();
-    let expanded = checker
+    let mut expanded = checker
         .run_validation(|id| {
             if id == forward.id {
                 Some(&reference)
@@ -1352,6 +1415,10 @@ concrete {old Box  -> I32:
             }
         })
         .unwrap();
+
+    let settled =
+        settle_pruned_transfers(&fixture, &mut expanded, &pruned, ["forward", "writer"], 0);
+    assert_eq!(settled, 2);
     assert_semantic_report_parity(&expanded, &pruned);
     assert_eq!(
         expanded.analysis.advisory_drop_sites,
@@ -1380,7 +1447,10 @@ concrete {old Box  -> I32:
 
 #[cfg(all(feature = "benchmark_counters", feature = "timers"))]
 mod work {
-    use super::{ResultFixture, assert_semantic_report_parity, descriptor, named_function};
+    use super::{
+        ResultFixture, assert_semantic_report_parity, descriptor, named_function,
+        settle_pruned_transfers,
+    };
     use crate::compiler_frontend::analysis::borrow_checker::{
         final_hir_void_helper, return_alias::index::SparseFunction,
         return_alias::test_support::use_generated_call,
@@ -1497,13 +1567,23 @@ mod work {
                 let report = checker.run_validation(|id| prior.get(&id)).unwrap();
                 (report, work_by_owner, gate_work)
             };
-            let (ordinary, before, _) = measure(&fixture);
+            let (mut ordinary, before, _) = measure(&fixture);
             fixture
                 .0
                 .hir
                 .ordered_void_helpers
                 .insert(identity, Arc::new(()));
             let (ordered, after, gate_work) = measure(&fixture);
+            // The two leading tags aren't replaced, so their rows still have to match.
+            let forwarded = [["outer", "forward"], ["forward", "writer"]].map(|site| (site, 2));
+            // Each observer also reads `h0` after its call.
+            let observed = observers
+                .into_iter()
+                .zip(owners)
+                .map(|(observer, owner)| ([observer, owner], 3));
+            for (site, skipped) in forwarded.into_iter().chain(observed) {
+                settle_pruned_transfers(&fixture, &mut ordinary, &ordered, site, skipped);
+            }
             assert_semantic_report_parity(&ordinary, &ordered);
             assert_eq!(
                 ordinary.analysis.advisory_drop_sites,
