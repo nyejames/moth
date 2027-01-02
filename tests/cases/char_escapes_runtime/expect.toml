@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "whitespace space=true tab=true lf=true cr=true non-space=false\nscalar codes slash=92 apostrophe=39 lf=10 cr=13 tab=9 astral=129419"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "whitespace space=true tab=true lf=true cr=true non-space=false\nscalar codes slash=92 apostrophe=39 lf=10 cr=13 tab=9 astral=129419"

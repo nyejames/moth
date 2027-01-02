@@ -8,9 +8,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
     UnescapedImplicitTemplateCloseView, UnknownDirectiveView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
-    self, CommonSyntaxMistakeCode, InvalidCharLiteralCode, InvalidCharLiteralView,
-    InvalidCharacterContext, InvalidCharacterView, InvalidNumberLiteralView,
-    InvalidStringEscapeCode, InvalidStringEscapeView, SourceSpanCapacityView,
+    self, CommonSyntaxMistakeCode, InvalidCharacterContext, InvalidCharacterView,
+    InvalidNumberLiteralView, InvalidStringEscapeCode, InvalidStringEscapeView,
+    SourceSpanCapacityView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
@@ -2731,78 +2731,147 @@ fn skipped_trivia_is_excluded_from_the_following_token_range() {
     }
 }
 
+fn assert_char_literal_error(source: &str, range: (u32, u32), reason: &str, message: Option<&str>) {
+    let (diagnostics, string_table) = tokenize_source_error(source);
+    assert_eq!(diagnostics.len(), 1, "{source:?}");
+    assert_eq!(diagnostic_byte_range(&diagnostics), range, "{source:?}");
+
+    let diagnostic = first_diagnostic_view(&diagnostics);
+    assert_eq!(
+        diagnostic.descriptor().code,
+        "MOTH-SYNTAX-0009",
+        "{source:?}"
+    );
+    assert_eq!(diagnostic.reason_key(), Some(reason), "{source:?}");
+    if let Some(message) = message {
+        assert_lexical_diagnostic_message(diagnostic, &string_table, message);
+    }
+}
+
 #[test]
 fn malformed_character_literals_report_the_failed_scalar_boundary() {
     let extra_scalar_message = "Expected a closing single quote here. A character literal can contain only one Unicode scalar.";
     let missing_quote_message = "Reached the end of the file without a closing single quote. A character literal needs exactly one Unicode scalar between its quotes.";
-    for (source, range, reason, key, message) in [
+    for (source, range, key, message) in [
         (
             "letter = ''",
             (9, 11),
-            InvalidCharLiteralCode::Empty,
             "invalid_char_literal.empty",
             "An empty character literal is invalid. Supply exactly one Unicode scalar.",
         ),
         (
             "letter = 'a",
             (11, 11),
-            InvalidCharLiteralCode::MissingClosingQuote,
             "invalid_char_literal.missing_closing_quote",
             missing_quote_message,
         ),
         (
             "letter = '",
             (10, 10),
-            InvalidCharLiteralCode::MissingClosingQuote,
             "invalid_char_literal.missing_closing_quote",
             missing_quote_message,
         ),
         (
             "letter = 'ab'",
             (11, 12),
-            InvalidCharLiteralCode::UnexpectedScalar,
             "invalid_char_literal.unexpected_scalar",
             extra_scalar_message,
         ),
         (
             "letter = '🦋b'",
             (14, 15),
-            InvalidCharLiteralCode::UnexpectedScalar,
             "invalid_char_literal.unexpected_scalar",
             extra_scalar_message,
         ),
         (
-            "letter = 'a🦋'",
-            (11, 15),
-            InvalidCharLiteralCode::UnexpectedScalar,
+            "letter = 'a\u{0301}'",
+            (11, 13),
+            "invalid_char_literal.unexpected_scalar",
+            extra_scalar_message,
+        ),
+        (
+            r"letter = '\t🦋'",
+            (12, 16),
             "invalid_char_literal.unexpected_scalar",
             extra_scalar_message,
         ),
     ] {
-        let (diagnostics, string_table) = tokenize_source_error(source);
-        assert_eq!(diagnostics.len(), 1, "{source:?}");
-        assert_eq!(diagnostic_byte_range(&diagnostics), range, "{source:?}");
-
-        let diagnostic = first_diagnostic_view(&diagnostics);
-        assert_eq!(
-            diagnostic.descriptor().code,
-            "MOTH-SYNTAX-0009",
-            "{source:?}"
-        );
-        let facts = diagnostic
-            .family_view::<InvalidCharLiteralView>()
-            .expect("the diagnostic is an invalid character literal");
-        assert_eq!(facts.reason, reason, "{source:?}");
-        assert_eq!(diagnostic.reason_key(), Some(key), "{source:?}");
-        assert_lexical_diagnostic_message(diagnostic, &string_table, message);
+        assert_char_literal_error(source, range, key, Some(message));
     }
 }
 
 #[test]
-fn character_literals_accept_one_unicode_scalar_including_apostrophe() {
+fn character_literals_reject_the_legacy_backslash_and_apostrophe_spellings() {
+    assert_char_literal_error(
+        r"letter = '\'",
+        (12, 12),
+        "invalid_char_literal.missing_closing_quote",
+        None,
+    );
+    assert_char_literal_error("letter = '''", (9, 11), "invalid_char_literal.empty", None);
+}
+
+#[test]
+fn character_literals_diagnose_unsupported_and_incomplete_escapes() {
+    for (source, escaped) in [
+        (r"letter = '\q'", 'q'),
+        (r"letter = '\0'", '0'),
+        (r"letter = '\x41'", 'x'),
+        (r"letter = '\u{41}'", 'u'),
+        (r#"letter = '\"'"#, '"'),
+        (r"letter = '\🦋'", '🦋'),
+    ] {
+        assert_char_literal_error(
+            source,
+            (10, 11 + escaped.len_utf8() as u32),
+            "invalid_char_literal.unsupported_escape",
+            None,
+        );
+    }
+    assert_char_literal_error(
+        "letter = '\\",
+        (10, 11),
+        "invalid_char_literal.trailing_backslash",
+        None,
+    );
+}
+
+#[test]
+fn character_literals_cannot_cross_physical_line_endings() {
+    for line_break in ["\n", "\r", "\r\n"] {
+        assert_char_literal_error(
+            &format!("letter = '{line_break}'"),
+            (10, 10 + line_break.len() as u32),
+            "invalid_char_literal.physical_newline",
+            None,
+        );
+        assert_char_literal_error(
+            &format!("letter = '\\{line_break}'"),
+            (10, 11),
+            "invalid_char_literal.escaped_physical_newline",
+            None,
+        );
+        assert_char_literal_error(
+            &format!("letter = 'a{line_break}next = 'b'"),
+            (11, 11),
+            "invalid_char_literal.missing_closing_quote_before_line_break",
+            None,
+        );
+    }
+}
+
+#[test]
+fn character_literals_decode_exactly_one_unicode_scalar() {
     for (source, character, range) in [
         ("letter = '🦋'", '🦋', (9, 15)),
-        ("letter = '''", '\'', (9, 12)),
+        ("letter = '\t'", '\t', (9, 12)),
+        ("letter = '\"'", '"', (9, 12)),
+        ("letter = '\u{2028}'", '\u{2028}', (9, 14)),
+        (r"letter = '\\'", '\\', (9, 13)),
+        (r"letter = '\''", '\'', (9, 13)),
+        (r"letter = '\n'", '\n', (9, 13)),
+        (r"letter = '\r'", '\r', (9, 13)),
+        (r"letter = '\t'", '\t', (9, 13)),
     ] {
         let (lexed, _) = tokenize_source(source);
         let token = token_refs(lexed.tokens.as_ref())
@@ -2811,6 +2880,27 @@ fn character_literals_accept_one_unicode_scalar_including_apostrophe() {
         assert_eq!(token.char_value(), Some(character), "{source:?}");
         assert_eq!(token_byte_range(token), range, "{source:?}");
     }
+}
+
+#[test]
+fn character_literals_leave_adjacent_token_boundaries_intact() {
+    // Concatenate without trivia to test only lexing, not expression grammar.
+    let (lexed, _) = tokenize_source(concat!(r"'\\'", r"'\''", "'🦋'"));
+    let mut tokens = token_refs(lexed.tokens.as_ref());
+    assert_eq!(
+        tokens.next().map(|token| token.tag()),
+        Some(TokenTag::MODULE_START)
+    );
+
+    for (value, span) in [('\\', (0, 4)), ('\'', (4, 8)), ('🦋', (8, 14))] {
+        let token = tokens
+            .next()
+            .expect("each adjacent literal has its own token");
+        assert_eq!(token.char_value(), Some(value));
+        assert_eq!(token_byte_range(token), span);
+    }
+
+    assert_eq!(tokens.next().map(|token| token.tag()), Some(TokenTag::EOF));
 }
 
 #[test]

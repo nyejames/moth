@@ -1,0 +1,13 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0009"]
+message_contains = ['\q']
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0009"
+reason = "invalid_char_literal.unsupported_escape"
+path = "input/@entry.moth"
+line = 1
+column = 17
+count = 1

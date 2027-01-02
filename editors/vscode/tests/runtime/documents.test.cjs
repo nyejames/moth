@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { mkdir, mkdtemp, rm, symlink, writeFile } = require('node:fs/promises');
+const { mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises');
 const Module = require('node:module');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
@@ -160,6 +160,27 @@ function checkDeleted(all, deleted) {
     assert.equal(released.size, deleted.length, 'a resource was deleted twice');
     assert.ok(all.every(resource => released.has(resource)), 'an allocation was not deleted');
 }
+
+test('Wasm semantic tokens keep escaped Char delimiters separate from arm punctuation', async t => {
+    const source = await readFile(join(__dirname, '../../../tests/fixtures/character-arms.moth'), 'utf8');
+    const document = new Document('moth', source);
+    const documents = await createDocuments(assets, message => assert.fail(message));
+    t.after(() => documents.dispose());
+
+    const tokens = await documents.tokens(document, neverCancelled);
+    checkIntervals(document, tokens);
+    const slashArm = String.raw`case ch is '\\':`;
+    capture(document, tokens, slashArm, String.raw`\\`, 'operator');
+    capture(document, tokens, String.raw`\\':`, "'", 'string');
+    capture(document, tokens, slashArm, ':', 'operator');
+    // The later keyword and colon must still be code, including the colon
+    // after an astral character whose UTF-16 width differs from its UTF-8 width.
+    const unicodeArm = "case ch is '🦋':";
+    capture(document, tokens, unicodeArm, 'case', 'keyword');
+    capture(document, tokens, unicodeArm, "'🦋'", 'string');
+    capture(document, tokens, unicodeArm, ':', 'operator');
+    capture(document, tokens, "ending #= ['é'", "'é'", 'string');
+});
 
 const original = '😀 lead\r\n[$html: <article data-theme="pré[@site paint(theme)]fix">raw</article>]\r\n' +
     '[$css: p { margin: 2rem; }]\r\n**Details** and @./help (Read more)\r\n[(caption)] [(incomplete]\r\n';

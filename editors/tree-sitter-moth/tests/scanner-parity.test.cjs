@@ -179,6 +179,15 @@ test("editing the final byte of rejected additive spacing reparses the statement
     ], /\n  \(binding \[2, 0\]/, 1);
 });
 
+test("editing the second backslash of a Char preserves the next case arm across runtimes", (t) => {
+    const source = readFileSync(join(__dirname, "../../tests/fixtures/character-arms.moth"));
+    const secondSlash = source.indexOf(String.raw`'\\'`) + 2;
+    assertReplay(parserFixture(t, "moth"), source, [
+        [secondSlash, 1, "", 1],
+        [secondSlash, 0, "\\", 0],
+    ], /arm: \(match_arm \[6, 8\][^]*\n  \(binding \[15, 0\]/);
+});
+
 test("match arm recovery preserves the next guard and root sibling across runtimes", (t) => {
     const original = Buffer.from("describe { event Event -> String :\r\n" +
         "    return if event {\r\n        case Event::Opened: then \"open\"\r\n" +

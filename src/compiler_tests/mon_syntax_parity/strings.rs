@@ -164,6 +164,38 @@ fn string_fixtures() -> Vec<ParityFixture> {
 }
 
 #[test]
+fn conventional_character_escapes_match_mon_data() {
+    let _guard = lock_counter_test();
+    let literal =
+        r"slash = '\\', apostrophe = '\'', newline = '\n', carriage_return = '\r', tab = '\t'";
+    let expected = [
+        ("slash", '\\'),
+        ("apostrophe", '\''),
+        ("newline", '\n'),
+        ("carriage_return", '\r'),
+        ("tab", '\t'),
+    ];
+    assert_fixture(fixture(
+        "conventional_character_escapes",
+        literal,
+        "",
+        Schema::record(
+            expected
+                .iter()
+                .map(|(name, _)| Field::required(*name, SchemaType::Char))
+                .collect(),
+        ),
+        SourceExpectation::Accept,
+        MonExpectation::Accept(Value::Record(
+            expected
+                .into_iter()
+                .map(|(name, value)| (name.into(), Value::Char(value)))
+                .collect(),
+        )),
+    ));
+}
+
+#[test]
 fn quoted_strings_and_characters_match_mon_data() {
     let _guard = lock_counter_test();
     for fixture in string_fixtures() {

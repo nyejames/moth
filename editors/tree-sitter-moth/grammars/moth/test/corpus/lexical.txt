@@ -116,10 +116,13 @@ bad = ['\x', true]
 next = true
 ---
 
-(source_file
-  (binding (identifier)
-    (construction (ERROR (UNEXPECTED 'x') (identifier)) (construction_head (boolean))))
-  (binding (identifier) (boolean)))
+ (source_file
+   (binding (identifier)
+     (construction
+       (construction_head
+         (character (ERROR (UNEXPECTED 'x') (identifier)))
+         (boolean))))
+   (binding (identifier) (boolean)))
 
 ==================
 Moth cannot escape a physical line break

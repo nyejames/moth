@@ -12,22 +12,17 @@ Confirmed redundancy. `ModuleSymbols` fills `declared_names_by_file` in `src/com
 
 ### Zed character-literal highlighting breaks after an escaped backslash
 
-User-reported in Zed on 1 January 2027; not independently reproduced. In Moth code such as:
+The user reported that a `case ch is '\\':` arm in Zed disrupted highlighting
+at the next apostrophe. The baseline compiler rejected `'\\'` with
+`MOTH-SYNTAX-0009`. The shared editor grammar already recognised that spelling,
+and the Char escape cutover makes it valid Moth source. The Zed symptom and its
+cause remain unverified.
 
-```moth
-tok = if {
-    case ch is '\\':
-        then ~lexer.lex_escape(start_offset)!
-    case ch is '[':
-        then ~lexer.lex_char_class(start_offset)!
-    case ch is '{':
-        then ~lexer.lex_repeat(start_offset)!
-    case ch is '.':
-```
-
-The escaped backslash character literal (`'\\'`) appears to cause highlighting to break at the next apostrophe. The closing apostrophe should terminate the literal, so subsequent clauses and character literals should highlight normally. Suspected cause (unverified): the editor grammar treats the second backslash as escaping the closing apostrophe instead of recognising the two backslashes as a single escaped backslash.
-
-Investigate the shared Moth Tree-sitter character-literal and escape rules and Zed highlight queries/installed grammar. Add a regression covering an escaped backslash directly before its closing quote, followed by ordinary character literals and code; compare native parser/query spans and the actual Zed host. Check VS Code parity if the shared grammar is affected. No compiler defect established. Non-blocking editor-support follow-up.
+Use the [shared Char-arm fixture](../editors/tests/fixtures/character-arms.moth)
+with the pinned Zed projection. Inspect the escape, closing quote, colon and
+later arms in the highlights tree, then delete and restore the second backslash.
+The same fixture supplies native and VS Code range checks. The stock Zed smoke
+doesn't verify these captures or how they paint.
 
 ### A function-shaped proof declaration gets a misleading trait diagnostic
 

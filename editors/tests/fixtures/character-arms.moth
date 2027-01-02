@@ -1,0 +1,16 @@
+describe {
+    ch Char -> String
+:
+    return if {
+        case ch is '\\':
+            then "Café 🦋"
+        case ch is '\'':
+            then "apostrophe"
+        case ch is '🦋':
+            then "butterfly"
+        else:
+            then "other"
+    }
+}
+
+ending #= ['é', '\n']

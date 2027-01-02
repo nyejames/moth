@@ -877,6 +877,7 @@ fn every_command_classifies_typed_values_from_one_parser() {
         ("analytics=true", PrimitiveBuildValue::Bool(true)),
         ("channel=false", PrimitiveBuildValue::Bool(false)),
         ("separator=':'", PrimitiveBuildValue::Char(':')),
+        (r"separator='\t'", PrimitiveBuildValue::Char('\t')),
         (
             "label=\"true\"",
             PrimitiveBuildValue::String(String::from("true")),
@@ -952,10 +953,11 @@ fn every_command_rejects_incomplete_quoted_input_suffixes() {
             "not a complete Moth String literal",
         ),
         (
-            "separator=':'--ignored",
+            r"separator='\\'--ignored",
             "separator",
-            "not a complete Moth Char literal",
+            "text follows the literal",
         ),
+        (r"separator='\'", "separator", "Invalid character literal"),
         (
             "separator=':'\nignored",
             "separator",

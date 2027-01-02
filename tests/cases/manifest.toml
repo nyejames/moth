@@ -12430,6 +12430,20 @@ contract = "language.chars.basic_acceptance"
 role = "primary"
 
 [[case]]
+id = "char_escapes_runtime"
+path = "char_escapes_runtime"
+tags = ["integration", "char", "char-escapes", "runtime"]
+contract = "language.chars.escapes_runtime"
+role = "primary"
+
+[[case]]
+id = "char_escape_invalid_rejected"
+path = "char_escape_invalid_rejected"
+tags = ["integration", "char", "char-escapes", "diagnostics"]
+contract = "language.chars.unsupported_escape_rejected"
+role = "primary"
+
+[[case]]
 id = "char_equality"
 path = "char_equality"
 tags = ["integration", "char"]

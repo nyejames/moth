@@ -141,6 +141,37 @@ pub(crate) fn render_invalid_char_literal(
         InvalidCharLiteralCode::UnexpectedScalar => {
             "Expected a closing single quote here. A character literal can contain only one Unicode scalar."
         }
+        InvalidCharLiteralCode::UnsupportedEscape => {
+            // The scanner only constructs this reason with the offending scalar.
+            let escaped = view
+                .escaped
+                .expect("unsupported character escape has an escaped scalar");
+            // Keep invisible characters and the terse field delimiter unambiguous.
+            let message = if escaped.is_ascii_graphic() && escaped != '|' {
+                format!("Unsupported character escape '\\{escaped}'.")
+            } else {
+                format!(
+                    "Unsupported character escape: backslash followed by U+{:04X}.",
+                    u32::from(escaped)
+                )
+            };
+            return RenderedPayload {
+                message,
+                guidance: vec![r"Character literals accept \\, \', \n, \r and \t.".to_owned()],
+            };
+        }
+        InvalidCharLiteralCode::TrailingBackslash => {
+            "Expected an escape character after the backslash."
+        }
+        InvalidCharLiteralCode::PhysicalNewline => {
+            r"A character literal cannot contain a physical line break. Use '\n' or '\r'."
+        }
+        InvalidCharLiteralCode::EscapedPhysicalNewline => {
+            r"A backslash can't continue a character literal across a line break. Use '\n' or '\r'."
+        }
+        InvalidCharLiteralCode::MissingClosingQuoteBeforeLineBreak => {
+            "Expected a closing single quote before the line break."
+        }
     };
     RenderedPayload {
         message: message.to_owned(),

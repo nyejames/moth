@@ -15,7 +15,7 @@ use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::external_packages::IO_NAMESPACE_NAME;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_with_underscores_name;
-use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
+use crate::compiler_frontend::tokenizer::{char_literal_tail_width, tokens::TemplateBodyMode};
 use moth_lexical::identifier::{is_identifier, is_identifier_continue, is_identifier_start};
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::words::{SourceWordClass, classify_source_word};
@@ -164,17 +164,14 @@ impl<'source> CodeScanner<'source> {
         let start = self.index;
         let character_start = start + 1;
         self.expected_word_role = None;
-        if let Some(character) = self.source[character_start..].chars().next() {
-            let closing_quote = character_start + character.len_utf8();
-            if self.bytes.get(closing_quote) == Some(&b'\'') {
-                self.emit_highlighted_range(
-                    output,
-                    start,
-                    closing_quote + 1,
-                    CodeHighlightRole::String,
-                );
-                return;
-            }
+        if let Some(width) = char_literal_tail_width(&self.source[character_start..]) {
+            self.emit_highlighted_range(
+                output,
+                start,
+                character_start + width,
+                CodeHighlightRole::String,
+            );
+            return;
         }
         // An incomplete literal in a listing should not swallow later code.
         self.index = character_start;

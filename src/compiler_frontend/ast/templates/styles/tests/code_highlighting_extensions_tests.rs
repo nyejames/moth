@@ -510,12 +510,12 @@ fn moth_backticks_shield_head_delimiters_without_escaping_the_closer() {
 fn moth_char_literals_leave_the_call_closer_and_template_body_visible() {
     let highlighted = highlight_code_html(
         concat!(
-            r"[take('π', '\'), loop {'''} |mark|: true -- body]",
+            r"[take('π', '\\'), loop {'\''} |mark|: true -- body]",
             "\nok = true"
         ),
         CodeLanguage::Moth,
     );
-    for literal in ["&#39;π&#39;", "&#39;\\&#39;", "&#39;&#39;&#39;"] {
+    for literal in ["&#39;π&#39;", r"&#39;\\&#39;", r"&#39;\&#39;&#39;"] {
         assert!(
             highlighted.contains(&format!("<span class='moth-code-string'>{literal}</span>")),
             "{highlighted}"

@@ -175,8 +175,10 @@ Intentional data/source differences include:
   declarations additionally enforce their category's casing.
 - MON contains literal values only. Expressions, bindings, imports, mutable
   access and declarations remain source syntax.
-- MON preserves raw quoted text and uses its own bounded escapes. Source quoted
-  slices have separate escape and line-ending rules.
+- MON and Moth source share the simple escapes for matching quote delimiters,
+  backslash, newline, carriage return and tab. MON alone accepts `\u{H...}`.
+  MON preserves raw quoted text, while source normalises line endings in quoted
+  strings and prohibits physical line breaks in character literals.
 - MON applies codec text, nesting, node and materialisation budgets. These are
   not source grammar limits.
 

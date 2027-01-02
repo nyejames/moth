@@ -65,14 +65,24 @@ MON accepts the five escapes above and Unicode escapes of the form `\u{H...}` wi
 
 ### Characters
 
-Single quotes enclose a character. A character and a text containing one
-character have different types.
+Single quotes enclose exactly one Unicode scalar, written directly or as an
+escape. A `Char` and a string containing one character have different types.
 
 [codeblock, $code "moth":
     letter Char = 'H'
+    tab Char = '\t'
     text String = "H"
     count = text.length()   -- 1
 ]
+
+A character literal accepts exactly `\\`, `\'`, `\n`, `\r` and `\t`. Write a
+double quote or a literal tab directly if needed. Physical LF, CR and CRLF
+aren't allowed inside a character literal, even after a backslash. MON also
+accepts `\u{H...}`, but Moth source doesn't.
+
+Replace the old raw backslash spelling `'\'` with `'\\'` and the old
+triple-apostrophe spelling `'''` with `'\''`. Neither old spelling is valid
+in source or in a quoted `--input` value.
 
 Length and collection positions count Unicode scalar values. A displayed
 symbol can contain several scalars. A fixed collection such as

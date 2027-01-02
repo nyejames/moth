@@ -19,6 +19,13 @@ This is the V1 coverage contract, not a claim that the initial grammar implement
 - `@module`, `@module.builtin`, `@string.special.path`, `@label`: dependency providers, aliases, qualified reads, file and resource values, reserved root paths, exported route suffixes, builder destinations and named regions. Distinguish paths from Markdown links, annotations and section IDs.
 - `@error` or host equivalent: local malformed syntax and recovery ranges only, including a `--[...]` template where code can't hold documentation. No type, lifetime, target or schema diagnostics from a CST.
 
+The [Char-arm fixture](tests/fixtures/character-arms.moth) checks that an
+escaped backslash immediately before a closing quote doesn't consume the arm
+colon or later literals. The shared grammar already recognises the approved
+Moth Char escapes. Use the fixture to compare native ranges and VS Code's
+Wasm and TextMate paths, and inspect the projected Zed grammar in the host.
+A passing stock Zed smoke doesn't establish highlight parity.
+
 ## Templates and documentation
 
 Plain body text uses `@string` or the host's neutral text scope. Moth owns construction delimiters, nested code, directive names, wrapper/head expressions, slots, insert/guard targets and positional keys. A comment in a head is one opaque range up to its line break or the head's closer. Raw and escaped text have plain presentation while preserving nested Moth contributions. A `--[...]` documentation body defaults to the same presentation as `$md`, with explicit formatter overrides. This is presentation only: the compiler does not implicitly apply Markdown formatting to documentation.

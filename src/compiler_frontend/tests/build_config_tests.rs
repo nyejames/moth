@@ -645,6 +645,7 @@ fn command_text_parses_quoted_literals_through_the_ordinary_grammar() {
     assert_eq!(infer("':'"), PrimitiveBuildValue::Char(':'));
     assert_eq!(infer("' '"), PrimitiveBuildValue::Char(' '));
     assert_eq!(infer("'é'"), PrimitiveBuildValue::Char('é'));
+    assert_eq!(infer(r"'\''"), PrimitiveBuildValue::Char('\''));
     // Explicit quotes force String even when the content looks like another primitive.
     assert_eq!(
         infer("\"true\""),
@@ -688,6 +689,9 @@ fn command_text_rejects_any_suffix_after_an_explicit_quote() {
         "''",
         "'ab'",
         "'a'b",
+        r"'\'",
+        "'''",
+        r"'\q'",
         "':'--ignored",
         "':'\nignored",
         "':' ",

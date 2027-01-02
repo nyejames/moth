@@ -128,16 +128,21 @@
               "value": "'"
             },
             {
-              "type": "ALIAS",
-              "content": {
-                "type": "IMMEDIATE_TOKEN",
-                "content": {
-                  "type": "PATTERN",
-                  "value": "\\\\['\\\\nrt]"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_source_char_escape"
+                  },
+                  "named": true,
+                  "value": "escape_sequence"
+                },
+                {
+                  "type": "BLANK"
                 }
-              },
-              "named": true,
-              "value": "escape_sequence"
+              ]
             },
             {
               "type": "IMMEDIATE_TOKEN",
@@ -5372,6 +5377,10 @@
     {
       "type": "SYMBOL",
       "name": "_inferred_variant_separator"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_source_char_escape"
     }
   ],
   "inline": [],

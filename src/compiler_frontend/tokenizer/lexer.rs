@@ -8,10 +8,10 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
-    InvalidCharLiteralCode, InvalidCharacterContext,
+    self, InvalidCharacterContext,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    names_declarations, templates, token_lexical,
+    names_declarations, templates,
 };
 use crate::compiler_frontend::compiler_messages::{
     CommonSyntaxMistakeReason, DiagnosticCompoundAssignmentOperator, DiagnosticOperator,
@@ -33,7 +33,8 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::newline_handling::normalize_consumed_carriage_return_newline;
 use crate::compiler_frontend::tokenizer::numeric::tokenize_numeric_literal;
 use crate::compiler_frontend::tokenizer::text_modes::{
-    tokenize_code_template_body, tokenize_raw_string, tokenize_string, tokenize_template_body,
+    tokenize_char_literal, tokenize_code_template_body, tokenize_raw_string, tokenize_string,
+    tokenize_template_body,
 };
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokenBuildError, SourceTokens, TemplateBodyMode, TokenEmitError, TokenStream, TokenTag,
@@ -236,13 +237,6 @@ fn emit_newline(stream: &mut TokenStream<'_>, blank_line: bool) -> TokenizeResul
     let source = stream.file_id;
     stream
         .emit_newline(blank_line)
-        .map_err(|error| map_token_emit_error(error, source))
-}
-
-fn emit_char(stream: &mut TokenStream<'_>, value: char) -> TokenizeResult<TokenTag> {
-    let source = stream.file_id;
-    stream
-        .emit_char(value)
         .map_err(|error| map_token_emit_error(error, source))
 }
 
@@ -1342,29 +1336,6 @@ fn get_token_tag(
         )
         .into());
     } // 'next_token loop
-}
-
-fn tokenize_char_literal(stream: &mut TokenStream<'_>) -> TokenizeResult<TokenTag> {
-    let character = stream.next();
-    let following = stream.peek().copied();
-    let cursor = stream.byte_offset;
-    let (reason, span) = match (character, following) {
-        // Check for a complete literal first: three single quotes represent one apostrophe.
-        (Some(character), Some('\'')) => {
-            stream.next();
-            return emit_char(stream, character);
-        }
-        (Some('\''), _) => (InvalidCharLiteralCode::Empty, current_source_span(stream)?),
-        (_, None) => (
-            InvalidCharLiteralCode::MissingClosingQuote,
-            source_span_for_bytes(stream, cursor, cursor)?,
-        ),
-        (_, Some(extra)) => (
-            InvalidCharLiteralCode::UnexpectedScalar,
-            source_span_for_bytes(stream, cursor, cursor + extra.len_utf8() as u32)?,
-        ),
-    };
-    Err(token_lexical::invalid_char_literal(reason, Some(span)).into())
 }
 
 fn tokenize_style_directive(

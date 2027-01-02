@@ -6,14 +6,14 @@
 #define SCANNER(suffix) JOIN(SCANNER_PREFIX, _external_scanner_##suffix)
 
 // Keep each root's external order in sync with lexical.js and the Moth
-// grammar. MON stops at PAYLOAD_OPEN, MTF at INFERRED_VARIANT_SEPARATOR.
+// grammar. MON stops at PAYLOAD_OPEN, MTF at SOURCE_CHAR_ESCAPE.
 enum {
     FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN,
     BLOCK_OPEN, STATEMENT_BREAK,
     SUM_OPERATOR, PRODUCT_OPERATOR, ORDER_OPERATOR, POWER_OPERATOR,
     NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
     DIRECTIVE_OPERAND_START, SLOT_KEY_START, SLOT_KEY_UNICODE_START,
-    SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START, HEAD_END, COMMENT, INFERRED_VARIANT_SEPARATOR,
+    SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START, HEAD_END, COMMENT, INFERRED_VARIANT_SEPARATOR, SOURCE_CHAR_ESCAPE,
     CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP, BINDING_OPTIONAL,
     TYPE_COMMA, RETURN_ARROW, OPENER_LINE, DOC_COMMENT_OPEN, INVALID_DOCUMENTATION_COMMENT,
     ASSIGNMENT_OPERATOR, COMPARISON_BREAK, SUM_BREAK, CONTINUED_SUM_OPERATOR,
@@ -978,6 +978,22 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
         lexer->result_symbol = CHAR_ESCAPE_QUOTE;
         return true;
     }
+
+#ifdef SCAN_MOTH_EXPRESSIONS
+    if (moth && !gap && valid_symbols[SOURCE_CHAR_ESCAPE] && lexer->lookahead == '\\') {
+        lexer->advance(lexer, false);
+        const int32_t escaped = lexer->lookahead;
+        if (escaped != '\'' && escaped != '\\' && escaped != 'n' && escaped != 'r' && escaped != 't') return false;
+        lexer->advance(lexer, false);
+        lexer->mark_end(lexer);
+        // Leave an apostrophe available for local recovery when the required
+        // closing quote of an escaped apostrophe was deleted.
+        if (lexer->lookahead != '\'') return false;
+        lexer->advance(lexer, false);
+        lexer->result_symbol = SOURCE_CHAR_ESCAPE;
+        return true;
+    }
+#endif
 
     // Only commit horizontal trivia when a payload actually follows. Skipped
     // trivia is not part of the opener's range; line endings block this token.

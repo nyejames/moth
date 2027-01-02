@@ -121,7 +121,12 @@ Numeric destination examples:
     moth build . --input "separator=':'"
 ]
 
-Anything else, including empty text after `name=`, falls back to `String`. A value beginning with a quote must be a complete valid literal. Malformed quoted text produces a command-input diagnostic. Bare `none` supplies the text `"none"`. Use double quotes to pass `"true"` or `"42"` as text. A `Char` requires single quotes.
+Anything else, including empty text after `name=`, falls back to `String`.
+A value beginning with a quote must be a complete valid literal. Malformed
+quoted text produces a command-input diagnostic. Bare `none` supplies the text
+`"none"`. Use double quotes to pass `"true"` or `"42"` as text.
+A `Char` requires single quotes and uses the same escapes as in source.
+For example, `--input "separator='\t'"` supplies a tab.
 
 Omitting an input lets optional absence resolve to `none` through the contract or default. A raw CLI numeric value materialises directly as the exact contract type, including an optional's inner type, with destination range and finite-result checks. An already typed programmatic input must have the exact contract type. A concrete `T` may satisfy a matching `T?` as a present value. Typed values receive no implicit numeric conversion: a typed `I32` cannot satisfy `I64` or `F64`, even when its value fits. The raw CLI spelling `1` can satisfy either contract because it has not yet acquired a numeric type.
 

@@ -1,0 +1,58 @@
+is_ascii_space {
+    must NOT_USE_FAST_MATH,
+    must NOT_FAIL,
+    must NOT_SUSPEND,
+    ch Char -> Bool
+:
+    return ch is ' ' or ch is '\t' or ch is '\n' or ch is '\r'
+}
+
+space_status {
+    scalar Char -> String
+:
+    return if is_ascii_space(scalar) then "true" else "false"
+}
+
+$config
+escape_marker #Char = '\\'
+
+apostrophe #Char = '\''
+line_feed #Char = '\n'
+carriage_return #Char = '\r'
+tab #Char = '\t'
+butterfly #Char = '🦋'
+
+-- Wasm cannot cast Char to I32 at runtime. Report the folded code only
+-- when the runtime scalar renders as the independently quoted text.
+verified_code {
+    scalar Char, expected_text String, code I32 -> I32
+:
+    text String = [scalar]
+    return if text is expected_text then code else 0
+}
+
+slash_code #I32 = cast escape_marker
+apostrophe_code #I32 = cast apostrophe
+line_feed_code #I32 = cast line_feed
+carriage_return_code #I32 = cast carriage_return
+tab_code #I32 = cast tab
+butterfly_code #I32 = cast butterfly
+
+space_check = space_status(' ')
+tab_check = space_status(tab)
+line_feed_check = space_status(line_feed)
+carriage_return_check = space_status(carriage_return)
+non_space_check = space_status(butterfly)
+
+slash_result = verified_code(escape_marker, "\\", slash_code)
+apostrophe_result = verified_code(apostrophe, "'", apostrophe_code)
+line_feed_result = verified_code(line_feed, "\n", line_feed_code)
+carriage_return_result = verified_code(carriage_return, "\r", carriage_return_code)
+tab_result = verified_code(tab, "\t", tab_code)
+butterfly_result = verified_code(butterfly, "🦋", butterfly_code)
+
+$runtime
+[:whitespace space=[space_check] tab=[tab_check] lf=[line_feed_check] cr=[carriage_return_check] non-space=[non_space_check]]
+
+$runtime
+[:scalar codes slash=[slash_result] apostrophe=[apostrophe_result] lf=[line_feed_result] cr=[carriage_return_result] tab=[tab_result] astral=[butterfly_result]]

@@ -93,6 +93,53 @@ test("numeric and quoted literal captures use original UTF-8 ranges", (t) => {
     }
 });
 
+test("escaped Char delimiters keep later case arms and literals in their own byte ranges", (t) => {
+    const text = readFileSync(join(__dirname, "../../tests/fixtures/character-arms.moth"), "utf8");
+    const source = Buffer.from(text);
+    const slash = String.raw`'\\'`;
+    const apostrophe = String.raw`'\''`;
+    const firstCase = source.indexOf("case ch is");
+    const nextCase = source.indexOf("case ch is", firstCase + 1);
+    const armRanges = (literal, result, escape) => {
+        const start = source.indexOf(`case ch is ${literal}:`);
+        return [
+            namedRange(source, "keyword.conditional", "case", start),
+            namedRange(source, "character", literal, start),
+            ...(escape ? [namedRange(source, "string.escape", escape, start)] : []),
+            namedRange(source, "punctuation.special", ":", start),
+            namedRange(source, "keyword.conditional", "then", start),
+            namedRange(source, "string", result, start),
+        ];
+    };
+    const otherwise = source.indexOf("else:");
+    const expected = [
+        ...armRanges(slash, '"Café 🦋"', String.raw`\\`),
+        ...armRanges(apostrophe, '"apostrophe"', String.raw`\'`),
+        ...armRanges("'🦋'", '"butterfly"'),
+        namedRange(source, "keyword.conditional", "else", otherwise),
+        namedRange(source, "punctuation.special", ":", otherwise),
+        namedRange(source, "keyword.conditional", "then", otherwise),
+        namedRange(source, "string", '"other"', otherwise),
+        namedRange(source, "character", "'é'"),
+        namedRange(source, "character", String.raw`'\n'`),
+        namedRange(source, "string.escape", String.raw`\n`),
+    ];
+    const fixture = parserFixture(t, "moth");
+    const roles = new Set(expected.map(([role]) => role));
+    const rangesAfter = (input, status, start) => captureRanges(fixture, input, status)
+        .filter(([role, , end]) => roles.has(role) && end > start);
+    assert.deepEqual(rangesAfter(text, 0, firstCase), expected);
+
+    // Recovery may style the bad arm differently, but it must not paint over
+    // the next arm's keyword, operands or separator.
+    const suffix = expected.filter(([, start]) => start >= nextCase);
+    for (const malformed of [String.raw`'\q'`, String.raw`'\'`]) {
+        const shift = Buffer.byteLength(malformed) - Buffer.byteLength(slash);
+        assert.deepEqual(rangesAfter(text.replace(slash, malformed), 1, nextCase + shift),
+            suffix.map(([role, start, end]) => [role, start + shift, end + shift]), malformed);
+    }
+});
+
 test("recovery does not highlight an unquoted escape as string syntax", (t) => {
     const captures = captureRanges(parserFixture(t, "mon"), String.raw`bad = [\n, \u{41}, true], next = false`, 1);
     assert.deepEqual(captures.filter(([role]) => role === "string.escape"), []);

@@ -9,8 +9,8 @@ use super::calls_data::InvalidMultiBindCode;
 use super::documentation::misplaced_documentation;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
-    CharFact, CountFact, FactCapacityError, FactCodec, IdRemap, OptPathFact, OptStringFact,
-    OptTokenFact, PathFact, StringFact, TokenFact, UnitCode, UnitFact, unit_code,
+    CharFact, CountFact, FactCapacityError, FactCodec, IdRemap, OptCharFact, OptPathFact,
+    OptStringFact, OptTokenFact, PathFact, StringFact, TokenFact, UnitCode, UnitFact, unit_code,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     LabelDraftMessage, LabelMessageCode,
@@ -1333,6 +1333,11 @@ unit_code! {
         Empty = 1,
         MissingClosingQuote = 2,
         UnexpectedScalar = 3,
+        UnsupportedEscape = 4,
+        TrailingBackslash = 5,
+        PhysicalNewline = 6,
+        EscapedPhysicalNewline = 7,
+        MissingClosingQuoteBeforeLineBreak = 8,
     }
 }
 
@@ -1343,7 +1348,7 @@ diagnostic_family! {
         category: DiagnosticCategory::Syntax,
         severity: DiagnosticSeverity::Error,
         title: "Invalid character literal",
-        facts: [reason: UnitFact<InvalidCharLiteralCode>],
+        facts: [reason: UnitFact<InvalidCharLiteralCode>, escaped: OptCharFact],
         labels: [],
         extra: None,
         ctor: generated invalid_char_literal,

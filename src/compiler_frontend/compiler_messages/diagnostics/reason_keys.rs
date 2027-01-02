@@ -294,6 +294,11 @@ define_stable_reason_keys! {
     &InvalidCharLiteralCode::Empty => "invalid_char_literal.empty",
     &InvalidCharLiteralCode::MissingClosingQuote => "invalid_char_literal.missing_closing_quote",
     &InvalidCharLiteralCode::UnexpectedScalar => "invalid_char_literal.unexpected_scalar",
+    &InvalidCharLiteralCode::UnsupportedEscape => "invalid_char_literal.unsupported_escape",
+    &InvalidCharLiteralCode::TrailingBackslash => "invalid_char_literal.trailing_backslash",
+    &InvalidCharLiteralCode::PhysicalNewline => "invalid_char_literal.physical_newline",
+    &InvalidCharLiteralCode::EscapedPhysicalNewline => "invalid_char_literal.escaped_physical_newline",
+    &InvalidCharLiteralCode::MissingClosingQuoteBeforeLineBreak => "invalid_char_literal.missing_closing_quote_before_line_break",
     },
 
     GenericApplicationErrorReason => {

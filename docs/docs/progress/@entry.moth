@@ -23,6 +23,9 @@ listed = sync_navigation(sidebar_id)!
       Alpha borrow checking, the JavaScript backend, HTML builds and docs-style
       static site generation. HTML-Wasm remains experimental behind
       `--html-wasm`.
+    - **Char escape cutover (validation pending):** character literals accept
+      `\\`, `\'`, `\n`, `\r` and `\t`. The lexer rejects physical line breaks
+      and the old raw backslash and triple-apostrophe spellings.
     - **Alpha vs final design:**
       Value-producing scopes (`{ ... then value }`) remain pending design.
       Channel syntax (`>>`, `<<`, `when`) is accepted design with deferred
@@ -83,7 +86,7 @@ listed = sync_navigation(sidebar_id)!
       still reject those types. Calling an unexported method and misspelling
       a method name produce different diagnostics. Other supported forms include
       anonymous Custom Type literals,
-      unified text (`String` aliases `["[Char]"]`, escape decoding limited to
+      unified text (`String` aliases `["[Char]"]`, quoted String escapes limited to
       `\\`, `\"`, `\n`, `\r` and `\t`, `+` never concatenates text), bracket
       construction with one-level `..` spreads, fixed and growable collections
       (`get`, `set`, `push`, `remove`, `length` with infallible growable `push`

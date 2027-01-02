@@ -100,6 +100,45 @@ test("braces, case, when and new arm separator have code scopes", async () => {
     assert.ok(hasScope(end, "}", "punctuation.section.block.moth"));
 });
 
+test("TextMate alone closes escaped characters before the arm colon and recovers at the next arm", async () => {
+    const lines = fixture("character-arms.moth");
+    const slash = String.raw`'\\'`;
+    const slashArm = lines.findIndex(line => line.includes(slash));
+    const apostrophe = String.raw`'\''`;
+    const nextArm = lines.findIndex(line => line.includes(apostrophe));
+    const unicodeArm = lines.findIndex(line => line.includes("'🦋'"));
+    const open = lines[slashArm].indexOf(slash);
+    const char = "string.quoted.single.char.moth";
+    const escape = "constant.character.escape.moth";
+    const start = "punctuation.definition.char.begin.moth";
+    const end = "punctuation.definition.char.end.moth";
+    const colon = "punctuation.separator.colon.moth";
+
+    for (const [literal, escapeScope] of [
+        [slash, escape],
+        [String.raw`'\q'`, "invalid.illegal.string.escape.moth"],
+        [String.raw`'\'`, undefined],
+    ]) {
+        const tokens = await tokenize("source.moth", lines.map((line, row) =>
+            row === slashArm ? line.replace(slash, literal) : line));
+        assertToken(tokens[slashArm], open, "'", start, char);
+        if (escapeScope) {
+            assertToken(tokens[slashArm], open + 1, literal.slice(1, -1), escapeScope, char);
+            assertToken(tokens[slashArm], open + literal.length - 1, "'", end, char);
+            assertToken(tokens[slashArm], open + literal.length, ":", colon);
+        }
+        const nextKeyword = assertToken(tokens[nextArm], lines[nextArm].indexOf("case"), "case", "keyword.control.flow.moth");
+        assert.ok(!nextKeyword.scopes.includes(char), `${literal}: the next arm is code`);
+        const nextOpen = lines[nextArm].indexOf(apostrophe);
+        assertToken(tokens[nextArm], nextOpen + 1, String.raw`\'`, escape, char);
+        assertToken(tokens[nextArm], nextOpen + apostrophe.length - 1, "'", end, char);
+        const unicode = lines[unicodeArm].indexOf("🦋");
+        assertToken(tokens[unicodeArm], unicode, "🦋", char);
+        assertToken(tokens[unicodeArm], unicode + "🦋'".length, ":", colon);
+        assertToken(tokens.at(-1), lines.at(-1).indexOf("é"), "é", char);
+    }
+});
+
 test("ordinary code and template body comment markers differ", async () => {
     const [code, body] = await tokenize("source.moth", ["-- comment", "message = [: -- text]"]);
     assertToken(code, 0, "-- comment", "comment.line.double-dash.moth");

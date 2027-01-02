@@ -17,8 +17,10 @@ Write each literal backslash as a pair of backslashes inside double quotes.
     windows_path = "C:\\docs\\site"
 ]
 
-Each `Char` holds one Unicode scalar value. Some symbols you see on
-screen use more than one scalar, so they need a string.
+Each `Char` holds one Unicode scalar. Use `'\t'` for a tab, `'\n'` for a
+newline or `'\r'` for a carriage return. Write `'\\'` for a backslash and
+`'\''` for an apostrophe. Some symbols you see on screen use more than one
+scalar, so they need a string.
 
 Insert an expression in a template body to include its value in the text.
 
