@@ -947,7 +947,8 @@ pub(super) fn check_call_arguments(
             let tracker = &*input.validation.as_ref().unwrap().tracker;
             !tracker.capture_operands.is_empty()
                 && with_evaluated_access(input, &plan, |input, access| {
-                    let usage = std::mem::replace(&mut access.usage, PlaceUse::Transfer);
+                    let usage =
+                        std::mem::replace(&mut access.usage, PlaceUse::Mutate { deep: true });
                     let tracker = &*input.validation.as_ref().unwrap().tracker;
                     let conflict = tracker.reservations().any(|other| {
                         other
@@ -975,7 +976,8 @@ pub(super) fn check_call_arguments(
                     )
                 });
                 with_evaluated_access(input, &plan, |input, access| {
-                    let usage = std::mem::replace(&mut access.usage, PlaceUse::Transfer);
+                    let usage =
+                        std::mem::replace(&mut access.usage, PlaceUse::Mutate { deep: true });
                     let tracker = &*input.validation.as_ref().unwrap().tracker;
                     let conflict = index.any_later(input.state, order, access, |other| {
                         let Some(other) = plans[other].as_ref() else {
