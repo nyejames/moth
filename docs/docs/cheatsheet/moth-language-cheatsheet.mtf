@@ -37,12 +37,11 @@ a file, leave a blank line after it to document the file.
     independent ~= copy items   -- independent contents
 ]
 
-Bindings alias existing values, even scalars. A shared alias blocks
+Bindings alias existing values, even scalars. Shared access blocks
 conflicting writes until last use. Mutable aliases need writable sources.
 For an independent counter use `next ~= copy count` or `~next = copy count`.
-Use `copy` on a binding or field. Bind a call result first. A copy preserves
-internal sharing. An unrestricted generic need not support `copy`.
-A mutable record can replace a field holding a read-only value.
+Copy a binding or field. Bind call results first. A copy preserves internal
+sharing. An unrestricted generic need not support `copy`.
 
 [codeblock, $code "moth":
     Box = (items [I32])
@@ -56,7 +55,7 @@ See @../bindings (Bindings) and @../memory (Memory and lifetimes).
 
 ## Functions and calls @#functions
 
-Braces enclose a signature and body. Keep `{:` together for an empty head.
+Keep `{:` together for an empty function head.
 
 [codeblock, $code "moth":
     greet {
@@ -235,10 +234,8 @@ See @../branching (Branching), @../loops (Loops) and
 
 ## Absence and failure @#failure
 
-`T?` holds a `T` or `none`. Test presence with `value is not none` or compare
-directly with a `T`. Postfix `?` returns `none` on absence. A final `E!`
-declares a possible error. Postfix `!` propagates errors to a compatible
-slot. Use any success values it yields.
+`T?` holds a `T` or `none`. Compare directly with a `T` or test
+`value is not none`. Postfix `?` returns `none` on absence.
 
 [codeblock, $code "moth":
     maybe_name String? = "Priya"
@@ -253,41 +250,51 @@ slot. Use any success values it yields.
     }
 ]
 
-The built-in constructor is `Error(message String, code U32 = 0)`.
+A final `E!` declares an error slot. Postfix `!` propagates failure to a
+compatible slot. With `-> Error!`, success falls through. Call the helper
+as a statement. With success values, bind or use them even after `!`.
 
 [codeblock, $code "moth":
-    lookup {
-        id String -> String, Error!
+    validate {
+        id String -> Error!
     :
         if id is "" {
             return! Error("Missing id", 404)
         }
-        return "Priya"
     }
 
-    user = lookup("") catch |err| {
+    lookup {
+        id String -> String?, Error!
+    :
+        validate(id)!                  -- no success value
+        if id is "1" { return "Priya" }
+        return none
+    }
+
+    user = lookup("1")!                -- use the String? result
+    missing = lookup("") catch |err| {
         io.warn(err.message)
-        then "guest"
+        then none
     }
 ]
 
-`catch` stops at the first failure in the expression. Earlier effects
-stand. `then` must match the success type. Use `catch then none` for a
-`T?` success. A `T?` destination alone doesn't change a `T` success.
+`Error(message String, code U32 = 0)` constructs a built-in error.
+`catch` stops at the first failure. Earlier effects stand. Match `then`
+to the call's success type. `lookup("") catch then none` works for `String?`.
+An `I32?` destination cannot make `none` a valid fallback for an `I32`.
 
 [codeblock, $code "moth":
     first_or_none {
         items [I32] -> I32?
     :
-        return items.get(0) catch { return none }
+        return items.get(0) catch { return none }  -- get yields I32
     }
 ]
 
 Even `~count += 1` can overflow. Private functions can pass on checked
-arithmetic and cast failures. Exported functions must catch them,
-declare `Error!` or map them explicitly. Use `assert(ready, "Not ready")` for an
-invariant. `assert(false)` always stops execution.
-See @../errors (Errors and options).
+arithmetic and cast failures. Exports must catch them, declare `Error!`
+or map them explicitly. Use `assert(ready, "Not ready")` for invariants.
+`assert(false)` stops execution. See @../errors (Errors and options).
 
 ## Collections and text @#collections
 
@@ -308,8 +315,9 @@ Spread (`..`) adds one level of elements in order and can share them.
 
 `String` is `["[Char]"]` and compares by content. Single quotes hold one
 Unicode scalar. Double quotes accept `\\`, `\"`, `\n`, `\r` and `\t`.
-The character escape update adds `'\n'`, `'\r'`, `'\t'`, `'\\'` or `'\''`.
-Use the cast above on earlier builds.
+Use the cast above for portability. Older builds reject single-quoted
+escapes with `MOTH-SYNTAX-0009`. Updated builds accept
+`'\n'`, `'\r'`, `'\t'`, `'\\'` or `'\''`.
 Fixed buffers need a proven bound. Use `["[]"]` with a known element type
 or `""` for empty text.
 
@@ -326,13 +334,18 @@ returns the removed value. Map `set` also inserts new keys.
     empty_scores [String -> I32] = [->]
     ~scores.set("Priya", 10)!
     found = scores.contains("Priya")  -- membership, no error
-    score = scores.get("Priya")!      -- retrieve the value
+    borrowed = scores.get("Priya")!
+    score = copy borrowed
     removed = ~scores.remove("Rob")!
+    assert(score is 10)
 ]
 
-Maps keep insertion order but `loop` cannot iterate them. Keep a sequence
-for iteration. Keys can be text, `Char`, `Bool`, `Byte` or fixed-width integers.
-Keep stored keys unchanged while the map uses them.
+Storing an element can prolong its borrow. Copy it first if a later
+write would conflict.
+
+Maps preserve insertion order. `loop` cannot iterate maps. Keep a sequence.
+Keys can be text, `Char`, `Bool`, `Byte` or fixed-width integers.
+Keep stored keys unchanged.
 
 Import `@core/text starts_with` for prefixes or `@core/bytes read, append`
 for byte blocks. Byte offsets start at zero. `_le` puts the least significant
@@ -356,9 +369,10 @@ See @../collections/#collection-operations (Collection operations).
 
 ## Templates and slots @#templates
 
-A colon opens a body. Brackets insert one expression.
-A body collecting `T` takes a `T` or the elements of a collection of `T`.
-Give it a `String` target to format numbers or Booleans.
+A colon opens a body. In text, `["[:[a], [b]]"]` includes the comma and
+space. Write `["[:[a][b]]"]` to join without a separator.
+A `T` body takes individual values or collections of `T`.
+Use a `String` target to format numbers or Booleans.
 
 [codeblock, $code "moth":
     number = 2.5
@@ -367,7 +381,7 @@ Give it a `String` target to format numbers or Booleans.
     price String = [:$[number]]   -- "$2.5"
 
     greetings [String] = [loop names |name|:[:Hello, [name]!]]
-    page String = [loop greetings |line|:[line]]
+    page String = [loop greetings |line|:[line]]  -- join once
     blank_row [[I32]] = [:[]]    -- one empty row
 ]
 
@@ -423,24 +437,13 @@ See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
 
-`Name = LIMIT` declares a file-private generic with one limit.
-Use `{}` for any eligible type, a numeric family for arithmetic or a
-trait for required members. Repeated names link types within one
-function or Custom Type. Methods use the receiver's type parameters.
+`Name = LIMIT` declares a file-local generic. Choose `{}` for any eligible
+type, a numeric family for arithmetic or a trait for required members.
+Methods share the receiver's parameters.
 
 [codeblock, $code "moth":
     Item = {}
     Other = {}
-
-    identity {
-        value Item -> Item
-    :
-        return value
-    }
-
-    count I32 = identity(3)
-    title = identity("Moth")
-
     Pair of Item, Other = (first Item, second Other)
     Maybe of Item = (:
         Some = (value Item),
@@ -448,15 +451,16 @@ function or Custom Type. Methods use the receiver's type parameters.
     )
 
     NamedCount as Pair of String, I32
-    pair NamedCount = Pair(title, count)
+    Counts as [NamedCount]
+    pair NamedCount = Pair("Books", 3)
     missing Maybe of String = Maybe::Empty
-    -- Rejected without an applied receiver: untyped = Pair(title, count)
 ]
 
-`of` fixes type order. Omit it on function calls. Generic constructors need
-an applied receiving type. Type aliases put the new name first (`Key as String`)
-and preserve identity. Alias a concrete type before a trailing error slot
-(`-> NamedCount, Error!`). Construct with `Pair`, never `NamedCount`.
+`of` fixes type order. Omit it on function calls. Generic constructors
+need an applied receiving type. Aliases put the new name first
+(`Key as String`) and preserve identity. Use `-> NamedCount, Error!` to
+separate the error slot. Construct with `Pair`. Export `Pair` alongside
+`NamedCount` in the same facade.
 
 [codeblock, $code "moth":
     Number = NUMERIC
@@ -521,12 +525,13 @@ as in `["lengths [I32] = map_items(names, {n: return n.length()})!"]`.
     selected = choose_first(shelf, Shelf(["Docs"]))
 ]
 
-Each direct trait input accepts its own type. A method or builtin such
-as map `length()` satisfies the method requirement. A field cannot.
-Repeating `Sized` links inputs and result. A bare `-> SIZED` is invalid.
+Each `SIZED` input accepts its own type. A map's `length()` qualifies.
+A field cannot satisfy a method requirement.
+Repeat `Sized` to link inputs and result. A bare `-> SIZED` is invalid.
+Other files import `SIZED` and declare their own `Sized = SIZED`.
+You cannot import or export `Sized`.
 
-A callback takes its signature from its slot. An exported function can
-require an infallible callback to keep errors from escaping.
+Callback slots supply signatures and can require `must NOT_FAIL`.
 
 [codeblock, $code "moth":
     label {
@@ -544,11 +549,9 @@ and @../closures (Closures).
 
 ## Channels and tasks @#channels
 
-@../progress (Alpha) defers @../async (Channels and tasks). The design
-uses `>> produce(writer)` for child calls, `value >> writer` for fallible
-sends and `<< reader` for optional receives. Parameters take
-`ChannelReader of T` or `ChannelWriter of T`. A subjectless `if` with
-`when` arms selects a ready operation. Add `else:` to avoid waiting.
+@../progress (Alpha) defers @../async (Channels and tasks), including
+`ChannelReader of T`, `ChannelWriter of T`, sends (`>>`), receives (`<<`)
+and `when` arms.
 
 ## Files and projects @#projects
 

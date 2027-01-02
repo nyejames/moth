@@ -510,6 +510,8 @@ Check the temporary assignment guard in `src/compiler_frontend/ast/field_access/
 
 Diagnostic gap on `d8169e482`. In a function taking `values [I32]` and returning `I32?`, `received I32? = values.get(0) catch then none` reports `MOTH-RULE-0053` asking for optional context despite the annotation. Substituting a local `missing I32? = none` for the fallback gives the useful `MOTH-TYPE-0001` with expected `I32` and found `I32?`. Both rejections are correct. With `values = [1]` at entry the literal already gets the type mismatch.
 
+The second JSON trial also hit `MOTH-RULE-0053` in a return. On both `d8169e482` and `bf69a2a33`, wrap a helper returning `I32, Error!` in an `I32?` function. `return read(values) catch then none` reproduces it. Include this return path alongside the annotated binding.
+
 Compare the known-type `NONE_LITERAL` path in `src/compiler_frontend/ast/expressions/parse_expression_literals.rs` with deferred catch checking. Explain that recovery needs the lookup's success type. Preserve `catch then none` for optional successes and `return values.get(0) catch { return none }` for the optional function.
 
 ### Recursive writer trips the call summary containment check
@@ -563,6 +565,42 @@ write_text {
 Each of three independent changes passes while keeping recursion. Inline `~this._depth += 1` at `case Mark`, change the increment in `mark` to `~this._depth = 1` or push the comma unconditionally. Removing just the recursive call in favour of a literal push also passes.
 
 Trace successive candidates in `src/compiler_frontend/analysis/borrow_checker/metadata.rs` at `admission.transition`. The check in `public_call_summary.rs` detects a lost fact. Compare ports, retention, permissions and success and error paths in `typed/lane.rs::contains_transfer` to distinguish an unstable summary from a containment comparison error. Start with the checked helper's failure path and the conditional write before re-entry. Keep the invariant. Cover both recursive components and require a source diagnostic or successful check, never internal failure.
+
+The second JSON trial reproduces the same failure on `d8169e482` and `bf69a2a33` with either parser or writer recursion alone. Stubbing both passes. This parser reduction fails on both with one recursive function, an explicit depth bound and no variant dispatch.
+
+```moth
+Cursor = (source String, position I32)
+Document = (nodes [[I32]])
+
+store {
+    this ~Document, items [I32] -> I32, Error!
+:
+    ~this.nodes.push(items)
+    return this.nodes.length() - 1
+}
+
+parse {
+    cursor ~Cursor, doc ~Document, depth I32 -> I32, Error!
+:
+    items ~[I32] = []
+    if depth <= 0 {
+        return ~doc.store(items)!
+    }
+    loop {
+        child = parse(~cursor, ~doc, depth - 1)!
+        ~items.push(child)
+        ch = cursor.source.get(cursor.position)!
+        if ch is ',' {
+            ~cursor.position += 1
+            continue
+        }
+        break
+    }
+    return ~doc.store(items)!
+}
+```
+
+Three independent changes pass while retaining recursion. Return `0` at the depth limit, push `copy items` in `store` or replace the checked subtraction with `return 0`. Pushing `0` instead of `child` still fails. Compare the retained input and error paths of `store` at the base case and after the loop. Check whether the first lost fact matches the writer's before assuming a common cause.
 
 ### A call argument takes the mutable marker from its receiver call
 
