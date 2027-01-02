@@ -8,7 +8,7 @@ warnings = "forbid"
 path = "index.html"
 kind = "html"
 must_contain = [
-    "text-align: center;",
+    '<span style="text-align: center;font-weight: 700;"><main data-first=',
     "data-first=\"title=Team;visited=2;style=color:#14532d;font-weight:700;padding:4px;\"",
     "data-second=\"title=Archive;visited=2;style=color:#475569;font-weight:400;padding:4px;\"",
     "<img src=\"./assets/badge.svg\" alt=\"Team\">Team</span><ul><li data-index=\"0\">Priya</li><li data-index=\"2\">Emmy</li></ul>",

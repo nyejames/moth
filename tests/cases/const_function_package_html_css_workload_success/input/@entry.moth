@@ -1,5 +1,5 @@
 @core/html span
-@core/css center
+@core/css center, font
 @ui Tone, build_panel, page_shell
 
 members #= ["Priya", "Rob", "Emmy", "Huw"]
@@ -13,4 +13,4 @@ render_page #{
 }
 
 page #String = render_page()
-[span, center:[page]]
+[span, center, font.bold:[page]]

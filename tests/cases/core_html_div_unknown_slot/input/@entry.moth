@@ -1,0 +1,6 @@
+@core/html div
+
+wrong = [div:[in missing:x]]
+
+$runtime
+[:[wrong]]

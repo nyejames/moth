@@ -51,11 +51,13 @@ listed = sync_navigation(sidebar_id)!
       under every builder (with optional builder-registered kinds such as `.md`
       on HTML). A resource marker leaves a module in the same directory intact.
       Without that module, examples stay raw until a nested semantic root
-      restores source ownership. Builders also support
-      compile-time `@core/html` markup helpers (including `canvas`,
-      runtime drawing belongs in `@builder/web/canvas`) and `@core/css`
-      (`center`, `right`, `left`, `smaller`, `medium`, `larger` fragments). See
-      @../../packages/core/ (Core packages), @../../packages/core/html/
+      restores source ownership. `@core/html` provides `canvas` markup
+      (runtime drawing belongs in `@builder/web/canvas`). The `div` and `span`
+      containers support optional attributes. `@core/css` supplies six flat
+      fragments, the `font` group and `style_text`. Container composition
+      (validation pending) renders statically on HTML-JS and experimental
+      HTML-Wasm and at runtime on HTML-JS.
+      See @../../packages/core/ (Core packages), @../../packages/core/html/
       (@core/html), @../../packages/core/css/ (@core/css) and
       @../../moth-templates/#template-scope (Template scope).
     - **HTML project builder:** release-critical HTML builds (API-only root

@@ -1,0 +1,13 @@
+@core/html div
+@core/css style_text
+@theme span, font
+
+render_card {
+    identifier String?, classes String, decoration String -> String
+:
+    collected = [style_text, font.normal:[in style, decoration][font.not_italic]]
+    return [div, font.bold:[in id, identifier][in class, classes][in style, collected][span, font.italic:[in class, classes][$html:<em>Body</em>]]]
+}
+
+$runtime
+[:[render_card("id&\"", "a&\"", "color:\"red&blue\";")]|[render_card(none, "", "")]]

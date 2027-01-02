@@ -1,4 +1,4 @@
-`@core/css` gives you six ready-made inline style fragments for the `style` slots on `@core/html` helpers. Each fragment folds into the surrounding HTML string during compilation and adds no runtime code.
+`@core/css` gives you ready-made inline style fragments for the `style` slots on `@core/html` helpers. Each fragment adds a CSS declaration without adding runtime code.
 
 ### Using the fragments in `.mtf` files
 
@@ -12,13 +12,16 @@ The fragment fills the helper's `style` slot. The same constants are available u
 
 ### Binding in `.moth` files
 
-A `.moth` file needs an explicit dependency clause:
+A `.moth` file needs explicit imports. Import the `font` group to use members such as `font.bold`:
 
 [codeblock, $code "moth":
-    @core/css center, larger
+    @core/html h1
+    @core/css center, font
+
+    heading #String = [h1, center, font.bold:A centred bold heading.]
 ]
 
-### The six exports
+### The six flat fragments
 
 - `center` produces `text-align: center;`
 - `right` produces `text-align: right;`
@@ -27,4 +30,4 @@ A `.moth` file needs an explicit dependency clause:
 - `medium` produces `font-size: medium;`
 - `larger` produces `font-size: larger;`
 
-For the full export table and prelude rules see @#styles-helpers (@core/css advanced).
+Use `style_text` to collect style fragments into a plain `String`. See @#styles-helpers (@core/css advanced) for the `font` members, `style_text` and the prelude rules.

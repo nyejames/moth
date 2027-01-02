@@ -35,10 +35,24 @@ $export
 strikethrough #String = [$html:<s style="[from style]">[from]</s>]
 
 -- Structure
+-- Keep line breaks inside the heads so omitted attributes leave no whitespace.
 $export
-div #String = [$html:<div style="[from style]">[from]</div>]
+--[: Block container. Supply trusted raw attributes with their own leading spaces.]
+div #String = [$html:<div[
+    if from id String? is |identifier|: id="[$escape_html:[identifier]]"][
+    if from class: class="[$escape_html:[from class]]"][
+    if from style: style="[$escape_html:[from style]]"][
+    from attributes
+]>[from]</div>]
+
 $export
-span #String = [$html:<span style="[from style]">[from]</span>]
+--[: Inline container. Supply trusted raw attributes with their own leading spaces.]
+span #String = [$html:<span[
+    if from id String? is |identifier|: id="[$escape_html:[identifier]]"][
+    if from class: class="[$escape_html:[from class]]"][
+    if from style: style="[$escape_html:[from style]]"][
+    from attributes
+]>[from]</span>]
 
 -- Code blocks
 $export

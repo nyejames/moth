@@ -1,4 +1,23 @@
-@core/html p
-@core/css center
+@core/html p, div, span
+@core/css center, font, style_text
+
+family #= [in style:font-family:"München & Sons";]
+regrouped #String = [style_text, font.italic, font.normal, font.bold, font.italic, family:]
 
 [p, center: Hello from builder html!]
+
+[div:
+    [in id:moth-id"&]
+    [in class:card]
+    [in class: moth-class"&]
+    [font.bold]
+    [in style:[regrouped]]
+    [font.not_italic]
+    [in attributes: data-moth-first="x&amp;y"]
+    [in attributes: data-moth-second="&#39;"]before[span:[$html:<em>Moth raw child</em>]]after]
+[div:Moth div omitted]
+[div:[in id, none][in class:]Moth div none and empty class]
+[div:[in id:]Moth div empty id]
+[div:[in style:]Moth div empty style]
+
+[:[@intro.mtf::Content]]

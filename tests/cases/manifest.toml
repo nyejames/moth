@@ -15280,6 +15280,27 @@ contract = "language.dependencies.source_package_builder_html_acceptance"
 role = "primary"
 
 [[case]]
+id = "core_html_css_containers_runtime"
+path = "core_html_css_containers_runtime"
+tags = ["integration", "core-packages", "source-packages", "templates", "slots", "runtime"]
+contract = "packages.core.html_css_containers_runtime"
+role = "primary"
+
+[[case]]
+id = "core_html_div_unknown_slot"
+path = "core_html_div_unknown_slot"
+tags = ["integration", "core-packages", "source-packages", "templates", "slots", "diagnostics"]
+contract = "packages.core.html_div_unknown_slot_rejected"
+role = "primary"
+
+[[case]]
+id = "core_html_span_duplicate_id"
+path = "core_html_span_duplicate_id"
+tags = ["integration", "core-packages", "source-packages", "templates", "slots", "diagnostics"]
+contract = "packages.core.html_span_duplicate_id_rejected"
+role = "primary"
+
+[[case]]
 id = "source_package_builder_html_collision"
 path = "source_package_builder_html_collision"
 tags = ["integration", "source-packages", "builder-packages", "diagnostics"]

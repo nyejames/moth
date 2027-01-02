@@ -32,16 +32,18 @@ The package declares its HTML helpers at compile time. A wrapper such as `h1` ke
 A bracket applies one receiving wrapper. Style inserts from `@core/css` are not receivers, so several can sit flat in the same head and fill the receiver's `style` slot in order.
 
 [codeblock, $code "moth":
-    @core/html h1, span, bold
-    @core/css center, larger, smaller
+    @core/html h1
+    @core/css center, larger
 
     simple = [h1, center, larger:Build status]
 ]
 
-A recurring group of utilities can be a reusable named insert. Collect the utilities through a small text wrapper and send the result to `style`. An inline `$css` insert works the same way.
+A recurring group of utilities can be a reusable named insert. Collect the utilities with `style_text` from `@core/css` and send the result to `style`. An inline `$css` insert works the same way.
 
 [codeblock, $code "moth":
-    style_text #String = [:[from style]]
+    @core/html h1
+    @core/css center, larger, style_text
+
     banner #= [in style:[style_text, center, larger:]]
     banner_css #= [in style, $css "inline": text-align: center; font-size: larger;]
 
@@ -51,6 +53,9 @@ A recurring group of utilities can be a reusable named insert. Collect the utili
 `heading` renders the same element as `simple`. Nest another receiving element explicitly, inside the body of the element that contains it. This also styles only part of the content.
 
 [codeblock, $code "moth":
+    @core/html h1, span, bold
+    @core/css center, smaller
+
     detail = [h1, center:Build [span, smaller:experimental]]
     strong = [h1, center:[bold:Build status]]
 
@@ -125,6 +130,31 @@ Group text in one child, as in `["[td:[:Priya, 24]]"]`, to keep it in a single c
     ]
 ]
 
+#### Slots on `div` and `span`
+
+Both containers accept one optional `id` (`String?`). An omitted `id` or `none` emits no attribute. An empty string emits `id=""`.
+
+The `class` and `style` slots collect contributions in source order and add no separators. Include any spaces between class tokens and any semicolons between CSS declarations in the contributions. Each slot emits one quoted attribute when supplied, even if its value is empty. Both containers HTML-escape the complete `id`, `class` and `style` values as plain text.
+
+Both HTML-JS and experimental HTML-Wasm support these attributes when their values are known at compile time. Use HTML-JS for runtime values. HTML-Wasm doesn't support the runtime predicate for `id` or runtime HTML escaping for `class` and `style`.
+
+The default slot preserves child markup in order without inserting separators. Escape a child explicitly with `$escape_html` when it should display as plain text. The `attributes` slot passes through trusted fragments in order without escaping or adding separators. Include the leading space in each fragment and avoid conflicting attributes. HTML escaping does not sanitise CSS or arbitrary markup.
+
+[codeblock, $code "moth":
+    @core/html div, span
+    @core/css font
+
+    card #String = [div, font.bold:
+        [in id:notes&drafts]
+        [in class:card][in class: featured]
+        [in style:color: navy;]
+        [in attributes: data-kind="note"]
+        [span:[$escape_html:Draft <2>]]
+    ]
+]
+
+Here the class is `card featured`, the style declarations stay in the order `font-weight: 700;color: navy;` and the HTML source contains `id="notes&amp;drafts"`. The `span` stays markup while `Draft <2>` displays as text.
+
 #### Formatting helpers
 
 [table:
@@ -185,7 +215,7 @@ Group text in one child, as in `["[td:[:Priya, 24]]"]`, to keep it in a single c
 
 #### Utility style inserts from `@core/css`
 
-The `style` slots exposed by the helpers above accept the six inline fragments from the separate `@core/css` Core package, including `center` and `larger`. See @../css/ (@core/css) for the export table and prelude rules.
+The `style` slots accept the flat and grouped inline fragments from `@core/css`, such as `center` and `font.bold`. See @../css/ (@core/css) for the export table and prelude rules.
 
 ### The `$code` directive
 

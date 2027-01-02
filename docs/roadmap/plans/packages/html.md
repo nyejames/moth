@@ -1,8 +1,12 @@
 # Core HTML and CSS v1
 
-**Status:** Accepted design, compiler prerequisites met. Implementation
-remains paused until the package programme explicitly activates Phase 5a.
-The examples describe the planned exports, not the current packages.
+**Status:** The first Phase 5a slice adds the common `div` and `span` slots,
+the four `font` fragments and `style_text`. The combined tree still needs its
+validation gate. The six flat CSS names remain
+until cutover. The remaining inventory and examples describe the v1 target.
+Later slices require separate approval. See the current
+[`@core/html` reference](../../../docs/packages/core/html/html-helpers.mtf) and
+[`@core/css` reference](../../../docs/packages/core/css/styles-helpers.mtf).
 
 ## Scope and package layout
 
@@ -664,9 +668,13 @@ slice, compile the complete examples against the real exports. Keep
 experimental HTML-Wasm runtime limitations explicit without adding
 package workarounds.
 
+The first slice covers static container and style output on HTML-JS and
+experimental HTML-Wasm and runtime output on HTML-JS. Experimental HTML-Wasm
+rejects the collection-rich runtime workload.
+
 - [ ] Refresh the baseline and inventory all current consumers and prelude
   collisions. Use the delivered lexical policy, including `type`.
-- [ ] Implement common elements, typed values, guards and all stored CSS
+- [ ] Implement the remaining common elements, typed values, guards and stored CSS
   inserts with ordinary source. Complete the media, interactive, form and
   literal table helpers, then the three repeated table helpers.
 - [ ] Migrate all first-party consumers in the same cutover: `large`,

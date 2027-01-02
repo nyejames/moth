@@ -11,3 +11,17 @@ $export
 medium #String = [in style:font-size: medium;]
 $export
 larger #String = [in style:font-size: larger;]
+
+-- Font weight and style
+$export
+--[: Supply one font declaration to the receiving element's style slot.]
+font #= (
+    bold = [in style, $css "inline":font-weight: 700;],
+    normal = [in style, $css "inline":font-weight: 400;],
+    italic = [in style, $css "inline":font-style: italic;],
+    not_italic = [in style, $css "inline":font-style: normal;],
+)
+
+$export
+--[: Collect style declarations into a string in the order supplied.]
+style_text #String = [:[from style]]

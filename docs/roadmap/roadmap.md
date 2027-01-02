@@ -25,7 +25,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Release CI and open audit remediation](./plans/ci-and-open-audit-remediation-plan.md) - **ACTIVE.** Qualify macOS release packaging first, then fix verified open findings in bounded checkpoints without blocking independent work on design questions.
 
-- [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). **PAUSED.** The compiler prerequisites for Core HTML/CSS v1 are met. The package slice still requires explicit activation.
+- [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). **PAUSED.** Only the first Core HTML/CSS v1 slice (`div`, `span`, `font` and `style_text`) is approved and implemented, with validation pending. Any further package slice requires explicit activation.
 
 - [Boracle research](./plans/boracle-next-research-plans) and [production borrow checker development](./plans/production-borrow-checker.md): BC-06 B2 is accepted and supports C4 shared publication. Generated-relay targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Both optimisation proposals remain uncommissioned. Boracle research packages still need explicit activation. **ONGOING, RESEARCH RESTART PAUSED**
 

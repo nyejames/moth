@@ -1,0 +1,6 @@
+@core/html span
+
+wrong = [span:[in id:one][in id:two]]
+
+$runtime
+[:[wrong]]

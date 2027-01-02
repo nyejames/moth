@@ -1,5 +1,6 @@
-`@core/html` gives you compile-time HTML helpers. The constants fold into HTML
-strings during compilation and produce no runtime code.
+`@core/html` declares its HTML helpers as compile-time constants. When all inputs
+are known at compile time, an application can fold to an HTML string. On HTML-JS,
+an application with runtime inputs renders when the page runs.
 
 ### Using helpers in `.mtf` files
 
@@ -24,13 +25,14 @@ The prelude supplies `@core/html` and `@core/css` constants only. Your own value
 
 ### Available helpers
 
-- `p`, `h1` through `h6`, `small`, `large`, `div`, `span` for structure
+- `p`, `h1` through `h6`, `small` and `large` for structure
+- `div` and `span` for containers with optional `id`, `class` and `style` attributes and a trusted `attributes` slot
 - `canvas` for `<canvas>` elements with `id` and `style` slots
 - `bold`, `italic`, `underline`, `strikethrough` for formatting
 - `codeblock`, `table`, `th`, `td` for code and tables
 - `img` for images with position 1 for `src`, the default slot for `alt` and a named `style` slot
 
-The six basic style inserts (`center`, `right`, `left`, `smaller`, `medium`, `larger`) belong to `@core/css`. They are available bare inside `.mtf` files and need an explicit import in `.moth` files, such as `@core/css center`. See @../css/ (@core/css) for the fragments and the slots they fill.
+Style inserts belong to `@core/css`, including flat fragments such as `center` and grouped fragments such as `font.bold`. They need no import in `.mtf` files. In a `.moth` file, use an import such as `@core/css center, font`. See @../css/ (@core/css) for the full list.
 
 ### `$code` code blocks
 

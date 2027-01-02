@@ -22,8 +22,8 @@ listed = sync_navigation(sidebar_id)!
 
     `@core/css` provides inline style fragments for the `style` slots exposed by
     `@core/html`. It is a mandatory Core/MothSource package, so every builder
-    gets the same six constants and the same `.mtf` prelude contribution. It
-    publishes through a directly contained `@package.moth`.
+    gets the same six flat fragments, `font` group and `style_text` wrapper
+    in the `.mtf` prelude. It publishes through a directly contained `@package.moth`.
 ]
 
 [section:

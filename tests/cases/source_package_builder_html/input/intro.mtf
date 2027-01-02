@@ -1,0 +1,16 @@
+[$html:
+    [div:[span:
+        [in id:mtf-id"&]
+        [in class:note]
+        [in class: mtf-class"&]
+        [font.italic]
+        [in style:[style_text, font.normal, font.not_italic, font.bold:]]
+        [font.normal]
+        [in style:font-family:"Zürich & Co";]
+        [in attributes: data-mtf-first="x&amp;y"]
+        [in attributes: data-mtf-second="&#39;"][$html:<strong>MTF raw child</strong>]]]
+    [span:MTF span omitted]
+    [span:[in id, none][in class:]MTF span none and empty class]
+    [span:[in id:]MTF span empty id]
+    [span:[in style:]MTF span empty style]
+]

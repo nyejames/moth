@@ -4,11 +4,11 @@ The compiler reads `packages/core/css/@package.moth`, and the common builder sur
 
 ### Exports
 
-Every export is a compile-time `#String`. The value is one styled template fragment with a trailing semicolon:
+The six flat fragments and each `font` member supply one `in style` declaration ending in a semicolon:
 
 [table:
     [th:
-        [$md: Constant]
+        [$md: Fragment]
         [$md: CSS]
     ]
 
@@ -41,27 +41,48 @@ Every export is a compile-time `#String`. The value is one styled template fragm
         [$md: `larger`]
         [$md: `font-size: larger;`]
     ]
+
+    [td:
+        [$md: `font.bold`]
+        [$md: `font-weight: 700;`]
+    ]
+
+    [td:
+        [$md: `font.normal`]
+        [$md: `font-weight: 400;`]
+    ]
+
+    [td:
+        [$md: `font.italic`]
+        [$md: `font-style: italic;`]
+    ]
+
+    [td:
+        [$md: `font.not_italic`]
+        [$md: `font-style: normal;`]
+    ]
 ]
 
-### Relationship to `@core/html` slots
+### Collecting styles
 
-Each fragment is written as an `in style:` contribution. Template heads pass the constant by name, so the CSS lands in the `style` attribute exposed by the `@core/html` helper:
+Pass fragments to an HTML helper's `style` slot or to `style_text`. Both collect declarations in source order, preserve duplicates and add no separators. The package fragments already include their own semicolons.
 
-[codeblock, $code "text":
-    [h1, center: A centred heading.]
-]
-
-A `.moth` file binds constants before it builds or inserts a template:
+`style_text` is a wrapper, not a style insert. It returns the collected CSS as a plain `String` without an HTML attribute. Import the whole `font` group in a `.moth` file, then select its members:
 
 [codeblock, $code "moth":
-    @core/css center, larger
+    @core/html div
+    @core/css center, font, style_text
+
+    heading_style #String = [style_text, center, font.bold:]
+    heading_insert #= [in style:[heading_style]]
+    heading #String = [div, heading_insert:Build status]
 ]
 
-The fragments carry no runtime behaviour and need no runtime assets. Only compile-time constants enter the `.mtf` prelude. Functions, types and private constants require an explicit dependency clause in `.moth` files.
+The fragments carry no runtime behaviour and need no runtime assets.
 
 ### Prelude contribution
 
-`@core/css` contributes all six constants to the fixed `.mtf` prelude. A public constant exported at the package facade root enters that prelude even when another file in the package exports it. A routed export and a re-export of another package's declaration do not. See @../html/#html-helpers (HTML helpers) and @../../../moth-templates/#template-scope (Template scope).
+`@core/css` contributes the six flat fragments, `font` and `style_text` to the fixed `.mtf` prelude. A public constant exported at the package facade root enters that prelude even when another file in the package exports it. A routed export and a re-export of another package's declaration do not. See @../html/#html-helpers (HTML helpers) and @../../../moth-templates/#template-scope (Template scope).
 
 ### Related concepts
 
