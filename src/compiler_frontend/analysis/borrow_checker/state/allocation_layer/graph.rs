@@ -8,10 +8,9 @@
 #[path = "tests/graph.rs"]
 mod tests;
 
-use super::super::{BorrowState, CapturedValue, Coverage, DependencySet, ValueAlt, ValueKind};
+use super::super::{BorrowState, CapturedValue, DependencySet, ValueAlt, ValueKind};
 use super::super::{StoredValue, stored_value_kind};
 use super::identity::{AllocBase, AllocId, AllocKey, AllocTable, CellId, FieldKey};
-use super::places::AddressSet;
 use super::{AllocationLayer, remove_hash_bucket_member};
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
@@ -544,19 +543,6 @@ impl BorrowState {
             }
         })
         .is_break()
-    }
-
-    /// Whether every possible cell is known and holds a whole value, not a part of one.
-    pub(in super::super::super) fn holds_whole_value(&self, address: &AddressSet) -> bool {
-        let table = self.layer.table.borrow();
-        address.may_coverage() == Coverage::Complete
-            && address.cells().iter().all(|&cell| match cell {
-                CellId::Slot(_) => true,
-                CellId::Projected(holder, key) => table
-                    .index
-                    .get(&AllocKey::Child(holder, key))
-                    .is_some_and(|&id| table.whole(id) == id),
-            })
     }
 
     /// The parts that these values hold without their wholes, by whole.

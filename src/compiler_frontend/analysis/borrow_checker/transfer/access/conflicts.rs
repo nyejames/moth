@@ -119,17 +119,7 @@ pub(super) fn is_exclusive_for_transfer(
         }
     }
 
-    // A whole value left behind can share storage with the part taken from it. A scalar field is
-    // stored in its holder, so it is always a part.
-    let belongs_elsewhere = match &access.content {
-        Some(content) => check.state.may_belong_elsewhere(&content.ids),
-        None => !check.state.holds_whole_value(&access.address),
-    };
-    if belongs_elsewhere {
-        return Ok(false);
-    }
-
-    let usage = std::mem::replace(&mut access.usage, PlaceUse::Transfer);
+    let usage = std::mem::replace(&mut access.usage, PlaceUse::Mutate { deep: true });
     let result = validate_access(check, access, source, TRANSFER_ACCESS, true);
     // A lookup or callback result can depend on this value without reaching its storage.
     let is_lent = result.is_ok()
