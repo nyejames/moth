@@ -466,3 +466,315 @@ Test gap at `9252abab5`. In `src/compiler_frontend/symbols/path_interner/tests.r
 
 - Found while fixing the dev server watches, by source trace. A change to `scratch.tmp/note.txt` rebuilds under notify, because `WatchScope::path_interest` in `src/projects/dev_server/watch.rs` checks only the final name. Polling stays quiet, because its scan passes the directory's suffix down. Both behaved this way before.
 - Neither side is clearly right. A source module below such a directory needs a rebuild, and polling misses it unless a file path selects it. Decide whether an editor suffix on a directory should count at all, then share one rule and extend `unselected_editor_directory_does_not_disturb_polling` to notify.
+
+### A nested receiver call can block a second append to a sibling collection
+
+Reproduced on `d8169e482` with `moth check --terse`. The second `~buffer.append()` reports `MOTH-BORROW-0007` on `buffer`, without identifying the read-only child. Reduced from a CSV reader's nested snapshots. No loop or spread is needed.
+
+```moth
+Buffer = (fields [I32] = [], rows [[I32]] = [])
+
+add {
+    this ~Buffer
+:
+    ~this.fields.push(1)
+}
+
+append {
+    this ~Buffer
+:
+    ~this.add()
+    row = [2]
+    ~this.rows.push(row)
+}
+
+buffer ~= Buffer()
+~buffer.append()
+~buffer.append()
+```
+
+Either inlining `~this.fields.push(1)` in place of `~this.add()` or passing `[2]` directly to `push` makes both calls pass. Calling `add` instead of `append` the second time also passes. Storing a named row can retain it read-only, but neither push edits an existing row.
+
+Suspected loss of precision. Compare the permission requirements for the two versions of `append` in `src/compiler_frontend/analysis/borrow_checker/transfer/access/call_match.rs`. Trace `account_permissions` and `visit_permission_restrictions` against the receiver after the first call. Check whether composing `add` widens a write to collection structure into a write to existing elements. Preserve rejection of actual read-only child edits. If conservative rejection is necessary, identify the field and required write in the diagnostic.
+
+### Symbolic comparisons after calls can suggest assignment or propagation
+
+Confirmed diagnostic defects on `d8169e482` with `moth check --terse`.
+
+- With `items [I32] = [1]`, `if items.length() == 0 { io.line("empty") }` reports `MOTH-RULE-0044` at `length` and suggests a mutable binding. With `items = [1]` the same condition correctly suggests `is`.
+- For an infallible function returning `I32`, `if get_count() != 0 { io.line("ok") }` reports `MOTH-RULE-0051` about postfix propagation. Comparing a local with `!=` correctly suggests `is not`.
+
+Check the temporary assignment guard in `src/compiler_frontend/ast/field_access/parse_chain.rs` and the infallible call path in `ast/expressions/function_calls.rs::finish_function_call_expression`. Give the existing adjacent-operator check in `syntax_errors/expression_position.rs` priority. Extend `diagnostic_expression_double_equal` and `diagnostic_expression_bang_equal` to require `MOTH-SYNTAX-0031` at the complete operator. Preserve genuine assignment, propagation and separated tokens.
+
+### A non-optional catch fallback can obscure the expected type
+
+Diagnostic gap on `d8169e482`. In a function taking `values [I32]` and returning `I32?`, `received I32? = values.get(0) catch then none` reports `MOTH-RULE-0053` asking for optional context despite the annotation. Substituting a local `missing I32? = none` for the fallback gives the useful `MOTH-TYPE-0001` with expected `I32` and found `I32?`. Both rejections are correct. With `values = [1]` at entry the literal already gets the type mismatch.
+
+The second JSON trial also hit `MOTH-RULE-0053` in a return. On both `d8169e482` and `bf69a2a33`, wrap a helper returning `I32, Error!` in an `I32?` function. `return read(values) catch then none` reproduces it. Include this return path alongside the annotated binding.
+
+Compare the known-type `NONE_LITERAL` path in `src/compiler_frontend/ast/expressions/parse_expression_literals.rs` with deferred catch checking. Explain that recovery needs the lookup's success type. Preserve `catch then none` for optional successes and `return values.get(0) catch { return none }` for the optional function.
+
+### Recursive writer trips the call summary containment check
+
+Confirmed on `d8169e482` and `9aa01f26e` with `moth check --terse`. The JSON toolkit's parser and writer each trigger `MOTH-INFRA-0001` with `typed call postconditions narrowed` independently. Stubbing both recursive paths makes the project check cleanly. This single file reproduces the writer failure without an entry call or a recursive type.
+
+```moth
+Node = (:
+    Text = (value String),
+    Mark,
+    Object = (members [I32]),
+)
+Printer = (_out String = "", _depth I32 = 0)
+
+write {
+    this ~Printer, document [Node], id I32
+:
+    node = document.get(id) catch { return }
+    if node {
+        case Text |value as text|: ~this.write_text(copy text)
+        case Mark: ~this.mark()
+        case Object |members|: ~this.write_object(document, copy members)
+    }
+}
+
+mark {
+    this ~Printer
+:
+    ~this._depth += 1
+}
+
+write_object {
+    this ~Printer, document [Node], members [I32]
+:
+    loop members |member, position| {
+        if position > 0 { ~this._out.push(',') }
+        ~this.write(document, member)
+    }
+}
+
+write_text {
+    this ~Printer, text String
+:
+    loop text |letter| {
+        if letter is not 'a' { ~this._out.push(letter) }
+    }
+}
+
+```
+
+Each of three independent changes passes while keeping recursion. Inline `~this._depth += 1` at `case Mark`, change the increment in `mark` to `~this._depth = 1` or push the comma unconditionally. Removing just the recursive call in favour of a literal push also passes.
+
+Trace successive candidates in `src/compiler_frontend/analysis/borrow_checker/metadata.rs` at `admission.transition`. The check in `public_call_summary.rs` detects a lost fact. Compare ports, retention, permissions and success and error paths in `typed/lane.rs::contains_transfer` to distinguish an unstable summary from a containment comparison error. Start with the checked helper's failure path and the conditional write before re-entry. Keep the invariant. Cover both recursive components and require a source diagnostic or successful check, never internal failure.
+
+The second JSON trial reproduces the same failure on `d8169e482` and `bf69a2a33` with either parser or writer recursion alone. Stubbing both passes. This parser reduction fails on both with one recursive function, an explicit depth bound and no variant dispatch.
+
+```moth
+Cursor = (source String, position I32)
+Document = (nodes [[I32]])
+
+store {
+    this ~Document, items [I32] -> I32, Error!
+:
+    ~this.nodes.push(items)
+    return this.nodes.length() - 1
+}
+
+parse {
+    cursor ~Cursor, doc ~Document, depth I32 -> I32, Error!
+:
+    items ~[I32] = []
+    if depth <= 0 {
+        return ~doc.store(items)!
+    }
+    loop {
+        child = parse(~cursor, ~doc, depth - 1)!
+        ~items.push(child)
+        ch = cursor.source.get(cursor.position)!
+        if ch is ',' {
+            ~cursor.position += 1
+            continue
+        }
+        break
+    }
+    return ~doc.store(items)!
+}
+```
+
+Three independent changes pass while retaining recursion. Return `0` at the depth limit, push `copy items` in `store` or replace the checked subtraction with `return 0`. Pushing `0` instead of `child` still fails. Compare the retained input and error paths of `store` at the base case and after the loop. Check whether the first lost fact matches the writer's before assuming a common cause.
+
+### A call argument takes the mutable marker from its receiver call
+
+Confirmed on `d8169e482` and `9aa01f26e`. Given a mutable `store`, a method `add` taking `this ~Store` and returning `I32` and a shared parameter `x I32`, both `sink(~store.add())` and `sink(x = ~store.add())` report `MOTH-RULE-0047` suggesting the spelling already present. `sink((~store.add()))`, `[~store.add()]` and binding the result first all pass.
+
+In `src/compiler_frontend/ast/expressions/call_arguments.rs`, argument routing consumes a leading `MUTABLE` before the expression sees it. Resolve the marker against the receiver call or the outer place argument exactly once. Test positional and named arguments, constructors and `push` alongside real mutable arguments such as `sink_mut(~store.field)`. Keep rejecting a missing receiver marker.
+
+### A captured list appears to conflict with a fresh output
+
+Reproduced on `d8169e482` and `9aa01f26e`. Suspected borrow precision issue. This reduction needs no callback, generic argument or use of the captured element.
+
+```moth
+Node = (: Null, List = (items [I32]))
+
+lookup {
+    nodes [Node] -> Node?
+:
+    return nodes.get(0) catch { return none }
+}
+
+read {
+    nodes [Node] -> [I32]
+:
+    if lookup(nodes) is |node| {
+        if node {
+            case List |items|:
+                result ~[I32] = []
+                loop items |id| { ~result.push(1) }
+                return result
+            else: return []
+        }
+    }
+    return []
+}
+
+```
+
+`MOTH-BORROW-0003` at `~result.push(1)` names `items`. Pushing `id` also fails. Dropping `|id|`, iterating a local copy or binding `node = nodes.get(0) catch { return [] }` before the match each passes for the literal push. Compare the projected roots from the optional call result and loop element against the fresh allocation in `analysis/borrow_checker/transfer/access/conflicts.rs`. Keep conflicts for genuine aliases.
+
+A second probe on `d8169e482` also depends on the optional lookup. Change the payload to `Text = (value String)` and match it inside a mutable printer method. With `case Text |value as text|: ~this.append(copy text)`, where `append` pushes characters into `this.out`, the receiver gets `MOTH-BORROW-0007`. Binding the copy first or using direct `get` with early return passes. Trace when the captured source stops being live relative to receiver activation. Verify whether the two symptoms share a cause before changing either check.
+
+### A borrow diagnostic suggests reading through the same receiver
+
+Reproduced on `d8169e482`. With `Printer = (_out String, _indent String)` and `append` appending the characters of its second argument to its first, `append(~this._out, this._indent)` in a mutable method gets `MOTH-BORROW-0003`. It says to read through `this` while already doing so. Inline `copy this._indent` still fails. Binding that copy before the call passes, as does the original call on a local record with two fresh strings.
+
+Compare the field paths in the conflict check and preserve both access sites in `compiler_messages/render/borrow.rs` when both names collapse to one root. Check whether the two string fields can share storage before changing acceptance. The first argument captures a mutable projection before the second argument runs.
+
+### A missing comma in a method export looks like runtime code
+
+On `d8169e482`, place `T.first` and `T.last` on consecutive lines under one bare `$export` in a facade exporting `T` with both methods. The second line reports `MOTH-RULE-0023` for an invalid top-level runtime statement. Adding a comma after `T.first` passes. In `headers/file_parser.rs::parse_receiver_method_selections`, check for an immediately following method selection and suggest the comma. Keep unrelated top-level statements and trailing commas invalid.
+
+### Deferred syntax can surface as an unrelated type or dependency error
+
+Diagnostic gaps on `d8169e482`. Both features remain unsupported.
+
+- `Value = (children [Value])` reports the recursive type restriction (`MOTH-RULE-0043`). Splitting it into `Value = (children [Member])` and `Member = (value Value)` hits generic cycle detection (`MOTH-RULE-0033`). Check whether Stage 3 can distinguish this nominal cycle from ordinary dependency cycles using existing edge facts.
+- `reader, writer Channel of String = Channel()` and parameters typed `ChannelReader of String` or `ChannelWriter of String` give unknown type (`MOTH-RULE-0035`). Child dispatch gives `MOTH-DEFERRED-0001`. Check recognition of these specific type positions against the Channels plan before changing name resolution. Keep unrelated unknown names distinct.
+
+### Collection length blocks numeric guarantees
+
+Confirmed on `d8169e482` with `moth check --terse`. Both this body and `loop items { break }` followed by `return 1` fail with `MOTH-RULE-0091`. Replacing `NOT_FAIL` with `NOT_USE_FAST_MATH` gives the same result. Just `return 1` passes both.
+
+```moth
+size {
+    must NOT_FAIL, items [I32] -> I32
+:
+    return items.length()
+}
+```
+
+The diagnostic names `@core/collections.__moth_collection_length` as an unknown external. `collection_definition` in `src/builder_surface/core_packages/collections.rs` registers every operation with `ExternalNumericContract::Unknown`. Verify the builtin length contract on each backend and carry its proven guarantees into HIR constraint analysis for both direct and generated calls. Keep unknown hosts conservative. Report the source operation if a proof fails.
+
+### A generic success type absorbs the error slot
+
+Confirmed parsing ambiguity on `d8169e482`. This gets `MOTH-RULE-0057` reporting three arguments for `Pair`. Dropping `, Error!` passes. So does declaring `NamedCount as Pair of String, I32` and returning `-> NamedCount, Error!`.
+
+```moth
+First = {}
+Second = {}
+Pair of First, Second = (left First, right Second)
+
+make {
+    -> Pair of String, I32, Error!
+:
+    return Pair("abc", 1)
+}
+```
+
+In `src/compiler_frontend/declaration_syntax/type_syntax/parse.rs`, `comma_separates_signature_member` keeps consuming arguments in return position. Settle the boundary for multiple successes and a final error before changing parsing. A generic error type can itself end in `!`, so splitting before every last argument would break valid applications. If an alias is required, document it and suggest it at the comma. Cover both readings and genuine arity errors.
+
+### Terse errors display a slash in place of a pipe
+
+On `d8169e482`, give `found I32? = 1` to `if found is |_| { io.line("present") }`. Plain `moth check` expects a name inside `|...|` (`MOTH-RULE-0049`). `--terse` prints `/.../`. In a function returning `Bool`, `return found is |_|` reports an unexpected `/` instead of `|` (`MOTH-SYNTAX-0002`).
+
+`sanitize_terse_field` in `src/compiler_frontend/compiler_messages/render/terse.rs` replaces every delimiter with a slash. Preserve the five fields and describe the token as a pipe where literal spelling cannot survive. Compare both renderers with actual division and binding syntax. The loop remedies in AUD-0248 covered different messages.
+
+### Literal loop steps count as an escaping failure
+
+Precision issue on `d8169e482`. In `@mod.moth`, both this export and a version with `items [I32]` and `loop items by -1 { break }` get `MOTH-RULE-0051`. Both pass with the step omitted. No ordinal or checked body operation is involved.
+
+```moth
+$export
+walk {
+    limit I32
+:
+    loop 0 to limit by 1 { break }
+}
+```
+
+`RangeLoopSpec::has_zero_step_guard` tests only for an explicit step. The authored collection path in `hir/hir_statement/loop_lowering.rs` also emits the guard. Review whether known non-zero integer steps should eliminate this failure in both lowering and constraint evidence. Existing template and fast-math tests observe authored guards, including `implicit_failure_private_template_loop_rejected`. Preserve literal zero rejection, dynamic zero failure even on empty input, floating no-progress and ordinal overflow checks.
+
+### Checking pushes to distinct receiver fields slows sharply
+
+Reduced from the KV store. Save this as `fields.moth` and run a debug `moth check fields.moth --terse`. No entry call, map, codec or template is needed.
+
+```moth
+Store = (
+    f0 [String], f1 [String], f2 [String], f3 [String], f4 [String], f5 [String],
+)
+
+put {
+    this ~Store, key String
+:
+    ~this.f0.push(key)
+    ~this.f1.push(key)
+    ~this.f2.push(key)
+    ~this.f3.push(key)
+    ~this.f4.push(key)
+    ~this.f5.push(key)
+}
+
+restore {
+    this ~Store, keys [String]
+:
+    loop keys |key| { ~this.put(key) }
+}
+```
+
+On `d8169e482`, four, five and six fields with matching pushes took about 0.2 s, 1.3 s and 13.8 s respectively. Keeping all six fields but pushing six times to `f0` passed in 0.04 s. Taking one `key String` in `restore` and calling `~this.put(key)` once still took 1.9 s with six fields. The loop amplifies growth already present in straight-line code. A local A2 snapshot over `24d28dce5` also exceeded six seconds with the loop.
+
+Profile the direct call first. Count distinct permission and alias states per field in call summary construction and borrow replay, then compare the loop join. Check for overlap with [nested construction growth](#runtime-borrow-validation-slows-sharply-with-nested-ordered-constructions) before merging investigations. The responsible stage and the contribution to the full project's timeout remain unconfirmed.
+
+### A character lookup can block writes to a fresh buffer
+
+Suspected borrow precision issue from Routekit. Confirmed on `d8169e482` and `bf69a2a33` with `moth check --terse`. The inner push reports `MOTH-BORROW-0007` on `buffer`. No receiver method, variant or captured option is needed.
+
+```moth
+nonempty {
+    text String -> [String]
+:
+    if text is "" { return [] }
+    return [text]
+}
+
+collect {
+    text String -> [String], Error!
+:
+    parts = nonempty(text)
+    result ~[String] = []
+    loop parts |part| {
+        if part.get(0)! is ':' {
+            buffer ~String = ""
+            loop part |ch| { ~buffer.push(ch) }
+            ~result.push(buffer)
+        }
+    }
+    return result
+}
+```
+
+Binding `initial = part.get(0)!` before the test names `initial` as the conflicting alias. Pushing `copy ch` still fails. Pushing a literal, looping over a local copy of `part` or removing the empty return in `nonempty` each passes independently. Extracting the character loop into a helper also passes in Routekit.
+
+Compare the two return paths, element origins and liveness of the condition's lookup at the inner push in `analysis/borrow_checker/transfer/access`. Check for overlap with the [captured list report](#a-captured-list-appears-to-conflict-with-a-fresh-output). Keep rejecting mutations of a source with a live element borrow.
+
+### Missing variant separators can suggest renaming the variant
+
+On `d8169e482` and `bf69a2a33`, `Segment = (Literal = (text String), Wildcard = (name String))` reports `MOTH-RULE-0021` asking for snake case. Without a colon these are indeed fields. Adding `:` after the opening parenthesis passes. Consider a conditional hint about the separator when a PascalCase field resembles a payload variant. Use the existing declaration context in `declaration_syntax/custom_type.rs` and the naming diagnostic in `compiler_messages/render/declarations.rs`. Preserve the field interpretation and ordinary casing diagnostics.
