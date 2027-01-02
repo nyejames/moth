@@ -549,6 +549,23 @@ fn a_callback_result_borrows_without_proof_of_what_else_holds_it() {
     }
 }
 
+// A bound call result also has a temporary that can read it. Here that temporary ended with its
+// branch, so only the missing proof is left.
+#[test]
+fn a_stored_callback_result_borrows_after_its_temporary_is_gone() {
+    for (value, expected) in [
+        ("make()", Borrow),
+        ("Pair(Holder(Box(1)), Holder(Box(2)))", Transfer),
+    ] {
+        let source = format!(
+            "{PARTS}probe {{flag Bool, make {{-> Pair}}:\n    carrier ~[Pair] = []\n    \
+             if flag {{\n        ~carrier = [{value}]\n    else:\n        \
+             ~carrier = [Pair(Holder(Box(4)), Holder(Box(3)))]\n    }}\n    kept = [carrier]\n}}\n"
+        );
+        assert_attempts(&source, "carrier", &[expected]);
+    }
+}
+
 #[test]
 fn a_scalar_field_borrows_because_its_holder_keeps_it() {
     for (argument, name, expected) in [("~item.tag", "item", Borrow), ("~count", "count", Transfer)]
