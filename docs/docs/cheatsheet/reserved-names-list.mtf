@@ -1,7 +1,6 @@
-Moth reserves words for syntax and certain builtin types. Keywords are
-case-sensitive in source, but user identifiers can't
-reclaim reserved words by changing ASCII case or adding leading underscores.
-Moth and MON share these lexical reservations. Source declarations separately enforce the casing required by their resolved category. MON data names do not inherit that casing rule.
+Moth and MON reserve keywords and certain builtin names regardless of
+ASCII case or leading underscores. Source keywords require exact case.
+MON labels needn't follow Moth declaration casing.
 
 ### Keywords
 
@@ -56,8 +55,9 @@ An ordinary comment may intervene. A blank line breaks attachment.
 - `$export` publishes a declaration or direct selection, optionally under one `@route`. A method list takes bare `$export`.
 - `$config` marks a typed constant as a build input.
 - `$runtime` runs a direct entry fragment at startup.
-- `$region name` labels the lifetime of each directly owned body.
 - `$fast_math` selects fast arithmetic, including wrapping integer addition.
-- `$test` marks a test function in a test module.
+
+@../progress (Alpha) defers `$region name` for declared lifetimes and
+`$test` for test functions.
 
 See @../directives (Directives and constraints).

@@ -742,3 +742,39 @@ restore {
 On `d8169e482`, four, five and six fields with matching pushes took about 0.2 s, 1.3 s and 13.8 s respectively. Keeping all six fields but pushing six times to `f0` passed in 0.04 s. Taking one `key String` in `restore` and calling `~this.put(key)` once still took 1.9 s with six fields. The loop amplifies growth already present in straight-line code. A local A2 snapshot over `24d28dce5` also exceeded six seconds with the loop.
 
 Profile the direct call first. Count distinct permission and alias states per field in call summary construction and borrow replay, then compare the loop join. Check for overlap with [nested construction growth](#runtime-borrow-validation-slows-sharply-with-nested-ordered-constructions) before merging investigations. The responsible stage and the contribution to the full project's timeout remain unconfirmed.
+
+### A character lookup can block writes to a fresh buffer
+
+Suspected borrow precision issue from Routekit. Confirmed on `d8169e482` and `bf69a2a33` with `moth check --terse`. The inner push reports `MOTH-BORROW-0007` on `buffer`. No receiver method, variant or captured option is needed.
+
+```moth
+nonempty {
+    text String -> [String]
+:
+    if text is "" { return [] }
+    return [text]
+}
+
+collect {
+    text String -> [String], Error!
+:
+    parts = nonempty(text)
+    result ~[String] = []
+    loop parts |part| {
+        if part.get(0)! is ':' {
+            buffer ~String = ""
+            loop part |ch| { ~buffer.push(ch) }
+            ~result.push(buffer)
+        }
+    }
+    return result
+}
+```
+
+Binding `initial = part.get(0)!` before the test names `initial` as the conflicting alias. Pushing `copy ch` still fails. Pushing a literal, looping over a local copy of `part` or removing the empty return in `nonempty` each passes independently. Extracting the character loop into a helper also passes in Routekit.
+
+Compare the two return paths, element origins and liveness of the condition's lookup at the inner push in `analysis/borrow_checker/transfer/access`. Check for overlap with the [captured list report](#a-captured-list-appears-to-conflict-with-a-fresh-output). Keep rejecting mutations of a source with a live element borrow.
+
+### Missing variant separators can suggest renaming the variant
+
+On `d8169e482` and `bf69a2a33`, `Segment = (Literal = (text String), Wildcard = (name String))` reports `MOTH-RULE-0021` asking for snake case. Without a colon these are indeed fields. Adding `:` after the opening parenthesis passes. Consider a conditional hint about the separator when a PascalCase field resembles a payload variant. Use the existing declaration context in `declaration_syntax/custom_type.rs` and the naming diagnostic in `compiler_messages/render/declarations.rs`. Preserve the field interpretation and ordinary casing diagnostics.
