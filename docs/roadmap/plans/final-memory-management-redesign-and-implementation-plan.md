@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1 accepted at `a81ba8e35`. Gate A's review reopened A2 over false transfers. A3 lands with C2, its first reader | The corrected A2 needs its tests and a second review | Qualify the correction, then close gate A |
+| Plan and [Channels compatibility brief](#channels-compatibility-brief) accepted by Nye. Slice A started | A1 accepted at `a81ba8e35` and A2 at `053569a40`. Char escapes and the first Core HTML/CSS slice are integrated on top. A3 lands with C2, its first reader | The combined tree and A2's callback proof haven't been compiled or tested | Qualify the combined tree, then close gate A |
 
 **Goal**
 
@@ -303,7 +303,7 @@ Borrow counters, generated docs and integration verdicts matched the baseline.
 
 ### A2. Pin access and transfer at each use
 
-- [ ] Settle the false transfers. Assigned values and literal children were checked only for later uses of the
+- [x] Settle the false transfers. Assigned values and literal children were checked only for later uses of the
       source binding. Every transfer now goes through `conflicts.rs::is_exclusive_for_transfer`, the call
       check's exclusivity rule, which also covers storage owners and loans held by lookup or callback results.
       Gate A's review found more, because the rule followed only what each side could edit. A transfer now
@@ -313,6 +313,14 @@ Borrow counters, generated docs and integration verdicts matched the baseline.
       of what else holds it never transfers. Nothing in production reads `Transfer` today. Native `push` takes a
       shared borrow, so it never attempts a transfer. A parameter's value counts as whole inside
       the function. It also needs the caller to have handed it over, and a caller never hands over a part.
+      Nye accepted this at `053569a40` with one recorded gap.
+      [Hosted run 53279769689](https://github.com/nyejames/moth/actions/runs/53279769689) passed on Linux and
+      macOS, and Windows had only its 14 known failures. Its
+      [control](https://github.com/nyejames/moth/actions/runs/53283820537) failed 12 of the 13 predicted tests.
+- [ ] Prove the rule for call results with no proof of what else holds them. The 13th control test passed because
+      a hidden call temporary declines that transfer by itself.
+      `a_stored_callback_result_borrows_after_its_temporary_is_gone` is meant to isolate the rule. It must pass, and
+      must fail when only the `is_unproven_result` check in `graph.rs` is removed.
 - [x] Use these controls. Each `Borrow` below is required.
 
 | Control | Required result |
